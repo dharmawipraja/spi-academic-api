@@ -296,6 +296,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Terlalu banyak percobaan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }

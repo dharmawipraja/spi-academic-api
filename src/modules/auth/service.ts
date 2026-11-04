@@ -1,4 +1,4 @@
-import { and, count, eq, gte, sql } from 'drizzle-orm'
+import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -25,31 +25,36 @@ const MAX_FAILURES = 5
 const WINDOW_MS = 15 * 60_000
 // Verified against when the identifier matches no user, so timing doesn't reveal which emails exist
 const DUMMY_HASH = await hashPassword('dummy-password-for-timing')
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Meta = { ip: string | null; userAgent: string | null }
+
+// One attempt per key at a time, so parallel guesses can't all see a count below the limit.
+// The try variant fails fast instead of holding pool connections while waiting.
+// Login and change-password failures share one budget per account.
+async function attemptsExhausted(tx: Tx, key: { entityType: string; entityId: string }): Promise<boolean> {
+  const [lock] = await tx.execute<{ locked: boolean }>(sql`select pg_try_advisory_xact_lock(hashtext(${`${key.entityType}:${key.entityId}`})) as locked`)
+  if (!lock.locked) return true
+  const [{ n }] = await tx
+    .select({ n: count() })
+    .from(auditLogs)
+    .where(and(
+      inArray(auditLogs.action, ['auth.login_failed', 'auth.password_change_failed']),
+      eq(auditLogs.entityType, key.entityType),
+      eq(auditLogs.entityId, key.entityId),
+      gte(auditLogs.createdAt, new Date(Date.now() - WINDOW_MS)),
+    ))
+  return n >= MAX_FAILURES
+}
+
+const tooMany = () => new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit.')
 
 export async function login(input: { identifier: string; password: string }, meta: Meta) {
   const identifier = normalizeEmail(input.identifier)
   const user = await findUserForLogin(identifier)
   const key = user ? { entityType: 'user', entityId: user.id } : { entityType: 'login', entityId: identifier }
 
-  const tooMany = () => new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit.')
-
-  // One attempt per key at a time, so parallel guesses can't all see a count below the limit.
-  // The try variant fails fast instead of holding pool connections while waiting.
   const outcome = await db.transaction(async (tx) => {
-    const [lock] = await tx.execute<{ locked: boolean }>(sql`select pg_try_advisory_xact_lock(hashtext(${`${key.entityType}:${key.entityId}`})) as locked`)
-    if (!lock.locked) return { kind: 'limited' as const }
-
-    const [{ n }] = await tx
-      .select({ n: count() })
-      .from(auditLogs)
-      .where(and(
-        eq(auditLogs.action, 'auth.login_failed'),
-        eq(auditLogs.entityType, key.entityType),
-        eq(auditLogs.entityId, key.entityId),
-        gte(auditLogs.createdAt, new Date(Date.now() - WINDOW_MS)),
-      ))
-    if (n >= MAX_FAILURES) return { kind: 'limited' as const }
+    if (await attemptsExhausted(tx, key)) return { kind: 'limited' as const }
 
     const ok = await verifyPassword(user ? user.passwordHash : DUMMY_HASH, input.password)
     if (!user || !ok || !user.isActive) {
@@ -72,8 +77,18 @@ export async function changePassword(
   input: { userId: string; sessionId: string; currentPassword: string; newPassword: string },
   actor: { id: string; ip: string | null },
 ): Promise<void> {
-  const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, input.userId))
-  if (!user || !(await verifyPassword(user.passwordHash, input.currentPassword))) throw new AppError(400, 'WRONG_PASSWORD', 'Kata sandi lama salah')
+  const key = { entityType: 'user', entityId: input.userId }
+  const outcome = await db.transaction(async (tx) => {
+    if (await attemptsExhausted(tx, key)) return 'limited' as const
+    const [user] = await tx.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, input.userId))
+    if (!user || !(await verifyPassword(user.passwordHash, input.currentPassword))) {
+      await recordAudit({ actorId: input.userId, action: 'auth.password_change_failed', ...key, ip: actor.ip }, tx)
+      return 'wrong' as const // thrown after commit so the row is kept
+    }
+    return 'ok' as const
+  })
+  if (outcome === 'limited') throw tooMany()
+  if (outcome === 'wrong') throw new AppError(400, 'WRONG_PASSWORD', 'Kata sandi lama salah')
   if (input.newPassword === input.currentPassword) throw new AppError(400, 'SAME_PASSWORD', 'Kata sandi baru harus berbeda')
   const passwordHash = await hashPassword(input.newPassword)
   await db.transaction(async (tx) => {

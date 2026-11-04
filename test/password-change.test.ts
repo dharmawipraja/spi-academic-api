@@ -1,7 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
 import { handleError } from '../src/lib/errors.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
 import { requireAuth, requireRole } from '../src/modules/auth/middleware.ts'
 import type { AppEnv } from '../src/types.ts'
 import { call, createUser, loginAs } from './helpers.ts'
@@ -56,4 +59,35 @@ test('a write from a foreign origin is refused; no origin or our origin passes',
   expect((await evil.json()).error.code).toBe('BAD_ORIGIN')
   expect((await call(app, 'POST', '/api/auth/login', { json: body, origin: null })).status).toBe(401)
   expect((await call(app, 'GET', '/api/health', { origin: 'https://evil.test' })).status).toBe(200)
+})
+
+const change = (cookie: string, currentPassword: string) =>
+  call(app, 'POST', '/api/auth/change-password', { cookie, json: { currentPassword, newPassword: 'baru-sekali-8' } })
+
+test('after 5 wrong current passwords, even the right one gets 429', async () => {
+  const u = await createUser()
+  const cookie = await loginAs(app, u)
+  for (let i = 0; i < 5; i++) expect((await change(cookie, 'salah')).status).toBe(400)
+  const res = await change(cookie, u.password)
+  expect(res.status).toBe(429)
+  expect((await res.json()).error.code).toBe('TOO_MANY_ATTEMPTS')
+})
+
+test('failed logins and failed password changes share one budget', async () => {
+  const u = await createUser()
+  const cookie = await loginAs(app, u)
+  for (let i = 0; i < 3; i++) expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: 'salah' } })).status).toBe(401)
+  for (let i = 0; i < 2; i++) expect((await change(cookie, 'salah')).status).toBe(400)
+  expect((await change(cookie, u.password)).status).toBe(429)
+})
+
+test('a successful change writes one clean audit row and swaps the password', async () => {
+  const u = await createUser()
+  const cookie = await loginAs(app, u)
+  expect((await change(cookie, u.password)).status).toBe(204)
+  const rows = await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.password_changed'))
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ actorId: u.id, entityType: 'user', entityId: u.id, before: null, after: null })
+  expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: 'baru-sekali-8' } })).status).toBe(200)
+  expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: u.password } })).status).toBe(401)
 })

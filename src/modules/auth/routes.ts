@@ -53,6 +53,7 @@ const changePasswordRoute = createRoute({
     400: errors('Kata sandi lama salah, atau kata sandi baru sama dengan yang lama'),
     401: errors('Belum masuk'),
     422: errors('Data tidak valid'),
+    429: errors('Terlalu banyak percobaan'),
   },
 })
 
