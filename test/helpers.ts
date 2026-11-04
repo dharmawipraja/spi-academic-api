@@ -3,6 +3,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi'
 import { eq } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
+import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
@@ -77,4 +78,13 @@ export async function readXlsx(res: Response): Promise<string[][]> {
 export async function jurusanId(code: string): Promise<string> {
   const [row] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, code))
   return row.id
+}
+
+export async function makeCourse(code: string, sks = 3): Promise<{ id: string }> {
+  const w = DEFAULT_COURSE_WEIGHTS
+  const [row] = await db
+    .insert(courses)
+    .values({ code, name: `Mata Kuliah ${code}`, sks, weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightPraktik: w.praktik, weightUjian: w.ujian })
+    .returning({ id: courses.id })
+  return row
 }

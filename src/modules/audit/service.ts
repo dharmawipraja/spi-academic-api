@@ -22,6 +22,10 @@ export type AuditAction =
   | 'term.created'
   | 'term.activated'
   | 'term.deleted'
+  | 'course.created'
+  | 'course.updated'
+  | 'course.deleted'
+  | 'course.imported'
 
 export type AuditEntry = {
   actorId: string | null

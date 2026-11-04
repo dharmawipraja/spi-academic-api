@@ -36,6 +36,13 @@
       "when": 1793805276443,
       "tag": "0004_jurusan_terms",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793805557912,
+      "tag": "0005_courses",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,171 @@
+import { asc, count, eq, ilike, inArray, or } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { pgError } from '../../lib/db-errors.ts'
+import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
+import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
+import type { ImportOutcome } from '../../lib/import-routes.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { DEFAULT_COURSE_WEIGHTS, courses } from './schema.ts'
+
+const SUM_MESSAGE = 'Jumlah bobot harus 100'
+
+export const Weights = z.object({
+  kehadiran: z.number().int().min(0).max(100),
+  tugas: z.number().int().min(0).max(100),
+  praktik: z.number().int().min(0).max(100),
+  ujian: z.number().int().min(0).max(100),
+}).refine((w) => w.kehadiran + w.tugas + w.praktik + w.ujian === 100, SUM_MESSAGE).openapi('CourseWeights')
+type Weights = z.infer<typeof Weights>
+
+export const Course = z.object({ id: z.string(), code: z.string(), name: z.string(), sks: z.number().int(), weights: Weights }).openapi('Course')
+export type Course = z.infer<typeof Course>
+
+const notFound = () => new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
+const codeTaken = () => new AppError(409, 'COURSE_CODE_TAKEN', 'Kode mata kuliah sudah digunakan')
+const inUse = () => new AppError(409, 'COURSE_IN_USE', 'Mata kuliah masih dipakai di kurikulum')
+
+const view = (r: typeof courses.$inferSelect): Course => ({
+  id: r.id,
+  code: r.code,
+  name: r.name,
+  sks: r.sks,
+  weights: { kehadiran: r.weightKehadiran, tugas: r.weightTugas, praktik: r.weightPraktik, ujian: r.weightUjian },
+})
+
+const weightColumns = (w: Weights) => ({ weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightPraktik: w.praktik, weightUjian: w.ujian })
+
+// Races past the pre-check land on the unique index; the foreign key guards deletes
+const mapPgError = (err: unknown): unknown => {
+  const { code } = pgError(err)
+  return code === '23505' ? codeTaken() : code === '23503' ? inUse() : err
+}
+
+export async function listCourses(q: { page: number; pageSize: number; search?: string }) {
+  const like = q.search ? `%${q.search.replace(/[\\%_]/g, '\\$&')}%` : undefined
+  const where = like ? or(ilike(courses.code, like), ilike(courses.name, like)) : undefined
+  const [{ total }] = await db.select({ total: count() }).from(courses).where(where)
+  const rows = await db.select().from(courses).where(where).orderBy(asc(courses.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
+}
+
+export async function createCourse(input: { code: string; name: string; sks: number; weights?: Weights }, actor: Actor): Promise<Course> {
+  const values = { code: input.code, name: input.name, sks: input.sks, ...weightColumns(input.weights ?? DEFAULT_COURSE_WEIGHTS) }
+  try {
+    return await db.transaction(async (tx) => {
+      const [taken] = await tx.select({ id: courses.id }).from(courses).where(eq(courses.code, input.code))
+      if (taken) throw codeTaken()
+      const [row] = await tx.insert(courses).values(values).returning()
+      await recordAudit({ actorId: actor.id, action: 'course.created', entityType: 'course', entityId: row.id, after: view(row), ip: actor.ip }, tx)
+      return view(row)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export async function updateCourse(id: string, patch: { code?: string; name?: string; sks?: number; weights?: Weights }, actor: Actor): Promise<Course> {
+  const { weights, ...rest } = patch
+  const wanted: Record<string, unknown> = { ...rest, ...(weights ? weightColumns(weights) : {}) }
+  try {
+    return await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(courses).where(eq(courses.id, id)).for('update')
+      if (!current) throw notFound()
+      const keys = Object.keys(wanted).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k as keyof typeof current])
+      if (patch.code !== undefined && patch.code !== current.code) {
+        const [taken] = await tx.select({ id: courses.id }).from(courses).where(eq(courses.code, patch.code))
+        if (taken) throw codeTaken()
+      }
+      if (!keys.length) return view(current)
+      const before = Object.fromEntries(keys.map((k) => [k, current[k as keyof typeof current]]))
+      const after = Object.fromEntries(keys.map((k) => [k, wanted[k]]))
+      const [row] = await tx.update(courses).set({ ...after, updatedAt: new Date() }).where(eq(courses.id, id)).returning()
+      await recordAudit({ actorId: actor.id, action: 'course.updated', entityType: 'course', entityId: id, before, after, ip: actor.ip }, tx)
+      return view(row)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export async function deleteCourse(id: string, actor: Actor): Promise<void> {
+  try {
+    await db.transaction(async (tx) => {
+      const [row] = await tx.delete(courses).where(eq(courses.id, id)).returning()
+      if (!row) throw notFound()
+      await recordAudit({ actorId: actor.id, action: 'course.deleted', entityType: 'course', entityId: id, before: view(row), ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export const COURSE_COLUMNS: readonly Column[] = [
+  { key: 'code', header: 'Kode', example: 'MK01', text: true },
+  { key: 'name', header: 'Nama', example: 'Food Production 1' },
+  { key: 'sks', header: 'SKS', example: '3' },
+  { key: 'weightKehadiran', header: 'Bobot Kehadiran', example: '10' },
+  { key: 'weightTugas', header: 'Bobot Tugas', example: '20' },
+  { key: 'weightPraktik', header: 'Bobot Praktik', example: '40' },
+  { key: 'weightUjian', header: 'Bobot Ujian', example: '30' },
+]
+
+const SKS_MESSAGE = 'SKS harus angka 1 sampai 20'
+const WEIGHT_MESSAGE = 'Bobot harus angka 0 sampai 100'
+const WeightCell = z.coerce.number(WEIGHT_MESSAGE).int(WEIGHT_MESSAGE).min(0, WEIGHT_MESSAGE).max(100, WEIGHT_MESSAGE).optional()
+const WEIGHT_CELLS = ['weightKehadiran', 'weightTugas', 'weightPraktik', 'weightUjian'] as const
+
+const RowSchema = z.object({
+  code: z.string().trim().toUpperCase().min(1).max(20),
+  name: z.string().trim().min(1).max(200),
+  sks: z.coerce.number(SKS_MESSAGE).int(SKS_MESSAGE).min(1, SKS_MESSAGE).max(20, SKS_MESSAGE),
+  weightKehadiran: WeightCell,
+  weightTugas: WeightCell,
+  weightPraktik: WeightCell,
+  weightUjian: WeightCell,
+}).superRefine((r, ctx) => {
+  const given = WEIGHT_CELLS.filter((k) => r[k] !== undefined)
+  if (given.length === 0) return
+  const blank = WEIGHT_CELLS.find((k) => r[k] === undefined)
+  if (blank) return ctx.addIssue({ code: 'custom', path: [blank], message: 'Isi keempat bobot atau kosongkan semuanya' })
+  if (WEIGHT_CELLS.reduce((s, k) => s + r[k]!, 0) !== 100) ctx.addIssue({ code: 'custom', path: ['weightUjian'], message: SUM_MESSAGE })
+})
+
+export async function importCourses(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+  const { valid, errors } = parseRows(rows, COURSE_COLUMNS, RowSchema)
+  const header = (key: string) => COURSE_COLUMNS.find((c) => c.key === key)!.header
+  const extra: ImportError[] = []
+
+  const seen = new Set<string>()
+  for (const { row, values } of rows) {
+    const code = values.code.trim().toUpperCase()
+    if (!code) continue
+    if (seen.has(code)) extra.push({ row, column: header('code'), message: `Kode ${code} muncul lebih dari sekali` })
+    seen.add(code)
+  }
+
+  const existing = valid.length ? await db.select({ code: courses.code }).from(courses).where(inArray(courses.code, valid.map((v) => v.data.code))) : []
+  const taken = new Set(existing.map((e) => e.code))
+  for (const v of valid) if (taken.has(v.data.code)) extra.push({ row: v.row, column: header('code'), message: 'Kode mata kuliah sudah digunakan' })
+
+  if (errors.length || extra.length) throw importFailed([...errors, ...extra], COURSE_COLUMNS)
+
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(courses).values(valid.map(({ data: d }) => ({
+        code: d.code,
+        name: d.name,
+        sks: d.sks,
+        ...weightColumns(d.weightKehadiran === undefined
+          ? DEFAULT_COURSE_WEIGHTS
+          : { kehadiran: d.weightKehadiran, tugas: d.weightTugas!, praktik: d.weightPraktik!, ujian: d.weightUjian! }),
+      })))
+      await recordAudit({ actorId: actor.id, action: 'course.imported', entityType: 'course', after: { count: valid.length }, ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+  return { imported: valid.length }
+}
