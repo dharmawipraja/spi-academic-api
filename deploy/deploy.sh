@@ -7,9 +7,9 @@ API_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE=/srv/academic/api
 
 rsync -az --delete \
-  --exclude node_modules --exclude .git --exclude .env --exclude uploads --exclude .tmp \
-  --exclude .superpowers --exclude docs --exclude .claude --exclude .agents \
-  --exclude deploy/web-dist --exclude deploy/.env.prod \
+  --exclude /node_modules --exclude /.git --exclude '/.env*' --exclude /uploads --exclude /.tmp \
+  --exclude /.superpowers --exclude /docs --exclude /.claude --exclude /.agents \
+  --exclude /deploy/web-dist --exclude /deploy/.env.prod \
   "$API_DIR/" "$HOST:$REMOTE/"
 
 pnpm --dir "$API_DIR/../academic-web" build

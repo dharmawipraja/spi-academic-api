@@ -8,7 +8,7 @@ All `docker compose` commands below run from `/srv/academic/api/deploy` on the s
 
 The first real deploy needs the VPS and domain from the Phase 0 checklist. It must happen before go-live 1.
 
-1. Install Docker (with the Compose plugin) on the VPS, plus `rsync`.
+1. Install Docker (with the Compose plugin) on the VPS, plus `rsync`. Add the deploy user to the `docker` group. Open ports 80 and 443, because Caddy needs them to get its certificates.
 2. Create the folders: `sudo mkdir -p /srv/academic/api/deploy /srv/academic/backups` and give your deploy user ownership.
 3. Point a DNS A record for the domain at the VPS.
 4. Copy `.env.prod.example` to `/srv/academic/api/deploy/.env.prod` and fill it in. Use letters and digits only in `POSTGRES_PASSWORD`, because it is repeated inside `DATABASE_URL`.
@@ -26,14 +26,16 @@ To try the stack on your own machine first, set `SITE_DOMAIN=localhost`, `APP_OR
 `backup.sh` writes `db-<stamp>.dump` and `uploads-<stamp>.tar.gz` to `/srv/academic/backups` and deletes files older than 14 days. Add it to the deploy user's crontab:
 
 ```
-0 18 * * * /srv/academic/api/deploy/backup.sh
+0 18 * * * /srv/academic/api/deploy/backup.sh >> /srv/academic/backups/backup.log 2>&1
 ```
 
 That is 02:00 WITA, because the server clock stays on UTC.
 
 When it finishes, it pings `HEALTHCHECK_PING_URL`, or `HEALTHCHECK_PING_URL/fail` if the backup disk is more than 80% full. If the dump fails, the script stops before pinging, and Healthchecks.io alerts on the missing ping.
 
-Copy the backups off the server before go-live. Where they go is the owner's call. Until that is set up, it is an open risk.
+Copy the backups off the server before go-live. Where they go is the owner's call. Until that is set up, it is an open risk. Whether to encrypt backups at rest (for example with age) is decided together with that destination.
+
+Backups hold personal data and password hashes, so the script creates the folder as 700 and the files as 600.
 
 ## Monitoring
 
@@ -56,5 +58,5 @@ docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_rest
 Uploads, into the volume:
 
 ```bash
-docker run --rm -v academic_uploads:/data -v /srv/academic/backups:/in alpine tar xzf /in/uploads-<stamp>.tar.gz -C /data
+docker run --rm -v academic_uploads:/data -v /srv/academic/backups:/in alpine:3.20 tar xzf /in/uploads-<stamp>.tar.gz -C /data
 ```
