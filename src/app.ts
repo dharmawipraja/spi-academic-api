@@ -4,6 +4,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi'
 import { db } from './db/client.ts'
 import { createRouter, handleError } from './lib/errors.ts'
 import { accessLog } from './lib/logger.ts'
+import { originCheck } from './lib/origin.ts'
 import { authRoutes } from './modules/auth/routes.ts'
 import type { AppEnv } from './types.ts'
 
@@ -11,6 +12,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   const app = createRouter().basePath('/api')
   app.use(requestId())
   app.use(accessLog)
+  app.use(originCheck)
 
   app.get('/health', async (c) => {
     await db.execute(sql`select 1`)

@@ -3,7 +3,7 @@ import { deleteCookie } from 'hono/cookie'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
 import { clientIp } from '../../lib/request.ts'
 import { requireSession } from './middleware.ts'
-import { Me, login } from './service.ts'
+import { Me, changePassword, login } from './service.ts'
 import { SESSION_COOKIE, revokeSession, setSessionCookie } from './sessions.ts'
 
 const errors = (description: string) => ({ content: { 'application/json': { schema: ErrorSchema } }, description })
@@ -36,6 +36,26 @@ const logoutRoute = createRoute({
   responses: { 204: { description: 'Berhasil keluar' }, 401: errors('Belum masuk') },
 })
 
+const changePasswordRoute = createRoute({
+  method: 'post',
+  path: '/change-password',
+  tags: ['auth'],
+  security,
+  middleware: [requireSession] as const,
+  request: {
+    body: {
+      content: { 'application/json': { schema: z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(8).max(200) }) } },
+      required: true,
+    },
+  },
+  responses: {
+    204: { description: 'Kata sandi diganti' },
+    400: errors('Kata sandi lama salah, atau kata sandi baru sama dengan yang lama'),
+    401: errors('Belum masuk'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const meRoute = createRoute({
   method: 'get',
   path: '/me',
@@ -58,3 +78,9 @@ export const authRoutes = createRouter()
     return c.body(null, 204)
   })
   .openapi(meRoute, (c) => c.json(c.get('user'), 200))
+  .openapi(changePasswordRoute, async (c) => {
+    const { currentPassword, newPassword } = c.req.valid('json')
+    const user = c.get('user')
+    await changePassword({ userId: user.id, sessionId: c.get('sessionId'), currentPassword, newPassword }, { id: user.id, ip: clientIp(c) })
+    return c.body(null, 204)
+  })

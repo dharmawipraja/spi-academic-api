@@ -1,7 +1,7 @@
 import { getCookie } from 'hono/cookie'
 import type { MiddlewareHandler } from 'hono'
 import { AppError } from '../../lib/errors.ts'
-import type { AppEnv } from '../../types.ts'
+import type { AppEnv, Role } from '../../types.ts'
 import { SESSION_COOKIE, getSessionUser, setSessionCookie } from './sessions.ts'
 
 export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -12,4 +12,19 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('sessionId', found.sessionId)
   if (found.renewed) setSessionCookie(c, token, found.expiresAt)
   await next()
+}
+
+const requirePasswordChanged: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get('user').mustChangePassword) throw new AppError(403, 'PASSWORD_CHANGE_REQUIRED', 'Anda harus mengganti kata sandi terlebih dahulu')
+  await next()
+}
+
+// Every route except me, logout and change-password uses this
+export const requireAuth = [requireSession, requirePasswordChanged] as const
+
+export function requireRole(...roles: Role[]): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (!c.get('user').roles.some((r) => roles.includes(r))) throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki akses')
+    await next()
+  }
 }

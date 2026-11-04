@@ -7,7 +7,8 @@ import { ROLES } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
 import { findUserForLogin, normalizeEmail } from './identifier.ts'
-import { createSession, getSessionUser } from './sessions.ts'
+import { users } from './schema.ts'
+import { createSession, getSessionUser, revokeUserSessions } from './sessions.ts'
 
 export const Me = z
   .object({
@@ -65,4 +66,19 @@ export async function login(input: { identifier: string; password: string }, met
   const session = outcome.session
   const found = await getSessionUser(session.token)
   return { user: found!.user satisfies Me, token: session.token, expiresAt: session.expiresAt }
+}
+
+export async function changePassword(
+  input: { userId: string; sessionId: string; currentPassword: string; newPassword: string },
+  actor: { id: string; ip: string | null },
+): Promise<void> {
+  const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, input.userId))
+  if (!user || !(await verifyPassword(user.passwordHash, input.currentPassword))) throw new AppError(400, 'WRONG_PASSWORD', 'Kata sandi lama salah')
+  if (input.newPassword === input.currentPassword) throw new AppError(400, 'SAME_PASSWORD', 'Kata sandi baru harus berbeda')
+  const passwordHash = await hashPassword(input.newPassword)
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ passwordHash, mustChangePassword: false }).where(eq(users.id, input.userId))
+    await revokeUserSessions(input.userId, { exceptSessionId: input.sessionId }, tx)
+    await recordAudit({ actorId: actor.id, action: 'auth.password_changed', entityType: 'user', entityId: input.userId, ip: actor.ip }, tx)
+  })
 }
