@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { Email, LevelCell, Name, Phone, YearCell } from '../../lib/fields.ts'
+import { Email, LevelCell, Name, Nim, Phone, YearCell } from '../../lib/fields.ts'
 import { newTemporaryPassword } from '../../lib/passwords.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -231,7 +231,7 @@ const RowSchema = z.object({
   level: LevelCell,
   intakeYear: YearCell,
   label: z.string().trim().toUpperCase().min(1),
-  nim: z.string().trim().toUpperCase().optional(),
+  nim: Nim.optional(),
 })
 
 export async function importStudents(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {

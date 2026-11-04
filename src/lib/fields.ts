@@ -14,6 +14,13 @@ export const Phone = z
   .transform((v) => (v.startsWith('8') ? `0${v}` : v.startsWith('62') ? `+${v}` : v))
   .pipe(z.string().regex(/^(\+62|0)\d{8,13}$/, 'Nomor HP tidak valid'))
 
+// Generated NIMs look like 26FBS2001; legacy ones may carry dots, slashes or hyphens. No '@' (login reads that as an email) and no spaces
+export const Nim = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9][A-Z0-9./-]{2,19}$/, 'NIM hanya boleh huruf, angka, titik, garis miring atau tanda hubung, 3-20 karakter')
+
 export const LevelCell = z
   .string()
   .transform((v) => v.trim().toLowerCase())

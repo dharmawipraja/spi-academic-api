@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Email, Name, Phone } from '../../lib/fields.ts'
+import { Email, Name, Nim, Phone } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
@@ -42,7 +42,7 @@ const createStudentRoute = createRoute({
         email: Email.nullable().optional(),
         phone: Phone.nullable().optional(),
         cohortId: z.uuid(),
-        nim: z.string().trim().min(1).optional(),
+        nim: Nim.optional(),
       })),
       required: true,
     },

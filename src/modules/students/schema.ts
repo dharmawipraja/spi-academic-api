@@ -18,6 +18,7 @@ export const studentProfiles = pgTable('student_profiles', {
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('student_profiles_nim_normalized', sql`${t.nim} = upper(btrim(${t.nim}))`),
+  check('student_profiles_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
   uniqueIndex('student_profiles_one_aktif').on(t.userId).where(sql`${t.status} = 'aktif'`),
 ])
 

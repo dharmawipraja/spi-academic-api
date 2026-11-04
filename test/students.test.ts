@@ -146,3 +146,15 @@ test('making a second profile aktif answers ANOTHER_PROFILE_ACTIVE', async () =>
   const res = await call(app, 'PATCH', `/api/students/${older.profileId}`, { cookie: await cookieFor(app), json: { status: 'aktif' } })
   expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
 })
+
+test('a hand-entered NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', async () => {
+  const cookie = await cookieFor(app)
+  const { id: cohortId } = await makeCohort()
+  for (const nim of ['26FBS 2001', 'a@b', 'AB', 'A'.repeat(21)]) expect((await call(app, 'POST', '/api/students', { cookie, json: { name: 'X', cohortId, nim } })).status).toBe(422)
+  expect((await addStudent(cookie, { name: 'Legacy', cohortId, nim: ' 2024.fbs/001 ' })).student.nim).toBe('2024.FBS/001')
+  const file = await sheetFile([HEAD, ['Ayu', null, null, 'FBS', 'D2', 2026, 'A', '26FBS 2001']])
+  expect((await (await upload(app, '/api/students/import', { cookie, file })).json()).error.details.errors).toEqual([
+    { row: 2, column: 'NIM', message: 'NIM hanya boleh huruf, angka, titik, garis miring atau tanda hubung, 3-20 karakter' },
+  ])
+  await expect(makeStudent({ cohortId, nim: '26FBS 2002' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_nim_format' } })
+})

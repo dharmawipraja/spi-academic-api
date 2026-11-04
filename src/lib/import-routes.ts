@@ -67,10 +67,10 @@ export function importRoutes(opts: {
     .openapi(templateRoute, async (c) => xlsxResponse(c, await writeTemplate(opts.columns), opts.templateFilename) as never)
     .openapi(importRoute, async (c) => {
       const rows = await readSheet(c.req.valid('form').file, opts.columns)
-      // Validation runs before the write transaction, so a concurrent change can trip a constraint; the transaction already rolled back
+      // Validation runs before the write transaction, so a concurrent change can trip a constraint or deadlock; the transaction already rolled back
       const outcome = await opts.run(rows, actorOf(c)).catch((err) => {
         const { code } = pgError(err)
-        throw code === '23505' || code === '23503' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err
+        throw code === '23505' || code === '23503' || code === '40P01' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err
       })
       if (opts.returns === 'summary') return c.json({ imported: outcome.imported }, 200) as never
       return xlsxResponse(c, outcome.file!, outcome.filename!) as never

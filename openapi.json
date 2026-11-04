@@ -3760,7 +3760,7 @@
                   },
                   "nim": {
                     "type": "string",
-                    "minLength": 1
+                    "pattern": "^[A-Z0-9][A-Z0-9./-]{2,19}$"
                   }
                 },
                 "required": [

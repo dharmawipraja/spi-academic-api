@@ -18,7 +18,7 @@ async function post(run: () => Promise<never>) {
   return app.request('/import', { method: 'POST', body })
 }
 
-test.each(['23505', '23503'])('an import that hits pg %s answers 409 IMPORT_CONFLICT', async (code) => {
+test.each(['23505', '23503', '40P01'])('an import that hits pg %s answers 409 IMPORT_CONFLICT', async (code) => {
   const res = await post(async () => { throw Object.assign(new Error('dup'), { code }) })
   expect(res.status).toBe(409)
   expect((await res.json()).error).toMatchObject({ code: 'IMPORT_CONFLICT', message: 'Data berubah saat impor berlangsung. Unggah ulang file.' })
