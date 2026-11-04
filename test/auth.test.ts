@@ -93,3 +93,13 @@ test('a successful login is audited and a malformed body is a 422', async () => 
   expect(res.status).toBe(422)
   expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
 })
+
+test('parallel wrong guesses cannot exceed the 5-per-account limit', async () => {
+  const u = await createUser()
+  const res = await Promise.all(Array.from({ length: 10 }, () => call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: 'salah' } })))
+  const statuses = res.map((r) => r.status)
+  expect(statuses.every((s) => s === 401 || s === 429)).toBe(true)
+  expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(5)
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.entityId, u.id))).toHaveLength(statuses.filter((s) => s === 401).length)
+  expect((await db.select().from(auditLogs).where(eq(auditLogs.entityId, u.id))).length).toBeLessThanOrEqual(5)
+})
