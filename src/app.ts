@@ -7,6 +7,7 @@ import { accessLog } from './lib/logger.ts'
 import { originCheck } from './lib/origin.ts'
 import { auditRoutes } from './modules/audit/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
+import { fileRoutes } from './modules/files/routes.ts'
 import { userRoutes } from './modules/users/routes.ts'
 import type { AppEnv } from './types.ts'
 
@@ -23,6 +24,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
 
   app.route('/audit-logs', auditRoutes)
   app.route('/auth', authRoutes)
+  app.route('/files', fileRoutes)
   app.route('/users', userRoutes)
 
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Tidak ditemukan' } }, 404))
