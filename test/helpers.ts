@@ -4,10 +4,11 @@ import { eq } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
+import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
-import type { AppEnv, Role } from '../src/types.ts'
+import type { AppEnv, Level, Role } from '../src/types.ts'
 
 export async function createUser(opts: { name?: string; email?: string; password?: string; roles?: Role[]; mustChangePassword?: boolean; isActive?: boolean } = {}) {
   const email = opts.email ?? `${randomUUID()}@test.local`
@@ -86,5 +87,13 @@ export async function makeCourse(code: string, sks = 3): Promise<{ id: string }>
     .insert(courses)
     .values({ code, name: `Mata Kuliah ${code}`, sks, weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightPraktik: w.praktik, weightUjian: w.ujian })
     .returning({ id: courses.id })
+  return row
+}
+
+export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; label?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
+  const [row] = await db
+    .insert(cohorts)
+    .values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, label: opts.label ?? 'A', currentSemester: opts.currentSemester ?? 1 })
+    .returning({ id: cohorts.id })
   return row
 }

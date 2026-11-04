@@ -1,0 +1,187 @@
+import { and, asc, count, desc, eq, inArray } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { pgError } from '../../lib/db-errors.ts'
+import { LevelCell, YearCell } from '../../lib/fields.ts'
+import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
+import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
+import type { ImportOutcome } from '../../lib/import-routes.ts'
+import { LEVEL_SEMESTERS } from '../../types.ts'
+import type { Actor, Level } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { jurusan } from '../jurusan/schema.ts'
+import { cohorts } from './schema.ts'
+
+export const Cohort = z.object({
+  id: z.string(),
+  jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
+  level: z.enum(['d1', 'd2', 'd3']),
+  intakeYear: z.number().int(),
+  label: z.string(),
+  currentSemester: z.number().int(),
+  name: z.string(),
+}).openapi('Cohort')
+export type Cohort = z.infer<typeof Cohort>
+
+const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
+const exists = () => new AppError(409, 'COHORT_EXISTS', 'Kelas ini sudah ada')
+const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa')
+const OUT_OF_RANGE = 'Semester melebihi jumlah semester jenjang'
+const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
+
+export const cohortName = (c: { jurusanCode: string; level: Level; intakeYear: number; label: string }) =>
+  `${c.jurusanCode} ${c.level.toUpperCase()} ${c.intakeYear} ${c.label}`
+
+const columns = {
+  id: cohorts.id,
+  level: cohorts.level,
+  intakeYear: cohorts.intakeYear,
+  label: cohorts.label,
+  currentSemester: cohorts.currentSemester,
+  jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
+}
+type Row = { id: string; level: Level; intakeYear: number; label: string; currentSemester: number; jurusan: { id: string; code: string; name: string } }
+
+const view = (r: Row): Cohort => ({ ...r, name: cohortName({ jurusanCode: r.jurusan.code, ...r }) })
+
+// Races past the pre-checks land on the unique index; only a delete can trip the foreign key (members arrive in Task 6)
+const mapPgError = (err: unknown, fkMeansInUse = false): unknown => {
+  const { code } = pgError(err)
+  return code === '23505' ? exists() : code === '23503' && fkMeansInUse ? inUse() : err
+}
+
+async function load(id: string, tx: Pick<typeof db, 'select'> = db): Promise<Cohort | undefined> {
+  const [row] = await tx.select(columns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(eq(cohorts.id, id))
+  return row && view(row)
+}
+
+export async function listCohorts(q: { page: number; pageSize: number; jurusanId?: string; level?: Level; intakeYear?: number }) {
+  const where = and(
+    q.jurusanId ? eq(cohorts.jurusanId, q.jurusanId) : undefined,
+    q.level ? eq(cohorts.level, q.level) : undefined,
+    q.intakeYear ? eq(cohorts.intakeYear, q.intakeYear) : undefined,
+  )
+  const [{ total }] = await db.select({ total: count() }).from(cohorts).where(where)
+  const rows = await db
+    .select(columns)
+    .from(cohorts)
+    .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
+    .where(where)
+    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.level), asc(cohorts.label))
+    .limit(q.pageSize)
+    .offset((q.page - 1) * q.pageSize)
+  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
+}
+
+export async function createCohort(input: { jurusanId: string; level: Level; intakeYear: number; label: string; currentSemester: number }, actor: Actor): Promise<Cohort> {
+  if (input.currentSemester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
+  try {
+    return await db.transaction(async (tx) => {
+      const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId)).for('share')
+      if (!j) throw new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
+      const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(and(eq(cohorts.jurusanId, input.jurusanId), eq(cohorts.level, input.level), eq(cohorts.intakeYear, input.intakeYear), eq(cohorts.label, input.label)))
+      if (taken) throw exists()
+      const [row] = await tx.insert(cohorts).values(input).returning({ id: cohorts.id })
+      const created = (await load(row.id, tx))!
+      await recordAudit({ actorId: actor.id, action: 'cohort.created', entityType: 'cohort', entityId: row.id, after: created, ip: actor.ip }, tx)
+      return created
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export async function updateCohort(id: string, patch: { label?: string; currentSemester?: number }, actor: Actor): Promise<Cohort> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(cohorts).where(eq(cohorts.id, id)).for('update')
+      if (!current) throw notFound()
+      if ((patch.currentSemester ?? current.currentSemester) > LEVEL_SEMESTERS[current.level]) throw outOfRange()
+      if (patch.label !== undefined && patch.label !== current.label) {
+        const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(and(eq(cohorts.jurusanId, current.jurusanId), eq(cohorts.level, current.level), eq(cohorts.intakeYear, current.intakeYear), eq(cohorts.label, patch.label)))
+        if (taken) throw exists()
+      }
+      const keys = (['label', 'currentSemester'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
+      const before = (await load(id, tx))!
+      if (!keys.length) return before
+      const changes = Object.fromEntries(keys.map((k) => [k, patch[k]]))
+      await tx.update(cohorts).set({ ...changes, updatedAt: new Date() }).where(eq(cohorts.id, id))
+      const updated = (await load(id, tx))!
+      await recordAudit({ actorId: actor.id, action: 'cohort.updated', entityType: 'cohort', entityId: id, before: Object.fromEntries(keys.map((k) => [k, current[k]])), after: changes, ip: actor.ip }, tx)
+      return updated
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export async function deleteCohort(id: string, actor: Actor): Promise<void> {
+  try {
+    await db.transaction(async (tx) => {
+      const before = await load(id, tx)
+      if (!before) throw notFound()
+      await tx.delete(cohorts).where(eq(cohorts.id, id))
+      await recordAudit({ actorId: actor.id, action: 'cohort.deleted', entityType: 'cohort', entityId: id, before, ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw mapPgError(err, true)
+  }
+}
+
+export const COHORT_COLUMNS: readonly Column[] = [
+  { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
+  { key: 'level', header: 'Jenjang', example: 'D2' },
+  { key: 'intakeYear', header: 'Angkatan', example: '2026' },
+  { key: 'label', header: 'Kelas', example: 'A', text: true },
+  { key: 'currentSemester', header: 'Semester Berjalan', example: '1' },
+]
+
+const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
+const RowSchema = z.object({
+  jurusan: z.string().trim().toUpperCase().min(1),
+  level: LevelCell,
+  intakeYear: YearCell,
+  label: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,3}$/, 'Kelas harus 1 sampai 3 huruf atau angka'),
+  currentSemester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
+})
+
+export async function importCohorts(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+  const { valid, errors } = parseRows(rows, COHORT_COLUMNS, RowSchema)
+  const header = (key: string) => COHORT_COLUMNS.find((c) => c.key === key)!.header
+  const extra: ImportError[] = []
+
+  const jurusanRows = valid.length ? await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, valid.map((v) => v.data.jurusan))) : []
+  const jurusanByCode = new Map(jurusanRows.map((j) => [j.code, j.id]))
+  const existing = jurusanRows.length ? await db.select().from(cohorts).where(inArray(cohorts.jurusanId, jurusanRows.map((j) => j.id))) : []
+  const key = (j: string, level: string, year: number, label: string) => `${j}|${level}|${year}|${label}`
+  const taken = new Set(existing.map((e) => key(e.jurusanId, e.level, e.intakeYear, e.label)))
+
+  const targets: (typeof cohorts.$inferInsert)[] = []
+  for (const { row, data: d } of valid) {
+    const jurusanId = jurusanByCode.get(d.jurusan)
+    const before = extra.length
+    if (!jurusanId) extra.push({ row, column: header('jurusan'), message: `Jurusan ${d.jurusan} tidak ditemukan` })
+    if (d.currentSemester > LEVEL_SEMESTERS[d.level]) extra.push({ row, column: header('currentSemester'), message: OUT_OF_RANGE })
+    if (!jurusanId) continue
+    const k = key(jurusanId, d.level, d.intakeYear, d.label)
+    if (targets.some((t) => key(t.jurusanId, t.level, t.intakeYear, t.label) === k)) {
+      extra.push({ row, column: header('label'), message: `Kelas ${cohortName({ jurusanCode: d.jurusan, ...d })} muncul lebih dari sekali` })
+    } else if (taken.has(k)) {
+      extra.push({ row, column: header('label'), message: 'Kelas ini sudah ada' })
+    } else if (extra.length === before) {
+      targets.push({ jurusanId, level: d.level, intakeYear: d.intakeYear, label: d.label, currentSemester: d.currentSemester })
+    }
+  }
+  if (errors.length || extra.length) throw importFailed([...errors, ...extra], COHORT_COLUMNS)
+
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(cohorts).values(targets)
+      await recordAudit({ actorId: actor.id, action: 'cohort.imported', entityType: 'cohort', after: { count: targets.length }, ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+  return { imported: targets.length }
+}

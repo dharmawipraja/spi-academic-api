@@ -28,6 +28,10 @@ export type AuditAction =
   | 'course.imported'
   | 'curriculum_package.updated'
   | 'curriculum_package.imported'
+  | 'cohort.created'
+  | 'cohort.updated'
+  | 'cohort.deleted'
+  | 'cohort.imported'
 
 export type AuditEntry = {
   actorId: string | null
