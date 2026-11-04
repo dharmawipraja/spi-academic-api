@@ -1,0 +1,83 @@
+import ExcelJS from 'exceljs'
+import { expect, test } from 'vitest'
+import { z } from 'zod'
+import { Phone } from '../src/lib/fields.ts'
+import { parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
+import { sheetFile } from './helpers.ts'
+
+const COLS = [
+  { key: 'code', header: 'Kode', example: 'MK01' },
+  { key: 'name', header: 'Nama', example: 'Budi' },
+  { key: 'phone', header: 'No HP', example: '081234567890', text: true },
+] as const
+
+test('reads xlsx columns by header, ignoring case, spacing, order and blank rows', async () => {
+  const file = await sheetFile([['NAMA', ' kode ', 'No  HP'], ['Budi', 'MK01', 81234567890], [null, null, null], ['Sari ', 'MK02', null]])
+  expect(await readSheet(file, COLS)).toEqual([
+    { row: 2, values: { code: 'MK01', name: 'Budi', phone: '81234567890' } },
+    { row: 4, values: { code: 'MK02', name: 'Sari', phone: '' } },
+  ])
+})
+
+test('an email typed as a link reads as its text', async () => {
+  const file = await sheetFile([['Kode', 'Nama', 'No HP'], ['MK01', { text: 'a@spi.test', hyperlink: 'mailto:a@spi.test' }, '']])
+  expect((await readSheet(file, COLS))[0].values.name).toBe('a@spi.test')
+})
+
+test('reads a semicolon CSV with a BOM and keeps leading zeros', async () => {
+  const file = new File(['﻿Kode;Nama;No HP\r\nMK01;Budi;081234567890\r\n'], 'data.csv')
+  expect(await readSheet(file, COLS)).toEqual([{ row: 2, values: { code: 'MK01', name: 'Budi', phone: '081234567890' } }])
+})
+
+test('reads a comma CSV with quoted cells', async () => {
+  const file = new File(['Kode,Nama,No HP\nMK01,"Budi, S.Pd",0812\n'], 'data.csv')
+  expect((await readSheet(file, COLS))[0].values.name).toBe('Budi, S.Pd')
+})
+
+test.each([
+  ['a missing column', () => sheetFile([['Kode', 'Nama'], ['MK01', 'Budi']]), 1, 'Kolom "No HP" tidak ada'],
+  ['headers without data', () => sheetFile([['Kode', 'Nama', 'No HP']]), 0, 'File tidak berisi data'],
+  ['more than 2000 rows', () => sheetFile([['Kode', 'Nama', 'No HP'], ...Array.from({ length: 2001 }, (_, i) => [`MK${i}`, 'x', ''])]), 0, 'Maksimal 2000 baris per impor'],
+  ['a broken xlsx', async () => new File(['not a zip'], 'data.xlsx'), 0, 'File tidak dapat dibaca'],
+])('refuses %s', async (_, make, row, message) => {
+  await expect(readSheet(await make(), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID', details: { errors: [{ row, message }] } })
+})
+
+test('only .xlsx and .csv are accepted', async () => {
+  await expect(readSheet(new File(['x'], 'data.txt'), COLS)).rejects.toMatchObject({ status: 415, code: 'FILE_TYPE_NOT_ALLOWED' })
+})
+
+test('parseRows reports every bad cell with its row and column in Indonesian', () => {
+  const schema = z.object({ code: z.string().regex(/^MK/, 'Kode harus diawali MK'), name: z.string(), phone: Phone.optional() })
+  const { valid, errors } = parseRows([
+    { row: 2, values: { code: 'MK01', name: 'A', phone: '' } },
+    { row: 3, values: { code: 'X1', name: '', phone: '12' } },
+  ], COLS, schema)
+  expect(valid).toEqual([{ row: 2, data: { code: 'MK01', name: 'A' } }])
+  expect(errors).toEqual([
+    { row: 3, column: 'Kode', message: 'Kode harus diawali MK' },
+    { row: 3, column: 'Nama', message: 'Wajib diisi' },
+    { row: 3, column: 'No HP', message: 'Nomor HP tidak valid' },
+  ])
+})
+
+test('Phone cleans what spreadsheets do to Indonesian numbers', () => {
+  expect(Phone.parse('0812-3456-7890')).toBe('081234567890')
+  expect(Phone.parse('81234567890')).toBe('081234567890')
+  expect(Phone.parse('+62 812 3456 7890')).toBe('+6281234567890')
+  expect(Phone.safeParse('12345').success).toBe(false)
+})
+
+test('a written sheet reads back with text columns intact', async () => {
+  const bytes = await writeSheet(COLS, [{ code: 'MK01', name: 'Budi', phone: '081234567890' }])
+  expect(await readSheet(new File([bytes], 'x.xlsx'), COLS)).toEqual([{ row: 2, values: { code: 'MK01', name: 'Budi', phone: '081234567890' } }])
+})
+
+test('a template has headers alone on "Data" and the example on "Contoh"', async () => {
+  const bytes = await writeTemplate(COLS)
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(bytes as never)
+  expect(wb.worksheets.map((w) => w.name)).toEqual(['Data', 'Contoh'])
+  expect(wb.getWorksheet('Contoh')!.getRow(2).getCell(3).text).toBe('081234567890')
+  await expect(readSheet(new File([bytes], 't.xlsx'), COLS)).rejects.toMatchObject({ details: { errors: [{ row: 0, message: 'File tidak berisi data' }] } })
+})

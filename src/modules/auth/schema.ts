@@ -9,6 +9,7 @@ export const users = pgTable('users', {
   name: text().notNull(),
   // Always stored lowercase and trimmed: the services normalize, and users_email_normalized enforces it
   email: text().unique(),
+  phone: text(),
   passwordHash: text().notNull(),
   mustChangePassword: boolean().notNull().default(true),
   isActive: boolean().notNull().default(true),

@@ -28,3 +28,6 @@ export function requireRole(...roles: Role[]): MiddlewareHandler<AppEnv> {
     await next()
   }
 }
+
+// Shorthand for a route's middleware: logged in, password changed, and one of these roles
+export const allow = (...roles: Role[]) => [...requireAuth, requireRole(...roles)]

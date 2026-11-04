@@ -1,28 +1,21 @@
-import type { Context } from 'hono'
 import { createRoute, z } from '@hono/zod-openapi'
-import { ErrorSchema, createRouter } from '../../lib/errors.ts'
+import { createRouter } from '../../lib/errors.ts'
+import { Email, Name } from '../../lib/fields.ts'
+import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
-import { clientIp } from '../../lib/request.ts'
+import { actorOf } from '../../lib/request.ts'
 import { ROLES } from '../../types.ts'
-import type { AppEnv } from '../../types.ts'
-import { requireAuth, requireRole } from '../auth/middleware.ts'
+import { allow } from '../auth/middleware.ts'
 import { UserSummary, createUserAccount, listUsers, resetUserPassword, setUserRoles, updateUser } from './service.ts'
 
-const errors = (description: string) => ({ content: { 'application/json': { schema: ErrorSchema } }, description })
-const json = <T extends z.ZodType>(schema: T) => ({ 'application/json': { schema } })
-const security = [{ cookieAuth: [] }]
 const common = { tags: ['users'], security }
-const authErrors = { 401: errors('Belum masuk'), 403: errors('Tidak memiliki akses') }
-const Id = z.object({ id: z.uuid() })
 const Role = z.enum(ROLES)
-// Trim first: admins paste emails with stray spaces
-const Email = z.string().trim().max(200).pipe(z.email())
 const Roles = z.array(Role).min(1)
 const TempPassword = z.object({ temporaryPassword: z.string() })
 
 const listRoute = createRoute({
   ...common,
-  middleware: [...requireAuth, requireRole('admin_sistem')] as const,
+  middleware: allow('admin_sistem'),
   method: 'get',
   path: '/',
   request: {
@@ -37,11 +30,11 @@ const listRoute = createRoute({
 
 const createUserRoute = createRoute({
   ...common,
-  middleware: [...requireAuth, requireRole('admin_sistem')] as const,
+  middleware: allow('admin_sistem'),
   method: 'post',
   path: '/',
   request: {
-    body: { content: json(z.object({ name: z.string().trim().min(1).max(200), email: Email, roles: Roles })), required: true },
+    body: { content: json(z.object({ name: Name, email: Email, roles: Roles })), required: true },
   },
   responses: {
     201: { content: json(z.object({ user: UserSummary, temporaryPassword: z.string() })), description: 'Pengguna dibuat; kata sandi sementara hanya tampil sekali' },
@@ -53,12 +46,12 @@ const createUserRoute = createRoute({
 
 const updateRoute = createRoute({
   ...common,
-  middleware: [...requireAuth, requireRole('admin_sistem')] as const,
+  middleware: allow('admin_sistem'),
   method: 'patch',
   path: '/{id}',
   request: {
-    params: Id,
-    body: { content: json(z.object({ name: z.string().trim().min(1).max(200).optional(), email: Email.optional(), isActive: z.boolean().optional() })), required: true },
+    params: IdParam,
+    body: { content: json(z.object({ name: Name.optional(), email: Email.optional(), isActive: z.boolean().optional() })), required: true },
   },
   responses: {
     200: { content: json(UserSummary), description: 'Pengguna diperbarui' },
@@ -72,10 +65,10 @@ const updateRoute = createRoute({
 
 const rolesRoute = createRoute({
   ...common,
-  middleware: [...requireAuth, requireRole('admin_sistem')] as const,
+  middleware: allow('admin_sistem'),
   method: 'put',
   path: '/{id}/roles',
-  request: { params: Id, body: { content: json(z.object({ roles: Roles })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ roles: Roles })), required: true } },
   responses: {
     200: { content: json(UserSummary), description: 'Peran diperbarui' },
     400: errors('Tidak dapat mencabut peran Admin Sistem dari akun sendiri'),
@@ -87,10 +80,10 @@ const rolesRoute = createRoute({
 
 const resetRoute = createRoute({
   ...common,
-  middleware: [...requireAuth, requireRole('admin_sistem')] as const,
+  middleware: allow('admin_sistem'),
   method: 'post',
   path: '/{id}/reset-password',
-  request: { params: Id },
+  request: { params: IdParam },
   responses: {
     200: { content: json(TempPassword), description: 'Kata sandi sementara, hanya tampil sekali' },
     400: errors('Tidak dapat mereset akun sendiri'),
@@ -106,5 +99,3 @@ export const userRoutes = createRouter()
   .openapi(updateRoute, async (c) => c.json(await updateUser(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(rolesRoute, async (c) => c.json(await setUserRoles(c.req.valid('param').id, c.req.valid('json').roles, actorOf(c)), 200))
   .openapi(resetRoute, async (c) => c.json(await resetUserPassword(c.req.valid('param').id, actorOf(c)), 200))
-
-const actorOf = (c: Context<AppEnv>) => ({ id: c.get('user').id, ip: clientIp(c) })

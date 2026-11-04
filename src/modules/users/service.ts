@@ -3,7 +3,8 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { generateTempPassword, hashPassword } from '../../lib/passwords.ts'
+import { pgError } from '../../lib/db-errors.ts'
+import { newTemporaryPassword } from '../../lib/passwords.ts'
 import { ROLES } from '../../types.ts'
 import type { Actor, Role } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -35,9 +36,8 @@ const inRolesOrder = (held: Iterable<Role>): Role[] => {
 
 // Two admins racing past the pre-check hit the unique index; surface it as the same 409
 const mapUniqueViolation = (err: unknown): unknown => {
-  const e = err as { code?: string; constraint_name?: string; cause?: { code?: string; constraint_name?: string } }
-  const pg = e?.cause?.code ? e.cause : e
-  return pg?.code === '23505' && pg.constraint_name?.includes('email') ? emailTaken() : err
+  const pg = pgError(err)
+  return pg.code === '23505' && pg.constraint?.includes('email') ? emailTaken() : err
 }
 
 async function summaries(rows: (typeof users.$inferSelect)[], tx: DbOrTx = db): Promise<UserSummary[]> {
@@ -59,20 +59,33 @@ async function emailInUse(tx: DbOrTx, email: string, exceptId?: string): Promise
   return !!row && row.id !== exceptId
 }
 
+// Creates the account, its roles and the audit row inside the caller's transaction; returns the new user ID
+export async function insertAccount(
+  tx: DbOrTx,
+  input: { name: string; email: string | null; phone?: string | null; roles: Role[]; passwordHash: string },
+  actor: Actor,
+): Promise<string> {
+  if (input.email && (await emailInUse(tx, input.email))) throw emailTaken()
+  const [row] = await tx
+    .insert(users)
+    .values({ name: input.name, email: input.email, phone: input.phone ?? null, passwordHash: input.passwordHash, mustChangePassword: true })
+    .returning({ id: users.id })
+  if (input.roles.length) await tx.insert(userRoles).values(input.roles.map((role) => ({ userId: row.id, role })))
+  await recordAudit({ actorId: actor.id, action: 'user.created', entityType: 'user', entityId: row.id, after: { email: input.email, roles: input.roles }, ip: actor.ip }, tx)
+  return row.id
+}
+
 export async function createUserAccount(
   input: { name: string; email: string; roles: Role[] },
   actor: Actor,
 ): Promise<{ user: UserSummary; temporaryPassword: string }> {
   const email = normalizeEmail(input.email)
   const roles = inRolesOrder(input.roles)
-  const temporaryPassword = generateTempPassword()
-  const passwordHash = await hashPassword(temporaryPassword)
+  const { temporaryPassword, passwordHash } = await newTemporaryPassword()
   try {
     const user = await db.transaction(async (tx) => {
-      if (await emailInUse(tx, email)) throw emailTaken()
-      const [row] = await tx.insert(users).values({ name: input.name, email, passwordHash, mustChangePassword: true }).returning()
-      if (roles.length) await tx.insert(userRoles).values(roles.map((role) => ({ userId: row.id, role })))
-      await recordAudit({ actorId: actor.id, action: 'user.created', entityType: 'user', entityId: row.id, after: { email, roles }, ip: actor.ip }, tx)
+      const id = await insertAccount(tx, { name: input.name, email, roles, passwordHash }, actor)
+      const [row] = await tx.select().from(users).where(eq(users.id, id))
       return (await summaries([row], tx))[0]
     })
     return { user, temporaryPassword }
@@ -142,8 +155,7 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
 export async function resetUserPassword(id: string, actor: Actor): Promise<{ temporaryPassword: string }> {
   // Resetting revokes every session, which would lock the caller out of their own account
   if (actor.id === id) throw new AppError(400, 'CANNOT_RESET_SELF', 'Anda tidak dapat mereset kata sandi akun sendiri. Gunakan menu Ganti Kata Sandi.')
-  const temporaryPassword = generateTempPassword()
-  const passwordHash = await hashPassword(temporaryPassword)
+  const { temporaryPassword, passwordHash } = await newTemporaryPassword()
   await db.transaction(async (tx) => {
     const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
     if (!row) throw notFound()
