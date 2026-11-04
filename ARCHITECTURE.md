@@ -58,6 +58,7 @@ Library versions are whatever is latest stable when a repo is scaffolded, and `p
 | Error tracking | `@sentry/node` | Only when `SENTRY_DSN` is set. See section 8.4. |
 | PDF output | `pdfmake` | KHS, Transkrip and letters, generated server-side from data. |
 | Excel and CSV | `exceljs` | Imports and report exports. |
+| Zip reading | `jszip` | The zip reader inside `exceljs`, used to cap how much an uploaded .xlsx unzips to before `exceljs` loads it, so the check and the loader read the file the same way. |
 | Tests | `vitest` | Against a real Postgres test database. |
 
 ### Layout

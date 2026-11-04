@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream'
-import { inflateRawSync } from 'node:zlib'
 import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
 import type { Context } from 'hono'
 import type { z } from '@hono/zod-openapi'
 import { AppError } from './errors.ts'
@@ -25,39 +25,34 @@ export function importFailed(errors: ImportError[], columns: readonly Column[] =
 const fileError = (message: string, row = 0) => importFailed([{ row, message }])
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
-// A small .xlsx is a zip that can inflate to gigabytes; inflate each entry under a shared budget before exceljs sees it.
-// Declared sizes are not trusted: the bounded inflate is the check. Throws 'unzipped-too-big' or a plain Error when unreadable.
-function assertUnzippedSize(buf: Buffer): void {
-  let eocd = -1
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) {
-      eocd = i
-      break
-    }
-  }
-  if (eocd < 0) throw new Error('no end of central directory')
-  let budget = MAX_UNZIPPED_BYTES
-  let pos = buf.readUInt32LE(eocd + 16)
-  for (let n = buf.readUInt16LE(eocd + 10); n > 0; n--) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('bad central directory')
-    const method = buf.readUInt16LE(pos + 10)
-    const size = buf.readUInt32LE(pos + 20)
-    const local = buf.readUInt32LE(pos + 42)
-    pos += 46 + buf.readUInt16LE(pos + 28) + buf.readUInt16LE(pos + 30) + buf.readUInt16LE(pos + 32)
-    if (buf.readUInt32LE(local) !== 0x04034b50) throw new Error('bad local header')
-    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
-    const data = buf.subarray(start, start + size)
-    if (data.length !== size) throw new Error('truncated entry')
-    if (method === 0) budget -= size
-    else if (method === 8) {
-      try {
-        budget -= inflateRawSync(data, { maxOutputLength: budget + 1 }).length
-      } catch (err) {
-        if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') budget = -1
-        else throw err
-      }
-    } else throw new Error('unsupported compression')
-    if (budget < 0) throw new Error('unzipped-too-big')
+// A small .xlsx is a zip that can inflate to gigabytes. Count the real inflated bytes with the same zip reader exceljs
+// uses (JSZip), so the guard and the loader cannot read one file two ways. Declared sizes are not trusted.
+type JSZipStream = {
+  on(ev: string, fn: (arg: never) => void): JSZipStream
+  pause(): JSZipStream
+  resume(): JSZipStream
+}
+
+async function assertUnzippedSize(buf: Buffer): Promise<void> {
+  const zip = await JSZip.loadAsync(buf)
+  let total = 0
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue
+    await new Promise<void>((resolve, reject) => {
+      // internalStream is public in JSZip but missing from its typings
+      const stream = (entry as unknown as { internalStream(t: 'uint8array'): JSZipStream }).internalStream('uint8array')
+      stream
+        .on('data', ((chunk: Uint8Array) => {
+          total += chunk.length
+          if (total > MAX_UNZIPPED_BYTES) {
+            stream.pause()
+            reject(new Error('unzipped-too-big'))
+          }
+        }) as (arg: never) => void)
+        .on('error', reject)
+        .on('end', resolve)
+        .resume()
+    })
   }
 }
 
@@ -66,7 +61,7 @@ async function loadSheet(file: File): Promise<ExcelJS.Worksheet | undefined> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const buf = Buffer.from(await file.arrayBuffer())
-    assertUnzippedSize(buf)
+    await assertUnzippedSize(buf)
     await wb.xlsx.load(buf as unknown as ExcelJS.Buffer)
     return wb.worksheets[0]
   }

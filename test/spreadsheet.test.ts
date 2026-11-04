@@ -93,7 +93,7 @@ test('importFailed orders by row, then column order, no column first', () => {
 })
 
 // One deflated entry of 51 MB of "a": a few KB zipped, over the 50 MB inflate budget
-function zipBomb(): File {
+function zipBombBytes(): Uint8Array<ArrayBuffer> {
   const raw = Buffer.alloc(51 * 1024 * 1024, 97)
   const data = deflateRawSync(raw)
   const name = Buffer.from('a.txt')
@@ -107,9 +107,21 @@ function zipBomb(): File {
   const end = Buffer.alloc(22)
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10)
   end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(cdOffset, 16)
-  return new File([Buffer.concat([local, name, data, central, name, end])], 'bomb.xlsx')
+  return new Uint8Array(Buffer.concat([local, name, data, central, name, end]))
 }
 
 test('an xlsx that inflates past 50 MB is refused before it is loaded', async () => {
-  await expect(readSheet(zipBomb(), COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File terlalu besar untuk diimpor' }] } })
+  await expect(readSheet(new File([zipBombBytes()], 'bomb.xlsx'), COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File terlalu besar untuk diimpor' }] } })
+})
+
+test.each([
+  ['prepended junk bytes', () => new Uint8Array(Buffer.concat([Buffer.alloc(100, 1), zipBombBytes()]))],
+  ['a zero entry count in the end record', () => {
+    const b = Buffer.from(zipBombBytes())
+    b.writeUInt16LE(0, b.length - 22 + 8)
+    b.writeUInt16LE(0, b.length - 22 + 10)
+    return new Uint8Array(b)
+  }],
+])('the unzip guard is not fooled by %s', async (_, make) => {
+  await expect(readSheet(new File([make()], 'bomb.xlsx'), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID' })
 })
