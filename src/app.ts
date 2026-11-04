@@ -4,6 +4,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi'
 import { db } from './db/client.ts'
 import { createRouter, handleError } from './lib/errors.ts'
 import { accessLog } from './lib/logger.ts'
+import { authRoutes } from './modules/auth/routes.ts'
 import type { AppEnv } from './types.ts'
 
 export function createApp(): OpenAPIHono<AppEnv> {
@@ -15,6 +16,8 @@ export function createApp(): OpenAPIHono<AppEnv> {
     await db.execute(sql`select 1`)
     return c.json({ status: 'ok' })
   })
+
+  app.route('/auth', authRoutes)
 
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Tidak ditemukan' } }, 404))
   app.onError(handleError)
