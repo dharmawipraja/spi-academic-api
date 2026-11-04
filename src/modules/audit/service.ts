@@ -1,5 +1,9 @@
+import { and, count, desc, eq, gte, lt } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { witaDayStart, witaNextDayStart } from '../../lib/time.ts'
+import { users } from '../auth/schema.ts'
 import { auditLogs } from './schema.ts'
 
 // Later phases add to this union
@@ -26,4 +30,61 @@ export type AuditEntry = {
 // Pass the caller's transaction so the audit row commits or rolls back with the change
 export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<void> {
   await tx.insert(auditLogs).values(entry)
+}
+
+export const AuditLogEntry = z
+  .object({
+    id: z.string(),
+    action: z.string(),
+    actor: z.object({ id: z.string(), name: z.string() }).nullable(),
+    entityType: z.string().nullable(),
+    entityId: z.string().nullable(),
+    before: z.unknown(),
+    after: z.unknown(),
+    ip: z.string().nullable(),
+    createdAt: z.string(),
+  })
+  .openapi('AuditLogEntry')
+export type AuditLogEntry = z.infer<typeof AuditLogEntry>
+
+// `from` and `to` are WITA days (YYYY-MM-DD), `to` inclusive
+export async function listAuditLogs(q: {
+  action?: string
+  actorId?: string
+  entityType?: string
+  entityId?: string
+  from?: string
+  to?: string
+  page: number
+  pageSize: number
+}) {
+  const where = and(
+    q.action ? eq(auditLogs.action, q.action) : undefined,
+    q.actorId ? eq(auditLogs.actorId, q.actorId) : undefined,
+    q.entityType ? eq(auditLogs.entityType, q.entityType) : undefined,
+    q.entityId ? eq(auditLogs.entityId, q.entityId) : undefined,
+    q.from ? gte(auditLogs.createdAt, witaDayStart(q.from)) : undefined,
+    q.to ? lt(auditLogs.createdAt, witaNextDayStart(q.to)) : undefined,
+  )
+  const [{ total }] = await db.select({ total: count() }).from(auditLogs).where(where)
+  const rows = await db
+    .select({ log: auditLogs, actorName: users.name })
+    .from(auditLogs)
+    .leftJoin(users, eq(users.id, auditLogs.actorId))
+    .where(where)
+    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+    .limit(q.pageSize)
+    .offset((q.page - 1) * q.pageSize)
+  const items: AuditLogEntry[] = rows.map(({ log, actorName }) => ({
+    id: String(log.id),
+    action: log.action,
+    actor: log.actorId && actorName !== null ? { id: log.actorId, name: actorName } : null,
+    entityType: log.entityType,
+    entityId: log.entityId,
+    before: log.before,
+    after: log.after,
+    ip: log.ip,
+    createdAt: log.createdAt.toISOString(),
+  }))
+  return { items, page: q.page, pageSize: q.pageSize, total }
 }

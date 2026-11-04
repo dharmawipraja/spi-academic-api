@@ -5,6 +5,7 @@ import { db } from './db/client.ts'
 import { createRouter, handleError } from './lib/errors.ts'
 import { accessLog } from './lib/logger.ts'
 import { originCheck } from './lib/origin.ts'
+import { auditRoutes } from './modules/audit/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
 import { userRoutes } from './modules/users/routes.ts'
 import type { AppEnv } from './types.ts'
@@ -20,6 +21,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
     return c.json({ status: 'ok' })
   })
 
+  app.route('/audit-logs', auditRoutes)
   app.route('/auth', authRoutes)
   app.route('/users', userRoutes)
 

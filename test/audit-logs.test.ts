@@ -1,0 +1,52 @@
+import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { recordAudit } from '../src/modules/audit/service.ts'
+import { call, createUser, loginAs } from './helpers.ts'
+
+const app = createApp()
+
+test('only Admin Sistem can read the audit log', async () => {
+  const cookie = await loginAs(app, await createUser({ roles: ['pimpinan'] }))
+  expect((await call(app, 'GET', '/api/audit-logs', { cookie })).status).toBe(403)
+})
+
+test('filters by action and entity, newest first, with the actor name', async () => {
+  const admin = await createUser({ name: 'Admin', roles: ['admin_sistem'] })
+  const cookie = await loginAs(app, admin)
+  await recordAudit({ actorId: admin.id, action: 'user.updated', entityType: 'user', entityId: 'u1' })
+  await recordAudit({ actorId: admin.id, action: 'user.updated', entityType: 'user', entityId: 'u2' })
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=user.updated&entityId=u2', { cookie })).json()
+  expect(page.items).toHaveLength(1)
+  expect(page.items[0]).toMatchObject({ entityId: 'u2', actor: { id: admin.id, name: 'Admin' } })
+  expect(typeof page.items[0].id).toBe('string')
+})
+
+test('lists newest first', async () => {
+  const cookie = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  await db.insert(auditLogs).values([
+    { action: 'user.created', entityId: 'old', createdAt: new Date('2026-01-01T00:00:00Z') },
+    { action: 'user.created', entityId: 'new', createdAt: new Date('2026-02-01T00:00:00Z') },
+  ])
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=user.created', { cookie })).json()
+  expect(page.items.map((i: { entityId: string }) => i.entityId)).toEqual(['new', 'old'])
+})
+
+test('a day filter means a WITA day', async () => {
+  const cookie = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  await db.insert(auditLogs).values([
+    { action: 'user.updated', entityId: 'inside', createdAt: new Date('2026-11-03T16:30:00Z') }, // 00:30 WITA, 4 Nov
+    { action: 'user.updated', entityId: 'before', createdAt: new Date('2026-11-03T15:59:00Z') }, // 23:59 WITA, 3 Nov
+    { action: 'user.updated', entityId: 'after', createdAt: new Date('2026-11-04T16:00:00Z') }, // 00:00 WITA, 5 Nov
+  ])
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=user.updated&from=2026-11-04&to=2026-11-04', { cookie })).json()
+  expect(page.items.map((i: { entityId: string }) => i.entityId)).toEqual(['inside'])
+})
+
+test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'actorId=nope'])('rejects bad filter %s', async (qs) => {
+  const cookie = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const res = await call(app, 'GET', `/api/audit-logs?${qs}`, { cookie })
+  expect(res.status).toBe(422)
+  expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+})
