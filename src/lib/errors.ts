@@ -2,7 +2,7 @@ import * as Sentry from '@sentry/node'
 import { OpenAPIHono, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import { getRequestId, logger } from './logger.ts'
+import { getRequestId, logger, safeError } from './logger.ts'
 import type { AppEnv } from '../types.ts'
 
 export class AppError extends Error {
@@ -47,9 +47,11 @@ export function handleError(err: Error, c: Context<AppEnv>) {
   const requestId = getRequestId(c)
   logger.error({ err, requestId }, 'unhandled error')
   const userId = c.get('user')?.id
-  Sentry.captureException(err, {
+  const safe = safeError(err)
+  const reported = Object.assign(new Error(safe.message), { name: safe.name, stack: safe.stack })
+  Sentry.captureException(reported, {
     ...(userId ? { user: { id: userId } } : {}),
-    tags: { requestId, route: c.req.path },
+    tags: { requestId, route: c.req.routePath },
   })
   return c.json({ error: { code: 'INTERNAL_ERROR', message: 'Terjadi kesalahan pada server' } }, 500)
 }

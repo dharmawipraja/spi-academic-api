@@ -1,7 +1,12 @@
 import * as Sentry from '@sentry/node'
 import { env } from './env.ts'
 
-export function scrubEvent<T extends Pick<Sentry.Event, 'request'>>(event: T): T {
+export function scrubEvent<T extends Pick<Sentry.Event, 'request' | 'extra' | 'exception'>>(event: T): T {
+  delete event.extra
+  // backstop: DrizzleQueryError messages end with "params: <values>"
+  for (const ex of event.exception?.values ?? []) {
+    if (ex.value) ex.value = ex.value.split('\nparams:')[0]
+  }
   if (event.request) {
     delete event.request.data
     delete event.request.cookies
