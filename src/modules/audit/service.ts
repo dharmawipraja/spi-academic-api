@@ -35,6 +35,8 @@ export type AuditAction =
   | 'student.created'
   | 'student.updated'
   | 'student.imported'
+  | 'employee.updated'
+  | 'employee.imported'
 
 export type AuditEntry = {
   actorId: string | null
