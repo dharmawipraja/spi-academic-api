@@ -1516,6 +1516,16 @@
               }
             }
           },
+          "409": {
+            "description": "Data berubah saat impor berlangsung",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "413": {
             "description": "File terlalu besar",
             "content": {
@@ -2027,6 +2037,16 @@
               }
             }
           },
+          "409": {
+            "description": "Data berubah saat impor berlangsung",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "413": {
             "description": "File terlalu besar",
             "content": {
@@ -2385,6 +2405,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Data berubah saat impor berlangsung",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createRoute, z } from '@hono/zod-openapi'
+import { pgError } from './db-errors.ts'
 import { AppError, createRouter } from './errors.ts'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { authErrors, errors, json, security, xlsxContent } from './openapi.ts'
@@ -57,6 +58,7 @@ export function importRoutes(opts: {
       ...authErrors,
       413: errors('File terlalu besar'),
       415: errors('Jenis file tidak diizinkan'),
+      409: errors('Data berubah saat impor berlangsung'),
       422: errors('File tidak valid; tidak ada baris yang diimpor'),
     },
   })
@@ -65,7 +67,11 @@ export function importRoutes(opts: {
     .openapi(templateRoute, async (c) => xlsxResponse(c, await writeTemplate(opts.columns), opts.templateFilename) as never)
     .openapi(importRoute, async (c) => {
       const rows = await readSheet(c.req.valid('form').file, opts.columns)
-      const outcome = await opts.run(rows, actorOf(c))
+      // Validation runs before the write transaction, so a concurrent change can trip a constraint; the transaction already rolled back
+      const outcome = await opts.run(rows, actorOf(c)).catch((err) => {
+        const { code } = pgError(err)
+        throw code === '23505' || code === '23503' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err
+      })
       if (opts.returns === 'summary') return c.json({ imported: outcome.imported }, 200) as never
       return xlsxResponse(c, outcome.file!, outcome.filename!) as never
     })

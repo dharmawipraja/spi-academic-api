@@ -57,3 +57,38 @@ test('Keuangan can read packages but not change them', async () => {
   expect((await call(app, 'GET', '/api/curriculum-packages', { cookie })).status).toBe(200)
   expect((await call(app, 'PUT', `/api/curriculum-packages/${await jurusanId('FBS')}/d1/1`, { cookie, json: { courseIds: [] } })).status).toBe(403)
 })
+
+test('an import puts several courses into one new package', async () => {
+  const cookie = await cookieFor(app)
+  await makeCourse('MK01', 3)
+  await makeCourse('MK02', 2)
+  const file = await sheetFile([['Jurusan', 'Jenjang', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 1, 'MK02']])
+  expect((await upload(app, '/api/curriculum-packages/import', { cookie, file })).status).toBe(200)
+  const { items } = await (await call(app, 'GET', '/api/curriculum-packages', { cookie })).json()
+  expect(items).toHaveLength(1)
+  expect(items[0]).toMatchObject({ totalSks: 5, courses: [{ code: 'MK01' }, { code: 'MK02' }] })
+})
+
+test('a package save rejects duplicate and unknown courses', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const a = await makeCourse('MK01')
+  expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [a.id, a.id] } })).status).toBe(422)
+  const res = await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [crypto.randomUUID()] } })
+  expect(res.status).toBe(404)
+  expect((await res.json()).error.code).toBe('COURSE_NOT_FOUND')
+})
+
+test('two identical imports at once never produce a 500', async () => {
+  const cookie = await cookieFor(app)
+  await makeCourse('MK01')
+  await makeCourse('MK02')
+  const file = await sheetFile([['Jurusan', 'Jenjang', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 1, 'MK02']])
+  const res = await Promise.all([upload(app, '/api/curriculum-packages/import', { cookie, file }), upload(app, '/api/curriculum-packages/import', { cookie, file })])
+  const statuses = res.map((r) => r.status)
+  expect(statuses.filter((s) => s === 200)).toHaveLength(1)
+  expect(statuses.every((s) => [200, 409, 422].includes(s))).toBe(true)
+  const { items } = await (await call(app, 'GET', '/api/curriculum-packages', { cookie })).json()
+  expect(items).toHaveLength(1)
+  expect(items[0].courses.map((c: { code: string }) => c.code)).toEqual(['MK01', 'MK02'])
+})
