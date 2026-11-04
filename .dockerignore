@@ -1,0 +1,10 @@
+node_modules
+.git
+.env*
+uploads
+.tmp
+.superpowers
+docs
+deploy
+test
+ARCHITECTURE.md
