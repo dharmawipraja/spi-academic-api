@@ -6,6 +6,8 @@ import { db } from '../src/db/client.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
+import type { StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import type { AppEnv, Level, Role } from '../src/types.ts'
@@ -96,4 +98,16 @@ export async function makeCohort(opts: { jurusan?: string; level?: Level; intake
     .values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, label: opts.label ?? 'A', currentSemester: opts.currentSemester ?? 1 })
     .returning({ id: cohorts.id })
   return row
+}
+
+// A mahasiswa user with a known password, unless userId is given (then email and password are empty)
+export async function makeStudent(opts: { cohortId: string; nim: string; email?: string; status?: StudentStatus; userId?: string }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
+  const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ email: opts.email, roles: ['mahasiswa'] })
+  const [cohort] = await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId))
+  const [profile] = await db
+    .insert(studentProfiles)
+    .values({ userId: user.id, nim: opts.nim, jurusanId: cohort.jurusanId, level: cohort.level, status: opts.status ?? 'aktif' })
+    .returning({ id: studentProfiles.id })
+  await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
+  return { userId: user.id, profileId: profile.id, email: user.email, password: user.password }
 }

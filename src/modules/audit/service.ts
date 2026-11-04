@@ -32,6 +32,9 @@ export type AuditAction =
   | 'cohort.updated'
   | 'cohort.deleted'
   | 'cohort.imported'
+  | 'student.created'
+  | 'student.updated'
+  | 'student.imported'
 
 export type AuditEntry = {
   actorId: string | null
