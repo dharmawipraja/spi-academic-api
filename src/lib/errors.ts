@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/node'
 import { OpenAPIHono, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { getRequestId, logger, safeError } from './logger.ts'
 import type { AppEnv } from '../types.ts'
@@ -45,6 +46,12 @@ export function handleError(err: Error, c: Context<AppEnv>) {
     )
   }
   const requestId = getRequestId(c)
+  // Malformed input (bad JSON, wrong Content-Type) is the client's fault, not a server error
+  if (err instanceof HTTPException && err.status < 500) {
+    logger.warn({ status: err.status, requestId }, 'bad request')
+    const code = err.status === 415 ? 'UNSUPPORTED_MEDIA_TYPE' : 'BAD_REQUEST'
+    return c.json({ error: { code, message: 'Permintaan tidak valid' } }, err.status as ContentfulStatusCode)
+  }
   logger.error({ err, requestId }, 'unhandled error')
   const userId = c.get('user')?.id
   const safe = safeError(err)

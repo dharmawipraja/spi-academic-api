@@ -1,4 +1,5 @@
-import { boolean, index, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { boolean, check, index, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { ROLES } from '../../types.ts'
 
 export const roleEnum = pgEnum('role', ROLES)
@@ -6,14 +7,14 @@ export const roleEnum = pgEnum('role', ROLES)
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
   name: text().notNull(),
-  // Always stored lowercase; the services normalize before writing
+  // Always stored lowercase and trimmed: the services normalize, and users_email_normalized enforces it
   email: text().unique(),
   passwordHash: text().notNull(),
   mustChangePassword: boolean().notNull().default(true),
   isActive: boolean().notNull().default(true),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+}, (t) => [check('users_email_normalized', sql`${t.email} = lower(btrim(${t.email}))`)])
 
 export const userRoles = pgTable('user_roles', {
   userId: uuid().notNull().references(() => users.id, { onDelete: 'cascade' }),

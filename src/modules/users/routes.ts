@@ -93,6 +93,7 @@ const resetRoute = createRoute({
   request: { params: Id },
   responses: {
     200: { content: json(TempPassword), description: 'Kata sandi sementara, hanya tampil sekali' },
+    400: errors('Tidak dapat mereset akun sendiri'),
     ...authErrors,
     404: errors('Pengguna tidak ditemukan'),
     422: errors('Data tidak valid'),

@@ -140,6 +140,8 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
 }
 
 export async function resetUserPassword(id: string, actor: Actor): Promise<{ temporaryPassword: string }> {
+  // Resetting revokes every session, which would lock the caller out of their own account
+  if (actor.id === id) throw new AppError(400, 'CANNOT_RESET_SELF', 'Anda tidak dapat mereset kata sandi akun sendiri. Gunakan menu Ganti Kata Sandi.')
   const temporaryPassword = generateTempPassword()
   const passwordHash = await hashPassword(temporaryPassword)
   await db.transaction(async (tx) => {

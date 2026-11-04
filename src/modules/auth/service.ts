@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from '../../lib/passwords.ts'
 import { ROLES } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
+import { createHash } from 'node:crypto'
 import { findUserForLogin, normalizeEmail } from './identifier.ts'
 import { users } from './schema.ts'
 import { createSession, getSessionUser, revokeUserSessions } from './sessions.ts'
@@ -46,12 +47,16 @@ async function attemptsExhausted(tx: Tx, key: { entityType: string; entityId: st
   return n >= MAX_FAILURES
 }
 
+// Unknown identifiers are keyed by email if it is one, else by hash, so a pasted password never reaches audit_logs. Phase 2 adds the NIM shape.
+const loginKeyFor = (identifier: string) =>
+  z.email().safeParse(identifier).success ? identifier : `sha256:${createHash('sha256').update(identifier).digest('hex')}`
+
 const tooMany = () => new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit.')
 
 export async function login(input: { identifier: string; password: string }, meta: Meta) {
   const identifier = normalizeEmail(input.identifier)
   const user = await findUserForLogin(identifier)
-  const key = user ? { entityType: 'user', entityId: user.id } : { entityType: 'login', entityId: identifier }
+  const key = user ? { entityType: 'user', entityId: user.id } : { entityType: 'login', entityId: loginKeyFor(identifier) }
 
   const outcome = await db.transaction(async (tx) => {
     if (await attemptsExhausted(tx, key)) return { kind: 'limited' as const }

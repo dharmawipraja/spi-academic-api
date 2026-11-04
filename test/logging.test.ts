@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { createLogger } from '../src/lib/logger.ts'
 import { scrubEvent } from '../src/instrument.ts'
 import { AppError, handleError } from '../src/lib/errors.ts'
+import { createApp } from '../src/app.ts'
 import type { AppEnv } from '../src/types.ts'
 
 const logLines = vi.hoisted(() => [] as string[])
@@ -96,4 +97,24 @@ test('a DrizzleQueryError never leaks query params to the log or Sentry', async 
   expect(JSON.stringify([(reported as Error).message, (reported as Error).stack, hint])).not.toMatch(/a@spi\.test|hash-secret/)
   expect(hint).toMatchObject({ user: { id: 'u-1' }, tags: { route: '/things/:id' } })
   expect((hint as { tags: object }).tags).toHaveProperty('requestId')
+})
+
+test('malformed requests get a 4xx with the standard body and never reach Sentry', async () => {
+  const app = createApp()
+  vi.mocked(Sentry.captureException).mockClear()
+  const bad = await app.request('/api/auth/login', {
+    method: 'POST',
+    headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json' },
+    body: '{bad',
+  })
+  expect(bad.status).toBe(400)
+  expect(await bad.json()).toEqual({ error: { code: 'BAD_REQUEST', message: 'Permintaan tidak valid' } })
+  const wrongType = await app.request('/api/auth/login', {
+    method: 'POST',
+    headers: { Origin: 'http://localhost:5173', 'Content-Type': 'text/plain' },
+    body: 'identifier=x',
+  })
+  expect([400, 415]).toContain(wrongType.status)
+  expect((await wrongType.json()).error.message).toBe('Permintaan tidak valid')
+  expect(Sentry.captureException).not.toHaveBeenCalled()
 })

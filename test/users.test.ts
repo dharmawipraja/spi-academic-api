@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { users } from '../src/modules/auth/schema.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import type { UserSummary } from '../src/modules/users/service.ts'
 import { seedAdmin } from '../src/scripts/seed-admin.ts'
@@ -113,4 +114,17 @@ test('seedAdmin creates an Admin Sistem once', async () => {
   const me = await (await call(app, 'GET', '/api/auth/me', { cookie: await loginAs(app, { email: 'admin@spibali.id', password: temporaryPassword }) })).json()
   expect(me.roles).toEqual(['admin_sistem'])
   await expect(seedAdmin({ email: 'admin@spibali.id', name: 'X' })).rejects.toMatchObject({ code: 'EMAIL_TAKEN' })
+})
+
+test('an admin cannot reset their own password and keeps their session', async () => {
+  const me = await createUser({ roles: ['admin_sistem'] })
+  const cookie = await loginAs(app, me)
+  const res = await call(app, 'POST', `/api/users/${me.id}/reset-password`, { cookie })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error.code).toBe('CANNOT_RESET_SELF')
+  expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(200)
+})
+
+test('the database rejects an email that is not lowercase and trimmed', async () => {
+  await expect(db.insert(users).values({ name: 'X', email: 'A@SPI.test', passwordHash: 'h' })).rejects.toThrow()
 })

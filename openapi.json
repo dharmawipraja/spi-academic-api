@@ -1176,6 +1176,16 @@
               }
             }
           },
+          "400": {
+            "description": "Tidak dapat mereset akun sendiri",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {

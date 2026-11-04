@@ -15,6 +15,13 @@
       "when": 1793776867218,
       "tag": "0001_files",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793779051102,
+      "tag": "0002_email_normalized",
+      "breakpoints": true
     }
   ]
 }

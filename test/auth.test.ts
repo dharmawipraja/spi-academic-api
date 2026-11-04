@@ -103,3 +103,21 @@ test('parallel wrong guesses cannot exceed the 5-per-account limit', async () =>
   expect(await db.select().from(auditLogs).where(eq(auditLogs.entityId, u.id))).toHaveLength(statuses.filter((s) => s === 401).length)
   expect((await db.select().from(auditLogs).where(eq(auditLogs.entityId, u.id))).length).toBeLessThanOrEqual(5)
 })
+
+test('a non-email identifier is stored hashed, never as typed', async () => {
+  await call(app, 'POST', '/api/auth/login', { json: { identifier: 'rahasia-banget-123', password: 'x' } })
+  const [row] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.login_failed'))
+  expect(row!.entityId).toMatch(/^sha256:[0-9a-f]{64}$/)
+  expect(row!.entityId).not.toContain('rahasia')
+})
+
+test('an unknown email is still recorded as the email', async () => {
+  await call(app, 'POST', '/api/auth/login', { json: { identifier: 'Nobody@SPI.test', password: 'x' } })
+  const [row] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.login_failed'))
+  expect(row!.entityId).toBe('nobody@spi.test')
+})
+
+test('five failures with the same non-email identifier lock the sixth', async () => {
+  for (let i = 0; i < 5; i++) await call(app, 'POST', '/api/auth/login', { json: { identifier: 'rahasia-banget-123', password: 'x' } })
+  expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: 'rahasia-banget-123', password: 'x' } })).status).toBe(429)
+})
