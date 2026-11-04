@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream'
+import { inflateRawSync } from 'node:zlib'
 import ExcelJS from 'exceljs'
 import type { Context } from 'hono'
 import type { z } from '@hono/zod-openapi'
@@ -12,19 +13,61 @@ export type ImportError = { row: number; column?: string; message: string }
 
 export const MAX_IMPORT_ROWS = 2000
 
-export function importFailed(errors: ImportError[]): AppError {
-  const sorted = [...errors].sort((a, b) => a.row - b.row) // stable: callers list columns in order
+export const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
+
+// Sorted by row, then by column order (no column first); without `columns`, rows keep their input order
+export function importFailed(errors: ImportError[], columns: readonly Column[] = []): AppError {
+  const at = (e: ImportError) => (e.column === undefined ? -1 : columns.findIndex((c) => c.header === e.column))
+  const sorted = [...errors].sort((a, b) => a.row - b.row || at(a) - at(b))
   return new AppError(422, 'IMPORT_INVALID', `Impor dibatalkan: ${sorted.length} kesalahan. Perbaiki file lalu unggah ulang.`, { errors: sorted })
 }
 
 const fileError = (message: string, row = 0) => importFailed([{ row, message }])
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
+// A small .xlsx is a zip that can inflate to gigabytes; inflate each entry under a shared budget before exceljs sees it.
+// Declared sizes are not trusted: the bounded inflate is the check. Throws 'unzipped-too-big' or a plain Error when unreadable.
+function assertUnzippedSize(buf: Buffer): void {
+  let eocd = -1
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) throw new Error('no end of central directory')
+  let budget = MAX_UNZIPPED_BYTES
+  let pos = buf.readUInt32LE(eocd + 16)
+  for (let n = buf.readUInt16LE(eocd + 10); n > 0; n--) {
+    if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('bad central directory')
+    const method = buf.readUInt16LE(pos + 10)
+    const size = buf.readUInt32LE(pos + 20)
+    const local = buf.readUInt32LE(pos + 42)
+    pos += 46 + buf.readUInt16LE(pos + 28) + buf.readUInt16LE(pos + 30) + buf.readUInt16LE(pos + 32)
+    if (buf.readUInt32LE(local) !== 0x04034b50) throw new Error('bad local header')
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+    const data = buf.subarray(start, start + size)
+    if (data.length !== size) throw new Error('truncated entry')
+    if (method === 0) budget -= size
+    else if (method === 8) {
+      try {
+        budget -= inflateRawSync(data, { maxOutputLength: budget + 1 }).length
+      } catch (err) {
+        if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') budget = -1
+        else throw err
+      }
+    } else throw new Error('unsupported compression')
+    if (budget < 0) throw new Error('unzipped-too-big')
+  }
+}
+
 async function loadSheet(file: File): Promise<ExcelJS.Worksheet | undefined> {
   const wb = new ExcelJS.Workbook()
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
-    await wb.xlsx.load(Buffer.from(await file.arrayBuffer()) as unknown as ExcelJS.Buffer)
+    const buf = Buffer.from(await file.arrayBuffer())
+    assertUnzippedSize(buf)
+    await wb.xlsx.load(buf as unknown as ExcelJS.Buffer)
     return wb.worksheets[0]
   }
   const text = (await file.text()).replace(/^﻿/, '')
@@ -41,7 +84,8 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
   let ws: ExcelJS.Worksheet | undefined
   try {
     ws = await loadSheet(file)
-  } catch {
+  } catch (err) {
+    if ((err as Error).message === 'unzipped-too-big') throw fileError('File terlalu besar untuk diimpor')
     ws = undefined
   }
   if (!ws) throw fileError('File tidak dapat dibaca')
@@ -60,9 +104,9 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
     const values = Object.fromEntries(columns.map((c) => [c.key, row.getCell(headerCells.get(norm(c.header))!).text.trim()]))
     if (Object.values(values).every((v) => v === '')) continue
     rows.push({ row: r, values })
+    if (rows.length > MAX_IMPORT_ROWS) throw fileError(`Maksimal ${MAX_IMPORT_ROWS} baris per impor`)
   }
   if (!rows.length) throw fileError('File tidak berisi data')
-  if (rows.length > MAX_IMPORT_ROWS) throw fileError(`Maksimal ${MAX_IMPORT_ROWS} baris per impor`)
   return rows
 }
 

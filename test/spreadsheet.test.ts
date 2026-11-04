@@ -1,8 +1,9 @@
+import { crc32, deflateRawSync } from 'node:zlib'
 import ExcelJS from 'exceljs'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
-import { parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
+import { importFailed, parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
 import { sheetFile } from './helpers.ts'
 
 const COLS = [
@@ -80,4 +81,35 @@ test('a template has headers alone on "Data" and the example on "Contoh"', async
   expect(wb.worksheets.map((w) => w.name)).toEqual(['Data', 'Contoh'])
   expect(wb.getWorksheet('Contoh')!.getRow(2).getCell(3).text).toBe('081234567890')
   await expect(readSheet(new File([bytes], 't.xlsx'), COLS)).rejects.toMatchObject({ details: { errors: [{ row: 0, message: 'File tidak berisi data' }] } })
+})
+
+test('importFailed orders by row, then column order, no column first', () => {
+  const err = importFailed([{ row: 3, column: 'No HP', message: 'b' }, { row: 3, column: 'Kode', message: 'a' }, { row: 2, message: 'c' }], COLS)
+  expect((err.details as { errors: unknown[] }).errors).toEqual([
+    { row: 2, message: 'c' },
+    { row: 3, column: 'Kode', message: 'a' },
+    { row: 3, column: 'No HP', message: 'b' },
+  ])
+})
+
+// One deflated entry of 51 MB of "a": a few KB zipped, over the 50 MB inflate budget
+function zipBomb(): File {
+  const raw = Buffer.alloc(51 * 1024 * 1024, 97)
+  const data = deflateRawSync(raw)
+  const name = Buffer.from('a.txt')
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8)
+  local.writeUInt32LE(crc32(raw), 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(name.length, 26)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(8, 10)
+  central.writeUInt32LE(crc32(raw), 16); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(raw.length, 24); central.writeUInt16LE(name.length, 28)
+  const cdOffset = local.length + name.length + data.length
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10)
+  end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(cdOffset, 16)
+  return new File([Buffer.concat([local, name, data, central, name, end])], 'bomb.xlsx')
+}
+
+test('an xlsx that inflates past 50 MB is refused before it is loaded', async () => {
+  await expect(readSheet(zipBomb(), COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File terlalu besar untuk diimpor' }] } })
 })
