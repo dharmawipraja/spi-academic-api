@@ -47,7 +47,7 @@ async function attemptsExhausted(tx: Tx, key: { entityType: string; entityId: st
   return n >= MAX_FAILURES
 }
 
-// Unknown identifiers are keyed by email if it is one, else by hash, so a pasted password never reaches audit_logs. Phase 2 adds the NIM shape.
+// Unknown identifiers are keyed by email if it is one, else by hash, so a pasted password never reaches audit_logs. A "NIM shape" rule would store a password pasted into the identifier field in plain text whenever it looked like a NIM; the hash already gives each identifier a stable key.
 const loginKeyFor = (identifier: string) =>
   z.email().safeParse(identifier).success ? identifier : `sha256:${createHash('sha256').update(identifier).digest('hex')}`
 
