@@ -2,6 +2,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { beforeEach } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
+import { seedReferenceData } from '../src/db/seed.ts'
 import { env } from '../src/env.ts'
 
 beforeEach(async () => {
@@ -10,6 +11,7 @@ beforeEach(async () => {
     const names = rows.map((r) => `"public"."${r.tablename}"`).join(', ')
     await db.execute(sql.raw(`TRUNCATE ${names} RESTART IDENTITY CASCADE`))
   }
+  await seedReferenceData(db)
   rmSync(env.UPLOAD_DIR, { recursive: true, force: true })
   mkdirSync(env.UPLOAD_DIR, { recursive: true })
 })

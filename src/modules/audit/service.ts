@@ -16,6 +16,12 @@ export type AuditAction =
   | 'user.updated'
   | 'user.roles_changed'
   | 'user.password_reset'
+  | 'jurusan.created'
+  | 'jurusan.updated'
+  | 'jurusan.deleted'
+  | 'term.created'
+  | 'term.activated'
+  | 'term.deleted'
 
 export type AuditEntry = {
   actorId: string | null

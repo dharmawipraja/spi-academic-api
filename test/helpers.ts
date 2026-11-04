@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { OpenAPIHono } from '@hono/zod-openapi'
+import { eq } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
+import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import type { AppEnv, Role } from '../src/types.ts'
@@ -70,4 +72,9 @@ export async function readXlsx(res: Response): Promise<string[][]> {
     out.push(Array.from({ length: row.cellCount }, (_, i) => row.getCell(i + 1).text))
   })
   return out
+}
+
+export async function jurusanId(code: string): Promise<string> {
+  const [row] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, code))
+  return row.id
 }

@@ -1,0 +1,77 @@
+import { asc, count, eq } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { pgError } from '../../lib/db-errors.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { jurusan } from './schema.ts'
+
+export const Jurusan = z.object({ id: z.string(), code: z.string(), name: z.string() }).openapi('Jurusan')
+export type Jurusan = z.infer<typeof Jurusan>
+
+const notFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
+const codeTaken = () => new AppError(409, 'JURUSAN_CODE_TAKEN', 'Kode jurusan sudah digunakan')
+const inUse = () => new AppError(409, 'JURUSAN_IN_USE', 'Jurusan masih dipakai oleh kelas, kurikulum atau mahasiswa')
+
+const view = (r: typeof jurusan.$inferSelect): Jurusan => ({ id: r.id, code: r.code, name: r.name })
+
+// Races past the pre-check land on the unique index; the foreign key guards deletes
+const mapPgError = (err: unknown): unknown => {
+  const { code } = pgError(err)
+  return code === '23505' ? codeTaken() : code === '23503' ? inUse() : err
+}
+
+export async function listJurusan(q: { page: number; pageSize: number }) {
+  const [{ total }] = await db.select({ total: count() }).from(jurusan)
+  const rows = await db.select().from(jurusan).orderBy(asc(jurusan.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
+}
+
+export async function createJurusan(input: { code: string; name: string }, actor: Actor): Promise<Jurusan> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [taken] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, input.code))
+      if (taken) throw codeTaken()
+      const [row] = await tx.insert(jurusan).values(input).returning()
+      await recordAudit({ actorId: actor.id, action: 'jurusan.created', entityType: 'jurusan', entityId: row.id, after: input, ip: actor.ip }, tx)
+      return view(row)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export async function updateJurusan(id: string, patch: { code?: string; name?: string }, actor: Actor): Promise<Jurusan> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(jurusan).where(eq(jurusan.id, id)).for('update')
+      if (!current) throw notFound()
+      const keys = (['code', 'name'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
+      if (patch.code !== undefined && patch.code !== current.code) {
+        const [taken] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, patch.code))
+        if (taken) throw codeTaken()
+      }
+      if (!keys.length) return view(current)
+      const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
+      const after = Object.fromEntries(keys.map((k) => [k, patch[k]]))
+      const [row] = await tx.update(jurusan).set({ ...after, updatedAt: new Date() }).where(eq(jurusan.id, id)).returning()
+      await recordAudit({ actorId: actor.id, action: 'jurusan.updated', entityType: 'jurusan', entityId: id, before, after, ip: actor.ip }, tx)
+      return view(row)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export async function deleteJurusan(id: string, actor: Actor): Promise<void> {
+  try {
+    await db.transaction(async (tx) => {
+      const [row] = await tx.delete(jurusan).where(eq(jurusan.id, id)).returning()
+      if (!row) throw notFound()
+      await recordAudit({ actorId: actor.id, action: 'jurusan.deleted', entityType: 'jurusan', entityId: id, before: view(row), ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}

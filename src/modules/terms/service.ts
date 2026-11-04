@@ -1,0 +1,65 @@
+import { desc, eq } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { pgError } from '../../lib/db-errors.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { terms } from './schema.ts'
+
+export const Term = z
+  .object({ id: z.string(), academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), name: z.string(), isActive: z.boolean() })
+  .openapi('Term')
+export type Term = z.infer<typeof Term>
+
+const notFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
+const exists = () => new AppError(409, 'TERM_EXISTS', 'Semester ini sudah ada')
+
+const view = (r: typeof terms.$inferSelect): Term => ({
+  id: r.id,
+  academicYear: r.academicYear,
+  kind: r.kind,
+  name: `${r.kind === 'ganjil' ? 'Ganjil' : 'Genap'} ${r.academicYear}/${r.academicYear + 1}`,
+  isActive: r.isActive,
+})
+
+// Year descending, then genap before ganjil (enum order is ganjil, genap)
+export async function listTerms() {
+  const rows = await db.select().from(terms).orderBy(desc(terms.academicYear), desc(terms.kind))
+  return { items: rows.map(view) }
+}
+
+export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap' }, actor: Actor): Promise<Term> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx.insert(terms).values(input).returning()
+      await recordAudit({ actorId: actor.id, action: 'term.created', entityType: 'term', entityId: row.id, after: input, ip: actor.ip }, tx)
+      return view(row)
+    })
+  } catch (err) {
+    throw pgError(err).code === '23505' ? exists() : err
+  }
+}
+
+export async function activateTerm(id: string, actor: Actor): Promise<Term> {
+  return db.transaction(async (tx) => {
+    const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    if (!target) throw notFound()
+    const [active] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.isActive, true))
+    // Deactivate first: terms_one_active is checked per statement
+    await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.isActive, true))
+    const [row] = await tx.update(terms).set({ isActive: true, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id }, ip: actor.ip }, tx)
+    return view(row)
+  })
+}
+
+export async function deleteTerm(id: string, actor: Actor): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    if (!row) throw notFound()
+    if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
+    await tx.delete(terms).where(eq(terms.id, id))
+    await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: view(row), ip: actor.ip }, tx)
+  })
+}

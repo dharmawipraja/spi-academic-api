@@ -1,0 +1,31 @@
+import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { terms } from '../src/modules/terms/schema.ts'
+import { call, cookieFor } from './helpers.ts'
+
+const app = createApp()
+
+test('activating a term switches the active one in one step', async () => {
+  const cookie = await cookieFor(app)
+  const a = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()
+  const b = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'genap' } })).json()
+  expect(a.name).toBe('Ganjil 2026/2027')
+  await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })
+  const list = await (await call(app, 'GET', '/api/terms', { cookie })).json()
+  expect(list.items.map((t: { name: string; isActive: boolean }) => [t.name, t.isActive])).toEqual([['Genap 2026/2027', true], ['Ganjil 2026/2027', false]])
+})
+
+test('the database refuses a second active term', async () => {
+  await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  await expect(db.insert(terms).values({ academicYear: 2027, kind: 'ganjil', isActive: true })).rejects.toMatchObject({ cause: { code: '23505' } })
+})
+
+test('a term is unique per year and kind, and the active one cannot be deleted', async () => {
+  const cookie = await cookieFor(app)
+  const t = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()
+  expect((await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()).error.code).toBe('TERM_EXISTS')
+  await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })
+  expect((await (await call(app, 'DELETE', `/api/terms/${t.id}`, { cookie })).json()).error.code).toBe('TERM_ACTIVE')
+})
