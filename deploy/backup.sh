@@ -22,8 +22,10 @@ find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'db-*.dump' -o -name 'uploads-*.
 
 # Cron has no .env.prod in its environment, so read the one key we need
 if [ -z "${HEALTHCHECK_PING_URL+x}" ]; then
-  HEALTHCHECK_PING_URL="$(grep '^HEALTHCHECK_PING_URL=' .env.prod | cut -d= -f2- || true)"
+  # Docker Compose accepts quoted values and CRLF files; curl doesn't
+  HEALTHCHECK_PING_URL="$(grep '^HEALTHCHECK_PING_URL=' .env.prod | cut -d= -f2- | tr -d "\r\"'" || true)"
 fi
+HEALTHCHECK_PING_URL="${HEALTHCHECK_PING_URL%/}" # a trailing slash would make the fail ping .../uuid//fail
 
 used="$(df -P "$BACKUP_DIR" | awk 'NR==2 { gsub("%", "", $5); print $5 }')"
 if [ -n "$HEALTHCHECK_PING_URL" ]; then

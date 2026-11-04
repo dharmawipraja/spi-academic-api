@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { DrizzleQueryError } from 'drizzle-orm'
 import * as Sentry from '@sentry/node'
 import { expect, test, vi } from 'vitest'
-import { createLogger } from '../src/lib/logger.ts'
+import { createLogger, safeError } from '../src/lib/logger.ts'
 import { scrubEvent } from '../src/instrument.ts'
 import { AppError, handleError } from '../src/lib/errors.ts'
 import { createApp } from '../src/app.ts'
@@ -97,6 +97,24 @@ test('a DrizzleQueryError never leaks query params to the log or Sentry', async 
   expect(JSON.stringify([(reported as Error).message, (reported as Error).stack, hint])).not.toMatch(/a@spi\.test|hash-secret/)
   expect(hint).toMatchObject({ user: { id: 'u-1' }, tags: { route: '/things/:id' } })
   expect((hint as { tags: object }).tags).toHaveProperty('requestId')
+})
+
+test('safeError hides input that Postgres quotes in data errors, and params when there is no cause', () => {
+  const cause = Object.assign(new Error('invalid input syntax for type uuid: "a@spi.test"'), { code: '22P02' })
+  const safe = safeError(new DrizzleQueryError('select ...', ['a@spi.test'], cause))
+  expect(JSON.stringify(safe)).not.toContain('a@spi.test')
+  expect(safe.message).toBe('invalid input syntax for type uuid: "?"')
+
+  const unique = Object.assign(new Error('duplicate key value violates unique constraint "users_email_key"'), { code: '23505' })
+  expect(safeError(unique).message).toContain('"users_email_key"') // only data errors are masked
+
+  const bare = new DrizzleQueryError('select ...', ['hash-secret'], undefined as unknown as Error)
+  expect(JSON.stringify(safeError(bare))).not.toContain('hash-secret')
+})
+
+test('API responses are not cacheable', async () => {
+  const res = await createApp().request('/api/nope')
+  expect(res.headers.get('cache-control')).toBe('no-store')
 })
 
 test('malformed requests get a 4xx with the standard body and never reach Sentry', async () => {

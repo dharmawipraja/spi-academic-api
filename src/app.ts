@@ -16,6 +16,11 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.use(requestId())
   app.use(accessLog)
   app.use(originCheck)
+  // API responses carry personal data and temporary passwords; routes that need caching set their own header
+  app.use(async (c, next) => {
+    await next()
+    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store')
+  })
 
   app.get('/health', async (c) => {
     await db.execute(sql`select 1`)

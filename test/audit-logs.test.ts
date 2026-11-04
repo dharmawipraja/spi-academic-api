@@ -44,7 +44,7 @@ test('a day filter means a WITA day', async () => {
   expect(page.items.map((i: { entityId: string }) => i.entityId)).toEqual(['inside'])
 })
 
-test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'actorId=nope'])('rejects bad filter %s', async (qs) => {
+test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'from=0000-01-01', 'actorId=nope'])('rejects bad filter %s', async (qs) => {
   const cookie = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const res = await call(app, 'GET', `/api/audit-logs?${qs}`, { cookie })
   expect(res.status).toBe(422)

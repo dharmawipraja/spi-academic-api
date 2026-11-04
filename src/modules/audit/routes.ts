@@ -6,10 +6,11 @@ import { AuditLogEntry, listAuditLogs } from './service.ts'
 
 const errors = (description: string) => ({ content: { 'application/json': { schema: ErrorSchema } }, description })
 
-// A WITA calendar day; the round trip through UTC rejects 2026-02-30 and 2026-13-01
+// A WITA calendar day; the round trip through UTC rejects 2026-02-30 and 2026-13-01.
+// Years before 1900 are refused because year 0000 is valid JS but makes Postgres throw.
 const Day = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .regex(/^(19|20)\d{2}-\d{2}-\d{2}$/)
   .refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d))
 
 const listRoute = createRoute({
