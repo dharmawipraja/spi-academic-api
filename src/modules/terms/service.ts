@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm'
+import { count, desc, eq } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -24,9 +24,10 @@ const view = (r: typeof terms.$inferSelect): Term => ({
 })
 
 // Year descending, then genap before ganjil (enum order is ganjil, genap)
-export async function listTerms() {
-  const rows = await db.select().from(terms).orderBy(desc(terms.academicYear), desc(terms.kind))
-  return { items: rows.map(view) }
+export async function listTerms(q: { page: number; pageSize: number }) {
+  const [{ total }] = await db.select({ total: count() }).from(terms)
+  const rows = await db.select().from(terms).orderBy(desc(terms.academicYear), desc(terms.kind)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
 
 export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap' }, actor: Actor): Promise<Term> {
@@ -45,7 +46,8 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
   return db.transaction(async (tx) => {
     const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
     if (!target) throw notFound()
-    const [active] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.isActive, true))
+    // Lock the active row so a concurrent activation finishes first and our UPDATE sees its result
+    const [active] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.isActive, true)).for('update')
     // Deactivate first: terms_one_active is checked per statement
     await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.isActive, true))
     const [row] = await tx.update(terms).set({ isActive: true, updatedAt: new Date() }).where(eq(terms.id, id)).returning()

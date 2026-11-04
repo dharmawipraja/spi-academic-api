@@ -1,6 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
+import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
@@ -13,7 +14,8 @@ const listRoute = createRoute({
   middleware: allow(...STAFF_ROLES),
   method: 'get',
   path: '/',
-  responses: { 200: { content: json(z.object({ items: z.array(Term) }).openapi('TermList')), description: 'Semester, terbaru lebih dulu' }, ...authErrors },
+  request: { query: PaginationQuery },
+  responses: { 200: { content: json(pageSchema(Term).openapi('TermPage')), description: 'Semester, terbaru lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const createTermRoute = createRoute({
@@ -50,7 +52,7 @@ const deleteRoute = createRoute({
 })
 
 export const termRoutes = createRouter()
-  .openapi(listRoute, async (c) => c.json(await listTerms(), 200))
+  .openapi(listRoute, async (c) => c.json(await listTerms(c.req.valid('query')), 200))
   .openapi(createTermRoute, async (c) => c.json(await createTerm(c.req.valid('json'), actorOf(c)), 201))
   .openapi(activateRoute, async (c) => c.json(await activateTerm(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(deleteRoute, async (c) => {

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -14,6 +15,7 @@ test('activating a term switches the active one in one step', async () => {
   await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
   await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })
   const list = await (await call(app, 'GET', '/api/terms', { cookie })).json()
+  expect(list.total).toBe(2)
   expect(list.items.map((t: { name: string; isActive: boolean }) => [t.name, t.isActive])).toEqual([['Genap 2026/2027', true], ['Ganjil 2026/2027', false]])
 })
 
@@ -28,4 +30,13 @@ test('a term is unique per year and kind, and the active one cannot be deleted',
   expect((await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()).error.code).toBe('TERM_EXISTS')
   await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })
   expect((await (await call(app, 'DELETE', `/api/terms/${t.id}`, { cookie })).json()).error.code).toBe('TERM_ACTIVE')
+})
+
+test('two simultaneous activations leave exactly one active term and no 500', async () => {
+  const cookie = await cookieFor(app)
+  const [a, b, c] = await Promise.all([2026, 2027, 2028].map(async (academicYear) => (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear, kind: 'ganjil' } })).json()))
+  await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  const res = await Promise.all([b, c].map((t) => call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })))
+  expect(res.map((r) => r.status)).toEqual([200, 200])
+  expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(1)
 })

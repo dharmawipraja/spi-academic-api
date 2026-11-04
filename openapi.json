@@ -211,7 +211,7 @@
           "name"
         ]
       },
-      "TermList": {
+      "TermPage": {
         "type": "object",
         "properties": {
           "items": {
@@ -219,10 +219,22 @@
             "items": {
               "$ref": "#/components/schemas/Term"
             }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
           }
         },
         "required": [
-          "items"
+          "items",
+          "page",
+          "pageSize",
+          "total"
         ]
       },
       "Term": {
@@ -1116,13 +1128,36 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Semester, terbaru lebih dulu",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TermList"
+                  "$ref": "#/components/schemas/TermPage"
                 }
               }
             }
@@ -1139,6 +1174,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
