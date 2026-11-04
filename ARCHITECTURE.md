@@ -1,0 +1,271 @@
+# Architecture
+
+This file is the rulebook for anyone (person or agent) writing code for the SPI Bali campus system. It covers both repos: `academic-api` (this one) and `academic-web` (its sibling folder). What the system does is in the design spec; how it's built is here.
+
+## 1. How to use this file
+
+- Read it before starting any task. The task plan tells you what to build; this file tells you what to build it with.
+- If the code, the plan and this file disagree, stop and ask the owner. Don't pick one quietly.
+- Only the libraries listed here are allowed. To add one, add it to the right table in the same commit with one line on why, and only when the job takes more than about 20 lines without it.
+- "Not used" (section 10) lists choices that were considered and turned down. Don't bring them back without asking.
+
+## 2. System picture
+
+```
+            Browser (staff, lecturers, students, applicants)
+                               │ HTTPS, one domain
+                    ┌──────────▼──────────┐
+                    │ Caddy 2             │  automatic HTTPS, security headers
+                    │  /       → web build│  (static files, SPA fallback)
+                    │  /api/*  → api:3000 │
+                    └──────────┬──────────┘
+                    ┌──────────▼──────────┐
+                    │ api (Hono, Node 24) │──► Sentry (errors, personal data stripped)
+                    └───┬─────────────┬───┘
+                        │             │
+            ┌───────────▼───┐   ┌─────▼──────────────┐
+            │ PostgreSQL 17 │   │ uploads volume     │
+            └───────────────┘   └────────────────────┘
+   All of the above: Docker Compose on one VPS. Nightly backup to disk, copied off the server.
+   Outside: UptimeRobot checks /api/health; Healthchecks.io watches the backup cron.
+```
+
+There is one API process and one database. There are no queues, no caches and no background workers. Scale is a few hundred students, and one modest VPS handles that.
+
+## 3. Runtime and tooling
+
+| Tool | Version | Notes |
+|---|---|---|
+| Node.js | 24 LTS | The API runs `.ts` files directly (type stripping), with no build step. |
+| pnpm | 12 | Pinned with `packageManager` in each `package.json`. |
+| PostgreSQL | 17 | `postgres:17-alpine` image. |
+| Caddy | 2 | `caddy:2-alpine` image. |
+| Docker Compose | v2 or later | Dev database and the production stack. |
+
+Library versions are whatever is latest stable when a repo is scaffolded, and `pnpm-lock.yaml` is the record. Major upgrades are their own commit with the tests passing.
+
+## 4. API stack (`academic-api`)
+
+| Need | Library | How it's used |
+|---|---|---|
+| HTTP framework | `hono`, `@hono/node-server` | One app from `createApp()`, base path `/api`. |
+| Validation and API contract | `zod`, `@hono/zod-openapi` | Every route is declared with `createRoute`. Request bodies, params and queries are Zod schemas. |
+| Database | `drizzle-orm` with `postgres` (postgres.js), `drizzle-kit` | Query builder only; raw SQL only through Drizzle's `sql` template. |
+| Password hashing | `@node-rs/argon2` | argon2id with the library defaults. |
+| Sessions and auth | written by hand (`src/modules/auth/`) | Better Auth was considered and turned down (section 10). |
+| Request ID | `hono/request-id` (built in) | Put on every log line and Sentry event. |
+| Logging | `pino`, plus `pino-pretty` in dev only | See section 8.3. |
+| Error tracking | `@sentry/node` | Only when `SENTRY_DSN` is set. See section 8.4. |
+| PDF output | `pdfmake` | KHS, Transkrip and letters, generated server-side from data. |
+| Excel and CSV | `exceljs` | Imports and report exports. |
+| Tests | `vitest` | Against a real Postgres test database. |
+
+### Layout
+
+```
+src/
+  app.ts  index.ts  env.ts  types.ts  instrument.ts
+  db/        client.ts schema.ts migrate.ts
+  lib/       shared helpers with no business rules (errors, pagination, passwords, time, request, origin)
+  modules/<module>/
+    schema.ts    Drizzle tables for this module
+    service.ts   business rules, transactions, audit
+    routes.ts    createRoute definitions and thin handlers
+  scripts/   one-off CLIs (seed-admin, export-openapi)
+test/        <module>.test.ts, plus helpers.ts and the setup files
+drizzle/     generated migrations
+```
+
+- A module may add helper files next to those three when one concern deserves its own file. The auth module, for example, also has `sessions.ts`, `identifier.ts` and `middleware.ts`. Logic with business rules or transactions still lives in `service.ts`.
+- Routes stay thin, including the auth routes. They read the validated input, call one service function and return its result. Business rules, permission checks on data ("is this the student's own KRS?") and transactions live in the service.
+- A service function takes plain inputs plus an `Actor` (`{ id, ip }`) and writes its audit row in the same transaction as the change.
+- A module can import another module's `service.ts` and `schema.ts`, never its `routes.ts`.
+
+## 5. Web stack (`academic-web`)
+
+| Need | Library | How it's used |
+|---|---|---|
+| UI | `react` | Function components only. |
+| Build and dev server | `vite` | Dev proxy sends `/api` to `localhost:3000`, so cookies work the same as in production. |
+| Routing | `@tanstack/react-router` with `@tanstack/router-plugin` | File-based routes in `src/routes/`. Access checks run in `beforeLoad` through `resolveAccess`. |
+| Server state | `@tanstack/react-query` | All API data goes through queries and mutations. No other state library. |
+| API client | `openapi-fetch`, `openapi-typescript` | Types are generated from `../academic-api/openapi.json` with `pnpm gen:api`. Nothing is hand-typed. |
+| Components | shadcn/ui on Tailwind CSS v4 with Radix primitives (`shadcn init --base radix`), `lucide-react` icons, `sonner` toasts | Use a shadcn component before writing your own. Radix is the most widely documented base, so agents get it wrong less often. Base UI and React Aria aren't used, which means composition uses `asChild`, never `render`. |
+| Forms | `react-hook-form`, `@hookform/resolvers`, `zod` | Through shadcn's `Field` components, wired with react-hook-form's `Controller` (shadcn's current pattern; its old `form` component is gone). |
+| Tables | shadcn Table | Server-side pagination. |
+| Charts | shadcn charts (Recharts) | Only the Pimpinan dashboard. |
+| Dates | `Intl.DateTimeFormat` | Shown in `Asia/Makassar`. No date library until a task needs date arithmetic, and then `date-fns`. |
+| Error tracking | `@sentry/react` | Only when `VITE_SENTRY_DSN` is set. |
+| Tests | `vitest`; Playwright from Phase 5 | Unit tests for logic in `src/lib/`; one end-to-end test through the KRS-to-KHS flow. |
+
+### Layout
+
+```
+src/
+  routes/                file routes; paths in Indonesian (/manajemen/pengguna)
+  features/<area>/       pages, dialogs and hooks for one area (users, audit, krs, ...)
+  components/            shared layout pieces; components/ui/ is shadcn's
+  lib/                   api client, auth, portals, guards, formatting, roles
+```
+
+- Screens show API error messages as they come (`error.message`, already in Bahasa Indonesia) in a toast or under the form.
+- Every student and lecturer screen must work at 360px wide. Check it in the browser before calling a task done.
+
+## 6. Conventions
+
+### Naming and language
+- Code identifiers are English and use the entity names from spec §6 (`ClassOffering`, `Bill`, `GraduationPeriod`). Domain terms with no clean English word stay as they are: `krs`, `khs`, `ips`, `ipk`, `jurusan`, `dispensasi`, `predikat`, `wisuda`.
+- UI text and API error messages are in Bahasa Indonesia. Code comments and commit messages are in English.
+
+### Database
+- Drizzle runs with `casing: 'snake_case'`, so TypeScript fields are camelCase and columns are snake_case. Tables are plural (`users`, `class_offerings`).
+- Primary keys:
+  - Entity tables (users, courses, bills and so on) use `uuid` with `defaultRandom()`.
+  - Link tables that only join two things (`user_roles`, offering lecturers, package courses) use a composite primary key on their two foreign keys and get no id column.
+  - `sessions` is keyed by the token's SHA-256 hex.
+  - `audit_logs` uses a `bigint` identity.
+- Every entity table has `created_at`. Tables whose rows people edit also have `updated_at`. Both are `timestamptz`. Link tables can skip them.
+- Money is `bigint('...', { mode: 'number' })` holding whole rupiah. Never use floats or `numeric` for money.
+- Grade scores are `numeric(5,2)`.
+- Fixed sets (roles, statuses) are Postgres enums with lowercase snake_case values (`draft`, `diajukan`, `perlu_perbaikan`, `belum_bayar`). The web maps them to labels like "Perlu Perbaikan".
+- Every rule the spec puts on data (uniqueness, one active term, one active StudentProfile) has a database constraint or a unique or partial index behind it, in addition to any check in code.
+- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run automatically when the API container starts.
+- Anything that changes more than one row, or writes an audit row, runs in `db.transaction`.
+
+### Time
+- Containers, Postgres and tests all run in UTC. Nothing sets `TZ`, and code must never depend on the process or database timezone. The Vitest config sets `TZ=UTC` so a hidden dependency shows up as a failing test.
+- Anything that depends on the WITA calendar goes through `src/lib/time.ts` (API) or `src/lib/format.ts` (web), which always pass `Asia/Makassar` explicitly. That covers "today", "is it past the deadline", the year in a NIM or letter number, and grouping by day.
+- In SQL, convert explicitly (`created_at AT TIME ZONE 'Asia/Makassar'`) when grouping or comparing by WITA day.
+
+### API
+- Paths are `/api/<plural-kebab-case>` (`/api/users`, `/api/class-offerings/{id}/grades`).
+- JSON fields are camelCase. Timestamps are ISO 8601 strings in UTC. Calendar dates (birth date, filter days) are `YYYY-MM-DD` and mean a WITA day.
+- Lists take `page` and `pageSize` (default 20, max 100) and return `{ items, page, pageSize, total }`.
+- Errors always look like `{ "error": { "code": "SNAKE_CASE_CODE", "message": "Pesan dalam Bahasa Indonesia", "details"?: ... } }`, thrown as `AppError`.
+
+| Status | Use |
+|---|---|
+| 400 | A business rule says no (`CANNOT_DEACTIVATE_SELF`, `KRS_UNPAID`). |
+| 401 | Not logged in, or the session expired. |
+| 403 | Logged in but the role isn't allowed, or the password must be changed first. |
+| 404 | Not found, and also when the record exists but belongs to someone else, so existence isn't leaked. |
+| 409 | Conflicts with existing data (`EMAIL_TAKEN`). |
+| 413 / 415 | Upload too large or wrong type. |
+| 422 | Request failed Zod validation (`VALIDATION_ERROR`). |
+| 429 | Too many attempts. |
+
+- Named response shapes are registered as OpenAPI components (`.openapi('UserSummary')`) so the web gets readable type names.
+- After changing any route, run `pnpm openapi:export` and commit `openapi.json`. A test fails if it's out of date. Then run `pnpm gen:api` in `academic-web`.
+
+### Git and docs
+- One branch per phase (`phase-1-foundation`), merged to `main` when the phase is done. Commit messages use `feat:`, `fix:`, `chore:`, `test:` and `docs:`.
+- `docs/superpowers/` is gitignored and never committed.
+- Any doc written for the owner (READMEs, this file) goes through the `humanizer:humanizer` skill before it's committed.
+
+## 7. Security rules
+
+- Public routes (no login) are a fixed list. Adding one means adding it here:
+  - `GET /api/health`
+  - `POST /api/auth/login`
+  - from Phase 4, the applicant self-registration routes: listing open admission periods, and creating an applicant account
+- Every other route uses `requireAuth`, which also enforces the forced password change. Only `me`, `logout` and `change-password` use `requireSession` instead.
+- Public write routes are limited per IP. They use the same audit-log counting as the login limit, plus a hidden honeypot field that real users leave empty. A CAPTCHA (Cloudflare Turnstile) gets added only if abuse actually happens.
+- Role checks use `requireRole(...)` on the route. Ownership checks (a lecturer's own offering, a student's own bill) happen in the service, using the user from the session, never an ID sent by the client.
+- Sessions are 32 random bytes in an httpOnly, Secure, SameSite=Lax cookie called `sid`. Only the SHA-256 of the token is stored. Sessions are revoked on logout, password change, password reset and deactivation.
+- When a login email doesn't exist, the code still verifies against a dummy argon2 hash, so the response takes as long as a real wrong password and doesn't reveal which emails exist.
+- Failed logins are limited to 5 per account per 15 minutes. When the identifier matches an account, the count is kept against the user ID, so a student's email and NIMs share one limit. When it matches nothing, the count is kept against the identifier, trimmed and lowercased. State-changing requests with a foreign `Origin` header get a 403.
+- Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public.
+- Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter.
+- Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings.
+- Secrets live in `.env` (dev) and `deploy/.env.prod` (on the server only). Neither is ever committed.
+- Raw SQL is only written through Drizzle's `sql` template tag, never built by joining strings.
+- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason.
+
+## 8. Infrastructure and operations
+
+### 8.1 Environments
+
+| Environment | What runs |
+|---|---|
+| Dev | `docker compose up -d` runs Postgres with two databases, `academic` and `academic_test`. The API and web run on the host with `pnpm dev`. |
+| Production | `deploy/compose.prod.yml`: `postgres`, `api` and `caddy` on one VPS. Only Caddy publishes ports (80 and 443). |
+
+There is no staging server. Before deploying, run the production stack locally with `SITE_DOMAIN=localhost`.
+
+### 8.2 Environment variables
+
+| Variable | Where | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | api | none | Postgres connection |
+| `APP_ORIGIN` | api | none | The only Origin allowed on state-changing requests |
+| `UPLOAD_DIR` | api | `./uploads` | Where uploads are written (`/data/uploads` in production) |
+| `PORT` | api | `3000` | API port |
+| `COOKIE_SECURE` | api | `true` | `false` only for local http dev |
+| `SESSION_TTL_DAYS` | api | `7` | Session lifetime, extended while in use |
+| `LOG_LEVEL` | api | `info` | Pino level |
+| `SENTRY_DSN` | api | unset | Turns Sentry on |
+| `SENTRY_ENVIRONMENT` | api, web | `production` | Tags events |
+| `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
+| `SITE_DOMAIN` | caddy | none | Public domain |
+| `POSTGRES_PASSWORD` | postgres | none | Database password |
+| `HEALTHCHECK_PING_URL` | backup.sh | unset | Healthchecks.io ping URL |
+
+`src/env.ts` parses the API's variables with Zod at startup, and the process exits with a clear message if one is missing or invalid.
+
+### 8.3 Logging
+- Pino writes JSON to stdout. Every line has `requestId`, and `userId` once a user is known.
+- One access line per request: method, path without the query string, status and duration in ms.
+- The `redact` option removes `req.headers.cookie`, `*.password`, `*.currentPassword`, `*.newPassword`, `*.temporaryPassword` and `*.token`. Request bodies are never logged.
+- In production, Docker's `json-file` driver rotates logs (`max-size: 10m`, `max-file: 5`). Read them with `docker compose -f compose.prod.yml logs api`.
+- `pino-pretty` is used in dev only, through the `dev` script.
+- The audit log (database) and the application log (stdout) are separate. Business events go in the audit log; technical events go in the application log.
+
+### 8.4 Error tracking (Sentry)
+- API: `src/instrument.ts` is loaded before the app with `node --import ./src/instrument.ts`, in both the `dev` script and the Docker `CMD`. It calls `Sentry.init` when `SENTRY_DSN` is set, with:
+  - `tracesSampleRate: 0`, so only errors are sent, with no performance tracing;
+  - a `dataCollection` setting that turns off user info, cookies, request bodies, query strings, stack-frame variables and database query data (Sentry v11 replaced `sendDefaultPii` with this);
+  - a `beforeSend` that deletes `request.data`, `request.cookies`, `request.query_string` and every request header except `user-agent`.
+- `handleError` reports only unexpected errors (anything that isn't an `AppError`, which means the 500s). The user is set as `{ id }` only, and the tags are `requestId` and the route path.
+- Web: `@sentry/react` with the same `beforeSend` rules. Session Replay is off. Route error boundaries report to Sentry.
+- Sentry's free tier is enough. If the quota fills up, fix the errors filling it before paying for more.
+
+### 8.5 Uptime and backups
+- UptimeRobot (free tier) checks `https://<domain>/api/health` every 5 minutes and alerts the owner. The health route runs `select 1`, so it fails when the database is down.
+- `deploy/backup.sh` runs from cron at 02:00 WITA, written as `0 18 * * *` because the server clock is UTC. It writes `pg_dump -Fc` plus a tar of the uploads volume, keeps 14 days, and then:
+  - when disk use is above 80%, it pings `${HEALTHCHECK_PING_URL}/fail`;
+  - otherwise it pings `${HEALTHCHECK_PING_URL}`.
+  - Healthchecks.io (free tier) alerts the owner when a ping fails or doesn't arrive.
+- Backups must also be copied off the server before go-live. The destination is the owner's decision. Until it's set up, write it down as an open risk.
+- How to restore is in `deploy/README.md`, and it gets tested once before go-live.
+
+### 8.6 Deploying
+- Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live 1.
+- `deploy/deploy.sh user@host` syncs the API source, builds the web app locally, syncs `dist/`, and runs `docker compose up -d --build` on the server. Migrations run when the API container starts.
+- Seed the first admin with `docker compose -f compose.prod.yml exec api node src/scripts/seed-admin.ts --email ... --name ...`.
+
+## 9. Testing rules
+
+- Work test-first, as the plans lay out: write the failing test, watch it fail, implement, then watch it pass.
+- API tests hit the real `academic_test` database through `app.request()`. Don't mock the database or Drizzle. Each test starts with empty tables.
+- Every business rule in spec §9 has a test, and so does every permission boundary (wrong role, other person's record).
+- Web unit tests cover the logic in `src/lib/`. Screens are checked by hand against the steps in each task, at 360px for student and lecturer screens.
+- No snapshot tests.
+- A task is done when `pnpm test` and `pnpm typecheck` (API), or `pnpm test` and `pnpm build` (web), pass.
+
+## 10. Not used, and why
+
+| Turned down | Reason |
+|---|---|
+| Better Auth (and other auth libraries) | Our needs are narrow and specific: NIM or email login, a forced password change, admin-only resets, a per-account login limit, every auth event audited in the same transaction, and one OpenAPI contract. A library would add a second API style and error format for features we don't use. |
+| Prometheus and Grafana | Two extra services on a small VPS for a few hundred users. Uptime checks, Sentry and logs answer the questions that come up. If metrics are ever needed, add `@hono/prometheus` with Grafana Cloud's free tier. |
+| Redis, queues, background workers | Nothing in the spec needs them at this scale. |
+| Express or Express middleware | We use Hono and its built-in middleware. |
+| axios | `openapi-fetch` (web) and `fetch` (API) cover it. |
+| Redux, Zustand or other global state | Server state lives in TanStack Query. The little UI state there is lives in components. |
+| TanStack Table | Not until a screen needs client-side sorting or column features. |
+| Moment, Day.js, Luxon | `Intl` for display, and `date-fns` only if date arithmetic shows up. |
+| Puppeteer, Playwright or Chromium for PDFs | Too heavy for the VPS. pdfmake covers it. |
+| React-PDF on the server | Needs JSX on the API, which Node's type stripping can't run. |
+| SheetJS (`xlsx` from npm) | The npm release is stale, and newer versions ship outside npm under different terms. |
+| An ORM other than Drizzle, or raw `pg` | The codebase keeps one way of talking to the database. |
+| Microservices or a separate auth service | One API process is enough and simpler to run. |
