@@ -1,0 +1,24 @@
+import * as Sentry from '@sentry/node'
+import { env } from './env.ts'
+
+export function scrubEvent<T extends Pick<Sentry.Event, 'request'>>(event: T): T {
+  if (event.request) {
+    delete event.request.data
+    delete event.request.cookies
+    delete event.request.query_string
+    const ua = event.request.headers?.['user-agent']
+    event.request.headers = ua === undefined ? {} : { 'user-agent': ua }
+  }
+  return event
+}
+
+if (env.SENTRY_DSN) {
+  Sentry.init({
+    dsn: env.SENTRY_DSN,
+    environment: env.SENTRY_ENVIRONMENT,
+    // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
+    dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
+    tracesSampleRate: 0,
+    beforeSend: scrubEvent,
+  })
+}

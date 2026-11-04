@@ -1,0 +1,55 @@
+import * as Sentry from '@sentry/node'
+import { OpenAPIHono, z } from '@hono/zod-openapi'
+import type { Context } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { getRequestId, logger } from './logger.ts'
+import type { AppEnv } from '../types.ts'
+
+export class AppError extends Error {
+  status: ContentfulStatusCode
+  code: string
+  details?: unknown
+
+  constructor(status: ContentfulStatusCode, code: string, message: string, details?: unknown) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.details = details
+  }
+}
+
+export const ErrorSchema = z
+  .object({
+    error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
+  })
+  .openapi('Error')
+
+export function createRouter() {
+  return new OpenAPIHono<AppEnv>({
+    defaultHook: (result, c) => {
+      if (!result.success) {
+        return c.json(
+          { error: { code: 'VALIDATION_ERROR', message: 'Data tidak valid', details: result.error.issues } },
+          422,
+        )
+      }
+    },
+  })
+}
+
+export function handleError(err: Error, c: Context<AppEnv>) {
+  if (err instanceof AppError) {
+    return c.json(
+      { error: { code: err.code, message: err.message, ...(err.details === undefined ? {} : { details: err.details }) } },
+      err.status,
+    )
+  }
+  const requestId = getRequestId(c)
+  logger.error({ err, requestId }, 'unhandled error')
+  const userId = c.get('user')?.id
+  Sentry.captureException(err, {
+    ...(userId ? { user: { id: userId } } : {}),
+    tags: { requestId, route: c.req.path },
+  })
+  return c.json({ error: { code: 'INTERNAL_ERROR', message: 'Terjadi kesalahan pada server' } }, 500)
+}

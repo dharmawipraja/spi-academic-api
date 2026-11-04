@@ -1,0 +1,22 @@
+import { z } from 'zod'
+
+const schema = z.object({
+  DATABASE_URL: z.string().min(1),
+  APP_ORIGIN: z.string().min(1),
+  UPLOAD_DIR: z.string().min(1).default('./uploads'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  COOKIE_SECURE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
+  LOG_LEVEL: z.string().min(1).default('info'),
+  SENTRY_DSN: z.string().optional().transform((v) => v || undefined),
+  SENTRY_ENVIRONMENT: z.string().min(1).default('production'),
+})
+
+const parsed = schema.safeParse(process.env)
+if (!parsed.success) {
+  console.error('Invalid environment variables:')
+  for (const issue of parsed.error.issues) console.error(`  ${issue.path.join('.')}: ${issue.message}`)
+  process.exit(1)
+}
+
+export const env = parsed.data

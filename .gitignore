@@ -1,1 +1,12 @@
 docs/superpowers
+
+.agents
+.claude
+skills-lock.json
+
+node_modules/
+.env
+uploads/
+.tmp/
+deploy/.env.prod
+deploy/web-dist/

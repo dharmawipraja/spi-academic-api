@@ -1,0 +1,27 @@
+import { requestId } from 'hono/request-id'
+import { sql } from 'drizzle-orm'
+import type { OpenAPIHono } from '@hono/zod-openapi'
+import { db } from './db/client.ts'
+import { createRouter, handleError } from './lib/errors.ts'
+import { accessLog } from './lib/logger.ts'
+import type { AppEnv } from './types.ts'
+
+export function createApp(): OpenAPIHono<AppEnv> {
+  const app = createRouter().basePath('/api')
+  app.use(requestId())
+  app.use(accessLog)
+
+  app.get('/health', async (c) => {
+    await db.execute(sql`select 1`)
+    return c.json({ status: 'ok' })
+  })
+
+  app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Tidak ditemukan' } }, 404))
+  app.onError(handleError)
+  return app
+}
+
+export function buildOpenApiDocument(app: OpenAPIHono<AppEnv> = createApp()) {
+  app.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', { type: 'apiKey', in: 'cookie', name: 'sid' })
+  return app.getOpenAPI31Document({ openapi: '3.1.0', info: { title: 'SPI Academic API', version: '1.0.0' } })
+}
