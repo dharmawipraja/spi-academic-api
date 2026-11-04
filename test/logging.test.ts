@@ -136,3 +136,17 @@ test('malformed requests get a 4xx with the standard body and never reach Sentry
   expect((await wrongType.json()).error.message).toBe('Permintaan tidak valid')
   expect(Sentry.captureException).not.toHaveBeenCalled()
 })
+
+test('a NUL byte in a text value is a 422, not a 500, and never reaches Sentry', async () => {
+  vi.mocked(Sentry.captureException).mockClear()
+  logLines.length = 0
+  const res = await createApp().request('/api/auth/login', {
+    method: 'POST',
+    headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier: 'a\u0000b', password: 'rahasia-123' }),
+  })
+  expect(res.status).toBe(422)
+  expect(await res.json()).toEqual({ error: { code: 'VALIDATION_ERROR', message: 'Data tidak valid' } })
+  expect(Sentry.captureException).not.toHaveBeenCalled()
+  expect(logLines.join('')).not.toContain('a\\u0000b')
+})

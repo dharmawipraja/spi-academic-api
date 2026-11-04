@@ -196,8 +196,8 @@ const RowSchema = z.object({
   name: Name,
   email: Email.transform(normalizeEmail),
   phone: Phone.optional(),
-  employeeNumber: z.string().trim().optional(),
-  position: z.string().trim().optional(),
+  employeeNumber: z.string().trim().max(50).optional(), // same caps as the create and edit routes
+  position: z.string().trim().max(200).optional(),
   roles: RolesCell,
 })
 

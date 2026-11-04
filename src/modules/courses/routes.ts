@@ -18,7 +18,7 @@ const listRoute = createRoute({
   middleware: allow(...STAFF_ROLES),
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery.extend({ search: z.string().trim().optional() }) },
+  request: { query: PaginationQuery.extend({ search: z.string().trim().max(200).optional() }) },
   responses: { 200: { content: json(pageSchema(Course).openapi('CoursePage')), description: 'Daftar mata kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 

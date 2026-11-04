@@ -12,6 +12,8 @@ export type SheetRow = { row: number; values: Record<string, string> }
 export type ImportError = { row: number; column?: string; message: string }
 
 export const MAX_IMPORT_ROWS = 2000
+// Rows read at all, blank ones included, so a near-empty file cannot make the loop build a million rows
+const MAX_SHEET_ROWS = 10_000
 
 export const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
 
@@ -23,6 +25,7 @@ export function importFailed(errors: ImportError[], columns: readonly Column[] =
 }
 
 const fileError = (message: string, row = 0) => importFailed([{ row, message }])
+const tooManyRows = () => fileError(`Maksimal ${MAX_IMPORT_ROWS} baris per impor`)
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // A small .xlsx is a zip that can inflate to gigabytes. Count the real inflated bytes with the same zip reader exceljs
@@ -66,6 +69,11 @@ async function loadSheet(file: File): Promise<ExcelJS.Worksheet | undefined> {
     return wb.worksheets[0]
   }
   const text = (await file.text()).replace(/^﻿/, '')
+  // exceljs makes a row for every line, blank or not; count them with fast-csv's own row delimiters first
+  const breaks = /\r\n|\n|\r/g
+  let lines = 0
+  while (breaks.exec(text) && ++lines <= MAX_SHEET_ROWS);
+  if (lines > MAX_SHEET_ROWS) throw tooManyRows()
   const firstLine = text.split(/\r?\n/, 1)[0]
   const count = (ch: string) => firstLine.split(ch).length - 1
   // The default map would turn 0812... into a number and dates into Date objects
@@ -80,6 +88,7 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
   try {
     ws = await loadSheet(file)
   } catch (err) {
+    if (err instanceof AppError) throw err
     if ((err as Error).message === 'unzipped-too-big') throw fileError('File terlalu besar untuk diimpor')
     ws = undefined
   }
@@ -94,13 +103,16 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
   if (missing.length) throw importFailed(missing.map((c) => ({ row: 1, message: `Kolom "${c.header}" tidak ada` })))
 
   const rows: SheetRow[] = []
-  for (let r = 2; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r)
+  let seen = 0
+  // Only rows stored in the file; walking to rowCount would create every missing row in between
+  ws.eachRow({ includeEmpty: false }, (row, r) => {
+    if (r === 1) return
+    if (++seen > MAX_SHEET_ROWS) throw tooManyRows()
     const values = Object.fromEntries(columns.map((c) => [c.key, row.getCell(headerCells.get(norm(c.header))!).text.trim()]))
-    if (Object.values(values).every((v) => v === '')) continue
+    if (Object.values(values).every((v) => v === '')) return
     rows.push({ row: r, values })
-    if (rows.length > MAX_IMPORT_ROWS) throw fileError(`Maksimal ${MAX_IMPORT_ROWS} baris per impor`)
-  }
+    if (rows.length > MAX_IMPORT_ROWS) throw tooManyRows()
+  })
   if (!rows.length) throw fileError('File tidak berisi data')
   return rows
 }

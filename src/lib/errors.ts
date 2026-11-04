@@ -3,6 +3,7 @@ import { OpenAPIHono, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { pgError } from './db-errors.ts'
 import { getRequestId, logger, safeError } from './logger.ts'
 import type { AppEnv } from '../types.ts'
 
@@ -51,6 +52,11 @@ export function handleError(err: Error, c: Context<AppEnv>) {
     logger.warn({ status: err.status, requestId }, 'bad request')
     const code = err.status === 415 ? 'UNSUPPORTED_MEDIA_TYPE' : 'BAD_REQUEST'
     return c.json({ error: { code, message: 'Permintaan tidak valid' } }, err.status as ContentfulStatusCode)
+  }
+  // 22021: Postgres refused a parameter (a NUL byte in text); the client sent it, so it's bad input, not a 500
+  if (pgError(err).code === '22021') {
+    logger.warn({ code: '22021', requestId }, 'invalid byte sequence in input')
+    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Data tidak valid' } }, 422)
   }
   logger.error({ err, requestId }, 'unhandled error')
   const userId = c.get('user')?.id

@@ -47,7 +47,7 @@ test('the student import creates accounts and hands them over once as an xlsx', 
   const [header, ...rows] = await readXlsx(res)
   expect(header).toEqual(['NIM', 'Nama', 'Email', 'Kelas', 'Kata Sandi Sementara'])
   expect(rows.map((r) => r.slice(0, 4))).toEqual([['26FBS2001', 'Ayu', 'ayu@mail.test', 'FBS D2 2026 A'], ['26FBS2002', 'Bayu', '', 'FBS D2 2026 A']])
-  const login = await call(app, 'POST', '/api/auth/login', { json: { identifier: 'ayu@mail.test', password: rows[0][4] } })
+  const login = await call(app, 'POST', '/api/auth/login', { json: { identifier: rows[0][0], password: rows[0][4] } })
   expect((await login.json()).user.mustChangePassword).toBe(true)
   expect((await db.select().from(users).where(eq(users.email, 'ayu@mail.test')))[0].phone).toBe('081234567890')
 })

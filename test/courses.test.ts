@@ -56,3 +56,8 @@ test('an import over 10 MB is refused before it is parsed, and only Staf Akademi
   expect((await (await upload(app, '/api/courses/import', { cookie: await cookieFor(app), file: big })).json()).error.code).toBe('FILE_TOO_LARGE')
   expect((await upload(app, '/api/courses/import', { cookie: await cookieFor(app, 'staf_keuangan'), file: await sheetFile([HEAD]) })).status).toBe(403)
 })
+
+test('a course search longer than 200 characters is refused', async () => {
+  const res = await call(app, 'GET', `/api/courses?search=${'a'.repeat(201)}`, { cookie: await cookieFor(app) })
+  expect(res.status).toBe(422)
+})

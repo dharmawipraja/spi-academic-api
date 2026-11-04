@@ -1805,7 +1805,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 200
             },
             "required": false,
             "name": "search",

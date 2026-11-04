@@ -25,7 +25,10 @@ test('creating an employee sets roles, and a first edit creates the profile with
 })
 
 test('only Admin Sistem manages employees', async () => {
-  expect((await call(app, 'GET', '/api/employees', { cookie: await cookieFor(app, 'staf_akademik') })).status).toBe(403)
+  const cookie = await cookieFor(app, 'staf_akademik')
+  expect((await call(app, 'GET', '/api/employees', { cookie })).status).toBe(403)
+  expect((await call(app, 'POST', '/api/employees', { cookie, json: { name: 'X', email: 'x@spi.test', roles: ['dosen'] } })).status).toBe(403)
+  expect((await upload(app, '/api/employees/import', { cookie, file: await sheetFile([['Nama', 'Email', 'No HP', 'NIP', 'Jabatan', 'Peran']]) })).status).toBe(403)
 })
 
 test('a user without an employee role is not found as an employee', async () => {
@@ -41,10 +44,13 @@ test('the employee import reads roles the way SPI writes them, all or nothing', 
     ['Budi', 'budi@spi.test', null, null, 'Dosen Tetap', 'Dosen; staf akademik'],
     ['Sari', 'sari@spi.test', null, null, null, 'Mahasiswa'],
     ['Rina', 'rina@spi.test', null, null, null, 'Rektor'],
+    ['Dewi', 'dewi@spi.test', null, '1'.repeat(51), 'x'.repeat(201), 'dosen'],
   ])
   expect((await (await upload(app, '/api/employees/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Peran', message: 'Peran "Mahasiswa" tidak dikenal' },
     { row: 4, column: 'Peran', message: 'Peran "Rektor" tidak dikenal' },
+    { row: 5, column: 'NIP', message: 'Isi tidak valid' },
+    { row: 5, column: 'Jabatan', message: 'Isi tidak valid' },
   ])
   const ok = await upload(app, '/api/employees/import', { cookie, file: await sheetFile([head, ['Budi', 'budi@spi.test', null, null, 'Dosen Tetap', 'Dosen; staf akademik']]) })
   const [header, row] = await readXlsx(ok)

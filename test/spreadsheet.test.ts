@@ -40,8 +40,20 @@ test.each([
   ['headers without data', () => sheetFile([['Kode', 'Nama', 'No HP']]), 0, 'File tidak berisi data'],
   ['more than 2000 rows', () => sheetFile([['Kode', 'Nama', 'No HP'], ...Array.from({ length: 2001 }, (_, i) => [`MK${i}`, 'x', ''])]), 0, 'Maksimal 2000 baris per impor'],
   ['a broken xlsx', async () => new File(['not a zip'], 'data.xlsx'), 0, 'File tidak dapat dibaca'],
+  ['a CSV of 20,001 blank lines', async () => new File([`Kode,Nama,No HP${'\n'.repeat(20_001)}`], 'data.csv'), 0, 'Maksimal 2000 baris per impor'],
 ])('refuses %s', async (_, make, row, message) => {
   await expect(readSheet(await make(), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID', details: { errors: [{ row, message }] } })
+})
+
+test('an xlsx with one cell on its last row reads only the stored rows', async () => {
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('Data')
+  ws.addRow(['Kode', 'Nama', 'No HP'])
+  ws.getRow(1_048_576).getCell(1).value = 'MK01'
+  const file = new File([await wb.xlsx.writeBuffer()], 'far.xlsx')
+  const started = performance.now()
+  expect(await readSheet(file, COLS)).toEqual([{ row: 1_048_576, values: { code: 'MK01', name: '', phone: '' } }])
+  expect(performance.now() - started).toBeLessThan(500)
 })
 
 test('only .xlsx and .csv are accepted', async () => {
