@@ -11,3 +11,5 @@ export type SessionUser = {
 }
 
 export type AppEnv = { Variables: { user: SessionUser; sessionId: string } }
+
+export type Actor = { id: string | null; ip: string | null }

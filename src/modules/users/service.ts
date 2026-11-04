@@ -1,0 +1,152 @@
+import { and, asc, count, eq, exists, ilike, inArray, or } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { generateTempPassword, hashPassword } from '../../lib/passwords.ts'
+import { ROLES } from '../../types.ts'
+import type { Actor, Role } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { normalizeEmail } from '../auth/identifier.ts'
+import { userRoles, users } from '../auth/schema.ts'
+import { revokeUserSessions } from '../auth/sessions.ts'
+
+export const UserSummary = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    email: z.string().nullable(),
+    roles: z.array(z.enum(ROLES)),
+    isActive: z.boolean(),
+    mustChangePassword: z.boolean(),
+    createdAt: z.string(),
+  })
+  .openapi('UserSummary')
+export type UserSummary = z.infer<typeof UserSummary>
+
+const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
+const notFound = () => new AppError(404, 'USER_NOT_FOUND', 'Pengguna tidak ditemukan')
+
+// Roles in ROLES order, without duplicates
+const inRolesOrder = (held: Iterable<Role>): Role[] => {
+  const set = new Set(held)
+  return ROLES.filter((r) => set.has(r))
+}
+
+// Two admins racing past the pre-check hit the unique index; surface it as the same 409
+const mapUniqueViolation = (err: unknown): unknown => {
+  const e = err as { code?: string; constraint_name?: string; cause?: { code?: string; constraint_name?: string } }
+  const pg = e?.cause?.code ? e.cause : e
+  return pg?.code === '23505' && pg.constraint_name?.includes('email') ? emailTaken() : err
+}
+
+async function summaries(rows: (typeof users.$inferSelect)[], tx: DbOrTx = db): Promise<UserSummary[]> {
+  if (!rows.length) return []
+  const roleRows = await tx.select().from(userRoles).where(inArray(userRoles.userId, rows.map((r) => r.id)))
+  return rows.map((u) => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    roles: inRolesOrder(roleRows.filter((r) => r.userId === u.id).map((r) => r.role)),
+    isActive: u.isActive,
+    mustChangePassword: u.mustChangePassword,
+    createdAt: u.createdAt.toISOString(),
+  }))
+}
+
+async function emailInUse(tx: DbOrTx, email: string, exceptId?: string): Promise<boolean> {
+  const [row] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email))
+  return !!row && row.id !== exceptId
+}
+
+export async function createUserAccount(
+  input: { name: string; email: string; roles: Role[] },
+  actor: Actor,
+): Promise<{ user: UserSummary; temporaryPassword: string }> {
+  const email = normalizeEmail(input.email)
+  const roles = inRolesOrder(input.roles)
+  const temporaryPassword = generateTempPassword()
+  const passwordHash = await hashPassword(temporaryPassword)
+  try {
+    const user = await db.transaction(async (tx) => {
+      if (await emailInUse(tx, email)) throw emailTaken()
+      const [row] = await tx.insert(users).values({ name: input.name, email, passwordHash, mustChangePassword: true }).returning()
+      if (roles.length) await tx.insert(userRoles).values(roles.map((role) => ({ userId: row.id, role })))
+      await recordAudit({ actorId: actor.id, action: 'user.created', entityType: 'user', entityId: row.id, after: { email, roles }, ip: actor.ip }, tx)
+      return (await summaries([row], tx))[0]
+    })
+    return { user, temporaryPassword }
+  } catch (err) {
+    throw mapUniqueViolation(err)
+  }
+}
+
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&')
+
+export async function listUsers(q: { search?: string; role?: Role; isActive?: boolean; page: number; pageSize: number }) {
+  const term = q.search?.trim() ? `%${escapeLike(q.search.trim())}%` : undefined
+  const where = and(
+    term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
+    q.role ? exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, q.role)))) : undefined,
+    q.isActive === undefined ? undefined : eq(users.isActive, q.isActive),
+  )
+  const [{ total }] = await db.select({ total: count() }).from(users).where(where)
+  const rows = await db.select().from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total }
+}
+
+export async function updateUser(
+  id: string,
+  patch: { name?: string; email?: string; isActive?: boolean },
+  actor: Actor,
+): Promise<UserSummary> {
+  if (patch.isActive === false && actor.id === id) throw new AppError(400, 'CANNOT_DEACTIVATE_SELF', 'Anda tidak dapat menonaktifkan akun sendiri')
+  const email = patch.email === undefined ? undefined : normalizeEmail(patch.email)
+  try {
+    return await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
+      if (!current) throw notFound()
+      if (email !== undefined && (await emailInUse(tx, email, id))) throw emailTaken()
+
+      const changes = { name: patch.name, email, isActive: patch.isActive }
+      const keys = (Object.keys(changes) as (keyof typeof changes)[]).filter((k) => changes[k] !== undefined)
+      const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
+      const after = Object.fromEntries(keys.map((k) => [k, changes[k]]))
+      const [row] = await tx.update(users).set({ ...after, updatedAt: new Date() }).where(eq(users.id, id)).returning()
+      if (patch.isActive === false) await revokeUserSessions(id, {}, tx)
+      await recordAudit({ actorId: actor.id, action: 'user.updated', entityType: 'user', entityId: id, before, after, ip: actor.ip }, tx)
+      return (await summaries([row], tx))[0]
+    })
+  } catch (err) {
+    throw mapUniqueViolation(err)
+  }
+}
+
+export async function setUserRoles(id: string, roles: Role[], actor: Actor): Promise<UserSummary> {
+  const next = inRolesOrder(roles)
+  if (!next.length) throw new AppError(422, 'VALIDATION_ERROR', 'Data tidak valid')
+  if (actor.id === id && !next.includes('admin_sistem')) {
+    throw new AppError(400, 'CANNOT_REMOVE_OWN_ADMIN', 'Anda tidak dapat mencabut peran Admin Sistem dari akun sendiri')
+  }
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
+    if (!current) throw notFound()
+    const before = inRolesOrder((await tx.select().from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role))
+    await tx.delete(userRoles).where(eq(userRoles.userId, id))
+    await tx.insert(userRoles).values(next.map((role) => ({ userId: id, role })))
+    await recordAudit({ actorId: actor.id, action: 'user.roles_changed', entityType: 'user', entityId: id, before: { roles: before }, after: { roles: next }, ip: actor.ip }, tx)
+    return (await summaries([current], tx))[0]
+  })
+}
+
+export async function resetUserPassword(id: string, actor: Actor): Promise<{ temporaryPassword: string }> {
+  const temporaryPassword = generateTempPassword()
+  const passwordHash = await hashPassword(temporaryPassword)
+  await db.transaction(async (tx) => {
+    const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
+    if (!row) throw notFound()
+    await revokeUserSessions(id, {}, tx)
+    await recordAudit({ actorId: actor.id, action: 'user.password_reset', entityType: 'user', entityId: id, ip: actor.ip }, tx)
+  })
+  return { temporaryPassword }
+}

@@ -6,6 +6,7 @@ import { createRouter, handleError } from './lib/errors.ts'
 import { accessLog } from './lib/logger.ts'
 import { originCheck } from './lib/origin.ts'
 import { authRoutes } from './modules/auth/routes.ts'
+import { userRoutes } from './modules/users/routes.ts'
 import type { AppEnv } from './types.ts'
 
 export function createApp(): OpenAPIHono<AppEnv> {
@@ -20,6 +21,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   })
 
   app.route('/auth', authRoutes)
+  app.route('/users', userRoutes)
 
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Tidak ditemukan' } }, 404))
   app.onError(handleError)
