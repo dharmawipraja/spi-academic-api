@@ -43,6 +43,13 @@
       "when": 1793805557912,
       "tag": "0005_courses",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793805724585,
+      "tag": "0006_curriculum",
+      "breakpoints": true
     }
   ]
 }

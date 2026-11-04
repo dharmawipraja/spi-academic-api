@@ -1,0 +1,59 @@
+import { desc, eq } from 'drizzle-orm'
+import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { curriculumPackages } from '../src/modules/curriculum/schema.ts'
+import { call, cookieFor, jurusanId, makeCourse, sheetFile, upload } from './helpers.ts'
+
+const app = createApp()
+
+test('a package is one per jurusan, level and semester, and saving replaces its courses', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const a = await makeCourse('MK01', 3)
+  const b = await makeCourse('MK02', 2)
+  const first = await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [a.id, b.id] } })).json()
+  expect(first).toMatchObject({ level: 'd1', semester: 1, totalSks: 5, jurusan: { code: 'FBS' } })
+  const second = await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [b.id] } })).json()
+  expect(second.id).toBe(first.id)
+  expect(second.courses.map((c: { code: string }) => c.code)).toEqual(['MK02'])
+  const [row] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'curriculum_package.updated')).orderBy(desc(auditLogs.id)).limit(1)
+  expect(row).toMatchObject({ before: { courses: ['MK01', 'MK02'] }, after: { courses: ['MK02'] } })
+})
+
+test('the semester must fit the level, and a course in a package cannot be deleted', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const a = await makeCourse('MK01')
+  expect((await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/3`, { cookie, json: { courseIds: [a.id] } })).json()).error.code).toBe('SEMESTER_OUT_OF_RANGE')
+  expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d3/6`, { cookie, json: { courseIds: [a.id] } })).status).toBe(200)
+  expect((await (await call(app, 'DELETE', `/api/courses/${a.id}`, { cookie })).json()).error.code).toBe('COURSE_IN_USE')
+})
+
+test('the curriculum import adds courses to packages, all or nothing', async () => {  // spec §9
+  const cookie = await cookieFor(app)
+  await makeCourse('MK01')
+  await makeCourse('MK02')
+  const head = ['Jurusan', 'Jenjang', 'Semester', 'Kode Mata Kuliah']
+  const bad = await sheetFile([head,
+    ['FBS', 'D1', 1, 'MK01'], ['XYZ', 'D1', 1, 'MK01'], ['FBS', 'D4', 1, 'MK01'],
+    ['fbs', 'd1', 1, 'mk01'], ['FBS', 'D1', 3, 'MK02'], ['FBS', 'D1', 1, 'MK99'],
+  ])
+  expect((await (await upload(app, '/api/curriculum-packages/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
+    { row: 3, column: 'Jurusan', message: 'Jurusan XYZ tidak ditemukan' },
+    { row: 4, column: 'Jenjang', message: 'Jenjang harus D1, D2 atau D3' },
+    { row: 5, column: 'Kode Mata Kuliah', message: 'MK01 sudah ada di paket ini' },
+    { row: 6, column: 'Semester', message: 'Semester melebihi jumlah semester jenjang' },
+    { row: 7, column: 'Kode Mata Kuliah', message: 'Mata kuliah MK99 tidak ditemukan' },
+  ])
+  expect(await db.select().from(curriculumPackages)).toEqual([])
+  const good = await sheetFile([head, ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 2, 'MK02']])
+  expect(await (await upload(app, '/api/curriculum-packages/import', { cookie, file: good })).json()).toEqual({ imported: 2 })
+})
+
+test('Keuangan can read packages but not change them', async () => {
+  const cookie = await cookieFor(app, 'staf_keuangan')
+  expect((await call(app, 'GET', '/api/curriculum-packages', { cookie })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/curriculum-packages/${await jurusanId('FBS')}/d1/1`, { cookie, json: { courseIds: [] } })).status).toBe(403)
+})

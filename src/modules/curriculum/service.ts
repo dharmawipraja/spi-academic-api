@@ -1,0 +1,161 @@
+import { and, asc, count, eq, inArray } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { LevelCell } from '../../lib/fields.ts'
+import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
+import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
+import type { ImportOutcome } from '../../lib/import-routes.ts'
+import { LEVEL_SEMESTERS } from '../../types.ts'
+import type { Actor, Level } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { courses } from '../courses/schema.ts'
+import { jurusan } from '../jurusan/schema.ts'
+import { curriculumPackageCourses, curriculumPackages } from './schema.ts'
+
+export const CurriculumPackage = z.object({
+  id: z.string(),
+  jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
+  level: z.enum(['d1', 'd2', 'd3']),
+  semester: z.number().int(),
+  courses: z.array(z.object({ id: z.string(), code: z.string(), name: z.string(), sks: z.number().int() })),
+  totalSks: z.number().int(),
+}).openapi('CurriculumPackage')
+export type CurriculumPackage = z.infer<typeof CurriculumPackage>
+
+const OUT_OF_RANGE = 'Semester melebihi jumlah semester jenjang'
+const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
+
+type PackageRow = { id: string; level: Level; semester: number; jurusan: { id: string; code: string; name: string } }
+
+// One query for the courses of all given packages, sorted by code
+async function withCourses(rows: PackageRow[], tx: DbOrTx = db): Promise<CurriculumPackage[]> {
+  if (!rows.length) return []
+  const links = await tx
+    .select({ packageId: curriculumPackageCourses.packageId, id: courses.id, code: courses.code, name: courses.name, sks: courses.sks })
+    .from(curriculumPackageCourses)
+    .innerJoin(courses, eq(courses.id, curriculumPackageCourses.courseId))
+    .where(inArray(curriculumPackageCourses.packageId, rows.map((r) => r.id)))
+    .orderBy(asc(courses.code))
+  return rows.map((r) => {
+    const list = links.filter((l) => l.packageId === r.id).map(({ packageId: _, ...c }) => c)
+    return { ...r, courses: list, totalSks: list.reduce((s, c) => s + c.sks, 0) }
+  })
+}
+
+const packageColumns = {
+  id: curriculumPackages.id,
+  level: curriculumPackages.level,
+  semester: curriculumPackages.semester,
+  jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
+}
+
+export async function listPackages(q: { page: number; pageSize: number; jurusanId?: string; level?: Level }) {
+  const where = and(q.jurusanId ? eq(curriculumPackages.jurusanId, q.jurusanId) : undefined, q.level ? eq(curriculumPackages.level, q.level) : undefined)
+  const [{ total }] = await db.select({ total: count() }).from(curriculumPackages).where(where)
+  const rows = await db
+    .select(packageColumns)
+    .from(curriculumPackages)
+    .innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId))
+    .where(where)
+    .orderBy(asc(jurusan.code), asc(curriculumPackages.level), asc(curriculumPackages.semester))
+    .limit(q.pageSize)
+    .offset((q.page - 1) * q.pageSize)
+  return { items: await withCourses(rows), page: q.page, pageSize: q.pageSize, total }
+}
+
+const codesOf = async (tx: DbOrTx, packageId: string) =>
+  (await tx
+    .select({ code: courses.code })
+    .from(curriculumPackageCourses)
+    .innerJoin(courses, eq(courses.id, curriculumPackageCourses.courseId))
+    .where(eq(curriculumPackageCourses.packageId, packageId))
+    .orderBy(asc(courses.code))).map((r) => r.code)
+
+export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[] }, actor: Actor): Promise<CurriculumPackage> {
+  if (input.semester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
+  return db.transaction(async (tx) => {
+    const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId))
+    if (!j) throw new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
+    // Share lock: a course cannot be deleted between this check and the link insert
+    const found = input.courseIds.length ? await tx.select({ id: courses.id }).from(courses).where(inArray(courses.id, input.courseIds)).for('share') : []
+    if (found.length !== input.courseIds.length) throw new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
+
+    const key = { jurusanId: input.jurusanId, level: input.level, semester: input.semester }
+    await tx.insert(curriculumPackages).values(key).onConflictDoNothing()
+    const [pkg] = await tx
+      .select({ id: curriculumPackages.id })
+      .from(curriculumPackages)
+      .where(and(eq(curriculumPackages.jurusanId, key.jurusanId), eq(curriculumPackages.level, key.level), eq(curriculumPackages.semester, key.semester)))
+      .for('update')
+    const before = await codesOf(tx, pkg.id)
+    await tx.delete(curriculumPackageCourses).where(eq(curriculumPackageCourses.packageId, pkg.id))
+    if (input.courseIds.length) await tx.insert(curriculumPackageCourses).values(input.courseIds.map((courseId) => ({ packageId: pkg.id, courseId })))
+    await tx.update(curriculumPackages).set({ updatedAt: new Date() }).where(eq(curriculumPackages.id, pkg.id))
+    const after = await codesOf(tx, pkg.id)
+    await recordAudit({ actorId: actor.id, action: 'curriculum_package.updated', entityType: 'curriculum_package', entityId: pkg.id, before: { courses: before }, after: { courses: after }, ip: actor.ip }, tx)
+
+    const [row] = await tx.select(packageColumns).from(curriculumPackages).innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId)).where(eq(curriculumPackages.id, pkg.id))
+    return (await withCourses([row], tx))[0]
+  })
+}
+
+export const CURRICULUM_COLUMNS: readonly Column[] = [
+  { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
+  { key: 'level', header: 'Jenjang', example: 'D1' },
+  { key: 'semester', header: 'Semester', example: '1' },
+  { key: 'courseCode', header: 'Kode Mata Kuliah', example: 'MK01', text: true },
+]
+
+const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
+const RowSchema = z.object({
+  jurusan: z.string().trim().toUpperCase().min(1),
+  level: LevelCell,
+  semester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
+  courseCode: z.string().trim().toUpperCase().min(1),
+})
+
+export async function importPackages(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+  const { valid, errors } = parseRows(rows, CURRICULUM_COLUMNS, RowSchema)
+  const header = (key: string) => CURRICULUM_COLUMNS.find((c) => c.key === key)!.header
+  const extra: ImportError[] = []
+
+  const jurusanRows = valid.length ? await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, valid.map((v) => v.data.jurusan))) : []
+  const courseRows = valid.length ? await db.select({ id: courses.id, code: courses.code }).from(courses).where(inArray(courses.code, valid.map((v) => v.data.courseCode))) : []
+  const jurusanByCode = new Map(jurusanRows.map((j) => [j.code, j.id]))
+  const courseByCode = new Map(courseRows.map((c) => [c.code, c.id]))
+  const existing = await db
+    .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, courseId: curriculumPackageCourses.courseId })
+    .from(curriculumPackageCourses)
+    .innerJoin(curriculumPackages, eq(curriculumPackages.id, curriculumPackageCourses.packageId))
+  const pairKey = (j: string, l: string, s: number, c: string) => `${j}|${l}|${s}|${c}`
+  const taken = new Set(existing.map((e) => pairKey(e.jurusanId, e.level, e.semester, e.courseId)))
+
+  const targets: { jurusanId: string; level: Level; semester: number; courseId: string }[] = []
+  for (const { row, data: d } of valid) {
+    const jurusanId = jurusanByCode.get(d.jurusan)
+    const courseId = courseByCode.get(d.courseCode)
+    const before = extra.length
+    if (!jurusanId) extra.push({ row, column: header('jurusan'), message: `Jurusan ${d.jurusan} tidak ditemukan` })
+    if (d.semester > LEVEL_SEMESTERS[d.level]) extra.push({ row, column: header('semester'), message: OUT_OF_RANGE })
+    if (!courseId) extra.push({ row, column: header('courseCode'), message: `Mata kuliah ${d.courseCode} tidak ditemukan` })
+    if (extra.length > before || !jurusanId || !courseId) continue
+    const key = pairKey(jurusanId, d.level, d.semester, courseId)
+    if (taken.has(key)) extra.push({ row, column: header('courseCode'), message: `${d.courseCode} sudah ada di paket ini` })
+    taken.add(key)
+    targets.push({ jurusanId, level: d.level, semester: d.semester, courseId })
+  }
+  if (errors.length || extra.length) throw importFailed([...errors, ...extra], CURRICULUM_COLUMNS)
+
+  await db.transaction(async (tx) => {
+    const packageKey = (t: { jurusanId: string; level: string; semester: number }) => `${t.jurusanId}|${t.level}|${t.semester}`
+    const distinct = [...new Map(targets.map((t) => [packageKey(t), { jurusanId: t.jurusanId, level: t.level, semester: t.semester }])).values()]
+    await tx.insert(curriculumPackages).values(distinct).onConflictDoNothing()
+    const packages = await tx.select().from(curriculumPackages).where(inArray(curriculumPackages.jurusanId, distinct.map((d) => d.jurusanId)))
+    const idByKey = new Map(packages.map((p) => [packageKey(p), p.id]))
+    await tx.insert(curriculumPackageCourses).values(targets.map((t) => ({ packageId: idByKey.get(packageKey(t))!, courseId: t.courseId })))
+    await recordAudit({ actorId: actor.id, action: 'curriculum_package.imported', entityType: 'curriculum_package', after: { count: targets.length }, ip: actor.ip }, tx)
+  })
+  return { imported: targets.length }
+}
