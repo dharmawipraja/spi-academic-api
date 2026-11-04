@@ -1,3 +1,5 @@
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 import type { TestProject } from 'vitest/node'
 
@@ -5,7 +7,7 @@ import type { TestProject } from 'vitest/node'
 export default async function setup(project: TestProject) {
   const sql = postgres(project.config.env.DATABASE_URL!)
   try {
-    await sql`select 1`
+    await migrate(drizzle(sql), { migrationsFolder: './drizzle' })
   } finally {
     await sql.end()
   }

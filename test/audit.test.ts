@@ -1,0 +1,26 @@
+import { expect, test } from 'vitest'
+import { db } from '../src/db/client.ts'
+import { auditLogs, users } from '../src/db/schema.ts'
+import { recordAudit } from '../src/modules/audit/service.ts'
+
+test('recordAudit stores every field', async () => {
+  const [u] = await db.insert(users).values({ name: 'A', email: 'a@spi.test', passwordHash: 'x' }).returning()
+  await recordAudit({ actorId: u.id, action: 'user.roles_changed', entityType: 'user', entityId: u.id,
+    before: { roles: [] }, after: { roles: ['dosen'] }, ip: '10.0.0.1' })
+  const [row] = await db.select().from(auditLogs)
+  expect(row).toMatchObject({ actorId: u.id, action: 'user.roles_changed', entityId: u.id,
+    before: { roles: [] }, after: { roles: ['dosen'] }, ip: '10.0.0.1' })
+})
+
+test('an audit row written inside a rolled-back transaction disappears with it', async () => {
+  await expect(db.transaction(async (tx) => {
+    await recordAudit({ actorId: null, action: 'auth.login_failed', entityId: 'x' }, tx)
+    throw new Error('rollback')
+  })).rejects.toThrow('rollback')
+  expect(await db.select().from(auditLogs)).toHaveLength(0)
+})
+
+test('the same email cannot be stored twice', async () => {
+  await db.insert(users).values({ name: 'A', email: 'a@spi.test', passwordHash: 'x' })
+  await expect(db.insert(users).values({ name: 'B', email: 'a@spi.test', passwordHash: 'x' })).rejects.toThrow()
+})
