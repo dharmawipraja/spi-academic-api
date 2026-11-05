@@ -49,7 +49,7 @@ const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak 
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
 const nimTaken = () => new AppError(409, 'NIM_TAKEN', 'NIM sudah digunakan')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
-const anotherActive = () => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti')
+export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa')
 
 // Races past the pre-checks land on these unique constraints

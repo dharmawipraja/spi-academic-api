@@ -10,6 +10,7 @@ import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { termKindEnum } from '../terms/schema.ts'
 import { genderEnum, studentStatusEnum } from './schema.ts'
+import { BulkStatusBody, BulkStatusPreview, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { STUDENT_COLUMNS, StudentSummary, createStudent, importStudents, updateStudent } from './service.ts'
@@ -38,6 +39,30 @@ const exportRoute = createRoute({
   path: '/export',
   request: { query: StudentFilterQuery.extend(Sorting) },
   responses: { 200: { content: xlsxContent, description: 'Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+// Both registered before /{id}
+const bulkPreviewRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/bulk-status/preview',
+  request: { body: { content: json(BulkStatusBody), required: true } },
+  responses: { 200: { content: json(BulkStatusPreview), description: 'Berapa mahasiswa yang akan berubah, per status sekarang' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+const bulkApplyRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/bulk-status',
+  request: { body: { content: json(BulkStatusBody), required: true } },
+  responses: {
+    200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
+    ...authErrors,
+    409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    422: errors('Data tidak valid'),
+  },
 })
 
 const Fields = {
@@ -105,6 +130,8 @@ const updateRoute = createRoute({
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query')), 'database-mahasiswa.xlsx') as never)
+  .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
+  .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({
