@@ -1,6 +1,8 @@
 import { z } from '@hono/zod-openapi'
 import { LEVELS } from '../types.ts'
 import type { Level } from '../types.ts'
+import { STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
+import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
 export const Name = z.string().trim().min(1).max(200)
 
@@ -28,3 +30,49 @@ export const LevelCell = z
   .transform((v): Level => v)
 
 export const YearCell = z.coerce.number('Tahun tidak valid').int('Tahun tidak valid').min(2000, 'Tahun tidak valid').max(2100, 'Tahun tidak valid')
+
+export const ProgramCell = z
+  .string()
+  .transform((v) => v.trim().toLowerCase())
+  .pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3'))
+  .transform((v): Level => v)
+
+const lower = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
+
+const GENDER_WORDS: Record<string, Gender> = { 'laki-laki': 'l', l: 'l', perempuan: 'p', p: 'p' }
+export const GenderCell = z
+  .string()
+  .transform((v, ctx): Gender => {
+    const g = GENDER_WORDS[lower(v)]
+    if (!g) ctx.issues.push({ code: 'custom', message: 'Gender harus Laki-laki atau Perempuan', input: v })
+    return g
+  })
+
+export const TermCell = z
+  .string()
+  .transform((v) => lower(v))
+  .pipe(z.enum(['ganjil', 'genap'], 'Gelombang harus Ganjil atau Genap'))
+
+const STATUS_BY_LABEL = new Map(Object.entries(STUDENT_STATUS_LABELS).map(([k, label]) => [label.toLowerCase(), k as StudentStatus]))
+export const StatusCell = z
+  .string()
+  .transform((v, ctx): StudentStatus => {
+    const st = STATUS_BY_LABEL.get(lower(v))
+    if (!st) ctx.issues.push({ code: 'custom', message: `Status harus salah satu: ${Object.values(STUDENT_STATUS_LABELS).join(', ')}`, input: v })
+    return st!
+  })
+
+const MAX_RUPIAH = 1_000_000_000_000
+// Excel-style amounts: "Rp 4.500.000" and "4,500,000" both mean 4500000; a blank cell is 0
+export const RupiahCell = z
+  .string()
+  .optional()
+  .transform((v, ctx): number => {
+    const raw = v ?? ''
+    const digits = raw.replace(/rp|[\s.,]/gi, '')
+    if (digits === '') return 0
+    // A comma with one or two digits after it is a decimal part ("4.500.000,50"), not a thousands group
+    const n = /^\d+$/.test(digits) && !/,\d{1,2}$/.test(raw.trim()) ? Number(digits) : NaN
+    if (!(n <= MAX_RUPIAH)) ctx.issues.push({ code: 'custom', message: 'Sisa tagihan harus angka rupiah, contoh 4500000', input: v })
+    return n
+  })

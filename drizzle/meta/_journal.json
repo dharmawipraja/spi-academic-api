@@ -92,6 +92,13 @@
       "when": 1793866171144,
       "tag": "0012_offering_semester",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1793873585560,
+      "tag": "0013_student_database",
+      "breakpoints": true
     }
   ]
 }

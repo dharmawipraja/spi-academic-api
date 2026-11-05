@@ -203,7 +203,7 @@ test('a lecturer sees only the classes they teach, and never student contact det
   const res = await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: cookieA })
   expect(res.status).toBe(200)
   const body = await res.json()
-  expect(body.students).toEqual([expect.objectContaining({ nim: '26FBS2001', cohortName: 'FBS D2 2026 A', status: 'aktif' })])
+  expect(body.students).toEqual([expect.objectContaining({ nim: '26FBS2001', cohortName: 'FBS D2 2026 A', status: 'in_house' })])
   expect(Object.keys(body.students[0]).sort()).toEqual(['cohortName', 'enrollmentId', 'name', 'nim', 'status', 'studentProfileId'])
   const asB = await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: await loginAs(app, b) })
   expect(asB.status).toBe(404)

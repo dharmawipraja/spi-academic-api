@@ -609,9 +609,12 @@
                     "status": {
                       "type": "string",
                       "enum": [
-                        "aktif",
+                        "in_house",
+                        "training",
+                        "on_board",
+                        "landbase",
+                        "alumni",
                         "cuti",
-                        "lulus",
                         "keluar"
                       ]
                     }
@@ -1155,16 +1158,29 @@
           "name": {
             "type": "string"
           },
-          "email": {
-            "type": [
-              "string",
-              "null"
+          "gender": {
+            "type": "string",
+            "enum": [
+              "l",
+              "p"
             ]
           },
-          "phone": {
-            "type": [
-              "string",
-              "null"
+          "intakeYear": {
+            "type": "integer"
+          },
+          "intakeTerm": {
+            "type": "string",
+            "enum": [
+              "ganjil",
+              "genap"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "d1",
+              "d2",
+              "d3"
             ]
           },
           "jurusan": {
@@ -1186,12 +1202,55 @@
               "name"
             ]
           },
-          "level": {
+          "status": {
             "type": "string",
             "enum": [
-              "d1",
-              "d2",
-              "d3"
+              "in_house",
+              "training",
+              "on_board",
+              "landbase",
+              "alumni",
+              "cuti",
+              "keluar"
+            ]
+          },
+          "outstandingBalance": {
+            "type": "integer"
+          },
+          "balanceUpdatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "balanceUpdatedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "cohort": {
@@ -1212,15 +1271,6 @@
               "name"
             ]
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "aktif",
-              "cuti",
-              "lulus",
-              "keluar"
-            ]
-          },
           "isActive": {
             "type": "boolean"
           }
@@ -1230,12 +1280,18 @@
           "userId",
           "nim",
           "name",
+          "gender",
+          "intakeYear",
+          "intakeTerm",
+          "level",
+          "jurusan",
+          "status",
+          "outstandingBalance",
+          "balanceUpdatedAt",
+          "balanceUpdatedBy",
           "email",
           "phone",
-          "jurusan",
-          "level",
           "cohort",
-          "status",
           "isActive"
         ]
       },
@@ -2951,7 +3007,7 @@
             }
           },
           "400": {
-            "description": "Mahasiswa tidak berstatus aktif",
+            "description": "Mahasiswa tidak berstatus In house",
             "content": {
               "application/json": {
                 "schema": {
@@ -5159,9 +5215,12 @@
             "schema": {
               "type": "string",
               "enum": [
-                "aktif",
+                "in_house",
+                "training",
+                "on_board",
+                "landbase",
+                "alumni",
                 "cuti",
-                "lulus",
                 "keluar"
               ]
             },
@@ -5229,10 +5288,62 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "nim": {
+                    "type": "string",
+                    "pattern": "^[A-Z0-9][A-Z0-9./-]{2,19}$"
+                  },
                   "name": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "gender": {
+                    "type": "string",
+                    "enum": [
+                      "l",
+                      "p"
+                    ]
+                  },
+                  "intakeYear": {
+                    "type": "integer",
+                    "minimum": 2000,
+                    "maximum": 2100
+                  },
+                  "intakeTerm": {
+                    "type": "string",
+                    "enum": [
+                      "ganjil",
+                      "genap"
+                    ]
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "d1",
+                      "d2",
+                      "d3"
+                    ]
+                  },
+                  "jurusanId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "in_house",
+                      "training",
+                      "on_board",
+                      "landbase",
+                      "alumni",
+                      "cuti",
+                      "keluar"
+                    ]
+                  },
+                  "outstandingBalance": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
                   },
                   "email": {
                     "type": [
@@ -5248,17 +5359,21 @@
                     ]
                   },
                   "cohortId": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "format": "uuid"
-                  },
-                  "nim": {
-                    "type": "string",
-                    "pattern": "^[A-Z0-9][A-Z0-9./-]{2,19}$"
                   }
                 },
                 "required": [
+                  "nim",
                   "name",
-                  "cohortId"
+                  "gender",
+                  "intakeYear",
+                  "intakeTerm",
+                  "level",
+                  "jurusanId"
                 ]
               }
             }
@@ -5266,23 +5381,21 @@
         },
         "responses": {
           "201": {
-            "description": "Mahasiswa dibuat; kata sandi sementara hanya tampil sekali",
+            "description": "Mahasiswa dibuat",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "student": {
-                      "$ref": "#/components/schemas/StudentSummary"
-                    },
-                    "temporaryPassword": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "student",
-                    "temporaryPassword"
-                  ]
+                  "$ref": "#/components/schemas/StudentSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -5308,7 +5421,7 @@
             }
           },
           "404": {
-            "description": "Kelas tidak ditemukan",
+            "description": "Jurusan atau kelas tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5318,7 +5431,7 @@
             }
           },
           "409": {
-            "description": "NIM atau email sudah digunakan, atau nomor urut NIM sudah habis",
+            "description": "NIM atau email sudah digunakan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5368,10 +5481,62 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "nim": {
+                    "type": "string",
+                    "pattern": "^[A-Z0-9][A-Z0-9./-]{2,19}$"
+                  },
                   "name": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "gender": {
+                    "type": "string",
+                    "enum": [
+                      "l",
+                      "p"
+                    ]
+                  },
+                  "intakeYear": {
+                    "type": "integer",
+                    "minimum": 2000,
+                    "maximum": 2100
+                  },
+                  "intakeTerm": {
+                    "type": "string",
+                    "enum": [
+                      "ganjil",
+                      "genap"
+                    ]
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "d1",
+                      "d2",
+                      "d3"
+                    ]
+                  },
+                  "jurusanId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "in_house",
+                      "training",
+                      "on_board",
+                      "landbase",
+                      "alumni",
+                      "cuti",
+                      "keluar"
+                    ]
+                  },
+                  "outstandingBalance": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
                   },
                   "email": {
                     "type": [
@@ -5387,17 +5552,11 @@
                     ]
                   },
                   "cohortId": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "format": "uuid"
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "aktif",
-                      "cuti",
-                      "lulus",
-                      "keluar"
-                    ]
                   }
                 }
               }
@@ -5416,7 +5575,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan dan jenjang mahasiswa",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa",
             "content": {
               "application/json": {
                 "schema": {
@@ -5446,7 +5605,7 @@
             }
           },
           "404": {
-            "description": "Mahasiswa atau kelas tidak ditemukan",
+            "description": "Mahasiswa, jurusan atau kelas tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5456,7 +5615,7 @@
             }
           },
           "409": {
-            "description": "Email sudah digunakan, atau mahasiswa ini sudah punya data aktif lain",
+            "description": "NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti",
             "content": {
               "application/json": {
                 "schema": {
@@ -5554,12 +5713,11 @@
         },
         "responses": {
           "200": {
-            "description": "Daftar akun baru berisi kata sandi sementara (.xlsx)",
+            "description": "Jumlah baris yang diimpor",
             "content": {
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "format": "binary"
+                  "$ref": "#/components/schemas/ImportSummary"
                 }
               }
             }

@@ -1,111 +1,129 @@
 import { expect, test } from 'vitest'
-import { eq, sql } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { XLSX_MIME } from '../src/lib/openapi.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeStudent } from './helpers.ts'
 
 const app = createApp()
 
-const HEAD = ['Nama', 'Email', 'No HP', 'Jurusan', 'Jenjang', 'Angkatan', 'Kelas', 'NIM']
-const addStudent = async (cookie: string, json: object) => (await call(app, 'POST', '/api/students', { cookie, json })).json()
+const base = async (over: object = {}) => ({
+  nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', jurusanId: await jurusanId('FBS'), ...over,
+})
+const post = async (cookie: string, over: object = {}) => call(app, 'POST', '/api/students', { cookie, json: await base(over) })
+const patch = (cookie: string, id: string, json: object) => call(app, 'PATCH', `/api/students/${id}`, { cookie, json })
 
-test('each intake year, jurusan and level has its own NIM sequence', async () => {  // spec §9
+test('staff add a student with every field and no login is handed out', async () => {
+  const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: {
+    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1',
+    jurusanId: await jurusanId('FBS'), status: 'in_house', outstandingBalance: 4500000 } })
+  expect(res.status).toBe(201)
+  const s = await res.json()
+  expect(s).toMatchObject({ nim: '26FBS1001', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', status: 'in_house', outstandingBalance: 4500000, cohort: null })
+  expect(s.balanceUpdatedBy).toMatchObject({ name: expect.any(String) })
+  expect(s).not.toHaveProperty('temporaryPassword')
+  const [u] = await db.select().from(users).where(eq(users.id, s.userId))
+  expect(u).toMatchObject({ isActive: true, mustChangePassword: true })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
+  expect(log.after).toMatchObject({ nim: '26FBS1001', gender: 'p', outstandingBalance: 4500000 })
+})
+
+test('NIM is required and never generated', async () => {
+  const { nim: _nim, ...noNim } = await base()
+  const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: noNim })
+  expect(res.status).toBe(422)
+})
+
+test('a NIM or email already in use answers 409', async () => {
   const cookie = await cookieFor(app)
-  const fbsD2 = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026 })
-  const hkfD2 = await makeCohort({ jurusan: 'HKF', level: 'd2', intakeYear: 2026 })
-  const fbsD1 = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026 })
-  const nims = []
-  for (const cohortId of [fbsD2.id, fbsD2.id, hkfD2.id, fbsD1.id]) nims.push((await addStudent(cookie, { name: 'X', cohortId })).student.nim)
-  expect(nims).toEqual(['26FBS2001', '26FBS2002', '26HKF2001', '26FBS1001'])
+  expect((await post(cookie, { email: 'ayu@mail.test' })).status).toBe(201)
+  expect((await (await post(cookie, { name: 'Lain' })).json()).error.code).toBe('NIM_TAKEN')
+  expect((await (await post(cookie, { nim: '26FBS1002', email: 'AYU@mail.test' })).json()).error.code).toBe('EMAIL_TAKEN')
 })
 
-test('hand-entered NIMs are kept uppercase and the sequence continues after them', async () => {  // Review Focus 3
+test('an unknown jurusan or kelas answers 404', async () => {
   const cookie = await cookieFor(app)
-  const { id: cohortId } = await makeCohort()
-  expect((await addStudent(cookie, { name: 'A', cohortId, nim: ' 26fbs2005 ' })).student.nim).toBe('26FBS2005')
-  expect((await addStudent(cookie, { name: 'B', cohortId })).student.nim).toBe('26FBS2006')
-  expect((await addStudent(cookie, { name: 'C', cohortId, nim: '26FBS2005' })).error.code).toBe('NIM_TAKEN')
+  const none = '00000000-0000-4000-8000-000000000000'
+  expect((await (await post(cookie, { jurusanId: none })).json()).error.code).toBe('JURUSAN_NOT_FOUND')
+  expect((await (await post(cookie, { cohortId: none })).json()).error.code).toBe('COHORT_NOT_FOUND')
+  expect((await patch(cookie, none, { name: 'X' })).status).toBe(404)
 })
 
-test('students created at the same moment never share a NIM', async () => {  // spec §9, Review Focus 3
+test('a kelas must match jurusan, program and tahun masuk', async () => {
   const cookie = await cookieFor(app)
-  const { id: cohortId } = await makeCohort()
-  const made = await Promise.all(Array.from({ length: 5 }, (_, i) => addStudent(cookie, { name: `S${i}`, cohortId })))
-  expect(made.map((m) => m.student.nim).sort()).toEqual(['26FBS2001', '26FBS2002', '26FBS2003', '26FBS2004', '26FBS2005'])
+  const d2 = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A' })
+  const wrong = await post(cookie, { level: 'd1', cohortId: d2.id })
+  expect(wrong.status).toBe(400)
+  expect((await wrong.json()).error.code).toBe('COHORT_MISMATCH')
+  const ok = await post(cookie, { level: 'd2', cohortId: d2.id })
+  expect(ok.status).toBe(201)
+  const s = await ok.json()
+  expect(s.cohort.name).toBe('FBS D2 2026 A')
+  const moved = await patch(cookie, s.id, { intakeYear: 2025 })
+  expect(moved.status).toBe(400)
+  expect((await moved.json()).error.code).toBe('COHORT_MISMATCH')
+  const freed = await patch(cookie, s.id, { intakeYear: 2025, cohortId: null })
+  expect(freed.status).toBe(200)
+  expect((await freed.json()).cohort).toBeNull()
+  const history = await db.select().from(cohortMemberships).where(eq(cohortMemberships.studentProfileId, s.id))
+  expect(history.map((m) => m.endedAt === null)).toEqual([false])
 })
 
-test('the student import creates accounts and hands them over once as an xlsx', async () => {  // Review Focus 4
-  await makeCohort()
-  const file = await sheetFile([HEAD, ['Ayu', 'Ayu@Mail.test', 81234567890, 'FBS', 'D2', 2026, 'A', null], ['Bayu', null, null, 'fbs', 'd2', 2026, 'a', null]])
-  const res = await upload(app, '/api/students/import', { cookie: await cookieFor(app), file })
-  expect(res.status).toBe(200)
-  expect(res.headers.get('content-type')).toBe(XLSX_MIME)
-  expect(res.headers.get('cache-control')).toContain('no-store')
-  const [header, ...rows] = await readXlsx(res)
-  expect(header).toEqual(['NIM', 'Nama', 'Email', 'Kelas', 'Kata Sandi Sementara'])
-  expect(rows.map((r) => r.slice(0, 4))).toEqual([['26FBS2001', 'Ayu', 'ayu@mail.test', 'FBS D2 2026 A'], ['26FBS2002', 'Bayu', '', 'FBS D2 2026 A']])
-  const login = await call(app, 'POST', '/api/auth/login', { json: { identifier: rows[0][0], password: rows[0][4] } })
-  expect((await login.json()).user.mustChangePassword).toBe(true)
-  expect((await db.select().from(users).where(eq(users.email, 'ayu@mail.test')))[0].phone).toBe('081234567890')
-})
-
-test('a student import with one bad row writes nothing and uses up no NIM', async () => {  // spec §9, Review Focus 2
-  const { id: cohortId } = await makeCohort()
-  await makeStudent({ cohortId, nim: '25FBS2001', email: 'lama@mail.test' })
-  const before = await db.select().from(users)
-  const bad = await sheetFile([HEAD,
-    ['Ayu', 'ayu@mail.test', null, 'FBS', 'D2', 2026, 'A', null],
-    ['Bayu', null, null, 'FBS', 'D2', 2026, 'Z', null],
-    ['Citra', 'AYU@mail.test', null, 'FBS', 'D2', 2026, 'A', null],
-    ['Dewi', null, null, 'FBS', 'D2', 2026, 'A', '25fbs2001'],
-    ['Eka', 'lama@mail.test', '12', 'FBS', 'D2', 2026, 'A', null],
-  ])
-  const cookie = await cookieFor(app)
-  expect((await (await upload(app, '/api/students/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
-    { row: 3, column: 'Kelas', message: 'Kelas FBS D2 2026 Z tidak ditemukan' },
-    { row: 4, column: 'Email', message: 'Email ayu@mail.test muncul lebih dari sekali' },
-    { row: 5, column: 'NIM', message: 'NIM sudah digunakan' },
-    { row: 6, column: 'Email', message: 'Email sudah digunakan' },
-    { row: 6, column: 'No HP', message: 'Nomor HP tidak valid' },
-  ])
-  expect(await db.select().from(users)).toHaveLength(before.length + 1) // only cookieFor's user
-  const ok = await upload(app, '/api/students/import', { cookie, file: await sheetFile([HEAD, ['Ayu', null, null, 'FBS', 'D2', 2026, 'A', null]]) })
-  expect((await readXlsx(ok))[1][0]).toBe('26FBS2001')
-})
-
-test('in an import, rows with a NIM are saved before NIMs are generated', async () => {
-  await makeCohort()
-  const file = await sheetFile([HEAD, ['Ayu', null, null, 'FBS', 'D2', 2026, 'A', null], ['Bayu', null, null, 'FBS', 'D2', 2026, 'A', '26FBS2001']])
-  const rows = (await readXlsx(await upload(app, '/api/students/import', { cookie: await cookieFor(app), file }))).slice(1)
-  expect(rows.map((r) => [r[1], r[0]])).toEqual([['Ayu', '26FBS2002'], ['Bayu', '26FBS2001']])
-})
-
-test('moving a student keeps the old membership, and the cohort must match', async () => {
+test('moving a student keeps the old membership', async () => {
   const cookie = await cookieFor(app)
   const a = await makeCohort({ label: 'A' })
   const b = await makeCohort({ label: 'B' })
-  const other = await makeCohort({ jurusan: 'HKF' })
-  const { student } = await addStudent(cookie, { name: 'Ayu', cohortId: a.id })
-  expect((await (await call(app, 'PATCH', `/api/students/${student.id}`, { cookie, json: { cohortId: b.id } })).json()).cohort.name).toBe('FBS D2 2026 B')
-  const history = await db.select().from(cohortMemberships).where(eq(cohortMemberships.studentProfileId, student.id))
+  const s = await (await post(cookie, { level: 'd2', cohortId: a.id })).json()
+  expect((await (await patch(cookie, s.id, { cohortId: b.id })).json()).cohort.name).toBe('FBS D2 2026 B')
+  const history = await db.select().from(cohortMemberships).where(eq(cohortMemberships.studentProfileId, s.id))
   expect(history.map((m) => [m.cohortId, m.endedAt === null])).toEqual(expect.arrayContaining([[a.id, false], [b.id, true]]))
-  expect((await (await call(app, 'PATCH', `/api/students/${student.id}`, { cookie, json: { cohortId: other.id } })).json()).error.code).toBe('COHORT_MISMATCH')
 })
 
-test('a user has at most one aktif profile, enforced by the database', async () => {
-  const { id: cohortId } = await makeCohort()
-  const s = await makeStudent({ cohortId, nim: '26FBS2001' })
-  await expect(makeStudent({ cohortId, nim: '26FBS2002', userId: s.userId })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_one_aktif' } })
-  await makeStudent({ cohortId, nim: '26FBS2003', userId: s.userId, status: 'lulus' })
+test('changing the balance stamps who and when; other edits do not', async () => {
+  const cookie = await cookieFor(app)
+  const s = await (await post(cookie, { outstandingBalance: 4500000 })).json()
+  const renamed = await (await patch(cookie, s.id, { name: 'Ayu Baru' })).json()
+  expect(renamed.name).toBe('Ayu Baru')
+  expect(renamed.balanceUpdatedAt).toBe(s.balanceUpdatedAt)
+  await new Promise((r) => setTimeout(r, 15))
+  const paid = await (await patch(cookie, s.id, { outstandingBalance: 0 })).json()
+  expect(paid.outstandingBalance).toBe(0)
+  expect(new Date(paid.balanceUpdatedAt).getTime()).toBeGreaterThan(new Date(s.balanceUpdatedAt).getTime())
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id))
+  expect(log.before).toEqual({ outstandingBalance: 4500000 })
+  expect(log.after).toEqual({ outstandingBalance: 0 })
 })
 
-test('Keuangan can list students but not add them', async () => {
-  const cookie = await cookieFor(app, 'staf_keuangan')
-  expect((await call(app, 'GET', '/api/students?status=aktif', { cookie })).status).toBe(200)
-  expect((await call(app, 'POST', '/api/students', { cookie, json: { name: 'X', cohortId: (await makeCohort()).id } })).status).toBe(403)
+test('a user can be in house, training or on leave under one NIM only', async () => {
+  const cookie = await cookieFor(app)
+  const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const older = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'alumni' })
+  const res = await patch(cookie, older.profileId, { status: 'training' })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
+  expect((await patch(cookie, older.profileId, { status: 'on_board' })).status).toBe(200)
+})
+
+test('a user has at most one current profile, enforced by the database', async () => {
+  const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await expect(makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_one_current' } })
+  await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'landbase' })
+})
+
+test.each(['staf_keuangan', 'admin_sistem'] as const)('%s cannot create or edit', async (role) => {
+  const cookie = await cookieFor(app, role)
+  expect((await post(cookie)).status).toBe(403)
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  expect((await patch(cookie, s.profileId, { name: 'X' })).status).toBe(403)
+})
+
+test('Keuangan can list students', async () => {
+  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', outstandingBalance: 100 })
+  const res = await call(app, 'GET', '/api/students?status=in_house', { cookie: await cookieFor(app, 'staf_keuangan') })
+  expect(res.status).toBe(200)
+  expect((await res.json()).items[0]).toMatchObject({ nim: '26FBS1001', gender: 'l', outstandingBalance: 100, balanceUpdatedBy: null })
 })
 
 test('a cohort that still has a student cannot be deleted', async () => {
@@ -121,40 +139,20 @@ test.each([
   { field: 'email', json: { email: 'ayu@mail.test' }, code: 'EMAIL_TAKEN' },
 ])('a $field taken while the student is being created answers $code, not 500', async ({ json, code }) => {
   const cookie = await cookieFor(app)
-  const { id: cohortId } = await makeCohort()
   let res!: Promise<Response>
   await db.transaction(async (tx) => {
     const [u] = await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', passwordHash: 'x' }).returning({ id: users.id })
-    await tx.insert(studentProfiles).values({ userId: u.id, nim: '26FBS2005', jurusanId: await jurusanId('FBS'), level: 'd2' })
-    res = call(app, 'POST', '/api/students', { cookie, json: { name: 'Ayu', cohortId, ...json } })
+    await tx.insert(studentProfiles).values({ userId: u.id, nim: '26FBS2005', jurusanId: await jurusanId('FBS'), level: 'd2', gender: 'l', intakeYear: 2026, intakeTerm: 'ganjil' })
+    res = post(cookie, { nim: '26FBS9999', ...json })
     // Commit once the request waits on this transaction, so its pre-check has already passed
     while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
   })
   expect((await (await res).json()).error.code).toBe(code)
 })
 
-test('a full NIM sequence answers NIM_EXHAUSTED', async () => {
-  const { id: cohortId } = await makeCohort()
-  await makeStudent({ cohortId, nim: '26FBS2999' })
-  expect((await addStudent(await cookieFor(app), { name: 'X', cohortId })).error.code).toBe('NIM_EXHAUSTED')
-})
-
-test('making a second profile aktif answers ANOTHER_PROFILE_ACTIVE', async () => {
-  const { id: cohortId } = await makeCohort()
-  const s = await makeStudent({ cohortId, nim: '24FBS1001' })
-  const older = await makeStudent({ cohortId, nim: '26FBS2001', userId: s.userId, status: 'lulus' })
-  const res = await call(app, 'PATCH', `/api/students/${older.profileId}`, { cookie: await cookieFor(app), json: { status: 'aktif' } })
-  expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
-})
-
-test('a hand-entered NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', async () => {
+test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', async () => {
   const cookie = await cookieFor(app)
-  const { id: cohortId } = await makeCohort()
-  for (const nim of ['26FBS 2001', 'a@b', 'AB', 'A'.repeat(21)]) expect((await call(app, 'POST', '/api/students', { cookie, json: { name: 'X', cohortId, nim } })).status).toBe(422)
-  expect((await addStudent(cookie, { name: 'Legacy', cohortId, nim: ' 2024.fbs/001 ' })).student.nim).toBe('2024.FBS/001')
-  const file = await sheetFile([HEAD, ['Ayu', null, null, 'FBS', 'D2', 2026, 'A', '26FBS 2001']])
-  expect((await (await upload(app, '/api/students/import', { cookie, file })).json()).error.details.errors).toEqual([
-    { row: 2, column: 'NIM', message: 'NIM hanya boleh huruf, angka, titik, garis miring atau tanda hubung, 3-20 karakter' },
-  ])
-  await expect(makeStudent({ cohortId, nim: '26FBS 2002' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_nim_format' } })
+  for (const nim of ['26FBS 2001', 'a@b', 'AB', 'A'.repeat(21)]) expect((await post(cookie, { nim })).status).toBe(422)
+  expect((await (await post(cookie, { nim: ' 2024.fbs/001 ' })).json()).nim).toBe('2024.FBS/001')
+  await expect(makeStudent({ nim: '26FBS 2002', jurusan: 'FBS', level: 'd1' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_nim_format' } })
 })

@@ -9,7 +9,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../src/modules/cur
 import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
-import type { StudentStatus } from '../src/modules/students/schema.ts'
+import type { Gender, StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import type { AppEnv, Level, Role } from '../src/types.ts'
@@ -102,15 +102,29 @@ export async function makeCohort(opts: { jurusan?: string; level?: Level; intake
   return row
 }
 
-// A mahasiswa user with a known password, unless userId is given (then email and password are empty)
-export async function makeStudent(opts: { cohortId: string; nim: string; email?: string; status?: StudentStatus; userId?: string }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
-  const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ email: opts.email, roles: ['mahasiswa'] })
-  const [cohort] = await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId))
+// A mahasiswa user with a known password, unless userId is given (then email and password are empty).
+// With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
+export async function makeStudent(opts: {
+  nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
+  gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number
+}): Promise<{ userId: string; profileId: string; email: string; password: string }> {
+  const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
+  const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
   const [profile] = await db
     .insert(studentProfiles)
-    .values({ userId: user.id, nim: opts.nim, jurusanId: cohort.jurusanId, level: cohort.level, status: opts.status ?? 'aktif' })
+    .values({
+      userId: user.id,
+      nim: opts.nim,
+      jurusanId: cohort?.jurusanId ?? (await jurusanId(opts.jurusan!)),
+      level: cohort?.level ?? opts.level!,
+      gender: opts.gender ?? 'l',
+      intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
+      intakeTerm: opts.intakeTerm ?? 'ganjil',
+      outstandingBalance: opts.outstandingBalance ?? 0,
+      status: opts.status ?? 'in_house',
+    })
     .returning({ id: studentProfiles.id })
-  await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
+  if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
   return { userId: user.id, profileId: profile.id, email: user.email, password: user.password }
 }
 

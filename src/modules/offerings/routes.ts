@@ -93,7 +93,7 @@ const enrollRoute = createRoute({
   request: { params: IdParam, body: { content: json(z.object({ studentProfileId: z.uuid() })), required: true } },
   responses: {
     201: { content: json(ClassOfferingDetail), description: 'Mahasiswa ditambahkan ke kelas kuliah' },
-    400: errors('Mahasiswa tidak berstatus aktif'), ...authErrors,
+    400: errors('Mahasiswa tidak berstatus In house'), ...authErrors,
     404: errors('Kelas kuliah atau mahasiswa tidak ditemukan'), 409: errors('Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini'), 422: errors('Data tidak valid'),
   },
 })

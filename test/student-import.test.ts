@@ -1,0 +1,91 @@
+import { expect, test } from 'vitest'
+import { asc } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { call, cookieFor, makeCohort, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+
+const app = createApp()
+
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas']
+const run = async (rows: (string | number)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
+const errorsOf = async (res: Response) => (await res.json()).error.details.errors
+
+test('rows typed by hand with odd casing and Excel-style amounts import', async () => {
+  const res = await run([
+    ['26fbs1001', 'Ayu', 'perempuan', 2026, 'GENAP', 'd1', ' FBS ', 'in house', 4500000, '', '', ''],
+    ['26FBS1002', 'Budi', 'L', 2026, 'Genap', 'D1', 'FBS', 'On  Board', 'Rp 4.500.000', '', '', ''],
+    ['26HK1001', 'Citra', 'Laki-laki', 2025, 'ganjil', 'D2', 'HK', 'Alumni', '', '', '', ''],
+  ])
+  expect(await res.json()).toEqual({ imported: 3 })
+  const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
+  expect(rows.map((r) => [r.nim, r.gender, r.intakeTerm, r.status, r.outstandingBalance])).toEqual([
+    ['26FBS1001', 'p', 'genap', 'in_house', 4500000],
+    ['26FBS1002', 'l', 'genap', 'on_board', 4500000],
+    ['26HK1001', 'l', 'ganjil', 'alumni', 0],
+  ])
+  expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
+})
+
+test('bad cells are listed by row and column and nothing is written', async () => {
+  let n = 0
+  const bad = (over: Partial<Record<string, string | number>>) => {
+    const ok: Record<string, string | number> = { NIM: `26FBS10${++n}`, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Gelombang: 'Ganjil', Program: 'D1', Jurusan: 'FBS', 'Status pendidikan': 'In house', 'Sisa tagihan': 0, Email: '', 'No HP': '', Kelas: '' }
+    return header.map((h) => ({ ...ok, ...over })[h]!)
+  }
+  const res = await run([
+    bad({ Gender: 'X' }),
+    bad({ Gelombang: 'Musim' }),
+    bad({ Program: 'D4' }),
+    bad({ Jurusan: 'ABC' }),
+    bad({ 'Status pendidikan': 'Lulus' }),
+    bad({ 'Sisa tagihan': '4.500.000,50' }),
+    bad({ 'Sisa tagihan': '-200' }),
+    bad({ 'Sisa tagihan': 'abc' }),
+    bad({ NIM: '' }),
+  ])
+  expect(res.status).toBe(422)
+  const money = 'Sisa tagihan harus angka rupiah, contoh 4500000'
+  expect(await errorsOf(res)).toEqual([
+    { row: 2, column: 'Gender', message: 'Gender harus Laki-laki atau Perempuan' },
+    { row: 3, column: 'Gelombang', message: 'Gelombang harus Ganjil atau Genap' },
+    { row: 4, column: 'Program', message: 'Program harus D1, D2 atau D3' },
+    { row: 5, column: 'Jurusan', message: 'Jurusan tidak ditemukan' },
+    { row: 6, column: 'Status pendidikan', message: 'Status harus salah satu: In house, Training, On board, Landbase, Alumni, Cuti, Keluar' },
+    { row: 7, column: 'Sisa tagihan', message: money },
+    { row: 8, column: 'Sisa tagihan', message: money },
+    { row: 9, column: 'Sisa tagihan', message: money },
+    { row: 10, column: 'NIM', message: 'Wajib diisi' },
+  ])
+  expect(await db.select().from(studentProfiles)).toEqual([])
+})
+
+test('an existing NIM, a NIM twice in the file, or an unknown kelas is a row error', async () => {
+  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', email: 'lama@mail.test' })
+  const res = await run([
+    ['26FBS1001', 'Ayu', 'P', 2026, 'Ganjil', 'D1', 'FBS', 'In house', 0, '', '', ''],
+    ['26fbs1002 ', 'Budi', 'L', 2026, 'Ganjil', 'D1', 'FBS', 'In house', 0, '', '', ''],
+    ['26FBS1002', 'Citra', 'P', 2026, 'Ganjil', 'D1', 'FBS', 'In house', 0, '', '', ''],
+    ['26FBS1003', 'Dewi', 'P', 2026, 'Ganjil', 'D1', 'FBS', 'In house', 0, 'lama@mail.test', '', ''],
+    ['26FBS1004', 'Eka', 'P', 2026, 'Ganjil', 'D1', 'FBS', 'In house', 0, '', '', 'Z'],
+  ])
+  expect(await errorsOf(res)).toEqual([
+    { row: 2, column: 'NIM', message: 'NIM sudah digunakan' },
+    { row: 4, column: 'NIM', message: 'NIM 26FBS1002 muncul lebih dari sekali' },
+    { row: 5, column: 'Email', message: 'Email sudah digunakan' },
+    { row: 6, column: 'Kelas', message: 'Kelas FBS D1 2026 Z tidak ditemukan' },
+  ])
+})
+
+test('a kelas label places the student in the matching kelas', async () => {
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  const res = await run([['26FBS1001', 'Ayu', 'P', 2026, 'Ganjil', 'D1', 'FBS', 'In house', 0, '', '', 'a']])
+  expect(await res.json()).toEqual({ imported: 1 })
+  const list = await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })
+  expect((await list.json()).items[0].cohort).toEqual({ id: kelas.id, name: 'FBS D1 2026 A' })
+})
+
+test('the template has the student columns in order', async () => {
+  const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas'])
+})

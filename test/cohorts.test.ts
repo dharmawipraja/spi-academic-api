@@ -30,8 +30,8 @@ test('the current semester must fit the level', async () => {
 })
 
 test('a jurusan that still has cohorts cannot be deleted', async () => {
-  await makeCohort({ jurusan: 'HKF' })
-  const res = await call(app, 'DELETE', `/api/jurusan/${await jurusanId('HKF')}`, { cookie: await cookieFor(app) })
+  await makeCohort({ jurusan: 'HK' })
+  const res = await call(app, 'DELETE', `/api/jurusan/${await jurusanId('HK')}`, { cookie: await cookieFor(app) })
   expect((await res.json()).error.code).toBe('JURUSAN_IN_USE')
 })
 

@@ -7,7 +7,8 @@ import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { LEVELS, STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { studentStatusEnum } from './schema.ts'
+import { termKindEnum } from '../terms/schema.ts'
+import { genderEnum, studentStatusEnum } from './schema.ts'
 import { STUDENT_COLUMNS, StudentSummary, createStudent, importStudents, listStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
@@ -30,6 +31,21 @@ const listRoute = createRoute({
   responses: { 200: { content: json(pageSchema(StudentSummary).openapi('StudentPage')), description: 'Daftar mahasiswa' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
+const Fields = {
+  nim: Nim,
+  name: Name,
+  gender: z.enum(genderEnum.enumValues),
+  intakeYear: z.number().int().min(2000).max(2100),
+  intakeTerm: z.enum(termKindEnum.enumValues),
+  level: z.enum(LEVELS),
+  jurusanId: z.uuid(),
+  status: Status,
+  outstandingBalance: z.number().int().min(0).max(1_000_000_000_000),
+  email: Email.nullable(),
+  phone: Phone.nullable(),
+  cohortId: z.uuid().nullable(),
+}
+
 const createStudentRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -38,20 +54,22 @@ const createStudentRoute = createRoute({
   request: {
     body: {
       content: json(z.object({
-        name: Name,
-        email: Email.nullable().optional(),
-        phone: Phone.nullable().optional(),
-        cohortId: z.uuid(),
-        nim: Nim.optional(),
+        ...Fields,
+        status: Status.optional(),
+        outstandingBalance: Fields.outstandingBalance.optional(),
+        email: Fields.email.optional(),
+        phone: Fields.phone.optional(),
+        cohortId: Fields.cohortId.optional(),
       })),
       required: true,
     },
   },
   responses: {
-    201: { content: json(z.object({ student: StudentSummary, temporaryPassword: z.string() })), description: 'Mahasiswa dibuat; kata sandi sementara hanya tampil sekali' },
+    201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa'),
     ...authErrors,
-    404: errors('Kelas tidak ditemukan'),
-    409: errors('NIM atau email sudah digunakan, atau nomor urut NIM sudah habis'),
+    404: errors('Jurusan atau kelas tidak ditemukan'),
+    409: errors('NIM atau email sudah digunakan'),
     422: errors('Data tidak valid'),
   },
 })
@@ -63,23 +81,14 @@ const updateRoute = createRoute({
   path: '/{id}',
   request: {
     params: IdParam,
-    body: {
-      content: json(z.object({
-        name: Name.optional(),
-        email: Email.nullable().optional(),
-        phone: Phone.nullable().optional(),
-        cohortId: z.uuid().optional(),
-        status: Status.optional(),
-      })),
-      required: true,
-    },
+    body: { content: json(z.object(Fields).partial()), required: true },
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan dan jenjang mahasiswa'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa'),
     ...authErrors,
-    404: errors('Mahasiswa atau kelas tidak ditemukan'),
-    409: errors('Email sudah digunakan, atau mahasiswa ini sudah punya data aktif lain'),
+    404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
+    409: errors('NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti'),
     422: errors('Data tidak valid'),
   },
 })
@@ -93,6 +102,6 @@ export const studentRoutes = createRouter()
     middleware: allow('staf_akademik'),
     columns: STUDENT_COLUMNS,
     templateFilename: 'template-mahasiswa.xlsx',
-    returns: 'accounts',
+    returns: 'summary',
     run: importStudents,
   }))

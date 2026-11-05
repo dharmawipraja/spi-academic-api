@@ -20,7 +20,7 @@ import { terms } from '../terms/schema.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
 // Phase 5 adds 'ojt'
-export const STUDYING_STATUSES: StudentStatus[] = ['aktif']
+export const STUDYING_STATUSES: StudentStatus[] = ['in_house']
 
 const CohortRef = z.object({ id: z.string(), name: z.string() })
 
@@ -311,7 +311,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       // Locking the student serialises two adds for the same person
       const [student] = await tx.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
       if (!student) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
-      if (!STUDYING_STATUSES.includes(student.status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', 'Mahasiswa tidak berstatus aktif')
+      if (!STUDYING_STATUSES.includes(student.status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', 'Mahasiswa tidak berstatus In house')
       const held = await tx
         .select({ offeringId: enrollments.offeringId })
         .from(enrollments)

@@ -1,11 +1,30 @@
 import { sql } from 'drizzle-orm'
-import { check, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { bigint, check, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
+import { termKindEnum } from '../terms/schema.ts'
 
-export const studentStatusEnum = pgEnum('student_status', ['aktif', 'cuti', 'lulus', 'keluar'])
+export const studentStatusEnum = pgEnum('student_status', ['in_house', 'training', 'on_board', 'landbase', 'alumni', 'cuti', 'keluar'])
 export type StudentStatus = (typeof studentStatusEnum.enumValues)[number]
+
+export const genderEnum = pgEnum('gender', ['l', 'p'])
+export type Gender = (typeof genderEnum.enumValues)[number]
+
+// Statuses where the student is still with SPI; a user may hold one such profile at a time
+export const CURRENT_STATUSES: readonly StudentStatus[] = ['in_house', 'training', 'cuti']
+
+export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
+  in_house: 'In house',
+  training: 'Training',
+  on_board: 'On board',
+  landbase: 'Landbase',
+  alumni: 'Alumni',
+  cuti: 'Cuti',
+  keluar: 'Keluar',
+}
+export const GENDER_LABELS: Record<Gender, string> = { l: 'Laki-laki', p: 'Perempuan' }
+export const TERM_LABELS = { ganjil: 'Ganjil', genap: 'Genap' } as const
 
 export const studentProfiles = pgTable('student_profiles', {
   id: uuid().primaryKey().defaultRandom(),
@@ -13,13 +32,21 @@ export const studentProfiles = pgTable('student_profiles', {
   nim: text().notNull().unique(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
   level: levelEnum().notNull(),
-  status: studentStatusEnum().notNull().default('aktif'),
+  gender: genderEnum().notNull(),
+  intakeYear: integer().notNull(),
+  intakeTerm: termKindEnum().notNull(),
+  status: studentStatusEnum().notNull().default('in_house'),
+  outstandingBalance: bigint({ mode: 'number' }).notNull().default(0),
+  balanceUpdatedAt: timestamp({ withTimezone: true }),
+  balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('student_profiles_nim_normalized', sql`${t.nim} = upper(btrim(${t.nim}))`),
   check('student_profiles_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
-  uniqueIndex('student_profiles_one_aktif').on(t.userId).where(sql`${t.status} = 'aktif'`),
+  check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
+  check('student_profiles_balance_min', sql`${t.outstandingBalance} >= 0`),
+  uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
 ])
 
 // The row is created when the membership starts, so startedAt doubles as its creation time
