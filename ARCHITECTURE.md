@@ -97,7 +97,7 @@ drizzle/     generated migrations
 | Charts | shadcn charts (Recharts) | Only the Pimpinan dashboard. |
 | Dates | `Intl.DateTimeFormat` | Shown in `Asia/Makassar`. No date library until a task needs date arithmetic, and then `date-fns`. |
 | Error tracking | `@sentry/react` | Only when `VITE_SENTRY_DSN` is set. |
-| Tests | `vitest`; Playwright from Phase 5 | Unit tests for logic in `src/lib/`; one end-to-end test through the KRS-to-KHS flow. |
+| Tests | `vitest`; Playwright from Phase 4 | Unit tests for logic in `src/lib/`; one end-to-end test through the spine: generate classes, the lecturer grades and publishes, the student sees the grade. |
 
 ### Layout
 
@@ -168,7 +168,7 @@ src/
 - Public routes (no login) are a fixed list. Adding one means adding it here:
   - `GET /api/health`
   - `POST /api/auth/login`
-  - from Phase 4, the applicant self-registration routes: listing open admission periods, and creating an applicant account
+  - when PMB comes back (deferred, see the spec), the applicant self-registration routes: listing open admission periods, and creating an applicant account
 - Every other route uses `requireAuth`, which also enforces the forced password change. Only `me`, `logout` and `change-password` use `requireSession` instead.
 - Public write routes are limited per IP. They use the same audit-log counting as the login limit, plus a hidden honeypot field that real users leave empty. A CAPTCHA (Cloudflare Turnstile) gets added only if abuse actually happens.
 - Role checks use `requireRole(...)` on the route. Ownership checks (a lecturer's own offering, a student's own bill) happen in the service, using the user from the session, never an ID sent by the client.
@@ -240,7 +240,7 @@ There is no staging server. Before deploying, run the production stack locally w
 - How to restore is in `deploy/README.md`, and it gets tested once before go-live.
 
 ### 8.6 Deploying
-- Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live 1.
+- Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
 - `deploy/deploy.sh user@host` syncs the API source, builds the web app locally, syncs `dist/`, and runs `docker compose up -d --build` on the server. Migrations run when the API container starts.
 - Seed the first admin with `docker compose -f compose.prod.yml exec api node src/scripts/seed-admin.ts --email ... --name ...`.
 
