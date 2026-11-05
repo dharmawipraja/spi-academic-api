@@ -112,3 +112,21 @@ test('a semester, kelas or course that classes point at cannot be deleted', asyn
   }
   expect((await (await call(app, 'DELETE', `/api/terms/${term.id}`, { cookie })).json()).error.code).toBe('TERM_IN_USE')
 })
+
+test('a past term keeps the semester it was generated for, and never moves the cohort backwards', async () => {
+  const { cohort, term, cookie } = await setup()
+  await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
+  await makePackage({ semester: 2, courseIds: [(await makeCourse('MK201')).id] })
+  const genap = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  await gen(cookie, genap.id, [{ cohortId: cohort.id, semester: 2 }])
+  const current = async () => (await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester
+  expect(await current()).toBe(2)
+  const plan = await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()
+  expect(plan.items[0]).toMatchObject({ proposedSemester: 1, generated: true, packageCourses: 2 })
+  expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: null })
+  expect(await current()).toBe(2)
+  expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 2 }])).json()).items[0].skipped).toBe('Kelas kuliah semester ini sudah dibuat untuk semester 1. Hapus dulu untuk mengganti semester.')
+  const old = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  await gen(cookie, old.id, [{ cohortId: cohort.id, semester: 1 }])
+  expect(await current()).toBe(2)
+})

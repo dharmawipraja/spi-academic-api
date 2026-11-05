@@ -15,7 +15,7 @@ export type Term = z.infer<typeof Term>
 const notFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
 const exists = () => new AppError(409, 'TERM_EXISTS', 'Semester ini sudah ada')
 
-const view = (r: typeof terms.$inferSelect): Term => ({
+export const termView = (r: typeof terms.$inferSelect): Term => ({
   id: r.id,
   academicYear: r.academicYear,
   kind: r.kind,
@@ -27,7 +27,7 @@ const view = (r: typeof terms.$inferSelect): Term => ({
 export async function listTerms(q: { page: number; pageSize: number }) {
   const [{ total }] = await db.select({ total: count() }).from(terms)
   const rows = await db.select().from(terms).orderBy(desc(terms.academicYear), desc(terms.kind)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
-  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
+  return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
 
 export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap' }, actor: Actor): Promise<Term> {
@@ -35,7 +35,7 @@ export async function createTerm(input: { academicYear: number; kind: 'ganjil' |
     return await db.transaction(async (tx) => {
       const [row] = await tx.insert(terms).values(input).returning()
       await recordAudit({ actorId: actor.id, action: 'term.created', entityType: 'term', entityId: row.id, after: input, ip: actor.ip }, tx)
-      return view(row)
+      return termView(row)
     })
   } catch (err) {
     throw pgError(err).code === '23505' ? exists() : err
@@ -52,7 +52,7 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.isActive, true))
     const [row] = await tx.update(terms).set({ isActive: true, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id }, ip: actor.ip }, tx)
-    return view(row)
+    return termView(row)
   })
 }
 
@@ -63,7 +63,7 @@ export async function deleteTerm(id: string, actor: Actor): Promise<void> {
       if (!row) throw notFound()
       if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
       await tx.delete(terms).where(eq(terms.id, id))
-      await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: view(row), ip: actor.ip }, tx)
+      await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: termView(row), ip: actor.ip }, tx)
     })
   } catch (err) {
     throw pgError(err).code === '23503' ? new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki kelas kuliah') : err

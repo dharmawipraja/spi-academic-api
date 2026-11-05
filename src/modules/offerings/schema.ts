@@ -11,9 +11,13 @@ export const classOfferings = pgTable('class_offerings', {
   termId: uuid().notNull().references(() => terms.id, { onDelete: 'restrict' }),
   cohortId: uuid().notNull().references(() => cohorts.id, { onDelete: 'restrict' }),
   courseId: uuid().notNull().references(() => courses.id, { onDelete: 'restrict' }),
+  semester: integer().notNull(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-}, (t) => [unique('class_offerings_term_cohort_course_key').on(t.termId, t.cohortId, t.courseId)])
+}, (t) => [
+  unique('class_offerings_term_cohort_course_key').on(t.termId, t.cohortId, t.courseId),
+  check('class_offerings_semester_min', sql`${t.semester} >= 1`),
+])
 
 export const offeringLecturers = pgTable('offering_lecturers', {
   offeringId: uuid().notNull().references(() => classOfferings.id, { onDelete: 'cascade' }),

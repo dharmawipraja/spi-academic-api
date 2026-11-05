@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -11,7 +11,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../curriculum/sche
 import { jurusan } from '../jurusan/schema.ts'
 import { cohortMemberships, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { Term } from '../terms/service.ts'
+import { Term, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
 
@@ -42,14 +42,6 @@ export type GenerateClassesResult = z.infer<typeof GenerateClassesResult>
 const termNotFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 
-const termView = (r: typeof terms.$inferSelect): Term => ({
-  id: r.id,
-  academicYear: r.academicYear,
-  kind: r.kind,
-  name: `${r.kind === 'ganjil' ? 'Ganjil' : 'Genap'} ${r.academicYear}/${r.academicYear + 1}`,
-  isActive: r.isActive,
-})
-
 const pkgKey = (jurusanId: string, level: string, semester: number) => `${jurusanId}|${level}|${semester}`
 
 export async function planClasses(termId: string): Promise<ClassPlan> {
@@ -62,16 +54,23 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     .innerJoin(studentProfiles, eq(studentProfiles.id, cohortMemberships.studentProfileId))
     .where(and(isNull(cohortMemberships.endedAt), inArray(studentProfiles.status, STUDYING_STATUSES)))
     .groupBy(cohortMemberships.cohortId)
-  const generated = new Set((await db.selectDistinct({ id: classOfferings.cohortId }).from(classOfferings).where(eq(classOfferings.termId, termId))).map((r) => r.id))
-  // terms.kind is ganjil then genap, so an earlier term is an earlier year, or ganjil of the same year when this one is genap
-  const earlier = new Set((await db
-    .selectDistinct({ id: classOfferings.cohortId })
+  // ganjil comes before genap within a year
+  const rank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
+  const history = await db
+    .select({ cohortId: classOfferings.cohortId, semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
     .from(classOfferings)
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
-    .where(term.kind === 'genap' ? or(lt(terms.academicYear, term.academicYear), and(eq(terms.academicYear, term.academicYear), eq(terms.kind, 'ganjil'))) : lt(terms.academicYear, term.academicYear))).map((r) => r.id))
+    .where(lte(terms.academicYear, term.academicYear))
+  // Stored semester of the cohort's offerings in this term, and in the latest earlier term
+  const here = new Map<string, number>()
+  const before = new Map<string, { rank: number; semester: number }>()
+  for (const h of history) {
+    if (h.termId === termId) here.set(h.cohortId, h.semester)
+    else if (rank(h) < rank(term) && rank(h) > (before.get(h.cohortId)?.rank ?? -1)) before.set(h.cohortId, { rank: rank(h), semester: h.semester })
+  }
   const students = new Map(studying.map((r) => [r.cohortId, r.n]))
 
-  const ids = [...new Set([...students.keys(), ...generated])]
+  const ids = [...new Set([...students.keys(), ...here.keys()])]
   if (!ids.length) return { term: termView(term), items: [] }
   const rows = await db
     .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, currentSemester: cohorts.currentSemester })
@@ -88,8 +87,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   return {
     term: termView(term),
     items: rows.map((r) => {
-      const isGenerated = generated.has(r.id)
-      const proposedSemester = !isGenerated && earlier.has(r.id) ? r.currentSemester + 1 : r.currentSemester
+      const stored = here.get(r.id)
+      const proposedSemester = stored ?? (before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester)
       return {
         cohort: { id: r.id, name: cohortName({ ...r, jurusanCode: r.jurusanCode }) },
         level: r.level,
@@ -97,7 +96,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         currentSemester: r.currentSemester,
         proposedSemester,
         maxSemester: LEVEL_SEMESTERS[r.level],
-        generated: isGenerated,
+        generated: stored !== undefined,
         packageCourses: sizes.get(pkgKey(r.jurusanId, r.level, proposedSemester)) ?? 0,
       }
     }),
@@ -106,8 +105,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
 
 export async function generateClasses(input: { termId: string; cohorts: { cohortId: string; semester: number }[] }, actor: Actor): Promise<GenerateClassesResult> {
   return db.transaction(async (tx) => {
-    const [term] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.id, input.termId)).for('share')
-    if (!term) throw termNotFound()
+    const [thisTerm] = await tx.select().from(terms).where(eq(terms.id, input.termId)).for('share')
+    if (!thisTerm) throw termNotFound()
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
@@ -133,15 +132,22 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .innerJoin(curriculumPackageCourses, eq(curriculumPackageCourses.packageId, curriculumPackages.id))
         .where(and(eq(curriculumPackages.jurusanId, c.jurusanId), eq(curriculumPackages.level, c.level), eq(curriculumPackages.semester, semester)))
       if (!pkgCourses.length) { skip(`Paket kurikulum semester ${semester} belum ada`); continue }
-      const [{ n: existing }] = await tx.select({ n: count() }).from(classOfferings).where(and(eq(classOfferings.termId, input.termId), eq(classOfferings.cohortId, cohortId)))
-      if (existing > 0 && semester !== c.currentSemester) {
-        skip(`Kelas kuliah semester ini sudah dibuat untuk semester ${c.currentSemester}. Hapus dulu untuk mengganti semester.`)
+      const history = await tx
+        .selectDistinct({ semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
+        .from(classOfferings)
+        .innerJoin(terms, eq(terms.id, classOfferings.termId))
+        .where(eq(classOfferings.cohortId, cohortId))
+      const rank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
+      const storedHere = history.find((h) => h.termId === input.termId)?.semester
+      if (storedHere !== undefined && semester !== storedHere) {
+        skip(`Kelas kuliah semester ini sudah dibuat untuk semester ${storedHere}. Hapus dulu untuk mengganti semester.`)
         continue
       }
+      const termRank = rank(thisTerm)
 
       const created = await tx
         .insert(classOfferings)
-        .values(pkgCourses.map((p) => ({ termId: input.termId, cohortId, courseId: p.courseId })))
+        .values(pkgCourses.map((p) => ({ termId: input.termId, cohortId, courseId: p.courseId, semester })))
         .onConflictDoNothing()
         .returning({ id: classOfferings.id })
       // Every offering the cohort has in this term, so a re-run also enrolls members who joined since
@@ -157,7 +163,8 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         )
         .onConflictDoNothing()
         .returning({ id: enrollments.id })
-      if (semester !== c.currentSemester) await tx.update(cohorts).set({ currentSemester: semester, updatedAt: new Date() }).where(eq(cohorts.id, cohortId))
+      // A past term must not move the cohort backwards
+      if (semester !== c.currentSemester && !history.some((h) => rank(h) > termRank)) await tx.update(cohorts).set({ currentSemester: semester, updatedAt: new Date() }).where(eq(cohorts.id, cohortId))
       items.push({ ...result, offeringsCreated: created.length, enrollmentsCreated: enrolled.length, skipped: null })
     }
     await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items }, ip: actor.ip }, tx)

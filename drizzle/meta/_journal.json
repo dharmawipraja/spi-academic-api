@@ -85,6 +85,13 @@
       "when": 1793865749990,
       "tag": "0011_class_offerings",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1793866171144,
+      "tag": "0012_offering_semester",
+      "breakpoints": true
     }
   ]
 }
