@@ -67,6 +67,14 @@ test('totals cover the whole filter, not just the page', async () => {
   expect((await list()).pageSize).toBe(50)
 })
 
+test('totals ignore the payment filter, like its facet, so the payment tiles keep their numbers', async () => {
+  const all = { lunas: 3, belumLunas: 3, outstanding: 3 * M }
+  expect(await list('?payment=lunas')).toMatchObject({ total: 3, totals: all })
+  expect(await list('?payment=belum')).toMatchObject({ total: 3, totals: all })
+  expect(await list('?payment=lunas&payment=belum')).toMatchObject({ total: 6, totals: all })
+  expect(await list('?payment=lunas&jurusan=HK')).toMatchObject({ total: 2, totals: { lunas: 2, belumLunas: 1, outstanding: M } })
+})
+
 test('sorting by balance date puts students without a date last when descending', async () => {
   const stamp = (nim: string, at: string) => db.update(studentProfiles).set({ balanceUpdatedAt: new Date(at) }).where(eq(studentProfiles.nim, nim))
   await stamp('26FBS1001', '2026-10-01T00:00:00Z')

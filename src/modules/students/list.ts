@@ -96,11 +96,14 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       .from(studentProfiles)
       .innerJoin(users, eq(users.id, studentProfiles.userId))
       .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-      .where(where),
+      // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
+      .where(studentWhere(q, 'payment')),
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     facets(q),
   ])
-  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total: t.lunas + t.belumLunas, totals: t, facets: facet }
+  const shown = (v: 'lunas' | 'belum') => !q.payment?.length || q.payment.includes(v)
+  const total = (shown('lunas') ? t.lunas : 0) + (shown('belum') ? t.belumLunas : 0)
+  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
 }
 
 const EXPORT_COLUMNS: Column[] = [
