@@ -1134,13 +1134,83 @@
           },
           "total": {
             "type": "integer"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "lunas": {
+                "type": "integer"
+              },
+              "belumLunas": {
+                "type": "integer"
+              },
+              "outstanding": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "lunas",
+              "belumLunas",
+              "outstanding"
+            ]
+          },
+          "facets": {
+            "type": "object",
+            "properties": {
+              "angkatan": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "level": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "jurusan": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "status": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "payment": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "gender": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              }
+            },
+            "required": [
+              "angkatan",
+              "level",
+              "jurusan",
+              "status",
+              "payment",
+              "gender"
+            ]
           }
         },
         "required": [
           "items",
           "page",
           "pageSize",
-          "total"
+          "total",
+          "totals",
+          "facets"
         ]
       },
       "StudentSummary": {
@@ -1293,6 +1363,21 @@
           "phone",
           "cohort",
           "isActive"
+        ]
+      },
+      "FacetCount": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "value",
+          "count"
         ]
       },
       "TermPage": {
@@ -5152,6 +5237,136 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\d{4}-(ganjil|genap)$"
+              }
+            },
+            "required": false,
+            "name": "angkatan",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "d1",
+                  "d2",
+                  "d3"
+                ]
+              }
+            },
+            "required": false,
+            "name": "level",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 20
+              }
+            },
+            "required": false,
+            "name": "jurusan",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "in_house",
+                  "training",
+                  "on_board",
+                  "landbase",
+                  "alumni",
+                  "cuti",
+                  "keluar"
+                ]
+              }
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "lunas",
+                  "belum"
+                ]
+              }
+            },
+            "required": false,
+            "name": "payment",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "l",
+                  "p"
+                ]
+              }
+            },
+            "required": false,
+            "name": "gender",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nim",
+                "name",
+                "gender",
+                "angkatan",
+                "level",
+                "jurusan",
+                "status",
+                "balance",
+                "balanceUpdatedAt"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false,
+            "name": "dir",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "default": 1
@@ -5165,73 +5380,16 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "default": 20
+              "default": 50
             },
             "required": false,
             "name": "pageSize",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 200
-            },
-            "required": false,
-            "name": "search",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": false,
-            "name": "jurusanId",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "d1",
-                "d2",
-                "d3"
-              ]
-            },
-            "required": false,
-            "name": "level",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": false,
-            "name": "cohortId",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "in_house",
-                "training",
-                "on_board",
-                "landbase",
-                "alumni",
-                "cuti",
-                "keluar"
-              ]
-            },
-            "required": false,
-            "name": "status",
             "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Daftar mahasiswa",
+            "description": "Daftar mahasiswa dengan jumlah per filter dan total",
             "content": {
               "application/json": {
                 "schema": {
@@ -5432,6 +5590,193 @@
           },
           "409": {
             "description": "NIM atau email sudah digunakan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/export": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\d{4}-(ganjil|genap)$"
+              }
+            },
+            "required": false,
+            "name": "angkatan",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "d1",
+                  "d2",
+                  "d3"
+                ]
+              }
+            },
+            "required": false,
+            "name": "level",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 20
+              }
+            },
+            "required": false,
+            "name": "jurusan",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "in_house",
+                  "training",
+                  "on_board",
+                  "landbase",
+                  "alumni",
+                  "cuti",
+                  "keluar"
+                ]
+              }
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "lunas",
+                  "belum"
+                ]
+              }
+            },
+            "required": false,
+            "name": "payment",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "l",
+                  "p"
+                ]
+              }
+            },
+            "required": false,
+            "name": "gender",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nim",
+                "name",
+                "gender",
+                "angkatan",
+                "level",
+                "jurusan",
+                "status",
+                "balance",
+                "balanceUpdatedAt"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false,
+            "name": "dir",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
             "content": {
               "application/json": {
                 "schema": {

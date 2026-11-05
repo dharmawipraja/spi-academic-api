@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -65,7 +65,7 @@ const mapPgError = (err: unknown): unknown => {
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
 const balanceUpdater = alias(users, 'balance_updater')
 
-const selectSummaries = (tx: DbOrTx = db) =>
+export const selectSummaries = (tx: DbOrTx = db) =>
   tx
     .select({
       id: studentProfiles.id,
@@ -96,7 +96,7 @@ const selectSummaries = (tx: DbOrTx = db) =>
 type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ...r }: SummaryRow): StudentSummary => ({
+export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   balanceUpdatedBy: balanceUpdatedBy?.id ? { id: balanceUpdatedBy.id, name: balanceUpdatedBy.name } : null,
@@ -106,25 +106,6 @@ const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ...r }: SummaryRow):
 async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
   return row && view(row)
-}
-
-export async function listStudents(q: { search?: string; jurusanId?: string; level?: Level; cohortId?: string; status?: StudentStatus; page: number; pageSize: number }) {
-  const term = q.search?.trim() ? `%${q.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
-  const where = and(
-    term ? or(ilike(users.name, term), ilike(studentProfiles.nim, term), ilike(users.email, term)) : undefined,
-    q.jurusanId ? eq(studentProfiles.jurusanId, q.jurusanId) : undefined,
-    q.level ? eq(studentProfiles.level, q.level) : undefined,
-    q.cohortId ? eq(cohortMemberships.cohortId, q.cohortId) : undefined,
-    q.status ? eq(studentProfiles.status, q.status) : undefined,
-  )
-  const [{ total }] = await db
-    .select({ total: count() })
-    .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
-    .leftJoin(cohortMemberships, openMembership)
-    .where(where)
-  const rows = await selectSummaries().where(where).orderBy(asc(studentProfiles.nim)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
-  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
 
 type StudentFields = {

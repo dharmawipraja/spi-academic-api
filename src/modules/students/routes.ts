@@ -2,33 +2,42 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { Email, Name, Nim, Phone } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
-import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
+import { PaginationQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
-import { LEVELS, STAFF_ROLES } from '../../types.ts'
+import { xlsxResponse } from '../../lib/spreadsheet.ts'
+import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { termKindEnum } from '../terms/schema.ts'
 import { genderEnum, studentStatusEnum } from './schema.ts'
-import { STUDENT_COLUMNS, StudentSummary, createStudent, importStudents, listStudents, updateStudent } from './service.ts'
+import { StudentFilterQuery } from './filter.ts'
+import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
+import { STUDENT_COLUMNS, StudentSummary, createStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
 const Status = z.enum(studentStatusEnum.enumValues)
 
+const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
+
 const listRoute = createRoute({
   ...common,
-  middleware: allow(...STAFF_ROLES),
+  middleware: allow('staf_akademik'),
   method: 'get',
   path: '/',
   request: {
-    query: PaginationQuery.extend({
-      search: z.string().max(200).optional(),
-      jurusanId: z.uuid().optional(),
-      level: z.enum(LEVELS).optional(),
-      cohortId: z.uuid().optional(),
-      status: Status.optional(),
-    }),
+    query: StudentFilterQuery.extend({ ...Sorting, page: PaginationQuery.shape.page, pageSize: z.coerce.number().int().min(1).max(100).default(50) }),
   },
-  responses: { 200: { content: json(pageSchema(StudentSummary).openapi('StudentPage')), description: 'Daftar mahasiswa' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(StudentPage), description: 'Daftar mahasiswa dengan jumlah per filter dan total' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+// Registered before /{id}
+const exportRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/export',
+  request: { query: StudentFilterQuery.extend(Sorting) },
+  responses: { 200: { content: xlsxContent, description: 'Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const Fields = {
@@ -95,6 +104,7 @@ const updateRoute = createRoute({
 
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
+  .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query')), 'database-mahasiswa.xlsx') as never)
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({

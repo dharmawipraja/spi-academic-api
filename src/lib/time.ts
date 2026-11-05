@@ -7,3 +7,8 @@ export const witaDayStart = (date: string): Date => new Date(`${date}T00:00:00${
 
 /** Start of the day after a `YYYY-MM-DD` WITA day; use as an exclusive upper bound. */
 export const witaNextDayStart = (date: string): Date => new Date(witaDayStart(date).getTime() + DAY_MS)
+
+const WITA_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar', year: 'numeric', month: '2-digit', day: '2-digit' })
+
+/** The WITA calendar day of an instant, as `YYYY-MM-DD`. */
+export const witaDate = (d: Date): string => WITA_DAY.format(d)

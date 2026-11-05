@@ -144,7 +144,7 @@ async function toBytes(wb: ExcelJS.Workbook): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await wb.xlsx.writeBuffer())
 }
 
-function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[], rows: Record<string, string>[]) {
+function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[], rows: Record<string, string | number>[]) {
   const ws = wb.addWorksheet(name)
   ws.columns = columns.map((c) => ({ header: c.header, key: c.key, width: Math.max(14, c.header.length + 4), ...(c.text ? { style: { numFmt: '@' } } : {}) }))
   ws.getRow(1).font = { bold: true }
@@ -152,7 +152,7 @@ function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[
   return ws
 }
 
-export async function writeSheet(columns: readonly Column[], rows: Record<string, string>[]): Promise<Uint8Array<ArrayBuffer>> {
+export async function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[]): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook()
   fillSheet(wb, 'Data', columns, rows)
   return toBytes(wb)

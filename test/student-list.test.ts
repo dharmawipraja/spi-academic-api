@@ -1,0 +1,102 @@
+import { beforeEach, expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
+
+const app = createApp()
+const M = 4_500_000
+let cookie: string
+
+// 6 students. D1: Ayu, Budi, Dani, Eka. Balance > 0: Ayu, Ayu Dewi, Dani (13.5M in all).
+beforeEach(async () => {
+  cookie = await cookieFor(app)
+  const s = (o: Parameters<typeof makeStudent>[0]) => makeStudent(o)
+  await s({ nim: '26FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', status: 'in_house', outstandingBalance: M })
+  await s({ nim: '26FBS1002', name: 'Budi Santoso', jurusan: 'FBS', level: 'd1', gender: 'l', intakeYear: 2026, intakeTerm: 'genap', status: 'training' })
+  await s({ nim: '25FBS2001', name: 'Ayu Dewi', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025, intakeTerm: 'ganjil', status: 'alumni', outstandingBalance: M })
+  await s({ nim: '25HK2001', name: 'Citra Wulan', jurusan: 'HK', level: 'd2', gender: 'p', intakeYear: 2025, intakeTerm: 'ganjil', status: 'in_house' })
+  await s({ nim: '26HK1001', name: 'Dani Putra', jurusan: 'HK', level: 'd1', gender: 'l', intakeYear: 2026, intakeTerm: 'genap', status: 'in_house', outstandingBalance: M })
+  await s({ nim: '26HK1002', name: 'Eka Sari', jurusan: 'HK', level: 'd1', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', status: 'in_house' })
+})
+
+const list = async (qs = '') => {
+  const res = await call(app, 'GET', `/api/students${qs}`, { cookie })
+  expect(res.status).toBe(200)
+  return res.json()
+}
+const counts = (facet: { value: string; count: number }[]) => Object.fromEntries(facet.map((f) => [f.value, f.count]))
+
+test('counts for one filter follow every other filter and the search', async () => {
+  const d1 = await list('?level=d1')
+  expect(d1.total).toBe(4)
+  expect(counts(d1.facets.jurusan)).toMatchObject({ FBS: 2, HK: 2 })
+  expect(counts(d1.facets.level)).toEqual({ d1: 4, d2: 2, d3: 0 })
+
+  expect((await list('?level=d1&level=d2')).total).toBe(6)
+
+  const ayu = await list('?search=ayu')
+  expect(ayu.total).toBe(2)
+  expect(counts(ayu.facets.level)).toEqual({ d1: 1, d2: 1, d3: 0 })
+  expect(counts(ayu.facets.jurusan)).toMatchObject({ FBS: 2, HK: 0 })
+  expect(counts(ayu.facets.gender)).toEqual({ l: 0, p: 2 })
+  expect(counts(ayu.facets.payment)).toEqual({ lunas: 0, belum: 2 })
+  expect(counts(ayu.facets.angkatan)).toEqual({ '2026-genap': 1, '2025-ganjil': 1 })
+})
+
+test('zero options still appear and angkatan is newest first', async () => {
+  const r = await list()
+  expect(r.facets.status).toEqual([
+    { value: 'in_house', count: 4 }, { value: 'training', count: 1 }, { value: 'on_board', count: 0 }, { value: 'landbase', count: 0 },
+    { value: 'alumni', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 0 },
+  ])
+  expect(r.facets.angkatan.map((f: { value: string }) => f.value)).toEqual(['2026-genap', '2025-ganjil'])
+  expect(r.facets.payment).toEqual([{ value: 'lunas', count: 3 }, { value: 'belum', count: 3 }])
+  // an angkatan with no match under the other filters stays listed with zero
+  expect(counts((await list('?status=training')).facets.angkatan)).toEqual({ '2026-genap': 1, '2025-ganjil': 0 })
+  await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1', intakeYear: 2026, intakeTerm: 'ganjil' })
+  expect((await list()).facets.angkatan.map((f: { value: string }) => f.value)).toEqual(['2026-ganjil', '2026-genap', '2025-ganjil'])
+})
+
+test('totals cover the whole filter, not just the page', async () => {
+  const r = await list('?pageSize=1')
+  expect(r.items).toHaveLength(1)
+  expect(r).toMatchObject({ page: 1, pageSize: 1, total: 6, totals: { lunas: 3, belumLunas: 3, outstanding: 3 * M } })
+  expect((await list('?jurusan=HK')).totals).toEqual({ lunas: 2, belumLunas: 1, outstanding: M })
+  expect((await list()).pageSize).toBe(50)
+})
+
+test('payment and gender filters', async () => {
+  const belum = await list('?payment=belum')
+  expect(belum.items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001', '26FBS1001', '26HK1001'])
+  const lunasP = await list('?payment=lunas&gender=p')
+  expect(lunasP.items.map((i: { nim: string }) => i.nim)).toEqual(['25HK2001', '26HK1002'])
+  expect((await list('?angkatan=2025-ganjil&status=alumni&status=training')).items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001'])
+  expect((await call(app, 'GET', '/api/students?angkatan=2025', { cookie })).status).toBe(422)
+})
+
+test('sorting by a column, ties broken by NIM', async () => {
+  const nims = async (qs: string) => (await list(qs)).items.map((i: { nim: string }) => i.nim)
+  expect(await nims('?sort=balance&dir=desc')).toEqual(['25FBS2001', '26FBS1001', '26HK1001', '25HK2001', '26FBS1002', '26HK1002'])
+  expect(await nims('?sort=balance')).toEqual(['25HK2001', '26FBS1002', '26HK1002', '25FBS2001', '26FBS1001', '26HK1001'])
+  expect(await nims('?sort=status')).toEqual(['25HK2001', '26FBS1001', '26HK1001', '26HK1002', '26FBS1002', '25FBS2001'])
+  expect(await nims('?sort=angkatan&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '26HK1002', '25FBS2001', '25HK2001'])
+  expect(await nims('?sort=name')).toEqual(['25FBS2001', '26FBS1001', '26FBS1002', '25HK2001', '26HK1001', '26HK1002'])
+})
+
+test('the download holds every matching row with labels', async () => {
+  const res = await call(app, 'GET', '/api/students/export?jurusan=HK', { cookie })
+  expect(res.status).toBe(200)
+  expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
+  const rows = await readXlsx(res)
+  expect(rows[0]).toEqual(['NIM', 'Nama', 'Gender', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Diperbarui', 'Email', 'No HP', 'Kelas'])
+  expect(rows.slice(1).map((r) => r.slice(0, 9))).toEqual([
+    ['25HK2001', 'Citra Wulan', 'Perempuan', '2025 Ganjil', 'D2', 'HK', 'In house', '0', ''],
+    ['26HK1001', 'Dani Putra', 'Laki-laki', '2026 Genap', 'D1', 'HK', 'In house', '4500000', ''],
+    ['26HK1002', 'Eka Sari', 'Perempuan', '2026 Genap', 'D1', 'HK', 'In house', '0', ''],
+  ])
+})
+
+test.each(['pimpinan', 'staf_keuangan', 'admin_sistem'] as const)('%s cannot list or download', async (role) => {
+  const c = await cookieFor(app, role)
+  expect((await call(app, 'GET', '/api/students', { cookie: c })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)
+})

@@ -119,13 +119,6 @@ test.each(['staf_keuangan', 'admin_sistem'] as const)('%s cannot create or edit'
   expect((await patch(cookie, s.profileId, { name: 'X' })).status).toBe(403)
 })
 
-test('Keuangan can list students', async () => {
-  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', outstandingBalance: 100 })
-  const res = await call(app, 'GET', '/api/students?status=in_house', { cookie: await cookieFor(app, 'staf_keuangan') })
-  expect(res.status).toBe(200)
-  expect((await res.json()).items[0]).toMatchObject({ nim: '26FBS1001', gender: 'l', outstandingBalance: 100, balanceUpdatedBy: null })
-})
-
 test('a cohort that still has a student cannot be deleted', async () => {
   const { id: cohortId } = await makeCohort()
   await makeStudent({ cohortId, nim: '26FBS2001' })
