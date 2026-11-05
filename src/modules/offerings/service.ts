@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, or, sql
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import { pgError } from '../../lib/db-errors.ts'
 import { LEVEL_SEMESTERS } from '../../types.ts'
 import type { Actor, Level, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -216,7 +217,7 @@ const hhmm = (t: string) => t.slice(0, 5)
 type Db = Pick<typeof db, 'select'>
 
 // Views for the offerings matching `where`, in kelas name then course code order; lecturers, slots and counts are one query each
-async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { limit: number; offset: number }): Promise<ClassOffering[]> {
+export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { limit: number; offset: number }): Promise<ClassOffering[]> {
   const query = tx
     .select({
       id: classOfferings.id, semester: classOfferings.semester, term: terms,
@@ -250,7 +251,7 @@ async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { lim
   }))
 }
 
-const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
+export const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
 
 export async function listOfferings(q: { termId: string; cohortId?: string; page: number; pageSize: number }) {
   const where = and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined)
@@ -259,12 +260,10 @@ export async function listOfferings(q: { termId: string; cohortId?: string; page
   return { items, page: q.page, pageSize: q.pageSize, total }
 }
 
-export async function getOffering(id: string, viewer: SessionUser): Promise<ClassOfferingDetail> {
-  const staff = viewer.roles.includes('staf_akademik')
-  const offering = await loadOffering(db, id)
-  // Not theirs looks the same as missing, so existence isn't leaked
-  if (!offering || (!staff && !offering.lecturers.some((l) => l.id === viewer.id))) throw offeringNotFound()
-  const students = await db
+async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | undefined> {
+  const offering = await loadOffering(tx, id)
+  if (!offering) return undefined
+  const students = await tx
     .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: studentProfiles.nim, name: users.name, status: studentProfiles.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
@@ -281,6 +280,52 @@ export async function getOffering(id: string, viewer: SessionUser): Promise<Clas
       cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, label: s.label }),
     })),
   }
+}
+
+export async function getOffering(id: string, viewer: SessionUser): Promise<ClassOfferingDetail> {
+  const staff = viewer.roles.includes('staf_akademik')
+  const detail = await loadDetail(db, id)
+  // Not theirs looks the same as missing, so existence isn't leaked
+  if (!detail || (!staff && !detail.lecturers.some((l) => l.id === viewer.id))) throw offeringNotFound()
+  return detail
+}
+
+const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa sudah terdaftar di kelas kuliah ini')
+
+export async function enrollStudent(offeringId: string, studentProfileId: string, actor: Actor): Promise<ClassOfferingDetail> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
+      if (!offering) throw offeringNotFound()
+      // Locking the student serialises two adds for the same person
+      const [student] = await tx.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('update')
+      if (!student) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+      if (!STUDYING_STATUSES.includes(student.status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', 'Mahasiswa tidak berstatus aktif')
+      const held = await tx
+        .select({ offeringId: enrollments.offeringId })
+        .from(enrollments)
+        .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+        .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(classOfferings.termId, offering.termId), eq(classOfferings.courseId, offering.courseId)))))
+      if (held.some((h) => h.offeringId === offeringId)) throw alreadyEnrolled()
+      if (held.length) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+      await tx.insert(enrollments).values({ studentProfileId, offeringId })
+      await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: offeringId, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
+      return (await loadDetail(tx, offeringId))!
+    })
+  } catch (err) {
+    throw pgError(err).code === '23505' && pgError(err).constraint === 'enrollments_student_offering_key' ? alreadyEnrolled() : err
+  }
+}
+
+export async function removeEnrollment(offeringId: string, enrollmentId: string, actor: Actor): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .delete(enrollments)
+      .where(and(eq(enrollments.id, enrollmentId), eq(enrollments.offeringId, offeringId)))
+      .returning({ studentProfileId: enrollments.studentProfileId })
+    if (!row) throw new AppError(404, 'ENROLLMENT_NOT_FOUND', 'Data KRS tidak ditemukan')
+    await recordAudit({ actorId: actor.id, action: 'enrollment.deleted', entityType: 'enrollment', entityId: enrollmentId, before: { offeringId, studentProfileId: row.studentProfileId }, ip: actor.ip }, tx)
+  })
 }
 
 export async function setLecturers(id: string, userIds: string[], actor: Actor): Promise<ClassOffering> {

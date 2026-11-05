@@ -6,8 +6,9 @@ import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
   ClassOffering, ClassOfferingDetail, ClassPlan, GenerateClassesResult, LecturerOption, ScheduleSlot,
-  deleteOffering, generateClasses, getOffering, listLecturers, listOfferings, planClasses, setLecturers, setSlots,
+  deleteOffering, enrollStudent, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, setLecturers, setSlots,
 } from './service.ts'
+import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
 
@@ -85,6 +86,40 @@ const deleteRoute = createRoute({
   responses: { 204: { description: 'Kelas kuliah dihapus' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
+const enrollRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/{id}/enrollments',
+  request: { params: IdParam, body: { content: json(z.object({ studentProfileId: z.uuid() })), required: true } },
+  responses: {
+    201: { content: json(ClassOfferingDetail), description: 'Mahasiswa ditambahkan ke kelas kuliah' },
+    400: errors('Mahasiswa tidak berstatus aktif'), ...authErrors,
+    404: errors('Kelas kuliah atau mahasiswa tidak ditemukan'), 409: errors('Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini'), 422: errors('Data tidak valid'),
+  },
+})
+
+const unenrollRoute = createRoute({
+  ...common,
+  method: 'delete',
+  path: '/{id}/enrollments/{enrollmentId}',
+  request: { params: IdParam.extend({ enrollmentId: z.uuid() }) },
+  responses: { 204: { description: 'Mahasiswa dikeluarkan dari kelas kuliah' }, ...authErrors, 404: errors('Data KRS tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const krsRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'get',
+  path: '/krs',
+  responses: { 200: { content: json(MyKrs), description: 'KRS semester aktif milik mahasiswa' }, ...authErrors },
+})
+
+const teachingRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'get',
+  path: '/teaching',
+  responses: { 200: { content: json(MyTeaching), description: 'Kelas semester aktif yang diampu dosen' }, ...authErrors },
+})
+
 const lecturerListRoute = createRoute({
   tags: ['class-offerings'],
   security,
@@ -102,9 +137,19 @@ export const offeringRoutes = createRouter()
   .openapi(getRoute, async (c) => c.json(await getOffering(c.req.valid('param').id, c.get('user')), 200))
   .openapi(lecturersRoute, async (c) => c.json(await setLecturers(c.req.valid('param').id, c.req.valid('json').userIds, actorOf(c)), 200))
   .openapi(slotsRoute, async (c) => c.json(await setSlots(c.req.valid('param').id, c.req.valid('json').slots, actorOf(c)), 200))
+  .openapi(enrollRoute, async (c) => c.json(await enrollStudent(c.req.valid('param').id, c.req.valid('json').studentProfileId, actorOf(c)), 201))
+  .openapi(unenrollRoute, async (c) => {
+    const { id, enrollmentId } = c.req.valid('param')
+    await removeEnrollment(id, enrollmentId, actorOf(c))
+    return c.body(null, 204)
+  })
   .openapi(deleteRoute, async (c) => {
     await deleteOffering(c.req.valid('param').id, actorOf(c))
     return c.body(null, 204)
   })
 
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
+
+export const meRoutes = createRouter()
+  .openapi(krsRoute, async (c) => c.json(await myKrs(c.get('user').id), 200))
+  .openapi(teachingRoute, async (c) => c.json(await myTeaching(c.get('user').id), 200))

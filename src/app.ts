@@ -11,7 +11,7 @@ import { fileRoutes } from './modules/files/routes.ts'
 import { cohortRoutes } from './modules/cohorts/routes.ts'
 import { courseRoutes } from './modules/courses/routes.ts'
 import { curriculumRoutes } from './modules/curriculum/routes.ts'
-import { lecturerRoutes, offeringRoutes } from './modules/offerings/routes.ts'
+import { lecturerRoutes, meRoutes, offeringRoutes } from './modules/offerings/routes.ts'
 import { jurusanRoutes } from './modules/jurusan/routes.ts'
 import { employeeRoutes } from './modules/employees/routes.ts'
 import { studentRoutes } from './modules/students/routes.ts'
@@ -45,6 +45,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.route('/files', fileRoutes)
   app.route('/jurusan', jurusanRoutes)
   app.route('/lecturers', lecturerRoutes)
+  app.route('/me', meRoutes)
   app.route('/students', studentRoutes)
   app.route('/terms', termRoutes)
   app.route('/users', userRoutes)
