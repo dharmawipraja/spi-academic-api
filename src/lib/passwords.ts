@@ -3,7 +3,11 @@ import { hash, verify } from '@node-rs/argon2'
 
 export const hashPassword = (plain: string): Promise<string> => hash(plain)
 
+// Stored for accounts that cannot log in yet; an admin password reset writes a real hash
+export const UNUSABLE_PASSWORD_HASH = '!unusable'
+
 export async function verifyPassword(hashed: string, plain: string): Promise<boolean> {
+  if (hashed === UNUSABLE_PASSWORD_HASH) return false
   try {
     return await verify(hashed, plain)
   } catch {

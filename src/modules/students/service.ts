@@ -6,7 +6,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { Email, GenderCell, Name, Nim, Phone, ProgramCell, RupiahCell, StatusCell, TermCell, YearCell } from '../../lib/fields.ts'
-import { newTemporaryPassword } from '../../lib/passwords.ts'
+import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
@@ -53,7 +53,7 @@ export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_P
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa')
 
 // Races past the pre-checks land on these unique constraints
-const mapPgError = (err: unknown): unknown => {
+export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
   if (code !== '23505') return err
   if (constraint === 'student_profiles_nim_unique') return nimTaken()
@@ -177,7 +177,6 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     phone: input.phone ?? null,
     cohortId: input.cohortId ?? null,
   }
-  const { passwordHash } = await newTemporaryPassword()
   try {
     return await db.transaction(async (tx) => {
       // Shared locks: the jurusan and the kelas can't be deleted before the student is in
@@ -190,7 +189,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
       }
       const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nim, fields.nim))
       if (taken) throw nimTaken()
-      const id = await insertStudent(tx, { ...fields, passwordHash }, actor)
+      const id = await insertStudent(tx, { ...fields, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
@@ -352,11 +351,13 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
 
-  // Hashing is slow, so it runs before the transaction opens
-  const hashes = await Promise.all(targets.map(() => newTemporaryPassword()))
-  await db.transaction(async (tx) => {
-    for (const [i, t] of targets.entries()) await insertStudent(tx, { ...t, passwordHash: hashes[i].passwordHash }, actor)
-    await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
-  })
+  try {
+    await db.transaction(async (tx) => {
+      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
   return { imported: targets.length }
 }

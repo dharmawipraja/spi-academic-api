@@ -3,7 +3,7 @@ import { asc } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeCohort, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, makeCohort, createUser, loginAs, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -92,4 +92,16 @@ test('a kelas label places the student in the matching kelas', async () => {
 test('the template has the student columns in order', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
   expect((await readXlsx(res))[0]).toEqual(['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas'])
+})
+
+test('imported students cannot log in until an admin resets their password', async () => {
+  await run([['26FBS1001', 'Ayu', 'P', 2026, 'Genap', 'D1', 'FBS', 'In house', '', '', '', '']])
+  const login = (password: string) => call(app, 'POST', '/api/auth/login', { json: { identifier: '26FBS1001', password } })
+  const res = await login('anything-at-all')
+  expect(res.status).toBe(401)
+  expect((await res.json()).error.code).toBe('INVALID_CREDENTIALS')
+  const [row] = await db.select({ userId: studentProfiles.userId }).from(studentProfiles)
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const { temporaryPassword } = await (await call(app, 'POST', `/api/users/${row.userId}/reset-password`, { cookie: admin })).json()
+  expect((await login(temporaryPassword)).status).toBe(200)
 })

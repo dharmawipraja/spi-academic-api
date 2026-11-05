@@ -9,14 +9,14 @@ import { jurusan } from '../jurusan/schema.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive } from './service.ts'
+import { anotherActive, mapPgError } from './service.ts'
 
 const Status = z.enum(studentStatusEnum.enumValues)
 
 export const BulkStatusBody = z.object({
   target: z.union([
-    z.object({ ids: z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda') }),
-    z.object({ filter: StudentFilter }),
+    z.object({ ids: z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda') }).strict(),
+    z.object({ filter: StudentFilter }).strict(),
   ]),
   status: Status,
 }).openapi('BulkStatusBody')
@@ -40,7 +40,7 @@ async function targets(body: BulkStatusBody, tx: DbOrTx, lock: boolean) {
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .where(where)
     .orderBy(asc(studentProfiles.id))
-  return lock ? q.for('update', { of: studentProfiles }) : q
+  return lock ? q.for('no key update', { of: studentProfiles }) : q
 }
 
 export async function previewBulkStatus(body: BulkStatusBody): Promise<z.infer<typeof BulkStatusPreview>> {
@@ -55,6 +55,14 @@ export async function previewBulkStatus(body: BulkStatusBody): Promise<z.infer<t
 }
 
 export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promise<{ changed: number }> {
+  try {
+    return await applyInTransaction(body, actor)
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<{ changed: number }> {
   return db.transaction(async (tx) => {
     const rows = await targets(body, tx, true)
     const changing = rows.filter((r) => r.status !== body.status)

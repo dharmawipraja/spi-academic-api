@@ -1443,7 +1443,8 @@
                 },
                 "required": [
                   "ids"
-                ]
+                ],
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -1454,7 +1455,8 @@
                 },
                 "required": [
                   "filter"
-                ]
+                ],
+                "additionalProperties": false
               }
             ]
           },

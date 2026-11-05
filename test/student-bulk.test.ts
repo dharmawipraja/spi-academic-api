@@ -86,3 +86,10 @@ test('bad bodies and other roles', async () => {
   expect((await post('', { target: { ids: [a.profileId] }, status: 'alumni' }, keu)).status).toBe(403)
   expect((await post('/preview', { target: { ids: [a.profileId] }, status: 'alumni' }, keu)).status).toBe(403)
 })
+
+test('ids and filter together are rejected', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  const res = await post('', { target: { ids: [s.profileId], filter: {} }, status: 'alumni' })
+  expect(res.status).toBe(422)
+  expect(await statusOf(s.profileId)).toBe('in_house')
+})

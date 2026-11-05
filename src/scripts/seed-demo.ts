@@ -13,7 +13,8 @@ import type { Level } from '../types.ts'
 export const DEMO_EMAIL_DOMAIN = 'demo.local'
 
 const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
-const FIRST = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 'Gede', 'Ayu', 'Dewi', 'Agus', 'Budi', 'Siti', 'Rina', 'Dian', 'Eka', 'Rizky', 'Fajar', 'Nur', 'Wulan', 'Andi', 'Bayu', 'Intan', 'Yoga']
+const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 'Gede', 'Agus', 'Budi', 'Rizky', 'Fajar', 'Andi', 'Bayu', 'Yoga', 'Dimas']
+const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
 // Small seeded PRNG so every run produces the same students
@@ -56,7 +57,7 @@ function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentS
   return r < 0.4 ? 'on_board' : r < 0.65 ? 'landbase' : r < 0.95 ? 'alumni' : 'keluar'
 }
 
-export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Promise<{ created: number }> {
+export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date } = {}): Promise<{ created: number }> {
   if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
   const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
   return db.transaction(async (tx) => {
@@ -74,7 +75,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pro
     if (wanted.some((j) => !j)) throw new Error('Jurusan FBP, FBS dan HK belum ada; jalankan seed data acuan dulu')
     const rng = mulberry32(20261105)
     const int = (n: number) => Math.floor(rng() * n)
-    const now = Date.now()
+    const now = (opts.now ?? new Date()).getTime()
     const sequence = new Map<string, number>()
     let created = 0
 
@@ -95,7 +96,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pro
           const owing = ['in_house', 'training', 'cuti'].includes(status)
           const balance = owing ? (rng() < 0.45 ? 500_000 + 250_000 * int(35) : 0) : rng() < 0.08 ? 500_000 + 250_000 * int(7) : 0
           const balanceUpdatedAt = balance > 0 ? new Date(now - int(150) * 86_400_000) : null
-          const name = `${FIRST[int(FIRST.length)]} ${LAST[int(LAST.length)]}`
+          const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           await tx.insert(studentProfiles).values({
             userId, nim, jurusanId: j.id, level, gender, intakeYear: year, intakeTerm: term, status, outstandingBalance: balance, balanceUpdatedAt,

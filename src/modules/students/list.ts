@@ -44,7 +44,10 @@ const SORT_COLUMNS = {
   balanceUpdatedAt: [studentProfiles.balanceUpdatedAt],
 }
 
-const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [...SORT_COLUMNS[sort].map((c) => (dir === 'desc' ? desc(c) : asc(c))), asc(studentProfiles.nim)]
+const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
+  ...SORT_COLUMNS[sort].map((c) => (dir === 'desc' ? sql`${c} desc nulls last` : sql`${c} asc nulls first`)),
+  asc(studentProfiles.nim),
+]
 
 // One grouped query over every student: the group set is what exists, the count is what matches the other filters
 async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typeof sql<string>>): Promise<Map<string, number>> {

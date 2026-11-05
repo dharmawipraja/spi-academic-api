@@ -1,5 +1,8 @@
 import { beforeEach, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
+import { eq } from 'drizzle-orm'
+import { db } from '../src/db/client.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
 
 const app = createApp()
@@ -62,6 +65,15 @@ test('totals cover the whole filter, not just the page', async () => {
   expect(r).toMatchObject({ page: 1, pageSize: 1, total: 6, totals: { lunas: 3, belumLunas: 3, outstanding: 3 * M } })
   expect((await list('?jurusan=HK')).totals).toEqual({ lunas: 2, belumLunas: 1, outstanding: M })
   expect((await list()).pageSize).toBe(50)
+})
+
+test('sorting by balance date puts students without a date last when descending', async () => {
+  const stamp = (nim: string, at: string) => db.update(studentProfiles).set({ balanceUpdatedAt: new Date(at) }).where(eq(studentProfiles.nim, nim))
+  await stamp('26FBS1001', '2026-10-01T00:00:00Z')
+  await stamp('25FBS2001', '2026-11-01T00:00:00Z')
+  const nims = async (qs: string) => (await list(qs)).items.map((i: { nim: string }) => i.nim)
+  expect(await nims('?sort=balanceUpdatedAt&dir=desc')).toEqual(['25FBS2001', '26FBS1001', '25HK2001', '26FBS1002', '26HK1001', '26HK1002'])
+  expect(await nims('?sort=balanceUpdatedAt')).toEqual(['25HK2001', '26FBS1002', '26HK1001', '26HK1002', '26FBS1001', '25FBS2001'])
 })
 
 test('payment and gender filters', async () => {

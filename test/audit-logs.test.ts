@@ -3,7 +3,9 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { recordAudit } from '../src/modules/audit/service.ts'
-import { call, createUser, loginAs } from './helpers.ts'
+import { eq } from 'drizzle-orm'
+import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { call, cookieFor, createUser, loginAs } from './helpers.ts'
 
 const app = createApp()
 
@@ -49,4 +51,23 @@ test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'from=0000-01-0
   const res = await call(app, 'GET', `/api/audit-logs?${qs}`, { cookie })
   expect(res.status).toBe(422)
   expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+})
+
+test('student rows in the listing leave out the balance', async () => {
+  const admin = await createUser({ roles: ['admin_sistem'] })
+  const adminCookie = await loginAs(app, admin)
+  const staff = await cookieFor(app)
+  const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
+  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', jurusanId: fbs.id, outstandingBalance: 4_500_000 } })).json()
+  await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { outstandingBalance: 0 } })
+
+  const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()
+  expect(page.items).toHaveLength(2)
+  for (const i of page.items) {
+    expect(i.before ?? {}).not.toHaveProperty('outstandingBalance')
+    expect(i.after).not.toHaveProperty('outstandingBalance')
+  }
+  expect(page.items.find((i: { action: string }) => i.action === 'student.created').after).toMatchObject({ nim: '26FBS1001' })
+  const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
+  expect(stored.after).toHaveProperty('outstandingBalance', 4_500_000)
 })

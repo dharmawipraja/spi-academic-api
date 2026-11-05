@@ -9,12 +9,14 @@ import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { makeCohort, makeCourse, makeStudent, makeTerm } from './helpers.ts'
 
+// Pinned: some months have no cohort in Training
+const NOW = new Date('2026-11-05T00:00:00Z')
 const snapshot = () => db.select({ nim: studentProfiles.nim, status: studentProfiles.status }).from(studentProfiles).orderBy(studentProfiles.nim)
 
 test('the demo set is the same every run and covers every option', async () => {
-  const a = await seedDemo(db)
+  const a = await seedDemo(db, { now: NOW })
   const first = await snapshot()
-  const b = await seedDemo(db)
+  const b = await seedDemo(db, { now: NOW })
   expect(b.created).toBe(a.created)
   expect(await snapshot()).toEqual(first)
   expect(a.created).toBeGreaterThanOrEqual(110)
@@ -41,13 +43,13 @@ test('the demo set is the same every run and covers every option', async () => {
 
 test('refuses next to real students and in production', async () => {
   await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
-  await expect(seedDemo(db)).rejects.toThrow('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
-  await expect(seedDemo(db, { nodeEnv: 'production' })).rejects.toThrow('seed:demo tidak boleh dijalankan di production')
+  await expect(seedDemo(db, { now: NOW })).rejects.toThrow('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
+  await expect(seedDemo(db, { nodeEnv: 'production', now: NOW })).rejects.toThrow('seed:demo tidak boleh dijalankan di production')
   expect(await db.select().from(studentProfiles)).toHaveLength(1)
 })
 
 test('reset removes only demo students, class enrollments included', async () => {
-  const { created } = await seedDemo(db)
+  const { created } = await seedDemo(db, { now: NOW })
   const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
   const cohort = await makeCohort()
   const [offering] = await db
@@ -63,4 +65,9 @@ test('reset removes only demo students, class enrollments included', async () =>
   expect(await db.select().from(classOfferings)).toHaveLength(1)
   expect(await db.select().from(users).where(like(users.email, '%@demo.local'))).toHaveLength(0)
   expect(await db.select().from(auditLogs).where(inArray(auditLogs.action, ['user.created']))).toHaveLength(0)
+})
+
+test('still seeds in a month with no cohort in Training', async () => {
+  const { created } = await seedDemo(db, { now: new Date('2027-03-01T00:00:00Z') })
+  expect(created).toBeGreaterThanOrEqual(110)
 })
