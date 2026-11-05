@@ -1,4 +1,5 @@
-import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, notExists, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -153,7 +154,10 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .values(pkgCourses.map((p) => ({ termId: input.termId, cohortId, courseId: p.courseId, semester })))
         .onConflictDoNothing()
         .returning({ id: classOfferings.id })
-      // Every offering the cohort has in this term, so a re-run also enrolls members who joined since
+      // Every offering the cohort has in this term, so a re-run also enrolls members who joined since.
+      // The insert-select relies on the enrollments column list and defaults; revisit it when the table changes.
+      // The notExists skips students already holding the course in this term (any kelas), which also keeps re-runs idempotent.
+      const held = alias(classOfferings, 'held')
       const enrolled = await tx
         .insert(enrollments)
         .select(
@@ -162,7 +166,14 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
             .from(studentProfiles)
             .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), eq(cohortMemberships.cohortId, cohortId), isNull(cohortMemberships.endedAt)))
             .innerJoin(classOfferings, and(eq(classOfferings.termId, input.termId), eq(classOfferings.cohortId, cohortId)))
-            .where(inArray(studentProfiles.status, STUDYING_STATUSES)),
+            .where(and(
+              inArray(studentProfiles.status, STUDYING_STATUSES),
+              notExists(
+                tx.select({ one: sql`1` }).from(enrollments)
+                  .innerJoin(held, eq(held.id, enrollments.offeringId))
+                  .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
+              ),
+            )),
         )
         .onConflictDoNothing()
         .returning({ id: enrollments.id })
@@ -298,7 +309,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
       if (!offering) throw offeringNotFound()
       // Locking the student serialises two adds for the same person
-      const [student] = await tx.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('update')
+      const [student] = await tx.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
       if (!student) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
       if (!STUDYING_STATUSES.includes(student.status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', 'Mahasiswa tidak berstatus aktif')
       const held = await tx
@@ -364,7 +375,7 @@ export async function deleteOffering(id: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
     const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
-    const before = (await loadOffering(tx, id))!
+    const before = (await loadDetail(tx, id))!
     await tx.delete(classOfferings).where(eq(classOfferings.id, id))
     await recordAudit({ actorId: actor.id, action: 'class_offering.deleted', entityType: 'class_offering', entityId: id, before, ip: actor.ip }, tx)
   })

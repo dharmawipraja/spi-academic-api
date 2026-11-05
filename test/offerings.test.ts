@@ -56,6 +56,17 @@ test('running it again adds only what is missing', async () => {
   expect(await db.select().from(enrollments)).toHaveLength(6)
 })
 
+test('re-running generation does not give a moved student a second offering of the same course', async () => {
+  const { cohort, term, s1, cookie } = await setup()
+  const b = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'B', currentSemester: 1 })
+  await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }, { cohortId: b.id, semester: 1 }])
+  await db.update(cohortMemberships).set({ endedAt: new Date() }).where(eq(cohortMemberships.studentProfileId, s1.profileId))
+  await db.insert(cohortMemberships).values({ studentProfileId: s1.profileId, cohortId: b.id })
+  const res = await gen(cookie, term.id, [{ cohortId: b.id, semester: 1 }])
+  expect((await res.json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
+  expect((await db.select().from(enrollments).where(eq(enrollments.studentProfileId, s1.profileId)))).toHaveLength(2)
+})
+
 test('after classes in an earlier term the plan proposes the next semester, and generating saves it', async () => {
   const { cohort, term, cookie } = await setup()
   await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
@@ -206,7 +217,8 @@ test('deleting an offering removes its enrollments', async () => {
   const { o1, o2, cookie } = await generated()
   expect((await call(app, 'DELETE', `/api/class-offerings/${o1}`, { cookie })).status).toBe(204)
   expect((await db.select().from(enrollments)).map((e) => e.offeringId)).toEqual([o2])
-  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.deleted'))).toHaveLength(1)
+  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.deleted'))
+  expect((audit.before as { students: { nim: string }[] }).students.map((s) => s.nim)).toEqual(['26FBS2001'])
   expect((await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie })).status).toBe(404)
 })
 
