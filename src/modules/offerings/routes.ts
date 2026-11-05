@@ -1,9 +1,13 @@
 import { createRoute, z } from '@hono/zod-openapi'
+import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { createRouter } from '../../lib/errors.ts'
-import { authErrors, errors, json, security } from '../../lib/openapi.ts'
+import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
-import { ClassPlan, GenerateClassesResult, generateClasses, planClasses } from './service.ts'
+import {
+  ClassOffering, ClassOfferingDetail, ClassPlan, GenerateClassesResult, LecturerOption, ScheduleSlot,
+  deleteOffering, generateClasses, getOffering, listLecturers, listOfferings, planClasses, setLecturers, setSlots,
+} from './service.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
 
@@ -32,6 +36,75 @@ const generateRoute = createRoute({
   responses: { 200: { content: json(GenerateClassesResult), description: 'Hasil pembuatan kelas kuliah' }, ...authErrors, 404: errors('Semester atau kelas tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
+const listRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/',
+  request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional() }) },
+  responses: { 200: { content: json(pageSchema(ClassOffering).openapi('ClassOfferingPage')), description: 'Daftar kelas kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+const getRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik', 'dosen'),
+  method: 'get',
+  path: '/{id}',
+  request: { params: IdParam },
+  responses: { 200: { content: json(ClassOfferingDetail), description: 'Kelas kuliah beserta mahasiswanya' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const lecturersRoute = createRoute({
+  ...common,
+  method: 'put',
+  path: '/{id}/lecturers',
+  request: {
+    params: IdParam,
+    body: {
+      content: json(z.object({
+        userIds: z.array(z.uuid()).max(10).refine((l) => new Set(l).size === l.length, 'Dosen tidak boleh diulang'),
+      })),
+      required: true,
+    },
+  },
+  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Pengguna ini bukan dosen aktif'), ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const slotsRoute = createRoute({
+  ...common,
+  method: 'put',
+  path: '/{id}/slots',
+  request: { params: IdParam, body: { content: json(z.object({ slots: z.array(ScheduleSlot).max(14) })), required: true } },
+  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const deleteRoute = createRoute({
+  ...common,
+  method: 'delete',
+  path: '/{id}',
+  request: { params: IdParam },
+  responses: { 204: { description: 'Kelas kuliah dihapus' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const lecturerListRoute = createRoute({
+  tags: ['class-offerings'],
+  security,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/',
+  request: { query: PaginationQuery.extend({ search: z.string().optional() }) },
+  responses: { 200: { content: json(pageSchema(LecturerOption).openapi('LecturerPage')), description: 'Daftar dosen aktif' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
 export const offeringRoutes = createRouter()
   .openapi(planRoute, async (c) => c.json(await planClasses(c.req.valid('query').termId), 200))
   .openapi(generateRoute, async (c) => c.json(await generateClasses(c.req.valid('json'), actorOf(c)), 200))
+  .openapi(listRoute, async (c) => c.json(await listOfferings(c.req.valid('query')), 200))
+  .openapi(getRoute, async (c) => c.json(await getOffering(c.req.valid('param').id, c.get('user')), 200))
+  .openapi(lecturersRoute, async (c) => c.json(await setLecturers(c.req.valid('param').id, c.req.valid('json').userIds, actorOf(c)), 200))
+  .openapi(slotsRoute, async (c) => c.json(await setSlots(c.req.valid('param').id, c.req.valid('json').slots, actorOf(c)), 200))
+  .openapi(deleteRoute, async (c) => {
+    await deleteOffering(c.req.valid('param').id, actorOf(c))
+    return c.body(null, 204)
+  })
+
+export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))

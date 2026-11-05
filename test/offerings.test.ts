@@ -7,7 +7,7 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohorts: { cohortId: string; semester: number }[]) =>
@@ -129,4 +129,93 @@ test('a past term keeps the semester it was generated for, and never moves the c
   const old = await makeTerm({ academicYear: 2026, kind: 'genap' })
   await gen(cookie, old.id, [{ cohortId: cohort.id, semester: 1 }])
   expect(await current()).toBe(2)
+})
+
+async function generated() {
+  const ctx = await setup()
+  await gen(ctx.cookie, ctx.term.id, [{ cohortId: ctx.cohort.id, semester: 1 }])
+  const rows = await db.select().from(classOfferings)
+  const idOf = (courseId: string) => rows.find((r) => r.courseId === courseId)!.id
+  return { ...ctx, o1: idOf(ctx.k1.id), o2: idOf(ctx.k2.id) }
+}
+const put = (cookie: string, id: string, what: 'lecturers' | 'slots', json: unknown) => call(app, 'PUT', `/api/class-offerings/${id}/${what}`, { cookie, json })
+
+test('lecturers and slots are replaced as a whole and show on the list', async () => {
+  const { term, o1, cookie } = await generated()
+  const sari = await makeDosen({ name: 'Bu Sari' })
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  expect((await put(cookie, o1, 'lecturers', { userIds: [sari.id, andi.id] })).status).toBe(200)
+  const slots = [{ day: 3, startsAt: '13:00', endsAt: '15:00', room: '' }, { day: 1, startsAt: '07:30', endsAt: '09:00', room: ' Lab Bar ' }]
+  expect((await put(cookie, o1, 'slots', { slots })).status).toBe(200)
+  const list = async () => (await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}`, { cookie })).json()).items
+  const item = (await list()).find((i: { course: { code: string } }) => i.course.code === 'MK101')
+  expect(item).toMatchObject({
+    course: { code: 'MK101' }, cohort: { name: 'FBS D2 2026 A' }, semester: 1, studentCount: 1,
+    term: { name: 'Ganjil 2027/2028' },
+    lecturers: [{ name: 'Bu Sari' }, { name: 'Pak Andi' }],
+    slots: [{ day: 1, startsAt: '07:30', endsAt: '09:00', room: 'Lab Bar' }, { day: 3, startsAt: '13:00', endsAt: '15:00', room: null }],
+  })
+  expect((await list()).map((i: { course: { code: string } }) => i.course.code)).toEqual(['MK101', 'MK102'])
+  const res = await put(cookie, o1, 'slots', { slots: [] })
+  expect((await res.json()).slots).toEqual([])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.schedule_changed'))).toHaveLength(2)
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.lecturers_changed'))).toHaveLength(1)
+})
+
+test('only active dosen can be assigned', async () => {
+  const { o1, cookie } = await generated()
+  const staff = await createUser({ roles: ['staf_akademik'] })
+  const inactive = await makeDosen({ isActive: false })
+  for (const id of [staff.id, inactive.id]) {
+    const res = await put(cookie, o1, 'lecturers', { userIds: [id] })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('NOT_A_LECTURER')
+  }
+  expect((await (await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie })).json()).lecturers).toEqual([])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.lecturers_changed'))).toHaveLength(0)
+})
+
+test('bad slot times are a 422', async () => {
+  const { o1, cookie } = await generated()
+  const good = { day: 1, startsAt: '07:30', endsAt: '09:00', room: null }
+  for (const bad of [{ startsAt: '09:00', endsAt: '07:30' }, { startsAt: '24:00' }, { day: 8 }, { day: 0 }]) {
+    expect((await put(cookie, o1, 'slots', { slots: [{ ...good, ...bad }] })).status).toBe(422)
+  }
+})
+
+test('a lecturer sees only the classes they teach, and never student contact details', async () => {
+  const { o1, cookie } = await generated()
+  const a = await makeDosen({ name: 'Dosen A' })
+  const b = await makeDosen({ name: 'Dosen B' })
+  await put(cookie, o1, 'lecturers', { userIds: [a.id] })
+  const cookieA = await loginAs(app, a)
+  const res = await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: cookieA })
+  expect(res.status).toBe(200)
+  const body = await res.json()
+  expect(body.students).toEqual([expect.objectContaining({ nim: '26FBS2001', cohortName: 'FBS D2 2026 A', status: 'aktif' })])
+  expect(Object.keys(body.students[0]).sort()).toEqual(['cohortName', 'enrollmentId', 'name', 'nim', 'status', 'studentProfileId'])
+  const asB = await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: await loginAs(app, b) })
+  expect(asB.status).toBe(404)
+  expect((await asB.json()).error.code).toBe('CLASS_OFFERING_NOT_FOUND')
+  expect((await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: await cookieFor(app, 'mahasiswa') })).status).toBe(403)
+  await put(cookie, o1, 'lecturers', { userIds: [] })
+  expect((await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: cookieA })).status).toBe(404)
+})
+
+test('deleting an offering removes its enrollments', async () => {
+  const { o1, o2, cookie } = await generated()
+  expect((await call(app, 'DELETE', `/api/class-offerings/${o1}`, { cookie })).status).toBe(204)
+  expect((await db.select().from(enrollments)).map((e) => e.offeringId)).toEqual([o2])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.deleted'))).toHaveLength(1)
+  expect((await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie })).status).toBe(404)
+})
+
+test('the lecturer picker lists active dosen only, for staf_akademik', async () => {
+  const cookie = await cookieFor(app)
+  await makeDosen({ name: 'Pak Andi' })
+  await makeDosen({ name: 'Bu Rina', isActive: false })
+  await createUser({ name: 'Budi', roles: ['staf_keuangan'] })
+  const res = await call(app, 'GET', '/api/lecturers?search=an', { cookie })
+  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String) }])
+  expect((await call(app, 'GET', '/api/lecturers', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
 })

@@ -1,19 +1,21 @@
-import { and, asc, count, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { LEVEL_SEMESTERS } from '../../types.ts'
-import type { Actor, Level } from '../../types.ts'
+import type { Actor, Level, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { userRoles, users } from '../auth/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
+import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { cohortMemberships, studentProfiles } from '../students/schema.ts'
+import { cohortMemberships, studentProfiles, studentStatusEnum } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { Term, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
-import { classOfferings, enrollments } from './schema.ts'
+import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
 // Phase 5 adds 'ojt'
 export const STUDYING_STATUSES: StudentStatus[] = ['aktif']
@@ -170,4 +172,167 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items }, ip: actor.ip }, tx)
     return { items }
   })
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+
+export const ScheduleSlot = z.object({
+  day: z.number().int().min(1).max(7),
+  startsAt: z.string().regex(HHMM),
+  endsAt: z.string().regex(HHMM),
+  room: z.string().trim().max(50).nullable().transform((v) => v || null),
+}).refine((s) => s.endsAt > s.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] }).openapi('ScheduleSlot')
+export type ScheduleSlot = z.infer<typeof ScheduleSlot>
+
+export const ClassOffering = z.object({
+  id: z.string(),
+  term: z.object({ id: z.string(), name: z.string() }),
+  semester: z.number().int(),
+  cohort: CohortRef,
+  course: z.object({ id: z.string(), code: z.string(), name: z.string(), sks: z.number().int() }),
+  lecturers: z.array(z.object({ id: z.string(), name: z.string() })),
+  slots: z.array(ScheduleSlot),
+  studentCount: z.number().int(),
+}).openapi('ClassOffering')
+export type ClassOffering = z.infer<typeof ClassOffering>
+
+export const ClassOfferingDetail = ClassOffering.extend({
+  students: z.array(z.object({
+    enrollmentId: z.string(),
+    studentProfileId: z.string(),
+    nim: z.string(),
+    name: z.string(),
+    cohortName: z.string().nullable(),
+    status: z.enum(studentStatusEnum.enumValues),
+  })),
+}).openapi('ClassOfferingDetail')
+export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
+
+export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable() }).openapi('LecturerOption')
+
+const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
+const hhmm = (t: string) => t.slice(0, 5)
+
+type Db = Pick<typeof db, 'select'>
+
+// Views for the offerings matching `where`, in kelas name then course code order; lecturers, slots and counts are one query each
+async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { limit: number; offset: number }): Promise<ClassOffering[]> {
+  const query = tx
+    .select({
+      id: classOfferings.id, semester: classOfferings.semester, term: terms,
+      cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label,
+      courseId: courses.id, code: courses.code, courseName: courses.name, sks: courses.sks,
+    })
+    .from(classOfferings)
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
+    .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId))
+    .where(where)
+    .orderBy(asc(jurusan.code), asc(cohorts.level), desc(cohorts.intakeYear), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
+  const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
+  if (!rows.length) return []
+  const ids = rows.map((r) => r.id)
+  const [lecturers, slots, counts] = await Promise.all([
+    tx.select({ offeringId: offeringLecturers.offeringId, id: users.id, name: users.name }).from(offeringLecturers).innerJoin(users, eq(users.id, offeringLecturers.userId)).where(inArray(offeringLecturers.offeringId, ids)).orderBy(asc(users.name), asc(users.id)),
+    tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, ids)).orderBy(asc(offeringSlots.day), asc(offeringSlots.startsAt), asc(offeringSlots.id)),
+    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments).where(inArray(enrollments.offeringId, ids)).groupBy(enrollments.offeringId),
+  ])
+  return rows.map((r) => ({
+    id: r.id,
+    term: { id: r.term.id, name: termView(r.term).name },
+    semester: r.semester,
+    cohort: { id: r.cohortId, name: cohortName(r) },
+    course: { id: r.courseId, code: r.code, name: r.courseName, sks: r.sks },
+    lecturers: lecturers.filter((l) => l.offeringId === r.id).map((l) => ({ id: l.id, name: l.name })),
+    slots: slots.filter((x) => x.offeringId === r.id).map((x) => ({ day: x.day, startsAt: hhmm(x.startsAt), endsAt: hhmm(x.endsAt), room: x.room })),
+    studentCount: counts.find((c) => c.offeringId === r.id)?.n ?? 0,
+  }))
+}
+
+const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
+
+export async function listOfferings(q: { termId: string; cohortId?: string; page: number; pageSize: number }) {
+  const where = and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined)
+  const [{ total }] = await db.select({ total: count() }).from(classOfferings).where(where)
+  const items = await offeringViews(db, where, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize })
+  return { items, page: q.page, pageSize: q.pageSize, total }
+}
+
+export async function getOffering(id: string, viewer: SessionUser): Promise<ClassOfferingDetail> {
+  const staff = viewer.roles.includes('staf_akademik')
+  const offering = await loadOffering(db, id)
+  // Not theirs looks the same as missing, so existence isn't leaked
+  if (!offering || (!staff && !offering.lecturers.some((l) => l.id === viewer.id))) throw offeringNotFound()
+  const students = await db
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: studentProfiles.nim, name: users.name, status: studentProfiles.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    .from(enrollments)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
+    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
+    .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+    .leftJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
+    .where(eq(enrollments.offeringId, id))
+    .orderBy(asc(studentProfiles.nim))
+  return {
+    ...offering,
+    students: students.map((s) => ({
+      enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status,
+      cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, label: s.label }),
+    })),
+  }
+}
+
+export async function setLecturers(id: string, userIds: string[], actor: Actor): Promise<ClassOffering> {
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    if (!locked) throw offeringNotFound()
+    if (userIds.length) {
+      const ok = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(inArray(users.id, userIds), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
+        .for('share', { of: users })
+      if (ok.length !== new Set(userIds).size) throw new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini bukan dosen aktif')
+    }
+    const before = await tx.select({ userId: offeringLecturers.userId }).from(offeringLecturers).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(offeringLecturers.userId))
+    await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))
+    if (userIds.length) await tx.insert(offeringLecturers).values(userIds.map((userId) => ({ offeringId: id, userId })))
+    await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_changed', entityType: 'class_offering', entityId: id, before: { userIds: before.map((b) => b.userId) }, after: { userIds: [...userIds].sort() }, ip: actor.ip }, tx)
+    return (await loadOffering(tx, id))!
+  })
+}
+
+export async function setSlots(id: string, slots: ScheduleSlot[], actor: Actor): Promise<ClassOffering> {
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    if (!locked) throw offeringNotFound()
+    const before = (await loadOffering(tx, id))!.slots
+    await tx.delete(offeringSlots).where(eq(offeringSlots.offeringId, id))
+    if (slots.length) await tx.insert(offeringSlots).values(slots.map((s) => ({ offeringId: id, ...s })))
+    await recordAudit({ actorId: actor.id, action: 'class_offering.schedule_changed', entityType: 'class_offering', entityId: id, before: { slots: before }, after: { slots }, ip: actor.ip }, tx)
+    return (await loadOffering(tx, id))!
+  })
+}
+
+export async function deleteOffering(id: string, actor: Actor): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    if (!locked) throw offeringNotFound()
+    const before = (await loadOffering(tx, id))!
+    await tx.delete(classOfferings).where(eq(classOfferings.id, id))
+    await recordAudit({ actorId: actor.id, action: 'class_offering.deleted', entityType: 'class_offering', entityId: id, before, ip: actor.ip }, tx)
+  })
+}
+
+export async function listLecturers(q: { search?: string; page: number; pageSize: number }) {
+  const term = q.search?.trim() ? `%${q.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
+  const where = and(
+    eq(users.isActive, true),
+    exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))),
+    term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
+  )
+  const [{ total }] = await db.select({ total: count() }).from(users).where(where)
+  const items = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  return { items, page: q.page, pageSize: q.pageSize, total }
 }
