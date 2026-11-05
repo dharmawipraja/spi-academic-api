@@ -43,6 +43,8 @@ test('bad cells are listed by row and column and nothing is written', async () =
     bad({ 'Sisa tagihan': '-200' }),
     bad({ 'Sisa tagihan': 'abc' }),
     bad({ NIM: '' }),
+    bad({ 'Sisa tagihan': '4500000.50' }),
+    bad({ 'Sisa tagihan': 4500000.5 }),
   ])
   expect(res.status).toBe(422)
   const money = 'Sisa tagihan harus angka rupiah, contoh 4500000'
@@ -56,6 +58,8 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 8, column: 'Sisa tagihan', message: money },
     { row: 9, column: 'Sisa tagihan', message: money },
     { row: 10, column: 'NIM', message: 'Wajib diisi' },
+    { row: 11, column: 'Sisa tagihan', message: money },
+    { row: 12, column: 'Sisa tagihan', message: money },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
 })

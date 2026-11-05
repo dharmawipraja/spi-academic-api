@@ -68,11 +68,10 @@ export const RupiahCell = z
   .string()
   .optional()
   .transform((v, ctx): number => {
-    const raw = v ?? ''
-    const digits = raw.replace(/rp|[\s.,]/gi, '')
-    if (digits === '') return 0
-    // A comma with one or two digits after it is a decimal part ("4.500.000,50"), not a thousands group
-    const n = /^\d+$/.test(digits) && !/,\d{1,2}$/.test(raw.trim()) ? Number(digits) : NaN
+    const text = (v ?? '').replace(/rp|\s/gi, '')
+    if (text === '') return 0
+    // Plain digits or 3-digit groups only: any decimal part is an error, never silently multiplied
+    const n = /^\d+$/.test(text) || /^\d{1,3}([.,]\d{3})+$/.test(text) ? Number(text.replace(/[.,]/g, '')) : NaN
     if (!(n <= MAX_RUPIAH)) ctx.issues.push({ code: 'custom', message: 'Sisa tagihan harus angka rupiah, contoh 4500000', input: v })
     return n
   })
