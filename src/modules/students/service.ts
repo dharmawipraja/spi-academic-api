@@ -20,7 +20,7 @@ import { cohortName } from '../cohorts/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { termKindEnum } from '../terms/schema.ts'
 import { insertAccount } from '../users/service.ts'
-import { CURRENT_STATUSES, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, GENDER_LABELS, STUDENT_STATUS_LABELS, TERM_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
@@ -293,18 +293,18 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
 }
 
 export const STUDENT_COLUMNS: readonly Column[] = [
-  { key: 'nim', header: 'NIM', example: '', text: true },
+  { key: 'nim', header: 'NIM', example: '26FBS1001', text: true, note: 'Wajib. Nomor dari SPI, tidak boleh sama dengan NIM lain.' },
   { key: 'name', header: 'Nama', example: 'Ayu Lestari' },
-  { key: 'gender', header: 'Gender', example: 'Perempuan' },
-  { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
-  { key: 'intakeTerm', header: 'Gelombang', example: 'Ganjil' },
-  { key: 'level', header: 'Program', example: 'D2' },
-  { key: 'jurusan', header: 'Jurusan', example: 'FBS' },
-  { key: 'status', header: 'Status pendidikan', example: 'In house' },
-  { key: 'outstandingBalance', header: 'Sisa tagihan', example: '4500000' },
-  { key: 'email', header: 'Email', example: 'ayu@contoh.com' },
-  { key: 'phone', header: 'No HP', example: '081234567890', text: true },
-  { key: 'label', header: 'Kelas', example: 'A' },
+  { key: 'gender', header: 'Gender', example: 'Perempuan', options: Object.values(GENDER_LABELS) },
+  { key: 'intakeYear', header: 'Tahun masuk', example: '2026', note: 'Tahun angkatan, contoh 2026' },
+  { key: 'intakeTerm', header: 'Gelombang', example: 'Genap', options: Object.values(TERM_LABELS) },
+  { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
+  { key: 'jurusan', header: 'Jurusan', example: 'FBS', options: ['FBP', 'FBS', 'HK'] },
+  { key: 'status', header: 'Status pendidikan', example: 'In house', options: Object.values(STUDENT_STATUS_LABELS) },
+  { key: 'outstandingBalance', header: 'Sisa tagihan', example: '4500000', note: 'Angka rupiah tanpa titik, 0 berarti Lunas' },
+  { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
+  { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Boleh kosong' },
+  { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
 ]
 
 const RowSchema = z.object({

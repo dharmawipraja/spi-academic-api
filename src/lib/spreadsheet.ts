@@ -6,7 +6,7 @@ import type { z } from '@hono/zod-openapi'
 import { AppError } from './errors.ts'
 import { XLSX_MIME } from './openapi.ts'
 
-export type Column = { key: string; header: string; example: string; text?: boolean }
+export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string }
 export type SheetRow = { row: number; values: Record<string, string> }
 // Row 0 means the whole file, row 1 is the header row
 export type ImportError = { row: number; column?: string; message: string }
@@ -149,6 +149,7 @@ function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[
   ws.columns = columns.map((c) => ({ header: c.header, key: c.key, width: Math.max(14, c.header.length + 4), ...(c.text ? { style: { numFmt: '@' } } : {}) }))
   ws.getRow(1).font = { bold: true }
   for (const r of rows) ws.addRow(r)
+  return ws
 }
 
 export async function writeSheet(columns: readonly Column[], rows: Record<string, string>[]): Promise<Uint8Array<ArrayBuffer>> {
@@ -160,7 +161,18 @@ export async function writeSheet(columns: readonly Column[], rows: Record<string
 // Headers alone on "Data", so the example row can never be imported by mistake
 export async function writeTemplate(columns: readonly Column[]): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook()
-  fillSheet(wb, 'Data', columns, [])
+  const data = fillSheet(wb, 'Data', columns, [])
+  columns.forEach((c, i) => {
+    if (!c.options) return
+    // shortcut: a per-cell list validation (exceljs has no range form), fine at 2,000 rows; the formula caps at 255 characters
+    for (let r = 2; r <= MAX_IMPORT_ROWS + 1; r++) {
+      data.getCell(r, i + 1).dataValidation = { type: 'list', allowBlank: true, formulae: [`"${c.options.join(',')}"`], showErrorMessage: true, errorStyle: 'stop', error: 'Pilih dari daftar' }
+    }
+  })
+  const guide = wb.addWorksheet('Petunjuk')
+  guide.columns = [{ header: 'Kolom', key: 'k', width: 24 }, { header: 'Isian', key: 'v', width: 70 }]
+  guide.getRow(1).font = { bold: true }
+  for (const c of columns) guide.addRow({ k: c.header, v: c.note ?? (c.options ? `Pilihan: ${c.options.join(', ')}` : '') })
   fillSheet(wb, 'Contoh', columns, [Object.fromEntries(columns.map((c) => [c.key, c.example]))])
   return toBytes(wb)
 }

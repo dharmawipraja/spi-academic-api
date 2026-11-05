@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
-import { importFailed, parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
+import { MAX_IMPORT_ROWS, importFailed, parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
 import { sheetFile } from './helpers.ts'
 
 const COLS = [
@@ -95,11 +95,23 @@ test('a written sheet reads back with text columns intact', async () => {
   expect(await readSheet(new File([bytes], 'x.xlsx'), COLS)).toEqual([{ row: 2, values: { code: 'MK01', name: 'Budi', phone: '081234567890' } }])
 })
 
+test('a template has dropdowns on Data and one instruction row per column on Petunjuk', async () => {
+  const cols = [...COLS, { key: 'g', header: 'Gender', example: 'Perempuan', options: ['Laki-laki', 'Perempuan'] }, { key: 'n', header: 'Catatan', example: '', note: 'Boleh kosong' }] as const
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(await writeTemplate(cols) as never)
+  expect(wb.worksheets.map((w) => w.name)).toEqual(['Data', 'Petunjuk', 'Contoh'])
+  expect(wb.getWorksheet('Data')!.getCell('D2').dataValidation).toMatchObject({ type: 'list', formulae: ['"Laki-laki,Perempuan"'], allowBlank: true })
+  expect(wb.getWorksheet('Data')!.getCell(`D${MAX_IMPORT_ROWS + 1}`).dataValidation).toMatchObject({ type: 'list' })
+  const petunjuk = wb.getWorksheet('Petunjuk')!
+  expect(petunjuk.getRow(6).values).toEqual([, 'Catatan', 'Boleh kosong'])
+  expect(petunjuk.getRow(5).values).toEqual([, 'Gender', 'Pilihan: Laki-laki, Perempuan'])
+})
+
 test('a template has headers alone on "Data" and the example on "Contoh"', async () => {
   const bytes = await writeTemplate(COLS)
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(bytes as never)
-  expect(wb.worksheets.map((w) => w.name)).toEqual(['Data', 'Contoh'])
+  expect(wb.worksheets.map((w) => w.name)).toEqual(['Data', 'Petunjuk', 'Contoh'])
   expect(wb.getWorksheet('Contoh')!.getRow(2).getCell(3).text).toBe('081234567890')
   await expect(readSheet(new File([bytes], 't.xlsx'), COLS)).rejects.toMatchObject({ details: { errors: [{ row: 0, message: 'File tidak berisi data' }] } })
 })
