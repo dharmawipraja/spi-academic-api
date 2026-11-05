@@ -56,6 +56,15 @@ test('an xlsx with one cell on its last row reads only the stored rows', async (
   expect(performance.now() - started).toBeLessThan(500)
 })
 
+test('an xlsx with a row number past Excel\'s last row is refused', async () => {
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('Data')
+  ws.addRow(['Kode', 'Nama', 'No HP'])
+  ws.getRow(2_000_000).getCell(1).value = 'MK01'
+  const file = new File([await wb.xlsx.writeBuffer()], 'past-end.xlsx')
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File tidak dapat dibaca' }] } })
+})
+
 test('only .xlsx and .csv are accepted', async () => {
   await expect(readSheet(new File(['x'], 'data.txt'), COLS)).rejects.toMatchObject({ status: 415, code: 'FILE_TYPE_NOT_ALLOWED' })
 })

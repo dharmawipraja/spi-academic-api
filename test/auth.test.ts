@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -47,6 +47,16 @@ test('the 6th attempt within 15 minutes is refused even with the right password'
   const res = await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: u.password } })
   expect(res.status).toBe(429)
   expect((await res.json()).error.code).toBe('TOO_MANY_ATTEMPTS')
+})
+
+test('a login while another attempt on the account is running says busy, not locked out', async () => {
+  const u = await createUser()
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`user:${u.id}`}))`)
+    const res = await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: u.password } })
+    expect(res.status).toBe(429)
+    expect((await res.json()).error.code).toBe('ATTEMPT_IN_PROGRESS')
+  })
 })
 
 test('failed attempts older than 15 minutes do not count', async () => {

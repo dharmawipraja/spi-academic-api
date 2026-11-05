@@ -13,6 +13,7 @@ rsync -az --delete \
   "$API_DIR/" "$HOST:$REMOTE/"
 
 pnpm --dir "$API_DIR/../academic-web" build
-rsync -az --delete "$API_DIR/../academic-web/dist/" "$HOST:$REMOTE/deploy/web-dist/"
+# No --delete: tabs opened before the deploy still load their old code-split chunks; prune old files now and then
+rsync -az "$API_DIR/../academic-web/dist/" "$HOST:$REMOTE/deploy/web-dist/"
 
 ssh "$HOST" "cd $REMOTE/deploy && docker compose -f compose.prod.yml --env-file .env.prod up -d --build"

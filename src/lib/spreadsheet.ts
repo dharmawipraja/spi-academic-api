@@ -92,7 +92,8 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
     if ((err as Error).message === 'unzipped-too-big') throw fileError('File terlalu besar untuk diimpor')
     ws = undefined
   }
-  if (!ws) throw fileError('File tidak dapat dibaca')
+  // Excel stops at row 1,048,576; exceljs doesn't, and eachRow walks every index up to a crafted row number
+  if (!ws || ws.rowCount > 1_048_576) throw fileError('File tidak dapat dibaca')
 
   const headerCells = new Map<string, number>()
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => {
