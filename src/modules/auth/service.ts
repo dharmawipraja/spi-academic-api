@@ -2,7 +2,7 @@ import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { hashPassword, verifyPassword } from '../../lib/passwords.ts'
+import { DUMMY_HASH, hashPassword, verifyPassword } from '../../lib/passwords.ts'
 import { ROLES } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -24,8 +24,6 @@ export type Me = z.infer<typeof Me>
 
 const MAX_FAILURES = 5
 const WINDOW_MS = 15 * 60_000
-// Verified against when the identifier matches no user, so timing doesn't reveal which emails exist
-const DUMMY_HASH = await hashPassword('dummy-password-for-timing')
 // Transaction only (not DbOrTx): the advisory lock below is released when the transaction ends
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Meta = { ip: string | null; userAgent: string | null }
