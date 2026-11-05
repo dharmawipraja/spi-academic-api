@@ -308,8 +308,8 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
         .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(classOfferings.termId, offering.termId), eq(classOfferings.courseId, offering.courseId)))))
       if (held.some((h) => h.offeringId === offeringId)) throw alreadyEnrolled()
       if (held.length) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
-      await tx.insert(enrollments).values({ studentProfileId, offeringId })
-      await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: offeringId, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
+      const [created] = await tx.insert(enrollments).values({ studentProfileId, offeringId }).returning({ id: enrollments.id })
+      await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: created.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
       return (await loadDetail(tx, offeringId))!
     })
   } catch (err) {

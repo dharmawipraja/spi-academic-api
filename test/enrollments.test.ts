@@ -46,6 +46,9 @@ test('staff can add a retake student from another kelas, once', async () => {
   const again = await enroll(cookie, m1, sB.profileId)
   expect(again.status).toBe(409)
   expect((await again.json()).error).toEqual({ code: 'ALREADY_ENROLLED', message: 'Mahasiswa sudah terdaftar di kelas kuliah ini' })
+  const [created] = await audits('enrollment.created')
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, sB.profileId))
+  expect(created).toMatchObject({ entityType: 'enrollment', entityId: row.id })
   expect(await audits('enrollment.created')).toHaveLength(1)
 })
 
@@ -82,7 +85,7 @@ test('removing an enrollment needs the matching offering', async () => {
   expect(wrong.status).toBe(404)
   expect((await wrong.json()).error).toEqual({ code: 'ENROLLMENT_NOT_FOUND', message: 'Data KRS tidak ditemukan' })
   expect((await call(app, 'DELETE', `/api/class-offerings/${e.offeringId}/enrollments/${e.id}`, { cookie })).status).toBe(204)
-  expect(await audits('enrollment.deleted')).toHaveLength(1)
+  expect(await audits('enrollment.deleted')).toEqual([expect.objectContaining({ entityType: 'enrollment', entityId: e.id })])
   expect(await db.select().from(enrollments).where(eq(enrollments.id, e.id))).toHaveLength(0)
 })
 
