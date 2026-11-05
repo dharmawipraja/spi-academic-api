@@ -259,6 +259,164 @@
           "imported"
         ]
       },
+      "ClassPlan": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "$ref": "#/components/schemas/Term"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassPlanRow"
+            }
+          }
+        },
+        "required": [
+          "term",
+          "items"
+        ]
+      },
+      "Term": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "academicYear": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ganjil",
+              "genap"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "academicYear",
+          "kind",
+          "name",
+          "isActive"
+        ]
+      },
+      "ClassPlanRow": {
+        "type": "object",
+        "properties": {
+          "cohort": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "d1",
+              "d2",
+              "d3"
+            ]
+          },
+          "activeStudents": {
+            "type": "integer"
+          },
+          "currentSemester": {
+            "type": "integer"
+          },
+          "proposedSemester": {
+            "type": "integer"
+          },
+          "maxSemester": {
+            "type": "integer"
+          },
+          "generated": {
+            "type": "boolean"
+          },
+          "packageCourses": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cohort",
+          "level",
+          "activeStudents",
+          "currentSemester",
+          "proposedSemester",
+          "maxSemester",
+          "generated",
+          "packageCourses"
+        ]
+      },
+      "GenerateClassesResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cohort": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                },
+                "semester": {
+                  "type": "integer"
+                },
+                "offeringsCreated": {
+                  "type": "integer"
+                },
+                "enrollmentsCreated": {
+                  "type": "integer"
+                },
+                "skipped": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "cohort",
+                "semester",
+                "offeringsCreated",
+                "enrollmentsCreated",
+                "skipped"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
       "CoursePage": {
         "type": "object",
         "properties": {
@@ -725,37 +883,6 @@
           "page",
           "pageSize",
           "total"
-        ]
-      },
-      "Term": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "academicYear": {
-            "type": "integer"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "ganjil",
-              "genap"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "isActive": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "academicYear",
-          "kind",
-          "name",
-          "isActive"
         ]
       },
       "UserPage": {
@@ -1601,7 +1728,7 @@
             }
           },
           "409": {
-            "description": "Kelas masih memiliki mahasiswa",
+            "description": "Kelas masih memiliki mahasiswa atau kelas kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -1760,6 +1887,186 @@
           },
           "422": {
             "description": "File tidak valid; tidak ada baris yang diimpor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-offerings/plan": {
+      "get": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "termId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rencana kelas kuliah per kelas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassPlan"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Semester tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-offerings/generate": {
+      "post": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "termId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "cohorts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "cohortId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "semester": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "cohortId",
+                        "semester"
+                      ]
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "termId",
+                  "cohorts"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hasil pembuatan kelas kuliah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateClassesResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Semester atau kelas tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -2123,7 +2430,7 @@
             }
           },
           "409": {
-            "description": "Mata kuliah masih dipakai di kurikulum",
+            "description": "Mata kuliah masih dipakai di kurikulum atau kelas kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -4434,6 +4741,16 @@
           },
           "404": {
             "description": "Semester tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester sudah memiliki kelas kuliah",
             "content": {
               "application/json": {
                 "schema": {

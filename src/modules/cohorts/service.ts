@@ -26,7 +26,7 @@ export type Cohort = z.infer<typeof Cohort>
 
 const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const exists = () => new AppError(409, 'COHORT_EXISTS', 'Kelas ini sudah ada')
-const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa')
+const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau kelas kuliah')
 const OUT_OF_RANGE = 'Semester melebihi jumlah semester jenjang'
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
@@ -45,7 +45,7 @@ type Row = { id: string; level: Level; intakeYear: number; label: string; curren
 
 const view = (r: Row): Cohort => ({ ...r, name: cohortName({ jurusanCode: r.jurusan.code, ...r }) })
 
-// Races past the pre-checks land on the unique index; only a delete can trip the foreign key (members arrive in Task 6)
+// Races past the pre-checks land on the unique index; only a delete can trip the foreign key (members and class offerings)
 const mapPgError = (err: unknown, fkMeansInUse = false): unknown => {
   const { code } = pgError(err)
   return code === '23505' ? exists() : code === '23503' && fkMeansInUse ? inUse() : err

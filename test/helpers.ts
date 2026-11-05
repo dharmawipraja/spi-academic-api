@@ -5,6 +5,8 @@ import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
+import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
 import type { StudentStatus } from '../src/modules/students/schema.ts'
@@ -111,3 +113,16 @@ export async function makeStudent(opts: { cohortId: string; nim: string; email?:
   await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
   return { userId: user.id, profileId: profile.id, email: user.email, password: user.password }
 }
+
+export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 'genap'; isActive?: boolean } = {}): Promise<{ id: string }> {
+  const [row] = await db.insert(terms).values({ academicYear: opts.academicYear ?? 2027, kind: opts.kind ?? 'ganjil', isActive: opts.isActive ?? false }).returning({ id: terms.id })
+  return row
+}
+
+export async function makePackage(opts: { jurusan?: string; level?: Level; semester: number; courseIds: string[] }): Promise<{ id: string }> {
+  const [row] = await db.insert(curriculumPackages).values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', semester: opts.semester }).returning({ id: curriculumPackages.id })
+  if (opts.courseIds.length) await db.insert(curriculumPackageCourses).values(opts.courseIds.map((courseId) => ({ packageId: row.id, courseId })))
+  return row
+}
+
+export const makeDosen = (opts: { name?: string; isActive?: boolean } = {}): ReturnType<typeof createUser> => createUser({ ...opts, roles: ['dosen'] })

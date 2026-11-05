@@ -57,11 +57,15 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
 }
 
 export async function deleteTerm(id: string, actor: Actor): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
-    if (!row) throw notFound()
-    if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
-    await tx.delete(terms).where(eq(terms.id, id))
-    await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: view(row), ip: actor.ip }, tx)
-  })
+  try {
+    await db.transaction(async (tx) => {
+      const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+      if (!row) throw notFound()
+      if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
+      await tx.delete(terms).where(eq(terms.id, id))
+      await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: view(row), ip: actor.ip }, tx)
+    })
+  } catch (err) {
+    throw pgError(err).code === '23503' ? new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki kelas kuliah') : err
+  }
 }

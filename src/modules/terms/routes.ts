@@ -47,6 +47,7 @@ const deleteRoute = createRoute({
     400: errors('Semester aktif tidak dapat dihapus'),
     ...authErrors,
     404: errors('Semester tidak ditemukan'),
+    409: errors('Semester sudah memiliki kelas kuliah'),
     422: errors('Data tidak valid'),
   },
 })

@@ -37,6 +37,12 @@ export type AuditAction =
   | 'student.imported'
   | 'employee.updated'
   | 'employee.imported'
+  | 'class_offering.generated'
+  | 'class_offering.lecturers_changed'
+  | 'class_offering.schedule_changed'
+  | 'class_offering.deleted'
+  | 'enrollment.created'
+  | 'enrollment.deleted'
 
 export type AuditEntry = {
   actorId: string | null

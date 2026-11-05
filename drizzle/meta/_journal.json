@@ -78,6 +78,13 @@
       "when": 1793807210782,
       "tag": "0010_nim_format",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1793865749990,
+      "tag": "0011_class_offerings",
+      "breakpoints": true
     }
   ]
 }

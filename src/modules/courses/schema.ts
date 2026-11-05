@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
-// shortcut: code constant until the settings table lands in Phase 3, then read the default from settings
+// shortcut: code constant, release 1 has no settings screen; move it to a settings table if SPI starts changing it
 export const DEFAULT_COURSE_WEIGHTS = { kehadiran: 10, tugas: 20, praktik: 40, ujian: 30 }
 
 export const courses = pgTable('courses', {

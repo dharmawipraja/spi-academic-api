@@ -25,7 +25,7 @@ export type Course = z.infer<typeof Course>
 
 const notFound = () => new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 const codeTaken = () => new AppError(409, 'COURSE_CODE_TAKEN', 'Kode mata kuliah sudah digunakan')
-const inUse = () => new AppError(409, 'COURSE_IN_USE', 'Mata kuliah masih dipakai di kurikulum')
+const inUse = () => new AppError(409, 'COURSE_IN_USE', 'Mata kuliah masih dipakai di kurikulum atau kelas kuliah')
 
 const view = (r: typeof courses.$inferSelect): Course => ({
   id: r.id,
