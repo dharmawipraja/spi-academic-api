@@ -1,0 +1,78 @@
+# academic-api
+
+The backend for the SPI Bali campus system. It's a Hono app on Node 24 with PostgreSQL 17 through Drizzle. The web app lives next door in `../academic-web`.
+
+Scope right now is the academic module: users and roles, employees, jurusan, courses, curriculum packages, semesters, cohorts (kelas), class offerings with weekly schedules, fixed KRS, the student database (Database Mahasiswa) and the audit log. Finance and PMB are on hold.
+
+Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything. It's the rulebook for both repos: allowed libraries, layout, conventions, security and testing rules.
+
+## Requirements
+
+- Node.js 24. The API runs `.ts` files directly through type stripping, so there's no build step.
+- pnpm 12 (`corepack enable` picks up the version pinned in `package.json`)
+- Docker, for the dev database
+
+## Getting started
+
+```bash
+docker compose up -d          # Postgres 17 with two databases: academic and academic_test
+cp .env.example .env
+pnpm install
+pnpm db:migrate               # runs migrations and seeds reference data (jurusan)
+pnpm seed:admin --email you@example.com --name "Admin Sistem"
+pnpm dev                      # http://localhost:3000/api
+```
+
+`seed:admin` prints a temporary password once. You'll be asked to change it on first login.
+
+`APP_ORIGIN` in `.env` has to match the address the web app runs on (`http://localhost:5173` by default). If Vite ends up on another port, change it and restart the API. Otherwise every save fails with a 403 from the origin check.
+
+## Demo data
+
+```bash
+pnpm seed:demo            # about 140 made-up students on @demo.local emails
+pnpm seed:demo --reset    # remove them again
+```
+
+It refuses to run with `NODE_ENV=production` or when the database already holds real students. Demo students share one random password that never gets printed, so to log in as one, reset their password from the Pengguna page.
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `pnpm dev` | API with watch mode and pretty logs |
+| `pnpm test` | Vitest against the `academic_test` database (needs Docker running) |
+| `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm db:generate` | Generate a migration after a schema change |
+| `pnpm db:migrate` | Apply migrations and seed reference data |
+| `pnpm seed:admin` | Create an Admin Sistem account |
+| `pnpm seed:demo` | Fill the dev database with demo students (`--reset` removes them) |
+| `pnpm openapi:export` | Write `openapi.json` |
+
+A task is done when `pnpm test` and `pnpm typecheck` both pass.
+
+## The API contract
+
+Every route is declared with `@hono/zod-openapi`, and `openapi.json` is committed. After changing a route:
+
+1. `pnpm openapi:export` here, and commit `openapi.json`. A test fails if it's stale.
+2. `pnpm gen:api` in `../academic-web` to refresh the web client's types.
+
+## Layout
+
+```
+src/
+  app.ts, index.ts, env.ts      app setup, server entry, env parsing
+  instrument.ts                 Sentry, loaded before the app
+  db/                           client, migrate, reference data seed
+  lib/                          shared helpers with no business rules
+  modules/<module>/             schema.ts, service.ts, routes.ts per module
+  scripts/                      seed-admin, seed-demo, export-openapi
+test/                           one file per module, against a real database
+drizzle/                        generated migrations
+deploy/                         production compose, Caddy, deploy and backup scripts
+```
+
+## Deploying
+
+Production is Postgres, the API and Caddy in one Docker Compose stack on a single VPS. Setup, backups, monitoring and restore steps are in [`deploy/README.md`](deploy/README.md).
