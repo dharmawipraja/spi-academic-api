@@ -1,0 +1,66 @@
+import { eq, inArray, like } from 'drizzle-orm'
+import { expect, test } from 'vitest'
+import { db } from '../src/db/client.ts'
+import { DEMO_EMAIL_DOMAIN, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { makeCohort, makeCourse, makeStudent, makeTerm } from './helpers.ts'
+
+const snapshot = () => db.select({ nim: studentProfiles.nim, status: studentProfiles.status }).from(studentProfiles).orderBy(studentProfiles.nim)
+
+test('the demo set is the same every run and covers every option', async () => {
+  const a = await seedDemo(db)
+  const first = await snapshot()
+  const b = await seedDemo(db)
+  expect(b.created).toBe(a.created)
+  expect(await snapshot()).toEqual(first)
+  expect(a.created).toBeGreaterThanOrEqual(110)
+  expect(first).toHaveLength(a.created)
+
+  const rows = await db
+    .select({ p: studentProfiles, email: users.email, code: jurusan.code })
+    .from(studentProfiles)
+    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+  const seen = (f: (r: (typeof rows)[number]) => string | number) => new Set(rows.map(f))
+  expect(seen((r) => r.p.status)).toEqual(new Set(['in_house', 'training', 'on_board', 'landbase', 'alumni', 'cuti', 'keluar']))
+  expect(seen((r) => r.p.level)).toEqual(new Set(['d1', 'd2', 'd3']))
+  expect(seen((r) => r.code)).toEqual(new Set(['FBP', 'FBS', 'HK']))
+  expect(seen((r) => r.p.gender)).toEqual(new Set(['l', 'p']))
+  expect(seen((r) => r.p.intakeTerm)).toEqual(new Set(['ganjil', 'genap']))
+  expect(seen((r) => r.p.intakeYear)).toEqual(new Set([2022, 2023, 2024, 2025, 2026]))
+  expect(rows.some((r) => r.p.outstandingBalance > 0)).toBe(true)
+  expect(rows.some((r) => r.p.outstandingBalance === 0)).toBe(true)
+  expect(rows.every((r) => r.email!.endsWith(`@${DEMO_EMAIL_DOMAIN}`))).toBe(true)
+  expect(rows.every((r) => r.email === `${r.p.nim.toLowerCase()}@demo.local`)).toBe(true)
+  expect(rows.every((r) => r.p.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.p.nim.slice(-3)}`)).toBe(true)
+})
+
+test('refuses next to real students and in production', async () => {
+  await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
+  await expect(seedDemo(db)).rejects.toThrow('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
+  await expect(seedDemo(db, { nodeEnv: 'production' })).rejects.toThrow('seed:demo tidak boleh dijalankan di production')
+  expect(await db.select().from(studentProfiles)).toHaveLength(1)
+})
+
+test('reset removes only demo students, class enrollments included', async () => {
+  const { created } = await seedDemo(db)
+  const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
+  const cohort = await makeCohort()
+  const [offering] = await db
+    .insert(classOfferings)
+    .values({ termId: (await makeTerm()).id, cohortId: cohort.id, courseId: (await makeCourse('X1')).id, semester: 1 })
+    .returning({ id: classOfferings.id })
+  await db.insert(enrollments).values({ studentProfileId: demo.id, offeringId: offering.id })
+  const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
+
+  expect(await resetDemo(db)).toEqual({ removed: created })
+  expect(await db.select({ id: studentProfiles.id }).from(studentProfiles)).toEqual([{ id: real.profileId }])
+  expect(await db.select().from(enrollments)).toHaveLength(0)
+  expect(await db.select().from(classOfferings)).toHaveLength(1)
+  expect(await db.select().from(users).where(like(users.email, '%@demo.local'))).toHaveLength(0)
+  expect(await db.select().from(auditLogs).where(inArray(auditLogs.action, ['user.created']))).toHaveLength(0)
+})

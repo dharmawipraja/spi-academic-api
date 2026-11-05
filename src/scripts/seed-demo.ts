@@ -1,0 +1,123 @@
+import { and, eq, inArray, isNull, like, not, or } from 'drizzle-orm'
+import type { DbOrTx } from '../db/client.ts'
+import { newTemporaryPassword } from '../lib/passwords.ts'
+import { auditLogs } from '../modules/audit/schema.ts'
+import { users } from '../modules/auth/schema.ts'
+import { jurusan } from '../modules/jurusan/schema.ts'
+import { enrollments } from '../modules/offerings/schema.ts'
+import { cohortMemberships, studentProfiles } from '../modules/students/schema.ts'
+import type { Gender, StudentStatus } from '../modules/students/schema.ts'
+import { insertAccount } from '../modules/users/service.ts'
+import type { Level } from '../types.ts'
+
+export const DEMO_EMAIL_DOMAIN = 'demo.local'
+
+const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
+const FIRST = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 'Gede', 'Ayu', 'Dewi', 'Agus', 'Budi', 'Siti', 'Rina', 'Dian', 'Eka', 'Rizky', 'Fajar', 'Nur', 'Wulan', 'Andi', 'Bayu', 'Intan', 'Yoga']
+const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
+
+// Small seeded PRNG so every run produces the same students
+function mulberry32(seed: number): () => number {
+  let a = seed
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const demoEmail = like(users.email, `%@${DEMO_EMAIL_DOMAIN}`)
+
+export async function resetDemo(db: DbOrTx): Promise<{ removed: number }> {
+  return db.transaction(async (tx) => {
+    const demo = await tx
+      .select({ profileId: studentProfiles.id, userId: users.id })
+      .from(studentProfiles)
+      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .where(demoEmail)
+    if (!demo.length) return { removed: 0 }
+    const profileIds = demo.map((d) => d.profileId)
+    const userIds = demo.map((d) => d.userId)
+    await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
+    await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
+    await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
+    await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'user'), inArray(auditLogs.entityId, userIds)))
+    await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade
+    return { removed: demo.length }
+  })
+}
+
+function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentStatus {
+  const left = PROGRAM_MONTHS[level] - monthsIn
+  const r = rng()
+  if (left > 4) return r < 0.06 ? 'cuti' : r < 0.1 ? 'keluar' : 'in_house'
+  if (left > 0) return r < 0.85 ? 'training' : 'in_house'
+  return r < 0.4 ? 'on_board' : r < 0.65 ? 'landbase' : r < 0.95 ? 'alumni' : 'keluar'
+}
+
+export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Promise<{ created: number }> {
+  if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
+  const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
+  return db.transaction(async (tx) => {
+    const [real] = await tx
+      .select({ id: studentProfiles.id })
+      .from(studentProfiles)
+      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .where(or(isNull(users.email), not(demoEmail)))
+      .limit(1)
+    if (real) throw new Error('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
+    await resetDemo(tx)
+
+    const jurusanRows = await tx.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).orderBy(jurusan.code)
+    const wanted = ['FBP', 'FBS', 'HK'].map((code) => jurusanRows.find((j) => j.code === code))
+    if (wanted.some((j) => !j)) throw new Error('Jurusan FBP, FBS dan HK belum ada; jalankan seed data acuan dulu')
+    const rng = mulberry32(20261105)
+    const int = (n: number) => Math.floor(rng() * n)
+    const now = Date.now()
+    const sequence = new Map<string, number>()
+    let created = 0
+
+    for (let year = 2022; year <= 2026; year++) {
+      for (const term of ['ganjil', 'genap'] as const) {
+        const entry = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
+        const monthsIn = Math.floor((now - entry.getTime()) / (30.44 * 86_400_000))
+        const count = 11 + int(10)
+        for (let i = 0; i < count; i++) {
+          const level: Level = rng() < 0.5 ? 'd1' : rng() < 0.7 ? 'd2' : 'd3' // 50% / 35% / 15%
+          const j = wanted[int(3)]!
+          const gender: Gender = rng() < 0.5 ? 'l' : 'p'
+          const status = pickStatus(rng, level, monthsIn)
+          const key = `${String(year).slice(2)}${j.code}${level.slice(1)}`
+          const seq = (sequence.get(key) ?? 0) + 1
+          sequence.set(key, seq)
+          const nim = `${key}${String(seq).padStart(3, '0')}`
+          const owing = ['in_house', 'training', 'cuti'].includes(status)
+          const balance = owing ? (rng() < 0.45 ? 500_000 + 250_000 * int(35) : 0) : rng() < 0.08 ? 500_000 + 250_000 * int(7) : 0
+          const balanceUpdatedAt = balance > 0 ? new Date(now - int(150) * 86_400_000) : null
+          const name = `${FIRST[int(FIRST.length)]} ${LAST[int(LAST.length)]}`
+          const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
+          await tx.insert(studentProfiles).values({
+            userId, nim, jurusanId: j.id, level, gender, intakeYear: year, intakeTerm: term, status, outstandingBalance: balance, balanceUpdatedAt,
+          })
+          created++
+        }
+      }
+    }
+    return { created }
+  })
+}
+
+if (import.meta.main) {
+  const { db } = await import('../db/client.ts')
+  const nodeEnv = process.env.NODE_ENV
+  try {
+    if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db)).removed} mahasiswa contoh`)
+    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv })).created} mahasiswa contoh`)
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : err)
+    process.exitCode = 1
+  } finally {
+    await db.$client.end()
+  }
+}
