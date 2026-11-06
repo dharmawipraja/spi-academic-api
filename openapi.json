@@ -838,13 +838,35 @@
           },
           "total": {
             "type": "integer"
+          },
+          "facets": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "status": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              }
+            },
+            "required": [
+              "role",
+              "status"
+            ]
           }
         },
         "required": [
           "items",
           "page",
           "pageSize",
-          "total"
+          "total",
+          "facets"
         ]
       },
       "EmployeeSummary": {
@@ -906,6 +928,24 @@
           "position",
           "roles",
           "isActive"
+        ]
+      },
+      "FacetCount": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
         ]
       },
       "JurusanPage": {
@@ -1396,24 +1436,6 @@
           "ojtPlace",
           "supervisor",
           "isActive"
-        ]
-      },
-      "FacetCount": {
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "string"
-          },
-          "count": {
-            "type": "integer"
-          },
-          "label": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "value",
-          "count"
         ]
       },
       "BulkStatusPreview": {
@@ -4363,6 +4385,75 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "admin_sistem",
+                  "staf_akademik",
+                  "staf_keuangan",
+                  "pimpinan",
+                  "dosen"
+                ]
+              }
+            },
+            "required": false,
+            "name": "role",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "aktif",
+                  "nonaktif"
+                ]
+              }
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "employeeNumber",
+                "position",
+                "email",
+                "status"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false,
+            "name": "dir",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "default": 1
@@ -4376,40 +4467,16 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "default": 20
+              "default": 50
             },
             "required": false,
             "name": "pageSize",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 200
-            },
-            "required": false,
-            "name": "search",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "admin_sistem",
-                "staf_akademik",
-                "staf_keuangan",
-                "pimpinan",
-                "dosen"
-              ]
-            },
-            "required": false,
-            "name": "role",
             "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Daftar pegawai",
+            "description": "Daftar pegawai dengan jumlah per filter",
             "content": {
               "application/json": {
                 "schema": {
@@ -4564,6 +4631,132 @@
           },
           "409": {
             "description": "NIP atau email sudah digunakan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/employees/export": {
+      "get": {
+        "tags": [
+          "employees"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "admin_sistem",
+                  "staf_akademik",
+                  "staf_keuangan",
+                  "pimpinan",
+                  "dosen"
+                ]
+              }
+            },
+            "required": false,
+            "name": "role",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "aktif",
+                  "nonaktif"
+                ]
+              }
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "employeeNumber",
+                "position",
+                "email",
+                "status"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false,
+            "name": "dir",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Excel berisi semua pegawai yang cocok dengan pencarian dan filter",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
             "content": {
               "application/json": {
                 "schema": {

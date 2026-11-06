@@ -1,6 +1,7 @@
 import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { FacetCount } from '../../lib/pagination.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -16,8 +17,6 @@ export const StudentSort = z.enum(['nim', 'name', 'gender', 'angkatan', 'level',
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-// label: only where the value is an id (supervisor), so the web can name it
-const FacetCount = z.object({ value: z.string(), count: z.number().int(), label: z.string().optional() }).openapi('FacetCount')
 const facetKeys = ['angkatan', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),

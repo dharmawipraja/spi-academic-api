@@ -1,6 +1,7 @@
 import { and, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
+import { many } from '../../lib/fields.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -24,8 +25,6 @@ export const StudentFilter = z.object({
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
-// A single query key arrives as a string and repeated keys as an array
-const many = <T extends z.ZodType>(item: T) => z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional())
 
 export const StudentFilterQuery = z.object({
   search: z.string().max(200).optional(),

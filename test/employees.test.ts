@@ -24,11 +24,55 @@ test('creating an employee sets roles, and a first edit creates the profile with
   expect((await (await call(app, 'PATCH', `/api/employees/${other.id}`, { cookie, json: { employeeNumber: '1987' } })).json()).error.code).toBe('EMPLOYEE_NUMBER_TAKEN')
 })
 
-test('only Admin Sistem manages employees', async () => {
+test('Staf Akademik can look up and download employees; only Admin Sistem changes them', async () => {
   const cookie = await cookieFor(app, 'staf_akademik')
-  expect((await call(app, 'GET', '/api/employees', { cookie })).status).toBe(403)
+  const other = await createUser({ roles: ['dosen'] })
+  expect((await call(app, 'GET', '/api/employees', { cookie })).status).toBe(200)
+  expect((await call(app, 'GET', '/api/employees/export', { cookie })).status).toBe(200)
   expect((await call(app, 'POST', '/api/employees', { cookie, json: { name: 'X', email: 'x@spi.test', roles: ['dosen'] } })).status).toBe(403)
+  expect((await call(app, 'PATCH', `/api/employees/${other.id}`, { cookie, json: { position: 'X' } })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/employees/import-template', { cookie })).status).toBe(403)
   expect((await upload(app, '/api/employees/import', { cookie, file: await sheetFile([['Nama', 'Email', 'No HP', 'NIP', 'Jabatan', 'Peran']]) })).status).toBe(403)
+})
+
+test.each(['pimpinan', 'staf_keuangan', 'dosen'] as const)('%s cannot list or download employees', async (role) => {
+  const cookie = await cookieFor(app, role)
+  expect((await call(app, 'GET', '/api/employees', { cookie })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/employees/export', { cookie })).status).toBe(403)
+})
+
+test('employee filters combine, each counted with the others applied, and the download follows them', async () => {
+  const cookie = await cookieFor(app, 'admin_sistem') // Test User, an active Admin Sistem
+  const ketut = await createUser({ name: 'Ketut Ardana', roles: ['dosen'] })
+  await createUser({ name: 'Ayu Lestari', roles: ['dosen'], isActive: false })
+  await createUser({ name: 'Budi Santoso', roles: ['staf_akademik', 'dosen'] })
+  await createUser({ name: 'Sari', roles: ['mahasiswa'] })
+  await call(app, 'PATCH', `/api/employees/${ketut.id}`, { cookie, json: { employeeNumber: '1002', position: 'Dosen Tetap' } })
+  const list = async (qs = '') => (await call(app, 'GET', `/api/employees${qs}`, { cookie })).json()
+  const counts = (f: { value: string; count: number }[]) => Object.fromEntries(f.map((x) => [x.value, x.count]))
+  const names = (r: { items: { name: string }[] }) => r.items.map((e) => e.name)
+
+  const all = await list()
+  expect(all.total).toBe(4)
+  expect(counts(all.facets.role)).toEqual({ admin_sistem: 1, staf_akademik: 1, staf_keuangan: 0, pimpinan: 0, dosen: 3 })
+  expect(counts(all.facets.status)).toEqual({ aktif: 3, nonaktif: 1 })
+  const dosen = await list('?role=dosen&role=pimpinan')
+  expect(names(dosen)).toEqual(['Ayu Lestari', 'Budi Santoso', 'Ketut Ardana'])
+  expect(counts(dosen.facets.status)).toEqual({ aktif: 2, nonaktif: 1 })
+  expect(counts((await list('?status=aktif')).facets.role)).toMatchObject({ dosen: 2, admin_sistem: 1 })
+  expect(names(await list('?status=nonaktif'))).toEqual(['Ayu Lestari'])
+  expect(names(await list('?search=dosen tetap'))).toEqual(['Ketut Ardana'])
+  expect(names(await list('?sort=employeeNumber')).slice(0, 2)).toEqual(['Ketut Ardana', 'Ayu Lestari'])
+  expect(names(await list('?sort=employeeNumber&dir=desc'))[0]).toBe('Ketut Ardana')
+  expect(names(await list('?sort=status')).at(-1)).toBe('Ayu Lestari')
+
+  const rows = await readXlsx(await call(app, 'GET', '/api/employees/export?role=dosen', { cookie }))
+  expect(rows[0]).toEqual(['Nama', 'NIP', 'Jabatan', 'Peran', 'Email', 'No HP', 'Status'])
+  expect(rows.slice(1).map((r) => [r[0], r[1], r[3], r[6]])).toEqual([
+    ['Ayu Lestari', '', 'Dosen', 'Nonaktif'],
+    ['Budi Santoso', '', 'Staf Akademik, Dosen', 'Aktif'],
+    ['Ketut Ardana', '1002', 'Dosen', 'Aktif'],
+  ])
 })
 
 test('a user without an employee role is not found as an employee', async () => {

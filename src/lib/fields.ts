@@ -6,6 +6,9 @@ import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
 export const Name = z.string().trim().min(1).max(200)
 
+// A list filter in a query string: one key arrives as a string, a repeated key as an array
+export const many = <T extends z.ZodType>(item: T) => z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional())
+
 // Trim first: admins paste emails with stray spaces
 export const Email = z.string().trim().max(200).pipe(z.email())
 

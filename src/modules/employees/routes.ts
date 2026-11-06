@@ -2,23 +2,37 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { Email, Name, Phone } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
-import { authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
+import { PaginationQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
+import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { EMPLOYEE_COLUMNS, EmployeeSummary, createEmployee, importEmployees, listEmployees, updateEmployee } from './service.ts'
+import { EmployeeFilterQuery, EmployeePage, EmployeeSort, exportEmployees, listEmployees } from './list.ts'
+import { EMPLOYEE_COLUMNS, EmployeeSummary, createEmployee, importEmployees, updateEmployee } from './service.ts'
 
+// Staf Akademik may look employees up and download them; only Admin Sistem creates, edits or imports, since that hands out logins and roles
 const common = { tags: ['employees'], security, middleware: allow('admin_sistem') }
+const lookup = { ...common, middleware: allow('admin_sistem', 'staf_akademik') }
+const Sorting = { sort: EmployeeSort.optional(), dir: z.enum(['asc', 'desc']).optional() }
 const Nip = z.string().trim().max(50)
 const Position = z.string().trim().max(200)
 
 const listRoute = createRoute({
-  ...common,
+  ...lookup,
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery.extend({ search: z.string().max(200).optional(), role: z.enum(EMPLOYEE_ROLES).optional() }) },
-  responses: { 200: { content: json(pageSchema(EmployeeSummary).openapi('EmployeePage')), description: 'Daftar pegawai' }, ...authErrors, 422: errors('Data tidak valid') },
+  request: { query: EmployeeFilterQuery.extend({ ...Sorting, page: PaginationQuery.shape.page, pageSize: z.coerce.number().int().min(1).max(100).default(50) }) },
+  responses: { 200: { content: json(EmployeePage), description: 'Daftar pegawai dengan jumlah per filter' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+// Registered before /{userId}
+const exportRoute = createRoute({
+  ...lookup,
+  method: 'get',
+  path: '/export',
+  request: { query: EmployeeFilterQuery.extend(Sorting) },
+  responses: { 200: { content: xlsxContent, description: 'Excel berisi semua pegawai yang cocok dengan pencarian dan filter' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const createEmployeeRoute = createRoute({
@@ -74,6 +88,7 @@ const updateRoute = createRoute({
 
 export const employeeRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listEmployees(c.req.valid('query')), 200))
+  .openapi(exportRoute, async (c) => xlsxResponse(c, await exportEmployees(c.req.valid('query')), 'database-pegawai.xlsx') as never)
   .openapi(createEmployeeRoute, async (c) => c.json(await createEmployee(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateEmployee(c.req.valid('param').userId, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({

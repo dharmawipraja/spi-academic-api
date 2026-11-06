@@ -1,4 +1,5 @@
-import { and, asc, count, eq, exists, ilike, inArray, ne, or } from 'drizzle-orm'
+import { and, asc, eq, exists, inArray, ne } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -42,7 +43,7 @@ const mapPgError = (err: unknown): unknown => {
   return err
 }
 
-const ROLE_LABELS: Record<EmployeeRole, string> = {
+export const ROLE_LABELS: Record<EmployeeRole, string> = {
   admin_sistem: 'Admin Sistem',
   staf_akademik: 'Staf Akademik',
   staf_keuangan: 'Staf Keuangan',
@@ -56,10 +57,10 @@ const inRolesOrder = (held: Iterable<string>): EmployeeRole[] => {
   return EMPLOYEE_ROLES.filter((r) => set.has(r))
 }
 
-const hasEmployeeRole = (userId: typeof users.id) =>
+export const hasEmployeeRole = (userId: typeof users.id) =>
   exists(db.select().from(userRoles).where(and(eq(userRoles.userId, userId), inArray(userRoles.role, EMPLOYEE_ROLES))))
 
-async function summaries(where: ReturnType<typeof and>, tx: DbOrTx, page?: { limit: number; offset: number }): Promise<EmployeeSummary[]> {
+export async function summaries(where: ReturnType<typeof and>, tx: DbOrTx, page?: { limit: number; offset: number }, order: SQL[] = [asc(users.name), asc(users.id)]): Promise<EmployeeSummary[]> {
   const query = tx
     .select({
       userId: users.id,
@@ -73,7 +74,7 @@ async function summaries(where: ReturnType<typeof and>, tx: DbOrTx, page?: { lim
     .from(users)
     .leftJoin(employeeProfiles, eq(employeeProfiles.userId, users.id))
     .where(where)
-    .orderBy(asc(users.name), asc(users.id))
+    .orderBy(...order)
   const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
   if (!rows.length) return []
   const roleRows = await tx.select().from(userRoles).where(inArray(userRoles.userId, rows.map((r) => r.userId)))
@@ -81,18 +82,6 @@ async function summaries(where: ReturnType<typeof and>, tx: DbOrTx, page?: { lim
 }
 
 const load = async (userId: string, tx: DbOrTx = db) => (await summaries(and(eq(users.id, userId), hasEmployeeRole(users.id)), tx))[0]
-
-export async function listEmployees(q: { search?: string; role?: EmployeeRole; page: number; pageSize: number }) {
-  const term = q.search?.trim() ? `%${q.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
-  const where = and(
-    hasEmployeeRole(users.id),
-    term ? or(ilike(users.name, term), ilike(users.email, term), ilike(employeeProfiles.employeeNumber, term)) : undefined,
-    q.role ? exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, q.role)))) : undefined,
-  )
-  const [{ total }] = await db.select({ total: count() }).from(users).leftJoin(employeeProfiles, eq(employeeProfiles.userId, users.id)).where(where)
-  const items = await summaries(where, db, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize })
-  return { items, page: q.page, pageSize: q.pageSize, total }
-}
 
 const numberInUse = async (tx: DbOrTx, employeeNumber: string, exceptUserId?: string) =>
   (await tx.select({ id: employeeProfiles.userId }).from(employeeProfiles).where(and(eq(employeeProfiles.employeeNumber, employeeNumber), exceptUserId ? ne(employeeProfiles.userId, exceptUserId) : undefined))).length > 0
