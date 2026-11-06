@@ -30,7 +30,7 @@ pnpm dev                      # http://localhost:3000/api
 ## Demo data
 
 ```bash
-pnpm seed:demo            # about 140 made-up students on @demo.local emails
+pnpm seed:demo            # about 140 made-up students and 5 dosen on @demo.local emails
 pnpm seed:demo --reset    # remove them again
 ```
 

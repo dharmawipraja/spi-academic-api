@@ -4,7 +4,7 @@ import { newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
-import { enrollments } from '../modules/offerings/schema.ts'
+import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 import { insertAccount } from '../modules/users/service.ts'
@@ -15,6 +15,9 @@ export const DEMO_EMAIL_DOMAIN = 'demo.local'
 const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
 const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 'Gede', 'Agus', 'Budi', 'Rizky', 'Fajar', 'Andi', 'Bayu', 'Yoga', 'Dimas']
 const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
+// Made-up names and places
+const LECTURERS = ['I Made Sudarma', 'Ni Ketut Ariani', 'I Wayan Gunawan', 'Ni Luh Putu Sartika', 'Gede Arya Pratama']
+const OJT_PLACES = ['Hotel Nusa Dua Indah', 'Ubud Garden Resort', 'Seminyak Beach Villa', 'Jimbaran Bay Hotel', 'Sanur Sunrise Resort', 'Kapal Pesiar Ocean Star', 'Kuta Harbour Hotel']
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
 // Small seeded PRNG so every run produces the same students
@@ -29,6 +32,8 @@ function mulberry32(seed: number): () => number {
 }
 
 const demoEmail = like(users.email, `%@${DEMO_EMAIL_DOMAIN}`)
+// Demo student emails start with the NIM's digits, so this only ever matches the demo dosen
+const demoLecturerEmail = like(users.email, `dosen%@${DEMO_EMAIL_DOMAIN}`)
 
 export async function resetDemo(db: DbOrTx): Promise<{ removed: number }> {
   return db.transaction(async (tx) => {
@@ -37,14 +42,19 @@ export async function resetDemo(db: DbOrTx): Promise<{ removed: number }> {
       .from(studentProfiles)
       .innerJoin(users, eq(users.id, studentProfiles.userId))
       .where(demoEmail)
-    if (!demo.length) return { removed: 0 }
+    const lecturerIds = (await tx.select({ id: users.id }).from(users).where(demoLecturerEmail)).map((u) => u.id)
     const profileIds = demo.map((d) => d.profileId)
-    const userIds = demo.map((d) => d.userId)
-    await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
-    await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
-    await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
+    const userIds = [...demo.map((d) => d.userId), ...lecturerIds]
+    if (!userIds.length) return { removed: 0 }
+    if (profileIds.length) {
+      await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
+      await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
+      await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
+    }
+    // A demo dosen someone put on a class would otherwise block the delete
+    if (lecturerIds.length) await tx.delete(offeringLecturers).where(inArray(offeringLecturers.userId, lecturerIds))
     await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'user'), inArray(auditLogs.entityId, userIds)))
-    await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade
+    await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade; real students they supervised keep no pembimbing
     return { removed: demo.length }
   })
 }
@@ -79,6 +89,15 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const sequence = new Map<string, number>()
     let created = 0
 
+    const lecturerIds: string[] = []
+    for (const [i, name] of LECTURERS.entries()) {
+      const email = `dosen${String(i + 1).padStart(2, '0')}@${DEMO_EMAIL_DOMAIN}`
+      lecturerIds.push(await insertAccount(tx, { name, email, roles: ['dosen'], passwordHash }, { id: null, ip: null }))
+    }
+    // Its own sequence, so adding placements left every demo student's other values unchanged
+    const placementRng = mulberry32(20261106)
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(placementRng() * xs.length)]
+
     for (let year = 2022; year <= 2026; year++) {
       for (const term of ['ganjil', 'genap'] as const) {
         const entry = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
@@ -100,6 +119,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           await tx.insert(studentProfiles).values({
             userId, nim, jurusanId: j.id, level, gender, intakeYear: year, intakeTerm: term, status, outstandingBalance: balance, balanceUpdatedAt,
+            ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPlace: pick(OJT_PLACES) } : {}),
           })
           created++
         }
@@ -114,7 +134,7 @@ if (import.meta.main) {
   const nodeEnv = process.env.NODE_ENV
   try {
     if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db)).removed} mahasiswa contoh`)
-    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv })).created} mahasiswa contoh`)
+    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv })).created} mahasiswa contoh dan ${LECTURERS.length} dosen contoh`)
   } catch (err) {
     console.error(err instanceof Error ? err.message : err)
     process.exitCode = 1

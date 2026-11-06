@@ -1,13 +1,13 @@
-import { eq, inArray, like } from 'drizzle-orm'
+import { and, eq, inArray, like } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { users } from '../src/modules/auth/schema.ts'
-import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { userRoles, users } from '../src/modules/auth/schema.ts'
+import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { makeCohort, makeCourse, makeStudent, makeTerm } from './helpers.ts'
+import { makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
 
 // Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
@@ -57,17 +57,37 @@ test('reset removes only demo students, class enrollments included', async () =>
     .values({ termId: (await makeTerm()).id, cohortId: cohort.id, courseId: (await makeCourse('X1')).id, semester: 1 })
     .returning({ id: classOfferings.id })
   await db.insert(enrollments).values({ studentProfileId: demo.id, offeringId: offering.id })
+  const [demoDosen] = await db.select({ id: users.id }).from(users).where(like(users.email, 'dosen%@demo.local')).limit(1)
+  await db.insert(offeringLecturers).values({ offeringId: offering.id, userId: demoDosen.id })
   const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
+  const realDosen = await makeDosen()
 
   expect(await resetDemo(db)).toEqual({ removed: created })
   expect(await db.select({ id: studentProfiles.id }).from(studentProfiles)).toEqual([{ id: real.profileId }])
   expect(await db.select().from(enrollments)).toHaveLength(0)
   expect(await db.select().from(classOfferings)).toHaveLength(1)
   expect(await db.select().from(users).where(like(users.email, '%@demo.local'))).toHaveLength(0)
+  expect(await db.select().from(offeringLecturers)).toHaveLength(0)
+  expect(await db.select({ id: users.id }).from(users).where(eq(users.id, realDosen.id))).toHaveLength(1)
   expect(await db.select().from(auditLogs).where(inArray(auditLogs.action, ['user.created']))).toHaveLength(0)
 })
 
 test('still seeds in a month with no cohort in Training', async () => {
   const { created } = await seedDemo(db, { now: new Date('2027-03-01T00:00:00Z') })
   expect(created).toBeGreaterThanOrEqual(110)
+})
+
+test('every Training student gets a demo dosen as pembimbing and a tempat OJT', async () => {
+  await seedDemo(db, { now: NOW })
+  const rows = await db.select({ status: studentProfiles.status, ojtPlace: studentProfiles.ojtPlace, supervisorId: studentProfiles.supervisorId }).from(studentProfiles)
+  const training = rows.filter((r) => r.status === 'training')
+  expect(training.length).toBeGreaterThan(0)
+  expect(training.every((r) => r.ojtPlace && r.supervisorId)).toBe(true)
+  expect(rows.filter((r) => r.status !== 'training').every((r) => r.ojtPlace === null && r.supervisorId === null)).toBe(true)
+  const dosen = await db.select({ id: users.id, email: users.email }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
+  expect(dosen.length).toBeGreaterThan(1)
+  expect(dosen.every((d) => /^dosen\d{2}@demo\.local$/.test(d.email!))).toBe(true)
+  const supervisors = new Set(training.map((r) => r.supervisorId))
+  expect(supervisors.size).toBeGreaterThan(1)
+  expect([...supervisors].every((id) => dosen.some((d) => d.id === id))).toBe(true)
 })
