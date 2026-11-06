@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_USER: academic
       POSTGRES_PASSWORD: academic
-      POSTGRES_DB: academic
+      POSTGRES_DB: academic_dev
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro

@@ -15,7 +15,7 @@ Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything. It's the rul
 ## Getting started
 
 ```bash
-docker compose up -d          # Postgres 17 with two databases: academic and academic_test
+docker compose up -d          # Postgres 17 with two databases: academic_dev and academic_test
 cp .env.example .env
 pnpm install
 pnpm db:migrate               # runs migrations and seeds reference data (jurusan)

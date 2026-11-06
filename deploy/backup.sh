@@ -11,7 +11,7 @@ install -d -m 700 "$BACKUP_DIR"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 
 # Dump to .part and rename, so a failed dump never leaves a file that looks complete
-docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_dump -U academic -Fc academic > "$BACKUP_DIR/db-$stamp.dump.part"
+docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_dump -U academic -Fc academic_prod > "$BACKUP_DIR/db-$stamp.dump.part"
 [ -s "$BACKUP_DIR/db-$stamp.dump.part" ] || { echo "empty dump" >&2; exit 1; }
 mv "$BACKUP_DIR/db-$stamp.dump.part" "$BACKUP_DIR/db-$stamp.dump"
 

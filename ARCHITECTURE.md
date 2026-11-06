@@ -188,7 +188,7 @@ src/
 
 | Environment | What runs |
 |---|---|
-| Dev | `docker compose up -d` runs Postgres with two databases, `academic` and `academic_test`. The API and web run on the host with `pnpm dev`. |
+| Dev | `docker compose up -d` runs Postgres with two databases: `academic_dev` for the app and `academic_test`, which only the tests use. Production's database is `academic_prod`, in its own Postgres on the VPS. The API and web run on the host with `pnpm dev`. |
 | Production | `deploy/compose.prod.yml`: `postgres`, `api` and `caddy` on one VPS. Only Caddy publishes ports (80 and 443). |
 
 There is no staging server. Before deploying, run the production stack locally with `SITE_DOMAIN=localhost`.

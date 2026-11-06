@@ -52,7 +52,7 @@ Test this once before go-live.
 Database, into a running stack (this replaces existing objects):
 
 ```bash
-docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_restore -U academic -d academic --clean --if-exists < /srv/academic/backups/db-<stamp>.dump
+docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_restore -U academic -d academic_prod --clean --if-exists < /srv/academic/backups/db-<stamp>.dump
 ```
 
 Uploads, into the volume:
