@@ -1,9 +1,9 @@
 import { beforeEach, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
+import { call, cookieFor, makeDosen, makeStudent, readXlsx } from './helpers.ts'
 
 const app = createApp()
 const M = 4_500_000
@@ -107,7 +107,7 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'Nama', 'Gender', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Diperbarui', 'Email', 'No HP', 'Kelas'])
+  expect(rows[0]).toEqual(['NIM', 'Nama', 'Gender', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
   expect(rows.slice(1).map((r) => r.slice(0, 9))).toEqual([
     ['25HK2001', 'Citra Wulan', 'Perempuan', '2025 Ganjil', 'D2', 'HK', 'In house', '0', ''],
     ['26HK1001', 'Dani Putra', 'Laki-laki', '2026 Genap', 'D1', 'HK', 'In house', '4500000', ''],
@@ -119,4 +119,33 @@ test.each(['pimpinan', 'staf_keuangan', 'admin_sistem'] as const)('%s cannot lis
   const c = await cookieFor(app, role)
   expect((await call(app, 'GET', '/api/students', { cookie: c })).status).toBe(403)
   expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)
+})
+
+test('the Dosen pembimbing filter shows who each dosen supervises', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  const ketut = await makeDosen({ name: 'Ketut Ardana' })
+  await db.update(studentProfiles).set({ supervisorId: made.id }).where(inArray(studentProfiles.nim, ['26FBS1001', '26HK1001']))
+  await db.update(studentProfiles).set({ supervisorId: ketut.id }).where(eq(studentProfiles.nim, '25HK2001'))
+  expect((await list()).facets.supervisor).toEqual([
+    { value: made.id, label: 'I Made Sudarma', count: 2 },
+    { value: ketut.id, label: 'Ketut Ardana', count: 1 },
+  ])
+  const r = await list(`?supervisor=${made.id}`)
+  expect(r.items.map((s: { nim: string }) => s.nim)).toEqual(['26FBS1001', '26HK1001'])
+  expect(r.items[0].supervisor).toEqual({ id: made.id, name: 'I Made Sudarma' })
+  expect(counts((await list(`?supervisor=${made.id}&jurusan=HK`)).facets.supervisor)).toEqual({ [made.id]: 1, [ketut.id]: 1 })
+  const rows = await readXlsx(await call(app, 'GET', `/api/students/export?supervisor=${made.id}`, { cookie }))
+  expect(rows.slice(1).map((row) => row.at(-1))).toEqual(['I Made Sudarma', 'I Made Sudarma'])
+})
+
+test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last, either way', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  const ketut = await makeDosen({ name: 'Ketut Ardana' })
+  await db.update(studentProfiles).set({ supervisorId: ketut.id, ojtPlace: 'Ubud Garden Resort' }).where(eq(studentProfiles.nim, '26FBS1002'))
+  await db.update(studentProfiles).set({ supervisorId: made.id, ojtPlace: 'Kuta Harbour Hotel' }).where(eq(studentProfiles.nim, '26HK1002'))
+  const firstThree = async (qs: string) => (await list(qs)).items.slice(0, 3).map((s: { nim: string }) => s.nim)
+  expect(await firstThree('?sort=supervisor')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
+  expect(await firstThree('?sort=supervisor&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])
+  expect(await firstThree('?sort=ojtPlace')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
+  expect(await firstThree('?sort=ojtPlace&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])
 })

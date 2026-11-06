@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, exists, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -14,7 +14,7 @@ import { LEVELS } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
-import { users } from '../auth/schema.ts'
+import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -40,6 +40,8 @@ export const StudentSummary = z.object({
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
+  ojtPlace: z.string().nullable(),
+  supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   isActive: z.boolean(),
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
@@ -51,6 +53,17 @@ const nimTaken = () => new AppError(409, 'NIM_TAKEN', 'NIM sudah digunakan')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
 export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa')
+const notALecturer = () => new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini bukan dosen aktif')
+
+// Same rule as a class offering's lecturers: an active user holding the dosen role
+export const isDosen = and(eq(users.isActive, true), exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))))
+
+async function assertLecturer(tx: DbOrTx, id: string): Promise<void> {
+  const [found] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, id), isDosen))
+  if (!found) throw notALecturer()
+}
+
+const ojtOf = (v: string | null | undefined) => v?.trim() || null
 
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {
@@ -64,6 +77,7 @@ export const mapPgError = (err: unknown): unknown => {
 
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
 const balanceUpdater = alias(users, 'balance_updater')
+export const supervisorUser = alias(users, 'supervisor')
 
 export const selectSummaries = (tx: DbOrTx = db) =>
   tx
@@ -84,6 +98,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       email: users.email,
       phone: users.phone,
       cohort: { id: cohorts.id, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label },
+      ojtPlace: studentProfiles.ojtPlace,
+      supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
     })
     .from(studentProfiles)
@@ -92,12 +108,14 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(balanceUpdater, eq(balanceUpdater.id, studentProfiles.balanceUpdatedById))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+    .leftJoin(supervisorUser, eq(supervisorUser.id, studentProfiles.supervisorId))
 
 type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ...r }: SummaryRow): StudentSummary => ({
+export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, ...r }: SummaryRow): StudentSummary => ({
   ...r,
+  supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   balanceUpdatedBy: balanceUpdatedBy?.id ? { id: balanceUpdatedBy.id, name: balanceUpdatedBy.name } : null,
   cohort: cohort?.id ? { id: cohort.id, name: cohortName({ jurusanCode: r.jurusan.code, ...cohort }) } : null,
@@ -121,6 +139,8 @@ type StudentFields = {
   email: string | null
   phone: string | null
   cohortId: string | null
+  ojtPlace: string | null
+  supervisorId: string | null
 }
 
 const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, jurusanCode: jurusan.code }
@@ -146,6 +166,8 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       outstandingBalance: s.outstandingBalance,
       balanceUpdatedAt: new Date(),
       balanceUpdatedById: actor.id,
+      ojtPlace: s.ojtPlace,
+      supervisorId: s.supervisorId,
     })
     .returning({ id: studentProfiles.id })
   if (s.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: s.cohortId })
@@ -165,6 +187,8 @@ export type StudentInput = {
   email?: string | null
   phone?: string | null
   cohortId?: string | null
+  ojtPlace?: string | null
+  supervisorId?: string | null
 }
 
 export async function createStudent(input: StudentInput, actor: Actor): Promise<StudentSummary> {
@@ -176,6 +200,8 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     email: input.email ? normalizeEmail(input.email) : null,
     phone: input.phone ?? null,
     cohortId: input.cohortId ?? null,
+    ojtPlace: ojtOf(input.ojtPlace),
+    supervisorId: input.supervisorId ?? null,
   }
   try {
     return await db.transaction(async (tx) => {
@@ -187,6 +213,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, fields)) throw cohortMismatch()
       }
+      if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
       const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nim, fields.nim))
       if (taken) throw nimTaken()
       const id = await insertStudent(tx, { ...fields, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
@@ -201,7 +228,12 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
 const USER_KEYS = ['name', 'email', 'phone'] as const
 
 export async function updateStudent(id: string, patch: Partial<StudentFields>, actor: Actor): Promise<StudentSummary> {
-  const wanted: Partial<StudentFields> = { ...patch, nim: patch.nim?.trim().toUpperCase(), email: patch.email ? normalizeEmail(patch.email) : patch.email }
+  const wanted: Partial<StudentFields> = {
+    ...patch,
+    nim: patch.nim?.trim().toUpperCase(),
+    email: patch.email ? normalizeEmail(patch.email) : patch.email,
+    ojtPlace: patch.ojtPlace === undefined ? undefined : ojtOf(patch.ojtPlace),
+  }
   try {
     return await db.transaction(async (tx) => {
       const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('update')
@@ -221,6 +253,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         email: user.email,
         phone: user.phone,
         cohortId: open?.cohortId ?? null,
+        ojtPlace: profile.ojtPlace,
+        supervisorId: profile.supervisorId,
       }
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
@@ -245,6 +279,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
       }
+      if (keys.includes('supervisorId') && next.supervisorId) await assertLecturer(tx, next.supervisorId)
       if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
         const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.userId, profile.userId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
         if (other) throw anotherActive()
@@ -285,6 +320,8 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Boleh kosong' },
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
+  { key: 'ojtPlace', header: 'Tempat OJT', example: '', note: 'Boleh kosong. Nama tempat mahasiswa training (OJT), contoh Hotel Mulia Bali.' },
+  { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Boleh kosong. Nama dosen persis seperti di halaman Pegawai; dosennya harus sudah ada dan aktif.' },
 ]
 
 const RowSchema = z.object({
@@ -300,7 +337,11 @@ const RowSchema = z.object({
   email: Email.transform(normalizeEmail).optional(),
   phone: Phone.optional(),
   label: z.string().trim().toUpperCase().min(1).optional(),
+  ojtPlace: z.string().trim().max(200).optional(),
+  supervisor: Name.optional(),
 })
+
+const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 
 export async function importStudents(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, STUDENT_COLUMNS, RowSchema)
@@ -331,6 +372,12 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
   const years = [...new Set(valid.filter((v) => v.data.label).map((v) => v.data.intakeYear))]
   const cohortRows = years.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.intakeYear, years)) : []
   const cohortByName = new Map(cohortRows.map((c) => [cohortName(c), c.id]))
+  const dosenIdsByName = new Map<string, string[]>()
+  if (valid.some((v) => v.data.supervisor)) {
+    for (const d of await db.select({ id: users.id, name: users.name }).from(users).where(isDosen)) {
+      dosenIdsByName.set(nameKey(d.name), [...(dosenIdsByName.get(nameKey(d.name)) ?? []), d.id])
+    }
+  }
   const targets: StudentFields[] = []
   for (const { row, data } of valid) {
     const jurusanId = jurusanByCode.get(data.jurusan)
@@ -347,7 +394,17 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
         continue
       }
     }
-    targets.push({ ...data, jurusanId, cohortId, email: data.email ?? null, phone: data.phone ?? null })
+    let supervisorId: string | null = null
+    if (data.supervisor) {
+      const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
+      if (ids.length !== 1) {
+        const message = ids.length ? `Ada lebih dari satu dosen bernama ${data.supervisor}; pilih pembimbingnya lewat formulir mahasiswa` : `Dosen ${data.supervisor} tidak ditemukan`
+        extra.push({ row, column: header('supervisor'), message })
+        continue
+      }
+      supervisorId = ids[0]
+    }
+    targets.push({ ...data, jurusanId, cohortId, email: data.email ?? null, phone: data.phone ?? null, ojtPlace: ojtOf(data.ojtPlace), supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
 

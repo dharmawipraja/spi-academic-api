@@ -3,11 +3,11 @@ import { asc } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeCohort, createUser, loginAs, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing']
 const run = async (rows: (string | number)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
@@ -91,7 +91,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has the student columns in order', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
 })
 
 test('imported students cannot log in until an admin resets their password', async () => {
@@ -104,4 +104,24 @@ test('imported students cannot log in until an admin resets their password', asy
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const { temporaryPassword } = await (await call(app, 'POST', `/api/users/${row.userId}/reset-password`, { cookie: admin })).json()
   expect((await login(temporaryPassword)).status).toBe(200)
+})
+
+test('Tempat OJT and Dosen pembimbing import, the dosen matched by name', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  await makeDosen({ name: 'Ketut Ardana' })
+  await makeDosen({ name: 'Ketut Ardana' })
+  await makeDosen({ name: 'Nyoman Pensiun', isActive: false })
+  await createUser({ name: 'Wayan Staf', roles: ['staf_akademik'] })
+  const row = (nim: string, ojt: string, dosen: string) => [nim, 'Ayu', 'P', 2026, 'Genap', 'D1', 'FBS', 'Training', 0, '', '', '', ojt, dosen]
+  const bad = await run([row('26FBS1001', 'Hotel Mulia', 'Tidak Ada'), row('26FBS1002', '', 'ketut ardana'), row('26FBS1003', '', 'Wayan Staf'), row('26FBS1004', '', 'Nyoman Pensiun')])
+  expect(bad.status).toBe(422)
+  expect(await errorsOf(bad)).toEqual([
+    { row: 2, column: 'Dosen pembimbing', message: 'Dosen Tidak Ada tidak ditemukan' },
+    { row: 3, column: 'Dosen pembimbing', message: 'Ada lebih dari satu dosen bernama ketut ardana; pilih pembimbingnya lewat formulir mahasiswa' },
+    { row: 4, column: 'Dosen pembimbing', message: 'Dosen Wayan Staf tidak ditemukan' },
+    { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak ditemukan' },
+  ])
+  expect(await (await run([row('26FBS1001', ' Hotel Mulia Bali ', 'i made  sudarma'), row('26FBS1002', '', '')])).json()).toEqual({ imported: 2 })
+  const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
+  expect(rows.map((r) => [r.ojtPlace, r.supervisorId])).toEqual([['Hotel Mulia Bali', made.id], [null, null]])
 })

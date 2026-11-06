@@ -20,6 +20,7 @@ export const StudentFilter = z.object({
   status: z.array(Status).optional(),
   payment: z.array(Payment).optional(),
   gender: z.array(Gender).optional(),
+  supervisor: z.array(z.uuid()).optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -34,9 +35,10 @@ export const StudentFilterQuery = z.object({
   status: many(Status),
   payment: many(Payment),
   gender: many(Gender),
+  supervisor: many(z.uuid()),
 })
 
-export type FacetKey = 'angkatan' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender'
+export type FacetKey = 'angkatan' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor'
 
 export const angkatanOf = sql<string>`${studentProfiles.intakeYear} || '-' || ${studentProfiles.intakeTerm}`
 export const paymentOf = sql<string>`case when ${studentProfiles.outstandingBalance} = 0 then 'lunas' else 'belum' end`
@@ -51,6 +53,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const status = pick('status')
   const payment = pick('payment')
   const gender = pick('gender')
+  const supervisor = pick('supervisor')
   return and(
     term ? or(ilike(users.name, term), ilike(studentProfiles.nim, term)) : undefined,
     angkatan ? inArray(angkatanOf, angkatan) : undefined,
@@ -59,5 +62,6 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     status ? inArray(studentProfiles.status, status) : undefined,
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(studentProfiles.gender, gender) : undefined,
+    supervisor ? inArray(studentProfiles.supervisorId, supervisor) : undefined,
   )
 }

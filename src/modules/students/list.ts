@@ -1,4 +1,4 @@
-import { asc, desc, eq, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
@@ -10,14 +10,15 @@ import { jurusan } from '../jurusan/schema.ts'
 import { angkatanOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { GENDER_LABELS, STUDENT_STATUS_LABELS, TERM_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
-import { StudentSummary, selectSummaries, view } from './service.ts'
+import { StudentSummary, selectSummaries, supervisorUser, view } from './service.ts'
 
-export const StudentSort = z.enum(['nim', 'name', 'gender', 'angkatan', 'level', 'jurusan', 'status', 'balance', 'balanceUpdatedAt'])
+export const StudentSort = z.enum(['nim', 'name', 'gender', 'angkatan', 'level', 'jurusan', 'status', 'ojtPlace', 'supervisor', 'balance', 'balanceUpdatedAt'])
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const FacetCount = z.object({ value: z.string(), count: z.number().int() }).openapi('FacetCount')
-const facetKeys = ['angkatan', 'level', 'jurusan', 'status', 'payment', 'gender'] as const satisfies readonly FacetKey[]
+// label: only where the value is an id (supervisor), so the web can name it
+const FacetCount = z.object({ value: z.string(), count: z.number().int(), label: z.string().optional() }).openapi('FacetCount')
+const facetKeys = ['angkatan', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -40,12 +41,18 @@ const SORT_COLUMNS = {
   level: [studentProfiles.level],
   jurusan: [jurusan.code],
   status: [studentProfiles.status],
+  ojtPlace: [studentProfiles.ojtPlace],
+  supervisor: [supervisorUser.name],
   balance: [studentProfiles.outstandingBalance],
   balanceUpdatedAt: [studentProfiles.balanceUpdatedAt],
 }
 
+// Most students have neither, so the filled rows lead in both directions
+const EMPTY_LAST: readonly StudentSort[] = ['ojtPlace', 'supervisor']
+
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
-  ...SORT_COLUMNS[sort].map((c) => (dir === 'desc' ? sql`${c} desc nulls last` : sql`${c} asc nulls first`)),
+  ...SORT_COLUMNS[sort].map((c) =>
+    dir === 'desc' ? sql`${c} desc nulls last` : EMPTY_LAST.includes(sort) ? sql`${c} asc nulls last` : sql`${c} asc nulls first`),
   asc(studentProfiles.nim),
 ]
 
@@ -62,14 +69,25 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
 
 const withZeros = (options: readonly string[], found: Map<string, number>) => options.map((value) => ({ value, count: found.get(value) ?? 0 }))
 
+// Every dosen who supervises at least one student, by name
+async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets']['supervisor']> {
+  const found = await facetCounts(f, 'supervisor', sql<string>`${studentProfiles.supervisorId}::text`)
+  // Students without a pembimbing group under null
+  const ids = [...found.keys()].filter(Boolean)
+  if (!ids.length) return []
+  const dosen = await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids)).orderBy(asc(users.name), asc(users.id))
+  return dosen.map((d) => ({ value: d.id, label: d.name, count: found.get(d.id) ?? 0 }))
+}
+
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [angkatan, level, byJurusan, status, payment, gender, allJurusan] = await Promise.all([
+  const [angkatan, level, byJurusan, status, payment, gender, supervisor, allJurusan] = await Promise.all([
     facetCounts(f, 'angkatan', angkatanOf),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
     facetCounts(f, 'status', sql<string>`${studentProfiles.status}::text`),
     facetCounts(f, 'payment', paymentOf),
     facetCounts(f, 'gender', sql<string>`${studentProfiles.gender}::text`),
+    supervisorFacet(f),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])
   // Newest first: later year, then Ganjil before Genap (see termRank)
@@ -81,6 +99,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     status: withZeros(studentStatusEnum.enumValues, status),
     payment: withZeros(['lunas', 'belum'], payment),
     gender: withZeros(genderEnum.enumValues, gender),
+    supervisor,
   }
 }
 
@@ -119,6 +138,8 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'email', header: 'Email', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
   { key: 'cohort', header: 'Kelas', example: '' },
+  { key: 'ojtPlace', header: 'Tempat OJT', example: '' },
+  { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
 ]
 
 export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8Array> {
@@ -136,5 +157,7 @@ export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8A
     email: s.email ?? '',
     phone: s.phone ?? '',
     cohort: s.cohort?.name ?? '',
+    ojtPlace: s.ojtPlace ?? '',
+    supervisor: s.supervisor?.name ?? '',
   })))
 }

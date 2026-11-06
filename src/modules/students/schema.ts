@@ -39,6 +39,9 @@ export const studentProfiles = pgTable('student_profiles', {
   outstandingBalance: bigint({ mode: 'number' }).notNull().default(0),
   balanceUpdatedAt: timestamp({ withTimezone: true }),
   balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  ojtPlace: text(),
+  // Dosen pembimbing: a user with the dosen role, checked in the service
+  supervisorId: uuid().references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -46,6 +49,7 @@ export const studentProfiles = pgTable('student_profiles', {
   check('student_profiles_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
   check('student_profiles_balance_min', sql`${t.outstandingBalance} >= 0`),
+  check('student_profiles_ojt_place_trimmed', sql`${t.ojtPlace} = btrim(${t.ojtPlace}) and ${t.ojtPlace} <> ''`),
   uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
 ])
 

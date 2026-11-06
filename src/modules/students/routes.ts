@@ -78,6 +78,8 @@ const Fields = {
   email: Email.nullable(),
   phone: Phone.nullable(),
   cohortId: z.uuid().nullable(),
+  ojtPlace: z.string().max(200).nullable(),
+  supervisorId: z.uuid().nullable(),
 }
 
 const createStudentRoute = createRoute({
@@ -94,13 +96,15 @@ const createStudentRoute = createRoute({
         email: Fields.email.optional(),
         phone: Fields.phone.optional(),
         cohortId: Fields.cohortId.optional(),
+        ojtPlace: Fields.ojtPlace.optional(),
+        supervisorId: Fields.supervisorId.optional(),
       })),
       required: true,
     },
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, atau dosen pembimbing bukan dosen aktif'),
     ...authErrors,
     404: errors('Jurusan atau kelas tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan'),
@@ -119,7 +123,7 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, atau dosen pembimbing bukan dosen aktif'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti'),

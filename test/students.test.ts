@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, makeCohort, makeDosen, makeStudent } from './helpers.ts'
 
 const app = createApp()
 
@@ -148,4 +148,29 @@ test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', as
   for (const nim of ['26FBS 2001', 'a@b', 'AB', 'A'.repeat(21)]) expect((await post(cookie, { nim })).status).toBe(422)
   expect((await (await post(cookie, { nim: ' 2024.fbs/001 ' })).json()).nim).toBe('2024.FBS/001')
   await expect(makeStudent({ nim: '26FBS 2002', jurusan: 'FBS', level: 'd1' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_nim_format' } })
+})
+
+test('a student keeps a tempat OJT and an active dosen as pembimbing, and both can be cleared', async () => {
+  const cookie = await cookieFor(app)
+  const dosen = await makeDosen({ name: 'I Made Sudarma' })
+  const res = await post(cookie, { ojtPlace: '  Hotel Mulia Bali ', supervisorId: dosen.id })
+  expect(res.status).toBe(201)
+  const s = await res.json()
+  expect(s).toMatchObject({ ojtPlace: 'Hotel Mulia Bali', supervisor: { id: dosen.id, name: 'I Made Sudarma' } })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
+  expect(log.after).toMatchObject({ ojtPlace: 'Hotel Mulia Bali', supervisorId: dosen.id })
+  expect(await (await patch(cookie, s.id, { ojtPlace: ' ', supervisorId: null })).json()).toMatchObject({ ojtPlace: null, supervisor: null })
+})
+
+test('only an active dosen can be a pembimbing', async () => {
+  const cookie = await cookieFor(app)
+  const staff = await createUser({ roles: ['staf_akademik'] })
+  const gone = await makeDosen({ isActive: false })
+  for (const supervisorId of [staff.id, gone.id, crypto.randomUUID()]) {
+    const res = await post(cookie, { supervisorId })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('NOT_A_LECTURER')
+  }
+  const s = await (await post(cookie)).json()
+  expect((await (await patch(cookie, s.id, { supervisorId: staff.id })).json()).error.code).toBe('NOT_A_LECTURER')
 })
