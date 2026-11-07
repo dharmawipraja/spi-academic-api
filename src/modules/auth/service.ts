@@ -3,6 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { createAttemptLimiter } from '../../lib/attempt-limiter.ts'
 import { AppError } from '../../lib/errors.ts'
+import { networkOf } from '../../lib/request.ts'
 import { DUMMY_HASH, hashPassword, verifyPassword } from '../../lib/passwords.ts'
 import { ROLES } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
@@ -62,7 +63,7 @@ export const LOGIN_IP_LIMIT = 50
 export const loginIpLimiter = createAttemptLimiter({ max: LOGIN_IP_LIMIT, windowMs: WINDOW_MS })
 
 export async function login(input: { identifier: string; password: string }, meta: Meta) {
-  const { ip } = meta
+  const ip = meta.ip && networkOf(meta.ip)
   // Taken before the password check, so parallel guesses can't all slip under the limit
   if (ip && !loginIpLimiter.take(ip)) throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk dari jaringan ini. Coba lagi dalam 15 menit.')
   let wrongPassword = false

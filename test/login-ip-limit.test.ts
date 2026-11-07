@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { createApp } from '../src/app.ts'
 import { createAttemptLimiter } from '../src/lib/attempt-limiter.ts'
+import { networkOf } from '../src/lib/request.ts'
 import { LOGIN_IP_LIMIT, loginIpLimiter } from '../src/modules/auth/service.ts'
 import type { AppEnv } from '../src/types.ts'
 import { createUser } from './helpers.ts'
@@ -65,4 +66,29 @@ test('the limit starts over when its window ends', () => {
   expect([limiter.take('a', 0), limiter.take('a', 10), limiter.take('a', 20)]).toEqual([true, true, false])
   expect(limiter.take('b', 20)).toBe(true)
   expect(limiter.take('a', 1000)).toBe(true)
+})
+
+test('a full limiter drops its oldest window instead of growing', () => {
+  const limiter = createAttemptLimiter({ max: 1, windowMs: 1000, maxKeys: 2 })
+  limiter.take('a', 0)
+  limiter.take('b', 1)
+  limiter.take('c', 2) // full, so the oldest ('a') goes
+  expect(limiter.take('a', 3)).toBe(true)
+  expect(limiter.take('c', 3)).toBe(false)
+})
+
+test('IPv6 addresses count per /64, since one customer holds a whole /64', () => {
+  expect(networkOf('2001:db8:1:2:aaaa::1')).toBe(networkOf('2001:0db8:0001:0002:ffff:ffff:ffff:ffff'))
+  expect(networkOf('2001:db8:1:3::1')).not.toBe(networkOf('2001:db8:1:2::1'))
+  expect(networkOf('2001:db8::')).toBe('2001:db8:0:0::/64')
+  expect(networkOf('::ffff:10.1.2.3')).toBe('10.1.2.3')
+  expect(networkOf('10.1.2.3')).toBe('10.1.2.3')
+})
+
+test('another address in the same IPv6 /64 shares the limit', async () => {
+  const app = createApp()
+  const user = await createUser()
+  for (let i = 0; i < LOGIN_IP_LIMIT; i++) loginIpLimiter.take(networkOf('2001:db8:aa:bb::1'))
+  expect((await loginFrom(app, '2001:db8:aa:bb:1234::99', user.email, user.password)).status).toBe(429)
+  expect((await loginFrom(app, '2001:db8:aa:bc::1', user.email, user.password)).status).toBe(200)
 })

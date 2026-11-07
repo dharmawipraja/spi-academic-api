@@ -12,4 +12,6 @@ dc up -d --wait postgres
 DEPLOY_DIR="$PWD" ./backup.sh
 dc run --rm migrate
 dc up -d
+# The Caddyfile is mounted as a single file, and rsync replaces it, so Caddy only sees a new one after a restart
+dc restart caddy
 dc ps

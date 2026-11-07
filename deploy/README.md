@@ -36,7 +36,7 @@ docker compose -f compose.prod.yml --env-file .env.prod exec api node src/script
    - starts Postgres if it isn't running;
    - runs `backup.sh`, so there's a dump from just before the migration;
    - runs the `migrate` service, which applies migrations and sets up `academic_app`;
-   - starts the new API and Caddy.
+   - starts the new API and restarts Caddy. The Caddyfile is mounted as a single file that rsync replaces, so Caddy only sees changes after a restart.
 
 The API restarts during the release, so expect a few seconds of errors. Release outside class hours.
 
