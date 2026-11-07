@@ -24,5 +24,8 @@ export async function setupAppRole(owner: PostgresJsDatabase<Record<string, unkn
     await run('grant select, insert, update, delete on all tables in schema public to %I', role)
     await run('grant usage, select on all sequences in schema public to %I', role)
     await run('revoke update, delete on audit_logs from %I', role)
+    // Deleting a user would null audit_logs.actor_id through the foreign key, which runs with the owner's rights.
+    // Accounts are deactivated, never deleted.
+    await run('revoke delete on users from %I', role)
   })
 }

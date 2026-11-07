@@ -1,11 +1,12 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { setupAppRole } from '../src/db/roles.ts'
 import { env } from '../src/env.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { recordAudit } from '../src/modules/audit/service.ts'
-import { ownerDb } from './helpers.ts'
+import { users } from '../src/modules/auth/schema.ts'
+import { createUser, ownerDb } from './helpers.ts'
 
 // The API logs in as its own role (DATABASE_URL): rows only, and the audit log is add-only
 const denied = { cause: { code: '42501' } } // insufficient_privilege
@@ -15,6 +16,14 @@ test('the app role can add audit rows but not change or delete them', async () =
   await expect(db.update(auditLogs).set({ action: 'auth.login' })).rejects.toMatchObject(denied)
   await expect(db.delete(auditLogs)).rejects.toMatchObject(denied)
   expect(await db.$count(auditLogs)).toBe(1)
+})
+
+test('the app role cannot delete users, which would blank the actor on their audit rows', async () => {
+  const { id } = await createUser()
+  await recordAudit({ actorId: id, action: 'auth.login', entityType: 'user', entityId: id, ip: null })
+  await expect(db.delete(users).where(eq(users.id, id))).rejects.toMatchObject(denied)
+  const [row] = await db.select({ actorId: auditLogs.actorId }).from(auditLogs)
+  expect(row.actorId).toBe(id)
 })
 
 test('the app role cannot change the schema', async () => {

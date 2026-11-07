@@ -1,6 +1,7 @@
 import { and, count, eq, gte, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { createAttemptLimiter } from '../../lib/attempt-limiter.ts'
 import { AppError } from '../../lib/errors.ts'
 import { DUMMY_HASH, hashPassword, verifyPassword } from '../../lib/passwords.ts'
 import { ROLES } from '../../types.ts'
@@ -55,7 +56,28 @@ const blocked = (reason: 'busy' | 'limited') =>
     ? new AppError(429, 'ATTEMPT_IN_PROGRESS', 'Percobaan sebelumnya masih diproses. Coba lagi sebentar.')
     : new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit.')
 
+// Also per address, so one address can't spray guesses across many accounts. Generous, because a whole
+// campus Wi-Fi reaches us from one address, and first logins type random temporary passwords.
+export const LOGIN_IP_LIMIT = 50
+export const loginIpLimiter = createAttemptLimiter({ max: LOGIN_IP_LIMIT, windowMs: WINDOW_MS })
+
 export async function login(input: { identifier: string; password: string }, meta: Meta) {
+  const { ip } = meta
+  // Taken before the password check, so parallel guesses can't all slip under the limit
+  if (ip && !loginIpLimiter.take(ip)) throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk dari jaringan ini. Coba lagi dalam 15 menit.')
+  let wrongPassword = false
+  try {
+    return await checkLogin(input, meta)
+  } catch (err) {
+    wrongPassword = err instanceof AppError && err.code === 'INVALID_CREDENTIALS'
+    throw err
+  } finally {
+    // Only a wrong password counts against the address
+    if (ip && !wrongPassword) loginIpLimiter.refund(ip)
+  }
+}
+
+async function checkLogin(input: { identifier: string; password: string }, meta: Meta) {
   const identifier = normalizeEmail(input.identifier)
   const user = await findUserForLogin(identifier)
   const key = user ? { entityType: 'user', entityId: user.id } : { entityType: 'login', entityId: loginKeyFor(identifier) }

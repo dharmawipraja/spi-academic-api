@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, lte, ne } from 'drizzle-orm'
 import { setCookie } from 'hono/cookie'
 import type { Context } from 'hono'
 import { db } from '../../db/client.ts'
@@ -51,6 +51,11 @@ export async function getSessionUser(token: string) {
     await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id))
   }
   return { sessionId: id, user, expiresAt, renewed }
+}
+
+/** Expired sessions are useless, and each one keeps an IP address and browser string. Returns how many went. */
+export async function deleteExpiredSessions(now = new Date()): Promise<number> {
+  return (await db.delete(sessions).where(lte(sessions.expiresAt, now)).returning({ id: sessions.id })).length
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {

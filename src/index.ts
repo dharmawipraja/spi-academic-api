@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { env } from './env.ts'
 import { logger } from './lib/logger.ts'
+import { deleteExpiredSessions } from './modules/auth/sessions.ts'
 
 const server = serve({ fetch: createApp().fetch, port: env.PORT }, (info) => logger.info({ port: info.port }, 'API listening'))
 
@@ -9,3 +10,11 @@ const server = serve({ fetch: createApp().fetch, port: env.PORT }, (info) => log
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => server.close(() => process.exit(0)))
 }
+
+// Clear out expired sessions at startup and every 6 hours, here rather than in cron so no server setup can miss it
+const sweepSessions = () =>
+  deleteExpiredSessions()
+    .then((deleted) => logger.info({ deleted }, 'expired sessions deleted'))
+    .catch((err) => logger.error({ err }, 'expired session cleanup failed'))
+void sweepSessions()
+setInterval(sweepSessions, 6 * 3600_000).unref()
