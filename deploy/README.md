@@ -79,7 +79,7 @@ Every release keeps its API image (`academic-api:<version>`) and its web build (
 
 A rollback takes a few seconds. It doesn't build, back up or migrate anything. It doesn't undo two things:
 
-- **The database.** Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). Going back further than one release is only safe if no migration in between dropped or renamed something the older one uses. If a migration damaged data, restore the backup taken just before it (see [Restore](#restore)), then roll back. Anything saved after that backup is lost.
+- **The database.** Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). Going back further than one release is only safe if no migration in between dropped or renamed something the older one uses. If a migration damaged data, roll back first, then restore the backup taken just before the release (see [Restore](#restore)). In that order, the restore's migration step runs the older release's migrations, so the bad one isn't applied again. Anything saved after that backup is lost.
 - **The deploy files.** `compose.prod.yml`, the `Caddyfile` and the scripts stay at the newer version. To undo a change there, check out the older commit and deploy it the normal way.
 
 ## Backups
@@ -108,16 +108,43 @@ Read the API logs with `docker compose -f compose.prod.yml --env-file .env.prod 
 
 ## Restore
 
-Test this once before go-live.
-
-Database, into a running stack (this replaces existing objects, and the dump brings `academic_app`'s grants with it):
+From `/srv/academic/api/deploy`, with the backup files in `/srv/academic/backups` (use a database dump and an uploads archive with the same stamp):
 
 ```bash
+# 1. Stop the API, so nobody writes into a half-restored database
+docker compose -f compose.prod.yml --env-file .env.prod stop api
+# 2. The database. This replaces every table, including sessions, so people stay logged in.
 docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_restore -U academic -d academic_prod --clean --if-exists < /srv/academic/backups/db-<stamp>.dump
-```
-
-Uploads, into the volume:
-
-```bash
+# 3. The uploaded files
 docker run --rm -v academic_uploads:/data -v /srv/academic/backups:/in alpine:3.20 tar xzf /in/uploads-<stamp>.tar.gz -C /data
+# 4. Migrations: a backup from before the latest release has an older schema. This also re-applies academic_app's permissions.
+docker compose -f compose.prod.yml --env-file .env.prod run --rm migrate
+# 5. Start the API again
+docker compose -f compose.prod.yml --env-file .env.prod start api
 ```
+
+Anything saved after the backup was taken is lost.
+
+### Onto a new server
+
+When the old server is gone:
+
+1. Set up the new one and deploy to it, as in [First-time setup](#first-time-setup) steps 1 to 4, with the same `SITE_DOMAIN`. Point the domain's DNS at the new address; Caddy gets a new certificate on its own.
+2. Copy the newest database dump and uploads archive into `/srv/academic/backups`.
+3. Restore them as above.
+4. Add the backup cron line again (see [Backups](#backups)).
+
+Backups don't include `.env.prod` or `.env.db`, so keep a copy of `.env.prod` somewhere off the server, such as a password manager. It holds the domain, the Sentry DSN and the Healthchecks.io URL. The passwords can be new ones, because the new server's database starts empty and the migration sets `academic_app`'s password from `.env.prod`.
+
+### Last test
+
+2026-11-07, on a fresh Ubuntu 24.04 machine, from a backup of 146 users, 140 students and 100 uploaded files (112 MB):
+
+| Step | Time |
+|---|---|
+| `server-setup.sh` | 41 s |
+| `deploy.sh`, including both repos' checks and the image build | 2 min 6 s |
+| Copying the backups over (on a local network; downloading from off-site storage takes longer) | 1 s |
+| Restore, steps 1 to 4 | 2 s (the first time, 6 s more to download the `alpine` image) |
+
+Every table came back identical (row counts and content checksums), all 100 files were byte-identical, a session from the old server still worked, and so did a password changed before the backup. Test it again after changing `backup.sh`, the restore steps or the Postgres version.

@@ -243,7 +243,8 @@ There is no staging server. Before deploying, run the production stack locally w
   - otherwise it pings `${HEALTHCHECK_PING_URL}`.
   - Healthchecks.io (free tier) alerts the owner when a ping fails or doesn't arrive.
 - Backups must also be copied off the server before go-live. The destination is the owner's decision. Until it's set up, write it down as an open risk.
-- How to restore is in `deploy/README.md`, and it gets tested once before go-live.
+- How to restore is in `deploy/README.md`: stop the API, restore the database and the uploads, run migrations, start the API. It was tested on a fresh server on 2026-11-07, and gets tested again after any change to the backups, the restore steps or the Postgres version.
+- Backups don't include `.env.prod`. Keep a copy of it off the server, because a new server needs its domain, Sentry DSN and Healthchecks.io URL.
 
 ### 8.6 Deploying
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
