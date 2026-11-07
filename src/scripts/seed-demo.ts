@@ -130,7 +130,8 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
 }
 
 if (import.meta.main) {
-  const { db } = await import('../db/client.ts')
+  // The reset removes the demo users' audit rows, which only the owner may do
+  const db = (await import('../db/client.ts')).connectOwner()
   const nodeEnv = process.env.NODE_ENV
   try {
     if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db)).removed} mahasiswa contoh`)

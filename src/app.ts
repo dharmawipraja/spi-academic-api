@@ -2,6 +2,7 @@ import { requestId } from 'hono/request-id'
 import { sql } from 'drizzle-orm'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { db } from './db/client.ts'
+import { env } from './env.ts'
 import { createRouter, handleError } from './lib/errors.ts'
 import { accessLog } from './lib/logger.ts'
 import { originCheck } from './lib/origin.ts'
@@ -32,7 +33,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
 
   app.get('/health', async (c) => {
     await db.execute(sql`select 1`)
-    return c.json({ status: 'ok' })
+    return c.json({ status: 'ok', version: env.APP_VERSION })
   })
 
   app.route('/audit-logs', auditRoutes)

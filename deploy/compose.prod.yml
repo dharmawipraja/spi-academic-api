@@ -12,7 +12,8 @@ services:
     environment:
       POSTGRES_USER: academic
       POSTGRES_DB: academic_prod
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # The owner's password, kept out of the API's environment
+    env_file: .env.db
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,7 +25,11 @@ services:
     restart: unless-stopped
 
   api:
-    build: ..
+    build:
+      context: ..
+      args:
+        APP_VERSION: ${APP_VERSION:-unknown}
+    image: academic-api:local
     env_file: .env.prod
     volumes:
       - uploads:/data/uploads
@@ -33,6 +38,17 @@ services:
         condition: service_healthy
     logging: *logging
     restart: unless-stopped
+
+  # One-off: release.sh runs it after a backup. Applies migrations as the owner and sets up the API's own role.
+  migrate:
+    image: academic-api:local
+    pull_policy: never # the image release.sh just built, never one from a registry
+    profiles: [release]
+    env_file: [.env.prod, .env.db]
+    command: ["node", "src/db/migrate.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   caddy:
     image: caddy:2-alpine

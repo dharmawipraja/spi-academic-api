@@ -8,4 +8,8 @@ COPY src ./src
 COPY drizzle ./drizzle
 RUN mkdir -p /data/uploads && chown node:node /data/uploads
 USER node
-CMD ["sh", "-c", "node src/db/migrate.ts && node --import ./src/instrument.ts src/index.ts"]
+# Last, so a new version doesn't rebuild the layers above
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+# Migrations are their own step (the compose file's migrate service), run by release.sh after a backup
+CMD ["node", "--import", "./src/instrument.ts", "src/index.ts"]

@@ -28,6 +28,7 @@
     "dev": "node --env-file=.env --import ./src/instrument.ts --watch src/index.ts | pino-pretty",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "check": "pnpm typecheck && pnpm test && pnpm audit --prod --audit-level high",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file=.env src/db/migrate.ts",
     "seed:admin": "node --env-file=.env src/scripts/seed-admin.ts",

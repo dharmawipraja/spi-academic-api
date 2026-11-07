@@ -15,8 +15,11 @@ docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_dump
 [ -s "$BACKUP_DIR/db-$stamp.dump.part" ] || { echo "empty dump" >&2; exit 1; }
 mv "$BACKUP_DIR/db-$stamp.dump.part" "$BACKUP_DIR/db-$stamp.dump"
 
-docker run --rm --user "$(id -u):$(id -g)" -v academic_uploads:/data:ro -v "$BACKUP_DIR":/out alpine:3.20 sh -c 'umask 077 && tar czf "/out/uploads-$1.tar.gz.part" -C /data .' sh "$stamp"
-mv "$BACKUP_DIR/uploads-$stamp.tar.gz.part" "$BACKUP_DIR/uploads-$stamp.tar.gz"
+# Before the first deploy starts the API there's no uploads volume yet; docker run would create it unlabelled
+if docker volume inspect academic_uploads > /dev/null 2>&1; then
+  docker run --rm --user "$(id -u):$(id -g)" -v academic_uploads:/data:ro -v "$BACKUP_DIR":/out alpine:3.20 sh -c 'umask 077 && tar czf "/out/uploads-$1.tar.gz.part" -C /data .' sh "$stamp"
+  mv "$BACKUP_DIR/uploads-$stamp.tar.gz.part" "$BACKUP_DIR/uploads-$stamp.tar.gz"
+fi
 
 find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'db-*.dump' -o -name 'uploads-*.tar.gz' -o -name '*.part' \) -mtime +"$KEEP_DAYS" -delete
 

@@ -1,6 +1,11 @@
 # Production deploy
 
-One VPS runs three containers with Docker Compose: `postgres`, `api` and `caddy`. Caddy is the only one that publishes ports (80 and 443). It serves the web app at `/` and proxies `/api` to the API. Nothing sets `TZ`, so everything runs in UTC.
+One VPS runs three containers with Docker Compose: `postgres`, `api` and `caddy`. Caddy is the only one that publishes ports (80 and 443). It serves the web app at `/` and proxies `/api` to the API. A fourth service, `migrate`, only runs during a release. Nothing sets `TZ`, so everything runs in UTC.
+
+Postgres has two login roles:
+
+- `academic`, the owner. Migrations, backups and restores use it. Its password lives in `.env.db`, which only the `postgres` container and the `migrate` step read.
+- `academic_app`, the API's own role. It reads and writes rows, but it can't change tables, and it can only add to `audit_logs`, never change or delete them. The `migrate` step creates it and sets its password from `DATABASE_URL` in `.env.prod` on every release.
 
 All `docker compose` commands below run from `/srv/academic/api/deploy` on the server, with `-f compose.prod.yml --env-file .env.prod`.
 
@@ -11,19 +16,45 @@ The first real deploy needs the VPS and domain from the Phase 0 checklist. It mu
 1. Install Docker (with the Compose plugin) on the VPS, plus `rsync`. Add the deploy user to the `docker` group. Open ports 80 and 443, because Caddy needs them to get its certificates.
 2. Create the folders: `sudo mkdir -p /srv/academic/api/deploy /srv/academic/backups` and give your deploy user ownership.
 3. Point a DNS A record for the domain at the VPS.
-4. Copy `.env.prod.example` to `/srv/academic/api/deploy/.env.prod` and fill it in. Use letters and digits only in `POSTGRES_PASSWORD`, because it is repeated inside `DATABASE_URL`.
-5. From your laptop, run `deploy/deploy.sh user@host`. It syncs the API source, builds the web app, syncs `dist/` and runs `docker compose up -d --build` on the server. Migrations run when the API container starts.
+4. In `/srv/academic/api/deploy`, copy `.env.prod.example` to `.env.prod` and `.env.db.example` to `.env.db`, and fill both in. Use two different passwords, letters and digits only, because each one also sits inside a URL.
+5. From your laptop, run `deploy/deploy.sh user@host`. See [Releasing](#releasing).
 6. Seed the first admin. The temporary password is shown once.
 
 ```bash
 docker compose -f compose.prod.yml --env-file .env.prod exec api node src/scripts/seed-admin.ts --email admin@example.com --name "Admin Sistem"
 ```
 
-To try the stack on your own machine first, set `SITE_DOMAIN=localhost`, `APP_ORIGIN=https://localhost` and `COOKIE_SECURE=true` in a local `deploy/.env.prod`, copy the web build to `deploy/web-dist`, and run the same `up -d --build`.
+## Releasing
+
+`deploy/deploy.sh user@host`, run from your laptop:
+
+1. Stops if either repo has uncommitted changes, so what goes out is exactly a commit.
+2. Runs `pnpm check` in both repos: typecheck, tests and `pnpm audit --prod --audit-level high` for the API; tests, build and the same audit for the web. The web check also builds `dist/`.
+3. Syncs the API source and `dist/` to the server.
+4. Runs `deploy/release.sh` on the server, which:
+   - builds the API image, stamped with both commits (`api@<sha>,web@<sha>`);
+   - starts Postgres if it isn't running;
+   - runs `backup.sh`, so there's a dump from just before the migration;
+   - runs the `migrate` service, which applies migrations and sets up `academic_app`;
+   - starts the new API and Caddy.
+
+The API restarts during the release, so expect a few seconds of errors. Release outside class hours.
+
+`curl https://<domain>/api/health` shows the deployed version.
+
+To change the API's database password, change it in `DATABASE_URL` in `.env.prod` and release again.
+
+To try the stack on your own machine first:
+
+1. Create `deploy/.env.prod` from `.env.prod.example` with `SITE_DOMAIN=localhost`, `APP_ORIGIN=https://localhost` and `COOKIE_SECURE=true`.
+2. Create `deploy/.env.db` from `.env.db.example`.
+3. Copy the web build to `deploy/web-dist`.
+4. From `deploy/`, run `APP_VERSION=local BACKUP_DIR=/tmp/academic-backups ./release.sh`.
+5. Afterwards, run `docker compose -f compose.prod.yml --env-file .env.prod down -v` to remove the stack and its volumes.
 
 ## Backups
 
-`backup.sh` writes `db-<stamp>.dump` and `uploads-<stamp>.tar.gz` to `/srv/academic/backups` and deletes files older than 14 days. Add it to the deploy user's crontab:
+`backup.sh` writes `db-<stamp>.dump` and `uploads-<stamp>.tar.gz` to `/srv/academic/backups` and deletes files older than 14 days. Every release runs it too, before migrating. Add it to the deploy user's crontab:
 
 ```
 0 18 * * * /srv/academic/api/deploy/backup.sh >> /srv/academic/backups/backup.log 2>&1
@@ -49,7 +80,7 @@ Read the API logs with `docker compose -f compose.prod.yml --env-file .env.prod 
 
 Test this once before go-live.
 
-Database, into a running stack (this replaces existing objects):
+Database, into a running stack (this replaces existing objects, and the dump brings `academic_app`'s grants with it):
 
 ```bash
 docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_restore -U academic -d academic_prod --clean --if-exists < /srv/academic/backups/db-<stamp>.dump

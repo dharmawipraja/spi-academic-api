@@ -2,15 +2,22 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 import type { TestProject } from 'vitest/node'
+import { setupAppRole } from '../src/db/roles.ts'
 
-// test.env isn't applied to this process, so read the URL from the project config
+// test.env isn't applied to this process, so read the URLs from the project config
 export default async function setup(project: TestProject) {
-  const url = project.config.env.DATABASE_URL!
+  const appUrl = project.config.env.DATABASE_URL!
+  const ownerUrl = project.config.env.DATABASE_OWNER_URL!
   // Each test empties every table, so never point the suite at academic_dev or academic_prod
-  if (!new URL(url).pathname.endsWith('_test')) throw new Error(`Tests only run against a *_test database, not ${new URL(url).pathname.slice(1)}`)
-  const sql = postgres(url, { onnotice: () => {} })
+  for (const url of [appUrl, ownerUrl]) {
+    const name = new URL(url).pathname.slice(1)
+    if (!name.endsWith('_test')) throw new Error(`Tests only run against a *_test database, not ${name}`)
+  }
+  const sql = postgres(ownerUrl, { onnotice: () => {} })
   try {
-    await migrate(drizzle(sql), { migrationsFolder: './drizzle' })
+    const owner = drizzle(sql)
+    await migrate(owner, { migrationsFolder: './drizzle' })
+    await setupAppRole(owner, appUrl)
   } finally {
     await sql.end()
   }

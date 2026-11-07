@@ -14,6 +14,8 @@ import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import type { AppEnv, Level, Role } from '../src/types.ts'
 
+export { ownerDb } from './owner-db.ts'
+
 export async function createUser(opts: { name?: string; email?: string; password?: string; roles?: Role[]; mustChangePassword?: boolean; isActive?: boolean } = {}) {
   const email = opts.email ?? `${randomUUID()}@test.local`
   const password = opts.password ?? 'rahasia-123'

@@ -7,16 +7,16 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+import { makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 // Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
 const snapshot = () => db.select({ nim: studentProfiles.nim, status: studentProfiles.status }).from(studentProfiles).orderBy(studentProfiles.nim)
 
 test('the demo set is the same every run and covers every option', async () => {
-  const a = await seedDemo(db, { now: NOW })
+  const a = await seedDemo(ownerDb, { now: NOW })
   const first = await snapshot()
-  const b = await seedDemo(db, { now: NOW })
+  const b = await seedDemo(ownerDb, { now: NOW })
   expect(b.created).toBe(a.created)
   expect(await snapshot()).toEqual(first)
   expect(a.created).toBeGreaterThanOrEqual(110)
@@ -43,13 +43,13 @@ test('the demo set is the same every run and covers every option', async () => {
 
 test('refuses next to real students and in production', async () => {
   await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
-  await expect(seedDemo(db, { now: NOW })).rejects.toThrow('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
-  await expect(seedDemo(db, { nodeEnv: 'production', now: NOW })).rejects.toThrow('seed:demo tidak boleh dijalankan di production')
+  await expect(seedDemo(ownerDb, { now: NOW })).rejects.toThrow('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
+  await expect(seedDemo(ownerDb, { nodeEnv: 'production', now: NOW })).rejects.toThrow('seed:demo tidak boleh dijalankan di production')
   expect(await db.select().from(studentProfiles)).toHaveLength(1)
 })
 
 test('reset removes only demo students, class enrollments included', async () => {
-  const { created } = await seedDemo(db, { now: NOW })
+  const { created } = await seedDemo(ownerDb, { now: NOW })
   const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
   const cohort = await makeCohort()
   const [offering] = await db
@@ -62,7 +62,7 @@ test('reset removes only demo students, class enrollments included', async () =>
   const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
   const realDosen = await makeDosen()
 
-  expect(await resetDemo(db)).toEqual({ removed: created })
+  expect(await resetDemo(ownerDb)).toEqual({ removed: created })
   expect(await db.select({ id: studentProfiles.id }).from(studentProfiles)).toEqual([{ id: real.profileId }])
   expect(await db.select().from(enrollments)).toHaveLength(0)
   expect(await db.select().from(classOfferings)).toHaveLength(1)
@@ -73,12 +73,12 @@ test('reset removes only demo students, class enrollments included', async () =>
 })
 
 test('still seeds in a month with no cohort in Training', async () => {
-  const { created } = await seedDemo(db, { now: new Date('2027-03-01T00:00:00Z') })
+  const { created } = await seedDemo(ownerDb, { now: new Date('2027-03-01T00:00:00Z') })
   expect(created).toBeGreaterThanOrEqual(110)
 })
 
 test('every Training student gets a demo dosen as pembimbing and a tempat OJT', async () => {
-  await seedDemo(db, { now: NOW })
+  await seedDemo(ownerDb, { now: NOW })
   const rows = await db.select({ status: studentProfiles.status, ojtPlace: studentProfiles.ojtPlace, supervisorId: studentProfiles.supervisorId }).from(studentProfiles)
   const training = rows.filter((r) => r.status === 'training')
   expect(training.length).toBeGreaterThan(0)

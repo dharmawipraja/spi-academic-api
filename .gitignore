@@ -10,4 +10,5 @@ node_modules/
 uploads/
 .tmp/
 deploy/.env.prod
+deploy/.env.db
 deploy/web-dist/

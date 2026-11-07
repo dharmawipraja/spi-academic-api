@@ -130,7 +130,9 @@ src/
 - Grade scores are `numeric(5,2)`.
 - Fixed sets (roles, statuses) are Postgres enums with lowercase snake_case values (`draft`, `diajukan`, `perlu_perbaikan`, `belum_bayar`). The web maps them to labels like "Perlu Perbaikan".
 - Every rule the spec puts on data (uniqueness, one active term, one active StudentProfile) has a database constraint or a unique or partial index behind it, in addition to any check in code.
-- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run automatically when the API container starts.
+- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run as a release step (`deploy/release.sh`), after a fresh backup and before the new API starts. They must not break the API version that's still running until the restart.
+- Two Postgres roles. The owner (`DATABASE_OWNER_URL`) runs migrations, backups and dev tools. The API logs in as `academic_app` (`DATABASE_URL`), which can read and write rows and nothing else: no schema changes, and `audit_logs` is add-only. `src/db/roles.ts` sets this up after every migration, so new tables are covered without extra grants.
+- The API's connections cut off any statement after 30 s and any transaction left idle for 60 s (`src/db/client.ts`). Long work belongs outside a single statement or an open transaction.
 - Anything that changes more than one row, or writes an audit row, runs in `db.transaction`.
 
 ### Time
@@ -178,9 +180,9 @@ src/
 - Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public.
 - Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter.
 - Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings.
-- Secrets live in `.env` (dev) and `deploy/.env.prod` (on the server only). Neither is ever committed.
+- Secrets live in `.env` (dev), and in `deploy/.env.prod` and `deploy/.env.db` (on the server only). None of them is ever committed. The database owner's password is only in `.env.db`, which the API container never reads.
 - Raw SQL is only written through Drizzle's `sql` template tag, never built by joining strings.
-- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason.
+- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it, and `deploy.sh` won't deploy until it passes.
 
 ## 8. Infrastructure and operations
 
@@ -197,7 +199,9 @@ There is no staging server. Before deploying, run the production stack locally w
 
 | Variable | Where | Default | Purpose |
 |---|---|---|---|
-| `DATABASE_URL` | api | none | Postgres connection |
+| `DATABASE_URL` | api | none | Postgres connection, as the `academic_app` role |
+| `DATABASE_OWNER_URL` | migrate, dev tools, tests | unset | Postgres connection as the owner. Never given to the running API |
+| `APP_VERSION` | api | `dev` | The deployed commits, set by the release and shown by `/api/health` |
 | `APP_ORIGIN` | api | none | The only Origin allowed on state-changing requests |
 | `UPLOAD_DIR` | api | `./uploads` | Where uploads are written (`/data/uploads` in production) |
 | `PORT` | api | `3000` | API port |
@@ -241,7 +245,8 @@ There is no staging server. Before deploying, run the production stack locally w
 
 ### 8.6 Deploying
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
-- `deploy/deploy.sh user@host` syncs the API source, builds the web app locally, syncs `dist/`, and runs `docker compose up -d --build` on the server. Migrations run when the API container starts.
+- `deploy/deploy.sh user@host` refuses uncommitted changes, runs `pnpm check` in both repos, syncs the API source and `dist/`, and runs `deploy/release.sh` on the server. That script builds the image, takes a backup, runs migrations, then starts the new API. Details are in `deploy/README.md`.
+- There's no CI yet. When the repos move to GitHub, CI runs the same `pnpm check`.
 - Seed the first admin with `docker compose -f compose.prod.yml exec api node src/scripts/seed-admin.ts --email ... --name ...`.
 
 ## 9. Testing rules

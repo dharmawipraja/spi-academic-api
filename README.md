@@ -18,12 +18,14 @@ Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything. It's the rul
 docker compose up -d          # Postgres 17 with two databases: academic_dev and academic_test
 cp .env.example .env
 pnpm install
-pnpm db:migrate               # runs migrations and seeds reference data (jurusan)
+pnpm db:migrate               # migrations, the API's own database role, and reference data (jurusan)
 pnpm seed:admin --email you@example.com --name "Admin Sistem"
 pnpm dev                      # http://localhost:3000/api
 ```
 
 `seed:admin` prints a temporary password once. You'll be asked to change it on first login.
+
+The API logs in to Postgres as `academic_app` (`DATABASE_URL`). That role can read and write rows, but it can't change tables or rewrite the audit log. Migrations, `seed:demo` and the tests' table cleanup use the owner, `academic` (`DATABASE_OWNER_URL`). `pnpm db:migrate` creates `academic_app` and keeps its grants and password in step with `DATABASE_URL`.
 
 `APP_ORIGIN` in `.env` has to match the address the web app runs on (`http://localhost:5173` by default). If Vite ends up on another port, change it and restart the API. Otherwise every save fails with a 403 from the origin check.
 
@@ -43,8 +45,9 @@ It refuses to run with `NODE_ENV=production` or when the database already holds 
 | `pnpm dev` | API with watch mode and pretty logs |
 | `pnpm test` | Vitest against the `academic_test` database (needs Docker running) |
 | `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm check` | Typecheck, tests and `pnpm audit --prod --audit-level high`. The deploy runs it |
 | `pnpm db:generate` | Generate a migration after a schema change |
-| `pnpm db:migrate` | Apply migrations and seed reference data |
+| `pnpm db:migrate` | Apply migrations, set up the `academic_app` role, and seed reference data |
 | `pnpm seed:admin` | Create an Admin Sistem account |
 | `pnpm seed:demo` | Fill the dev database with demo students (`--reset` removes them) |
 | `pnpm openapi:export` | Write `openapi.json` |
