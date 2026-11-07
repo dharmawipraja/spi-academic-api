@@ -30,13 +30,15 @@ docker compose -f compose.prod.yml --env-file .env.prod exec api node src/script
 
 1. Stops if either repo has uncommitted changes, so what goes out is exactly a commit.
 2. Runs `pnpm check` in both repos: typecheck, tests and `pnpm audit --prod --audit-level high` for the API; tests, build and the same audit for the web. The web check also builds `dist/`.
-3. Syncs the API source and `dist/` to the server.
-4. Runs `deploy/release.sh` on the server, which:
-   - builds the API image, stamped with both commits (`api@<sha>,web@<sha>`);
+3. Syncs the API source to the server, and `dist/` to `deploy/web-releases/<version>/`. The version names both commits, e.g. `api-1f85454.web-bd67fa2`.
+4. Runs `deploy/release.sh <version>` on the server, which:
+   - builds the API image `academic-api:<version>`;
    - starts Postgres if it isn't running;
    - runs `backup.sh`, so there's a dump from just before the migration;
-   - runs the `migrate` service, which applies migrations and sets up `academic_app`;
-   - starts the new API and restarts Caddy. The Caddyfile is mounted as a single file that rsync replaces, so Caddy only sees changes after a restart.
+   - runs the `migrate` service with the new image, which applies migrations and sets up `academic_app`;
+   - copies the web build into `web-dist/`, points `academic-api:current` at the new image and starts it;
+   - restarts Caddy. The Caddyfile is mounted as a single file that rsync replaces, so Caddy only sees changes after a restart;
+   - keeps the last 5 releases for rollback and deletes older ones.
 
 The API restarts during the release, so expect a few seconds of errors. Release outside class hours.
 
@@ -48,9 +50,23 @@ To try the stack on your own machine first:
 
 1. Create `deploy/.env.prod` from `.env.prod.example` with `SITE_DOMAIN=localhost`, `APP_ORIGIN=https://localhost` and `COOKIE_SECURE=true`.
 2. Create `deploy/.env.db` from `.env.db.example`.
-3. Copy the web build to `deploy/web-dist`.
-4. From `deploy/`, run `APP_VERSION=local BACKUP_DIR=/tmp/academic-backups ./release.sh`.
-5. Afterwards, run `docker compose -f compose.prod.yml --env-file .env.prod down -v` to remove the stack and its volumes.
+3. Copy the web build to `deploy/web-releases/local`.
+4. From `deploy/`, run `BACKUP_DIR=/tmp/academic-backups ./release.sh local`.
+5. Afterwards, run `docker compose -f compose.prod.yml --env-file .env.prod down -v` to remove the stack and its volumes, then `docker image rm academic-api:local academic-api:current`.
+
+## Rolling back
+
+Every release keeps its API image (`academic-api:<version>`) and its web build (`web-releases/<version>/`). The last 5 stay; a release deletes older ones when it finishes. On the server, from `/srv/academic/api/deploy`:
+
+```bash
+./release.sh rollback                            # shows the live version and the kept ones
+./release.sh rollback api-1f85454.web-bd67fa2    # switches back to that one
+```
+
+A rollback takes a few seconds. It doesn't build, back up or migrate anything. It doesn't undo two things:
+
+- **The database.** Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). Going back further than one release is only safe if no migration in between dropped or renamed something the older one uses. If a migration damaged data, restore the backup taken just before it (see [Restore](#restore)), then roll back. Anything saved after that backup is lost.
+- **The deploy files.** `compose.prod.yml`, the `Caddyfile` and the scripts stay at the newer version. To undo a change there, check out the older commit and deploy it the normal way.
 
 ## Backups
 

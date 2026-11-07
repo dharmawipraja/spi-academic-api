@@ -14,7 +14,8 @@ for repo in "$API_DIR" "$WEB_DIR"; do
     exit 1
   fi
 done
-APP_VERSION="api@$(git -C "$API_DIR" rev-parse --short HEAD),web@$(git -C "$WEB_DIR" rev-parse --short HEAD)"
+# Also the image tag and the web build's folder, so only letters, digits, '.', '_' and '-'
+VERSION="api-$(git -C "$API_DIR" rev-parse --short HEAD).web-$(git -C "$WEB_DIR" rev-parse --short HEAD)"
 
 # Typecheck, tests and the dependency audit; the web check also builds dist/
 pnpm --dir "$API_DIR" check
@@ -23,11 +24,12 @@ pnpm --dir "$WEB_DIR" check
 rsync -az --delete \
   --exclude /node_modules --exclude /.git --exclude '/.env*' --exclude /uploads --exclude /.tmp \
   --exclude /.superpowers --exclude /docs --exclude /.claude --exclude /.agents \
-  --exclude /deploy/web-dist --exclude /deploy/.env.prod --exclude /deploy/.env.db \
+  --exclude /deploy/web-dist --exclude /deploy/web-releases --exclude /deploy/.env.prod --exclude /deploy/.env.db \
   "$API_DIR/" "$HOST:$REMOTE/"
 
-# No --delete: tabs opened before the deploy still load their old code-split chunks; prune old files now and then
-rsync -az "$WEB_DIR/dist/" "$HOST:$REMOTE/deploy/web-dist/"
+# Each release keeps its own web build, so release.sh can switch back to it
+ssh "$HOST" mkdir -p "$REMOTE/deploy/web-releases"
+rsync -az --delete "$WEB_DIR/dist/" "$HOST:$REMOTE/deploy/web-releases/$VERSION/"
 
-ssh "$HOST" "APP_VERSION=$APP_VERSION $REMOTE/deploy/release.sh"
-echo "Deployed $APP_VERSION"
+ssh "$HOST" "$REMOTE/deploy/release.sh $VERSION"
+echo "Deployed $VERSION"

@@ -130,7 +130,7 @@ src/
 - Grade scores are `numeric(5,2)`.
 - Fixed sets (roles, statuses) are Postgres enums with lowercase snake_case values (`draft`, `diajukan`, `perlu_perbaikan`, `belum_bayar`). The web maps them to labels like "Perlu Perbaikan".
 - Every rule the spec puts on data (uniqueness, one active term, one active StudentProfile) has a database constraint or a unique or partial index behind it, in addition to any check in code.
-- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run as a release step (`deploy/release.sh`), after a fresh backup and before the new API starts. They must not break the API version that's still running until the restart.
+- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run as a release step (`deploy/release.sh`), after a fresh backup and before the new API starts. They must keep the previous release working, both while it runs until the restart and after a rollback to it: add things first, and drop or rename them in a later release, once the code no longer uses them.
 - Two Postgres roles. The owner (`DATABASE_OWNER_URL`) runs migrations, backups and dev tools. The API logs in as `academic_app` (`DATABASE_URL`), which can read and write rows and nothing else: no schema changes, `audit_logs` is add-only, and `users` rows can't be deleted (deleting one would blank `actor_id` on its audit rows; accounts are deactivated instead). `src/db/roles.ts` sets this up after every migration, so new tables are covered without extra grants.
 - The API's connections cut off any statement after 30 s and any transaction left idle for 60 s (`src/db/client.ts`). Long work belongs outside a single statement or an open transaction.
 - Anything that changes more than one row, or writes an audit row, runs in `db.transaction`.
@@ -247,7 +247,7 @@ There is no staging server. Before deploying, run the production stack locally w
 
 ### 8.6 Deploying
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
-- `deploy/deploy.sh user@host` refuses uncommitted changes, runs `pnpm check` in both repos, syncs the API source and `dist/`, and runs `deploy/release.sh` on the server. That script builds the image, takes a backup, runs migrations, then starts the new API. Details are in `deploy/README.md`.
+- `deploy/deploy.sh user@host` refuses uncommitted changes, runs `pnpm check` in both repos, syncs the API source and `dist/`, and runs `deploy/release.sh` on the server. That script builds the image, takes a backup, runs migrations, then starts the new API. `deploy/release.sh rollback <version>` switches the API and the web app back to one of the last 5 releases, without touching the database. Details are in `deploy/README.md`.
 - There's no CI yet. When the repos move to GitHub, CI runs the same `pnpm check`.
 - Seed the first admin with `docker compose -f compose.prod.yml exec api node src/scripts/seed-admin.ts --email ... --name ...`.
 

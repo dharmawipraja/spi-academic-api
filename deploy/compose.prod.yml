@@ -30,8 +30,10 @@ services:
     build:
       context: ..
       args:
-        APP_VERSION: ${APP_VERSION:-unknown}
-    image: academic-api:local
+        APP_VERSION: ${RELEASE:-unknown}
+    # release.sh builds and migrates with academic-api:<version> (RELEASE set), then points :current at it.
+    # Everything else, including a rollback, runs :current.
+    image: academic-api:${RELEASE:-current}
     env_file: .env.prod
     volumes:
       - uploads:/data/uploads
@@ -43,7 +45,7 @@ services:
 
   # One-off: release.sh runs it after a backup. Applies migrations as the owner and sets up the API's own role.
   migrate:
-    image: academic-api:local
+    image: academic-api:${RELEASE:-current}
     pull_policy: never # the image release.sh just built, never one from a registry
     profiles: [release]
     env_file: [.env.prod, .env.db]
