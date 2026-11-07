@@ -1,6 +1,6 @@
 # academic-api
 
-The backend for the SPI Bali campus system. It's a Hono app on Node 24 with PostgreSQL 17 through Drizzle. The web app lives next door in `../academic-web`.
+The backend for the SPI Bali campus system. It's a Hono app on Node 24 with PostgreSQL 18 through Drizzle. The web app lives next door in `../academic-web`.
 
 Scope right now is the academic module: users and roles, employees, jurusan, courses, curriculum packages, semesters, cohorts (kelas), class offerings with weekly schedules, fixed KRS, the student database (Database Mahasiswa) and the audit log. Finance and PMB are on hold.
 
@@ -15,7 +15,7 @@ Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything. It's the rul
 ## Getting started
 
 ```bash
-docker compose up -d          # Postgres 17 with two databases: academic_dev and academic_test
+docker compose up -d          # Postgres 18 with two databases: academic_dev and academic_test
 cp .env.example .env
 pnpm install
 pnpm db:migrate               # migrations, the API's own database role, and reference data (jurusan)

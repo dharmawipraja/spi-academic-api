@@ -24,7 +24,7 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
                     └───┬─────────────┬───┘
                         │             │
             ┌───────────▼───┐   ┌─────▼──────────────┐
-            │ PostgreSQL 17 │   │ uploads volume     │
+            │ PostgreSQL 18 │   │ uploads volume     │
             └───────────────┘   └────────────────────┘
    All of the above: Docker Compose on one VPS. Nightly backup to disk, copied off the server.
    Outside: UptimeRobot checks /api/health; Healthchecks.io watches the backup cron.
@@ -38,7 +38,7 @@ There is one API process and one database. There are no queues, no caches and no
 |---|---|---|
 | Node.js | 24 LTS | The API runs `.ts` files directly (type stripping), with no build step. |
 | pnpm | 12 | Pinned with `packageManager` in each `package.json`. |
-| PostgreSQL | 17 | `postgres:17-alpine` image. |
+| PostgreSQL | 18 | `postgres:18-alpine` image. From 18 the image keeps data in `/var/lib/postgresql/<major>/docker`, so the volume mounts at `/var/lib/postgresql`. A major upgrade needs a dump and restore (or `pg_upgrade`); changing the tag alone starts an empty database. |
 | Caddy | 2 | `caddy:2-alpine` image. |
 | Docker Compose | v2 or later | Dev database and the production stack. |
 

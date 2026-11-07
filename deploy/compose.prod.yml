@@ -8,14 +8,16 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_USER: academic
       POSTGRES_DB: academic_prod
     # The owner's password, kept out of the API's environment
     env_file: .env.db
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # From 18 the image keeps data in /var/lib/postgresql/<major>/docker, so the volume mounts one level up.
+      # A new volume name, so an old 17 volume can never be opened as an empty 18 database.
+      - postgres:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U academic -d academic_prod"]
       interval: 5s
@@ -68,7 +70,7 @@ services:
     restart: unless-stopped
 
 volumes:
-  pgdata:
+  postgres:
   uploads:
   caddy_data:
   caddy_config:

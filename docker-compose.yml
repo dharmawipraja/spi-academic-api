@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     ports:
       - '127.0.0.1:5432:5432'
     environment:
@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: academic
       POSTGRES_DB: academic_dev
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # From 18 the image keeps data in /var/lib/postgresql/<major>/docker, so the volume mounts one level up
+      - postgres:/var/lib/postgresql
       - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
 volumes:
-  pgdata:
+  postgres:
