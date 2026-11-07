@@ -56,6 +56,8 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    # The only published ports. Docker publishes past the server's firewall, so any port added anywhere in
+    # this file is open to the internet.
     ports:
       - "80:80"
       - "443:443"

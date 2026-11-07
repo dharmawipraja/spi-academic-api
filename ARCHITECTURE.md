@@ -247,7 +247,8 @@ There is no staging server. Before deploying, run the production stack locally w
 
 ### 8.6 Deploying
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
-- `deploy/deploy.sh user@host` refuses uncommitted changes, runs `pnpm check` in both repos, syncs the API source and `dist/`, and runs `deploy/release.sh` on the server. That script builds the image, takes a backup, runs migrations, then starts the new API. `deploy/release.sh rollback <version>` switches the API and the web app back to one of the last 5 releases, without touching the database. Details are in `deploy/README.md`.
+- `deploy/server-setup.sh` prepares a fresh Ubuntu VPS once, run as root. It creates the `deploy` user, allows SSH logins with keys only and never as root, opens only ports 22, 80 and 443, and turns on automatic security updates with a reboot at 03:30 WITA when needed. Docker publishes container ports past that firewall, so `compose.prod.yml` publishes nothing except Caddy's 80 and 443.
+- `deploy/deploy.sh deploy@host` refuses uncommitted changes, runs `pnpm check` in both repos, syncs the API source and `dist/`, and runs `deploy/release.sh` on the server. That script builds the image, takes a backup, runs migrations, then starts the new API. `deploy/release.sh rollback <version>` switches the API and the web app back to one of the last 5 releases, without touching the database. Details are in `deploy/README.md`.
 - There's no CI yet. When the repos move to GitHub, CI runs the same `pnpm check`.
 - Seed the first admin with `docker compose -f compose.prod.yml exec api node src/scripts/seed-admin.ts --email ... --name ...`.
 

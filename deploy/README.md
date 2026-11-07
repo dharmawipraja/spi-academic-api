@@ -13,12 +13,26 @@ All `docker compose` commands below run from `/srv/academic/api/deploy` on the s
 
 The first real deploy needs the VPS and domain from the Phase 0 checklist. It must happen before go-live 1.
 
-1. Install Docker (with the Compose plugin) on the VPS, plus `rsync`. Add the deploy user to the `docker` group. Open ports 80 and 443, because Caddy needs them to get its certificates.
-2. Create the folders: `sudo mkdir -p /srv/academic/api/deploy /srv/academic/backups` and give your deploy user ownership.
-3. Point a DNS A record for the domain at the VPS.
-4. In `/srv/academic/api/deploy`, copy `.env.prod.example` to `.env.prod` and `.env.db.example` to `.env.db`, and fill both in. Use two different passwords, letters and digits only, because each one also sits inside a URL.
-5. From your laptop, run `deploy/deploy.sh user@host`. See [Releasing](#releasing).
-6. Seed the first admin. The temporary password is shown once.
+1. Start from a fresh Ubuntu VPS where you can log in as root with your SSH key (`ssh-copy-id root@<host>` if the provider gave you a password). Then run the setup script from your laptop:
+
+   ```bash
+   scp deploy/server-setup.sh root@<host>: && ssh root@<host> bash server-setup.sh
+   ```
+
+   It does the following:
+   - creates the `deploy` user with root's SSH keys, in the `docker` group and with sudo;
+   - turns off root logins and password logins over SSH;
+   - turns on a firewall that lets in only ports 22, 80 and 443;
+   - turns on automatic security updates, rebooting at 03:30 WITA when an update needs it;
+   - installs Docker, the Compose plugin and `rsync`;
+   - sets the clock to UTC;
+   - creates `/srv/academic/api/deploy` and `/srv/academic/backups`, owned by `deploy`.
+
+   Before closing your terminal, check that `ssh deploy@<host> docker ps` works in a new one. From now on you log in as `deploy`. The script is safe to run again with `sudo`.
+2. Point a DNS A record for the domain at the VPS.
+3. Create `.env.prod` and `.env.db` in `/srv/academic/api/deploy` from `.env.prod.example` and `.env.db.example` in this folder, for example with `scp deploy/.env.prod.example deploy@<host>:/srv/academic/api/deploy/.env.prod`, and fill both in. Use two different passwords, letters and digits only, because each one also sits inside a URL.
+4. From your laptop, run `deploy/deploy.sh deploy@<host>`. See [Releasing](#releasing).
+5. Seed the first admin. The temporary password is shown once.
 
 ```bash
 docker compose -f compose.prod.yml --env-file .env.prod exec api node src/scripts/seed-admin.ts --email admin@example.com --name "Admin Sistem"
