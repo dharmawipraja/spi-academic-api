@@ -151,10 +151,11 @@ test('the Mahasiswa list shows where each student is in wisuda', async () => {
   const round = await makeRound(OPEN)
   const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
-  await makeCandidate({ profileId: a.profileId, roundId: round.id })
+  const c = await makeCandidate({ profileId: a.profileId, roundId: round.id })
   const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
   const byNim = Object.fromEntries(page.items.map((s: { nim: string; graduation: unknown }) => [s.nim, s.graduation]))
-  expect(byNim).toEqual({ '24FBS1001': { roundId: round.id, roundName: 'Gelombang 1 · 2027', status: 'belum_bayar' }, '24FBS1002': null })
+  const laporan = { name: 'laporan.pdf', url: `https://drive.google.com/file/d/${c.laporanDriveId}/view`, uploadedAt: c.laporanUploadedAt.toISOString() }
+  expect(byNim).toEqual({ '24FBS1001': { roundId: round.id, roundName: 'Gelombang 1 · 2027', status: 'belum_bayar', laporan }, '24FBS1002': null })
 })
 
 test('placing a new student waits while a round is being opened or closed', async () => {

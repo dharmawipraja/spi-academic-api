@@ -5,6 +5,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
+import { driveFileUrl } from '../../lib/google-drive.ts'
 import { Email, GenderCell, Name, Nim, Phone, ProgramCell, RupiahCellOrBlank, StatusCell, TermCell, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
@@ -49,8 +50,13 @@ export const StudentSummary = z.object({
   ojtPlace: z.string().nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   isActive: z.boolean(),
-  // Where the student is in wisuda; null before a laporan is uploaded
-  graduation: z.object({ roundId: z.string().nullable(), roundName: z.string().nullable(), status: GraduationStatus }).nullable(),
+  // Where the student is in wisuda, and their laporan in Google Drive (the folder's sharing decides who can open it); null before a laporan is uploaded
+  graduation: z.object({
+    roundId: z.string().nullable(),
+    roundName: z.string().nullable(),
+    status: GraduationStatus,
+    laporan: z.object({ name: z.string(), url: z.string(), uploadedAt: z.string() }),
+  }).nullable(),
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
 
@@ -125,7 +131,15 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ojtPlace: studentProfiles.ojtPlace,
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
-      graduation: { status: graduationCandidates.status, feePaidAt: graduationCandidates.feePaidAt, roundId: graduationCandidates.roundId, roundName: graduationRounds.name },
+      graduation: {
+        status: graduationCandidates.status,
+        feePaidAt: graduationCandidates.feePaidAt,
+        roundId: graduationCandidates.roundId,
+        roundName: graduationRounds.name,
+        laporanDriveId: graduationCandidates.laporanDriveId,
+        laporanName: graduationCandidates.laporanName,
+        laporanUploadedAt: graduationCandidates.laporanUploadedAt,
+      },
     })
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
@@ -140,9 +154,16 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, graduation, ...r }: SummaryRow): StudentSummary => ({
+export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, graduation: g, ...r }: SummaryRow): StudentSummary => ({
   ...r,
-  graduation: graduation?.status ? { roundId: graduation.roundId, roundName: graduation.roundName, status: displayStatus({ ...graduation, status: graduation.status }) } : null,
+  graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
+    ? {
+        roundId: g.roundId,
+        roundName: g.roundName,
+        status: displayStatus({ ...g, status: g.status }),
+        laporan: { name: g.laporanName, url: driveFileUrl(g.laporanDriveId), uploadedAt: g.laporanUploadedAt.toISOString() },
+      }
+    : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   balanceUpdatedBy: balanceUpdatedBy?.id ? { id: balanceUpdatedBy.id, name: balanceUpdatedBy.name } : null,

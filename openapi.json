@@ -1911,12 +1911,32 @@
               },
               "status": {
                 "$ref": "#/components/schemas/GraduationStatus"
+              },
+              "laporan": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "uploadedAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "uploadedAt"
+                ]
               }
             },
             "required": [
               "roundId",
               "roundName",
-              "status"
+              "status",
+              "laporan"
             ]
           }
         },
