@@ -20,9 +20,10 @@ const Status = z.enum(studentStatusEnum.enumValues)
 
 const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
 
+// Staf Keuangan sees the list to keep the amounts up to date; everything else on students is Staf Akademik's
 const listRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik'),
+  middleware: allow('staf_akademik', 'staf_keuangan'),
   method: 'get',
   path: '/',
   request: {
@@ -74,7 +75,8 @@ const Fields = {
   level: z.enum(LEVELS),
   jurusanId: z.uuid(),
   status: Status,
-  outstandingBalance: z.number().int().min(0).max(1_000_000_000_000),
+  totalFee: z.number().int().min(0).max(1_000_000_000_000),
+  paidAmount: z.number().int().min(0).max(1_000_000_000_000),
   email: Email.nullable(),
   phone: Phone.nullable(),
   cohortId: z.uuid().nullable(),
@@ -92,7 +94,8 @@ const createStudentRoute = createRoute({
       content: json(z.object({
         ...Fields,
         status: Status.optional(),
-        outstandingBalance: Fields.outstandingBalance.optional(),
+        totalFee: Fields.totalFee.optional(),
+        paidAmount: Fields.paidAmount.optional(),
         email: Fields.email.optional(),
         phone: Fields.phone.optional(),
         cohortId: Fields.cohortId.optional(),
@@ -104,7 +107,7 @@ const createStudentRoute = createRoute({
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, atau dosen pembimbing bukan dosen aktif'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
     ...authErrors,
     404: errors('Jurusan atau kelas tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan'),
@@ -123,10 +126,29 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, atau dosen pembimbing bukan dosen aktif'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+// Only the two amounts: anything else in the body is dropped, so Staf Keuangan can't change other data
+const paymentRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik', 'staf_keuangan'),
+  method: 'patch',
+  path: '/{id}/payment',
+  request: {
+    params: IdParam,
+    body: { content: json(z.object({ totalFee: Fields.totalFee, paidAmount: Fields.paidAmount }).partial()), required: true },
+  },
+  responses: {
+    200: { content: json(StudentSummary), description: 'Total bayar dan sudah dibayar diperbarui' },
+    400: errors('Sudah dibayar lebih dari total bayar'),
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
     422: errors('Data tidak valid'),
   },
 })
@@ -138,6 +160,7 @@ export const studentRoutes = createRouter()
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
+  .openapi(paymentRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({
     tag: 'students',
     middleware: allow('staf_akademik'),

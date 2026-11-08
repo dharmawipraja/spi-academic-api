@@ -108,7 +108,7 @@ export async function makeCohort(opts: { jurusan?: string; level?: Level; intake
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
-  gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number
+  gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number; totalFee?: number
 }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
@@ -122,7 +122,9 @@ export async function makeStudent(opts: {
       gender: opts.gender ?? 'l',
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       intakeTerm: opts.intakeTerm ?? 'ganjil',
-      outstandingBalance: opts.outstandingBalance ?? 0,
+      // outstandingBalance is what's left to pay; without a total, the student owes all of it
+      totalFee: opts.totalFee ?? opts.outstandingBalance ?? 0,
+      paidAmount: (opts.totalFee ?? opts.outstandingBalance ?? 0) - (opts.outstandingBalance ?? 0),
       status: opts.status ?? 'in_house',
     })
     .returning({ id: studentProfiles.id })

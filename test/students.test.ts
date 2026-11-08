@@ -18,16 +18,64 @@ const patch = (cookie: string, id: string, json: object) => call(app, 'PATCH', `
 test('staff add a student with every field and no login is handed out', async () => {
   const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: {
     nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1',
-    jurusanId: await jurusanId('FBS'), status: 'in_house', outstandingBalance: 4500000 } })
+    jurusanId: await jurusanId('FBS'), status: 'in_house', totalFee: 20000000, paidAmount: 15500000 } })
   expect(res.status).toBe(201)
   const s = await res.json()
-  expect(s).toMatchObject({ nim: '26FBS1001', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', status: 'in_house', outstandingBalance: 4500000, cohort: null })
+  expect(s).toMatchObject({ nim: '26FBS1001', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', status: 'in_house', totalFee: 20000000, paidAmount: 15500000, outstandingBalance: 4500000, cohort: null })
   expect(s.balanceUpdatedBy).toMatchObject({ name: expect.any(String) })
   expect(s).not.toHaveProperty('temporaryPassword')
   const [u] = await db.select().from(users).where(eq(users.id, s.userId))
   expect(u).toMatchObject({ isActive: true, mustChangePassword: true })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(log.after).toMatchObject({ nim: '26FBS1001', gender: 'p', outstandingBalance: 4500000 })
+  expect(log.after).toMatchObject({ nim: '26FBS1001', gender: 'p', totalFee: 20000000, paidAmount: 15500000 })
+})
+
+test('Sudah dibayar is never more than Total bayar, and Sisa bayar is the difference', async () => {
+  const cookie = await cookieFor(app)
+  const over = await post(cookie, { totalFee: 4000000, paidAmount: 4500000 })
+  expect(over.status).toBe(400)
+  expect((await over.json()).error.code).toBe('PAID_OVER_TOTAL')
+  expect((await post(cookie, { nim: '26FBS1002', paidAmount: 1 })).status).toBe(400)
+
+  const s = await (await post(cookie, { totalFee: 20000000, paidAmount: 15500000 })).json()
+  expect(s.outstandingBalance).toBe(4500000)
+  expect((await patch(cookie, s.id, { totalFee: 15000000 })).status).toBe(400)
+  expect((await patch(cookie, s.id, { paidAmount: 20000001 })).status).toBe(400)
+  expect(await (await patch(cookie, s.id, { totalFee: 18000000, paidAmount: 18000000 })).json()).toMatchObject({ totalFee: 18000000, paidAmount: 18000000, outstandingBalance: 0 })
+  // Sisa bayar can't be set: it isn't an input, and the database computes it
+  expect(await (await patch(cookie, s.id, { outstandingBalance: 5 })).json()).toMatchObject({ outstandingBalance: 0 })
+  await expect(db.update(studentProfiles).set({ paidAmount: 18000001 }).where(eq(studentProfiles.id, s.id)))
+    .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_paid_within_total' } })
+})
+
+test('Staf Keuangan sees the students and changes only the two amounts', async () => {
+  const cookie = await cookieFor(app, 'staf_keuangan')
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu', totalFee: 20000000, outstandingBalance: 4500000 })
+  expect((await db.select().from(studentProfiles))[0]).toMatchObject({ totalFee: 20000000, paidAmount: 15500000 })
+  const list = await call(app, 'GET', '/api/students', { cookie })
+  expect(list.status).toBe(200)
+  expect((await list.json()).items).toHaveLength(1)
+
+  const paid = await call(app, 'PATCH', `/api/students/${s.profileId}/payment`, { cookie, json: { totalFee: 18000000, paidAmount: 18000000, name: 'Diganti' } })
+  expect(paid.status).toBe(200)
+  expect(await paid.json()).toMatchObject({ name: 'Ayu', totalFee: 18000000, paidAmount: 18000000, outstandingBalance: 0, balanceUpdatedBy: { name: expect.any(String) } })
+  const over = await call(app, 'PATCH', `/api/students/${s.profileId}/payment`, { cookie, json: { paidAmount: 18000001 } })
+  expect((await over.json()).error.code).toBe('PAID_OVER_TOTAL')
+
+  expect((await patch(cookie, s.profileId, { totalFee: 1 })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/students/export', { cookie })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/students/import-template', { cookie })).status).toBe(403)
+  expect((await call(app, 'POST', '/api/students/bulk-status/preview', { cookie, json: { target: { ids: [s.profileId] }, status: 'alumni' } })).status).toBe(403)
+})
+
+test('Staf Akademik may change the amounts through the payment route too; others may not', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20000000 })
+  const pay = async (role: 'staf_akademik' | 'admin_sistem' | 'pimpinan') =>
+    (await call(app, 'PATCH', `/api/students/${s.profileId}/payment`, { cookie: await cookieFor(app, role), json: { paidAmount: 100 } })).status
+  expect(await pay('staf_akademik')).toBe(200)
+  expect(await pay('admin_sistem')).toBe(403)
+  expect(await pay('pimpinan')).toBe(403)
+  expect((await call(app, 'GET', '/api/students', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
 })
 
 test('NIM is required and never generated', async () => {
@@ -81,19 +129,22 @@ test('moving a student keeps the old membership', async () => {
   expect(history.map((m) => [m.cohortId, m.endedAt === null])).toEqual(expect.arrayContaining([[a.id, false], [b.id, true]]))
 })
 
-test('changing the balance stamps who and when; other edits do not', async () => {
+test('changing either amount stamps who and when; other edits do not', async () => {
   const cookie = await cookieFor(app)
-  const s = await (await post(cookie, { outstandingBalance: 4500000 })).json()
+  const s = await (await post(cookie, { totalFee: 20000000, paidAmount: 15500000 })).json()
   const renamed = await (await patch(cookie, s.id, { name: 'Ayu Baru' })).json()
   expect(renamed.name).toBe('Ayu Baru')
   expect(renamed.balanceUpdatedAt).toBe(s.balanceUpdatedAt)
   await new Promise((r) => setTimeout(r, 15))
-  const paid = await (await patch(cookie, s.id, { outstandingBalance: 0 })).json()
+  const discounted = await (await patch(cookie, s.id, { totalFee: 18000000 })).json()
+  expect(new Date(discounted.balanceUpdatedAt).getTime()).toBeGreaterThan(new Date(s.balanceUpdatedAt).getTime())
+  await new Promise((r) => setTimeout(r, 15))
+  const paid = await (await patch(cookie, s.id, { paidAmount: 18000000 })).json()
   expect(paid.outstandingBalance).toBe(0)
-  expect(new Date(paid.balanceUpdatedAt).getTime()).toBeGreaterThan(new Date(s.balanceUpdatedAt).getTime())
+  expect(new Date(paid.balanceUpdatedAt).getTime()).toBeGreaterThan(new Date(discounted.balanceUpdatedAt).getTime())
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id))
-  expect(log.before).toEqual({ outstandingBalance: 4500000 })
-  expect(log.after).toEqual({ outstandingBalance: 0 })
+  expect(log.before).toEqual({ paidAmount: 15500000 })
+  expect(log.after).toEqual({ paidAmount: 18000000 })
 })
 
 test('a user can be in house, training or on leave under one NIM only', async () => {

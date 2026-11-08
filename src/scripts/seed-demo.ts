@@ -13,6 +13,9 @@ import type { Level } from '../types.ts'
 export const DEMO_EMAIL_DOMAIN = 'demo.local'
 
 const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
+// Made-up fees: a whole program's total for the 2022 angkatan, rising each year after
+const PROGRAM_FEE: Record<Level, number> = { d1: 25_000_000, d2: 45_000_000, d3: 65_000_000 }
+const FEE_RISE_PER_YEAR = 1_500_000
 const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 'Gede', 'Agus', 'Budi', 'Rizky', 'Fajar', 'Andi', 'Bayu', 'Yoga', 'Dimas']
 const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
 // Made-up names and places
@@ -97,6 +100,8 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     // Its own sequence, so adding placements left every demo student's other values unchanged
     const placementRng = mulberry32(20261106)
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(placementRng() * xs.length)]
+    // Its own sequence too, for the same reason
+    const feeRng = mulberry32(20261107)
 
     for (let year = 2022; year <= 2026; year++) {
       for (const term of ['ganjil', 'genap'] as const) {
@@ -115,10 +120,13 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const owing = ['in_house', 'training', 'cuti'].includes(status)
           const balance = owing ? (rng() < 0.45 ? 500_000 + 250_000 * int(35) : 0) : rng() < 0.08 ? 500_000 + 250_000 * int(7) : 0
           const balanceUpdatedAt = balance > 0 ? new Date(now - int(150) * 86_400_000) : null
+          // One in five has a 10% or 25% discount; the largest balance (9 million) is below the smallest total
+          const discount = feeRng() < 0.2 ? (feeRng() < 0.5 ? 0.1 : 0.25) : 0
+          const totalFee = Math.round(((PROGRAM_FEE[level] + FEE_RISE_PER_YEAR * (year - 2022)) * (1 - discount)) / 50_000) * 50_000
           const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           await tx.insert(studentProfiles).values({
-            userId, nim, jurusanId: j.id, level, gender, intakeYear: year, intakeTerm: term, status, outstandingBalance: balance, balanceUpdatedAt,
+            userId, nim, jurusanId: j.id, level, gender, intakeYear: year, intakeTerm: term, status, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt,
             ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPlace: pick(OJT_PLACES) } : {}),
           })
           created++

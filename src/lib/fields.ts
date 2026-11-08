@@ -75,6 +75,6 @@ export const RupiahCell = z
     if (text === '') return 0
     // Plain digits or 3-digit groups only: any decimal part is an error, never silently multiplied
     const n = /^\d+$/.test(text) || /^\d{1,3}([.,]\d{3})+$/.test(text) ? Number(text.replace(/[.,]/g, '')) : NaN
-    if (!(n <= MAX_RUPIAH)) ctx.issues.push({ code: 'custom', message: 'Sisa tagihan harus angka rupiah, contoh 4500000', input: v })
+    if (!(n <= MAX_RUPIAH)) ctx.issues.push({ code: 'custom', message: 'Harus angka rupiah, contoh 4500000', input: v })
     return n
   })

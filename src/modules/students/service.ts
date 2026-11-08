@@ -34,6 +34,9 @@ export const StudentSummary = z.object({
   level: z.enum(LEVELS),
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   status: z.enum(studentStatusEnum.enumValues),
+  totalFee: z.number().int(),
+  paidAmount: z.number().int(),
+  // Sisa bayar: totalFee - paidAmount, computed by the database
   outstandingBalance: z.number().int(),
   balanceUpdatedAt: z.string().nullable(),
   balanceUpdatedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
@@ -54,6 +57,8 @@ const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan
 export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa')
 const notALecturer = () => new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini bukan dosen aktif')
+const PAID_OVER_TOTAL = 'Sudah dibayar tidak boleh lebih dari Total bayar'
+const paidOverTotal = () => new AppError(400, 'PAID_OVER_TOTAL', PAID_OVER_TOTAL)
 
 // Same rule as a class offering's lecturers: an active user holding the dosen role
 export const isDosen = and(eq(users.isActive, true), exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))))
@@ -92,6 +97,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       level: studentProfiles.level,
       jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
       status: studentProfiles.status,
+      totalFee: studentProfiles.totalFee,
+      paidAmount: studentProfiles.paidAmount,
       outstandingBalance: studentProfiles.outstandingBalance,
       balanceUpdatedAt: studentProfiles.balanceUpdatedAt,
       balanceUpdatedBy: { id: balanceUpdater.id, name: balanceUpdater.name },
@@ -135,7 +142,8 @@ type StudentFields = {
   level: Level
   jurusanId: string
   status: StudentStatus
-  outstandingBalance: number
+  totalFee: number
+  paidAmount: number
   email: string | null
   phone: string | null
   cohortId: string | null
@@ -163,7 +171,8 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       jurusanId: s.jurusanId,
       level: s.level,
       status: s.status,
-      outstandingBalance: s.outstandingBalance,
+      totalFee: s.totalFee,
+      paidAmount: s.paidAmount,
       balanceUpdatedAt: new Date(),
       balanceUpdatedById: actor.id,
       ojtPlace: s.ojtPlace,
@@ -183,7 +192,8 @@ export type StudentInput = {
   level: Level
   jurusanId: string
   status?: StudentStatus
-  outstandingBalance?: number
+  totalFee?: number
+  paidAmount?: number
   email?: string | null
   phone?: string | null
   cohortId?: string | null
@@ -196,13 +206,15 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     ...input,
     nim: input.nim.trim().toUpperCase(),
     status: input.status ?? 'in_house',
-    outstandingBalance: input.outstandingBalance ?? 0,
+    totalFee: input.totalFee ?? 0,
+    paidAmount: input.paidAmount ?? 0,
     email: input.email ? normalizeEmail(input.email) : null,
     phone: input.phone ?? null,
     cohortId: input.cohortId ?? null,
     ojtPlace: ojtOf(input.ojtPlace),
     supervisorId: input.supervisorId ?? null,
   }
+  if (fields.paidAmount > fields.totalFee) throw paidOverTotal()
   try {
     return await db.transaction(async (tx) => {
       // Shared locks: the jurusan and the kelas can't be deleted before the student is in
@@ -249,7 +261,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         level: profile.level,
         jurusanId: profile.jurusanId,
         status: profile.status,
-        outstandingBalance: profile.outstandingBalance,
+        totalFee: profile.totalFee,
+        paidAmount: profile.paidAmount,
         email: user.email,
         phone: user.phone,
         cohortId: open?.cohortId ?? null,
@@ -259,6 +272,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
+      if (next.paidAmount > next.totalFee) throw paidOverTotal()
 
       if (keys.includes('email') && next.email) {
         const [taken] = await tx.select({ id: users.id }).from(users).where(and(eq(users.email, next.email), ne(users.id, user.id)))
@@ -291,7 +305,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
 
       const profileKeys = keys.filter((k) => k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k))
       if (profileKeys.length) {
-        const stamp = keys.includes('outstandingBalance') ? { balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id } : {}
+        const stamp = keys.some((k) => k === 'totalFee' || k === 'paidAmount') ? { balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id } : {}
         await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), ...stamp, updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       }
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
@@ -316,7 +330,8 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', options: ['FBP', 'FBS', 'HK'] },
   { key: 'status', header: 'Status pendidikan', example: 'In house', options: Object.values(STUDENT_STATUS_LABELS) },
-  { key: 'outstandingBalance', header: 'Sisa tagihan', example: '4500000', note: 'Angka rupiah tanpa titik, 0 berarti Lunas' },
+  { key: 'totalFee', header: 'Total bayar', example: '20000000', note: 'Angka rupiah tanpa titik: seluruh biaya mahasiswa ini, setelah diskon' },
+  { key: 'paidAmount', header: 'Sudah dibayar', example: '15500000', note: 'Angka rupiah tanpa titik, tidak boleh lebih dari Total bayar. Sisa bayar dihitung sendiri: sama dengan Total bayar berarti Lunas.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Boleh kosong' },
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
@@ -333,7 +348,8 @@ const RowSchema = z.object({
   level: ProgramCell,
   jurusan: z.string().trim().toUpperCase().min(1),
   status: StatusCell,
-  outstandingBalance: RupiahCell,
+  totalFee: RupiahCell,
+  paidAmount: RupiahCell,
   email: Email.transform(normalizeEmail).optional(),
   phone: Phone.optional(),
   label: z.string().trim().toUpperCase().min(1).optional(),
@@ -380,6 +396,10 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
   }
   const targets: StudentFields[] = []
   for (const { row, data } of valid) {
+    if (data.paidAmount > data.totalFee) {
+      extra.push({ row, column: header('paidAmount'), message: PAID_OVER_TOTAL })
+      continue
+    }
     const jurusanId = jurusanByCode.get(data.jurusan)
     if (!jurusanId) {
       extra.push({ row, column: header('jurusan'), message: 'Jurusan tidak ditemukan' })

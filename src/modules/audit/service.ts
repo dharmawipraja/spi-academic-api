@@ -102,10 +102,10 @@ export async function listAuditLogs(q: {
     .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
-  // Payment amounts are for Staf Keuangan, so the student rows show everything but the balance
+  // Payment amounts are for Staf Keuangan, so the student rows show everything but the amounts (outstandingBalance is in rows from before Total bayar)
   const hideBalance = (log: { entityType: string | null }, v: unknown) => {
     if (log.entityType !== 'student' || !v || typeof v !== 'object' || Array.isArray(v)) return v
-    const { outstandingBalance: _hidden, ...rest } = v as Record<string, unknown>
+    const { totalFee: _total, paidAmount: _paid, outstandingBalance: _balance, ...rest } = v as Record<string, unknown>
     return rest
   }
   const items: AuditLogEntry[] = rows.map(({ log, actorName }) => ({

@@ -36,7 +36,11 @@ export const studentProfiles = pgTable('student_profiles', {
   intakeYear: integer().notNull(),
   intakeTerm: termKindEnum().notNull(),
   status: studentStatusEnum().notNull().default('in_house'),
-  outstandingBalance: bigint({ mode: 'number' }).notNull().default(0),
+  // Total bayar and Sudah dibayar, typed in from SPI's finance system. The total differs by angkatan and discount.
+  totalFee: bigint({ mode: 'number' }).notNull().default(0),
+  paidAmount: bigint({ mode: 'number' }).notNull().default(0),
+  // Sisa bayar, worked out by Postgres so it can never disagree with the two above
+  outstandingBalance: bigint({ mode: 'number' }).notNull().generatedAlwaysAs(sql`"total_fee" - "paid_amount"`),
   balanceUpdatedAt: timestamp({ withTimezone: true }),
   balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
   ojtPlace: text(),
@@ -48,7 +52,8 @@ export const studentProfiles = pgTable('student_profiles', {
   check('student_profiles_nim_normalized', sql`${t.nim} = upper(btrim(${t.nim}))`),
   check('student_profiles_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
-  check('student_profiles_balance_min', sql`${t.outstandingBalance} >= 0`),
+  check('student_profiles_paid_min', sql`${t.paidAmount} >= 0`),
+  check('student_profiles_paid_within_total', sql`${t.paidAmount} <= ${t.totalFee}`),
   check('student_profiles_ojt_place_trimmed', sql`${t.ojtPlace} = btrim(${t.ojtPlace}) and ${t.ojtPlace} <> ''`),
   uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
 ])

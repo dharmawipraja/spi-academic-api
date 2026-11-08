@@ -36,6 +36,12 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(seen((r) => r.p.intakeYear)).toEqual(new Set([2022, 2023, 2024, 2025, 2026]))
   expect(rows.some((r) => r.p.outstandingBalance > 0)).toBe(true)
   expect(rows.some((r) => r.p.outstandingBalance === 0)).toBe(true)
+  expect(rows.every((r) => r.p.totalFee > 0 && r.p.paidAmount <= r.p.totalFee && r.p.outstandingBalance === r.p.totalFee - r.p.paidAmount)).toBe(true)
+  // A later angkatan pays more, and some students have a discount: a program and angkatan with more than one total
+  const fees = (level: string, year: number) => rows.filter((r) => r.p.level === level && r.p.intakeYear === year).map((r) => r.p.totalFee)
+  expect(Math.max(...fees('d1', 2026))).toBeGreaterThan(Math.max(...fees('d1', 2022)))
+  const groups = new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear}`))
+  expect(new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear} ${r.p.totalFee}`)).size).toBeGreaterThan(groups.size)
   expect(rows.every((r) => r.email!.endsWith(`@${DEMO_EMAIL_DOMAIN}`))).toBe(true)
   expect(rows.every((r) => r.email === `${r.p.nim.toLowerCase()}@demo.local`)).toBe(true)
   expect(rows.every((r) => r.p.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.p.nim.slice(-3)}`)).toBe(true)

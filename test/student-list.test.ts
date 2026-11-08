@@ -107,15 +107,16 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'Nama', 'Gender', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Sisa tagihan', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
-  expect(rows.slice(1).map((r) => r.slice(0, 9))).toEqual([
-    ['25HK2001', 'Citra Wulan', 'Perempuan', '2025 Ganjil', 'D2', 'HK', 'In house', '0', ''],
-    ['26HK1001', 'Dani Putra', 'Laki-laki', '2026 Genap', 'D1', 'HK', 'In house', '4500000', ''],
-    ['26HK1002', 'Eka Sari', 'Perempuan', '2026 Genap', 'D1', 'HK', 'In house', '0', ''],
+  expect(rows[0]).toEqual(['NIM', 'Nama', 'Gender', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect(rows.slice(1).map((r) => r.slice(0, 11))).toEqual([
+    ['25HK2001', 'Citra Wulan', 'Perempuan', '2025 Ganjil', 'D2', 'HK', 'In house', '0', '0', '0', ''],
+    ['26HK1001', 'Dani Putra', 'Laki-laki', '2026 Genap', 'D1', 'HK', 'In house', '4500000', '0', '4500000', ''],
+    ['26HK1002', 'Eka Sari', 'Perempuan', '2026 Genap', 'D1', 'HK', 'In house', '0', '0', '0', ''],
   ])
 })
 
-test.each(['pimpinan', 'staf_keuangan', 'admin_sistem'] as const)('%s cannot list or download', async (role) => {
+// Staf Keuangan may list but not download; see students.test.ts
+test.each(['pimpinan', 'admin_sistem'] as const)('%s cannot list or download', async (role) => {
   const c = await cookieFor(app, role)
   expect((await call(app, 'GET', '/api/students', { cookie: c })).status).toBe(403)
   expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)

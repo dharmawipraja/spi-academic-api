@@ -53,21 +53,23 @@ test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'from=0000-01-0
   expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
 })
 
-test('student rows in the listing leave out the balance', async () => {
+test('student rows in the listing leave out both amounts', async () => {
   const admin = await createUser({ roles: ['admin_sistem'] })
   const adminCookie = await loginAs(app, admin)
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
-  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', jurusanId: fbs.id, outstandingBalance: 4_500_000 } })).json()
-  await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { outstandingBalance: 0 } })
+  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000 } })).json()
+  await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { totalFee: 18_000_000, paidAmount: 18_000_000 } })
 
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()
   expect(page.items).toHaveLength(2)
   for (const i of page.items) {
-    expect(i.before ?? {}).not.toHaveProperty('outstandingBalance')
-    expect(i.after).not.toHaveProperty('outstandingBalance')
+    for (const key of ['totalFee', 'paidAmount']) {
+      expect(i.before ?? {}).not.toHaveProperty(key)
+      expect(i.after).not.toHaveProperty(key)
+    }
   }
   expect(page.items.find((i: { action: string }) => i.action === 'student.created').after).toMatchObject({ nim: '26FBS1001' })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(stored.after).toHaveProperty('outstandingBalance', 4_500_000)
+  expect(stored.after).toHaveProperty('paidAmount', 15_500_000)
 })

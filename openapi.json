@@ -1331,6 +1331,12 @@
               "keluar"
             ]
           },
+          "totalFee": {
+            "type": "integer"
+          },
+          "paidAmount": {
+            "type": "integer"
+          },
           "outstandingBalance": {
             "type": "integer"
           },
@@ -1427,6 +1433,8 @@
           "level",
           "jurusan",
           "status",
+          "totalFee",
+          "paidAmount",
           "outstandingBalance",
           "balanceUpdatedAt",
           "balanceUpdatedBy",
@@ -5926,7 +5934,12 @@
                       "keluar"
                     ]
                   },
-                  "outstandingBalance": {
+                  "totalFee": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  },
+                  "paidAmount": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 1000000000000
@@ -5991,7 +6004,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, atau dosen pembimbing bukan dosen aktif",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar",
             "content": {
               "application/json": {
                 "schema": {
@@ -6472,7 +6485,12 @@
                       "keluar"
                     ]
                   },
-                  "outstandingBalance": {
+                  "totalFee": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  },
+                  "paidAmount": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 1000000000000
@@ -6528,7 +6546,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, atau dosen pembimbing bukan dosen aktif",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar",
             "content": {
               "application/json": {
                 "schema": {
@@ -6569,6 +6587,113 @@
           },
           "409": {
             "description": "NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/payment": {
+      "patch": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "totalFee": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  },
+                  "paidAmount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Total bayar dan sudah dibayar diperbarui",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Sudah dibayar lebih dari total bayar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
