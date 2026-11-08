@@ -41,7 +41,7 @@ test('counts for one filter follow every other filter and the search', async () 
   expect(counts(ayu.facets.level)).toEqual({ d1: 1, d2: 1, d3: 0 })
   expect(counts(ayu.facets.jurusan)).toMatchObject({ FBS: 2, HK: 0 })
   expect(counts(ayu.facets.gender)).toEqual({ l: 0, p: 2 })
-  expect(counts(ayu.facets.payment)).toEqual({ lunas: 0, belum: 2 })
+  expect(counts(ayu.facets.payment)).toEqual({ lunas: 0, belum: 2, belum_diisi: 0 })
   expect(counts(ayu.facets.angkatan)).toEqual({ '2026-genap': 1, '2025-ganjil': 1 })
 })
 
@@ -52,7 +52,7 @@ test('zero options still appear and angkatan is newest first', async () => {
     { value: 'alumni', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 0 },
   ])
   expect(r.facets.angkatan.map((f: { value: string }) => f.value)).toEqual(['2026-genap', '2025-ganjil'])
-  expect(r.facets.payment).toEqual([{ value: 'lunas', count: 3 }, { value: 'belum', count: 3 }])
+  expect(r.facets.payment).toEqual([{ value: 'lunas', count: 3 }, { value: 'belum', count: 3 }, { value: 'belum_diisi', count: 0 }])
   // an angkatan with no match under the other filters stays listed with zero
   expect(counts((await list('?status=training')).facets.angkatan)).toEqual({ '2026-genap': 1, '2025-ganjil': 0 })
   await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1', intakeYear: 2026, intakeTerm: 'ganjil' })
@@ -63,7 +63,7 @@ test('totals cover the whole filter, not just the page', async () => {
   const r = await list('?pageSize=1')
   expect(r.items).toHaveLength(1)
   expect(r).toMatchObject({ page: 1, pageSize: 1, total: 6, totals: { lunas: 3, belumLunas: 3, outstanding: 3 * M } })
-  expect((await list('?jurusan=HK')).totals).toEqual({ lunas: 2, belumLunas: 1, outstanding: M })
+  expect((await list('?jurusan=HK')).totals).toEqual({ lunas: 2, belumLunas: 1, belumDiisi: 0, outstanding: M })
   expect((await list()).pageSize).toBe(50)
 })
 
@@ -73,6 +73,17 @@ test('totals ignore the payment filter, like its facet, so the payment tiles kee
   expect(await list('?payment=belum')).toMatchObject({ total: 3, totals: all })
   expect(await list('?payment=lunas&payment=belum')).toMatchObject({ total: 6, totals: all })
   expect(await list('?payment=lunas&jurusan=HK')).toMatchObject({ total: 2, totals: { lunas: 2, belumLunas: 1, outstanding: M } })
+})
+
+test('an empty Total bayar is its own payment group', async () => {
+  await makeStudent({ nim: '26FBS1009', name: 'Nanda', jurusan: 'FBS', level: 'd1', totalFee: null })
+  const r = await list()
+  expect(counts(r.facets.payment)).toEqual({ lunas: 3, belum: 3, belum_diisi: 1 })
+  expect(r).toMatchObject({ total: 7, totals: { lunas: 3, belumLunas: 3, belumDiisi: 1, outstanding: 3 * M } })
+  const empty = await list('?payment=belum_diisi')
+  expect(empty.items.map((s: { nim: string }) => s.nim)).toEqual(['26FBS1009'])
+  expect(empty.items[0]).toMatchObject({ totalFee: null, paidAmount: null, outstandingBalance: null })
+  expect((await list('?payment=lunas')).items.map((s: { nim: string }) => s.nim)).not.toContain('26FBS1009')
 })
 
 test('sorting by balance date puts students without a date last when descending', async () => {

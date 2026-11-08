@@ -75,8 +75,9 @@ const Fields = {
   level: z.enum(LEVELS),
   jurusanId: z.uuid(),
   status: Status,
-  totalFee: z.number().int().min(0).max(1_000_000_000_000),
-  paidAmount: z.number().int().min(0).max(1_000_000_000_000),
+  // null: belum diisi
+  totalFee: z.number().int().min(0).max(1_000_000_000_000).nullable(),
+  paidAmount: z.number().int().min(0).max(1_000_000_000_000).nullable(),
   email: Email.nullable(),
   phone: Phone.nullable(),
   cohortId: z.uuid().nullable(),

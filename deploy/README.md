@@ -38,6 +38,35 @@ The first real deploy needs the VPS and domain from the Phase 0 checklist. It mu
 docker compose -f compose.prod.yml --env-file .env.prod exec api node src/scripts/seed-admin.ts --email admin@example.com --name "Admin Sistem"
 ```
 
+## Google Drive (laporan akhir)
+
+Laporan akhir from the Wisuda page go to Google Drive, into **Akademik/Laporan-Mahasiswa** in the Drive of one Google account (yours for now, SPI's later). The server keeps only each file's Drive id and name. It signs in to Google with a refresh token from a one-time sign-in; nobody has to stay logged in on the server.
+
+Once, in the [Google Cloud console](https://console.cloud.google.com/), with any Google account:
+
+1. Create a project, for example "SPI Akademik", and enable the **Google Drive API** under APIs & Services.
+2. Set up the OAuth consent screen (Google Auth Platform): app name and support email; data access: add the scope `https://www.googleapis.com/auth/drive.file`; add yourself as a test user. Audience: **External** for a personal Gmail account. **Internal** only works when this Cloud project belongs to SPI's Google Workspace (made while signed in with an SPI Workspace account), and SPI's Workspace admin may also have to allow the app under Security → API controls.
+3. For an External app, **publish it** (Audience → Publish app → In production). Left in Testing, Google expires the refresh token after 7 days. With only the `drive.file` scope Google asks for no review; if the sign-in page says "Google hasn't verified this app", choose Advanced and continue: it's your own app.
+4. Credentials → Create credentials → OAuth client ID → application type **Desktop app**. Copy the client ID and secret.
+
+Then, on your laptop (it needs a browser):
+
+5. In `academic-api/.env`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and run `pnpm drive:auth`. Open the link it prints, sign in with **the Google account whose Drive should hold the laporan**, and allow access, with the Google Drive box ticked. The script makes the folder, uploads a test file and moves it to the trash, then prints the folder's link and `GOOGLE_REFRESH_TOKEN=...`. Don't put that token in your laptop's `.env`: with it, your dev API would upload into the real folder.
+6. On the server, put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` in `.env.prod` and release (or `docker compose -f compose.prod.yml --env-file .env.prod up -d api`). The token is a password: keep it out of chats and repos.
+7. Share **Akademik/Laporan-Mahasiswa** with whoever should open laporan, as **Viewer**: every laporan is in it, and an Editor could delete them. The Wisuda page's "Buka di Drive" links work for them.
+
+Keep in mind:
+
+- Don't rename or move the folder, or its parent. The app finds it by its path, so after the next API restart it would make a new, empty **Akademik/Laporan-Mahasiswa** and upload there. A folder made by hand with the same name is ignored too, because the app can only see what it made.
+- Drive holds the only copy of each laporan; the server backups don't include them. A replaced laporan goes to the Drive owner's trash, which Google empties after 30 days.
+- The files count against that Google account's storage (15 GB on a free account). When it's full, uploads answer "Penyimpanan Google Drive penuh" and Sentry reports it.
+
+Sign in again (step 5 and 6) when:
+
+- switching to SPI's Google account (laporan already uploaded stay in the old Drive, and their links keep working for whoever has access);
+- access was removed in that Google account's security settings (Third-party connections);
+- uploads answer "Akses Google Drive perlu diatur ulang", and Sentry reports `Google Drive refused token: invalid_grant`. The API uses the sign-in at startup and every 6 hours, so a dead one shows up there within hours, and Google's six-month expiry for unused sign-ins never kicks in while the API runs.
+
 ## Releasing
 
 `deploy/deploy.sh user@host`, run from your laptop:
@@ -123,7 +152,7 @@ docker compose -f compose.prod.yml --env-file .env.prod run --rm migrate
 docker compose -f compose.prod.yml --env-file .env.prod start api
 ```
 
-Anything saved after the backup was taken is lost.
+Anything saved after the backup was taken is lost. Laporan akhir live in Google Drive, not in the backup: a laporan replaced after the backup was taken is in the Drive owner's trash (for 30 days), and the restored database still points at it. Restore it from the Drive trash, or upload it again from the Wisuda page.
 
 ### Onto a new server
 

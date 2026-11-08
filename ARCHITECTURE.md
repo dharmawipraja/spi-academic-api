@@ -21,7 +21,7 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
                     └──────────┬──────────┘
                     ┌──────────▼──────────┐
                     │ api (Hono, Node 24) │──► Sentry (errors, personal data stripped)
-                    └───┬─────────────┬───┘
+                    └───┬─────────────┬───┘──► Google Drive (laporan akhir PDFs)
                         │             │
             ┌───────────▼───┐   ┌─────▼──────────────┐
             │ PostgreSQL 18 │   │ uploads volume     │
@@ -178,7 +178,7 @@ src/
 - When a login email doesn't exist, the code still verifies against a dummy argon2 hash, so the response takes as long as a real wrong password and doesn't reveal which emails exist.
 - Failed logins are limited to 5 per account per 15 minutes. When the identifier matches an account, the count is kept against the user ID, so a student's email and NIMs share one limit. When it matches nothing, the count is kept against the identifier, trimmed and lowercased.
 - Failed logins are also limited to 50 per IP address per 15 minutes, so one address can't spray guesses across many accounts. IPv6 addresses count per /64, because one customer holds a whole /64. The limit is high because a whole campus Wi-Fi shares one address. It's counted in the API's memory (`src/lib/attempt-limiter.ts`), so a restart clears it. It keeps at most 50,000 addresses, dropping the oldest first. It has to move to Postgres if the API ever runs as more than one process. The address comes from `X-Forwarded-For`, which Caddy overwrites with the real client address, so a client can't fake it. State-changing requests with a foreign `Origin` header get a 403.
-- Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public.
+- Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public. The one exception is the laporan akhir, which go to Google Drive (§8): whoever the Drive folder is shared with can open them, so share it as Viewer, and only with people who may see every laporan.
 - Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter.
 - Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings.
 - Secrets live in `.env` (dev), and in `deploy/.env.prod` and `deploy/.env.db` (on the server only). None of them is ever committed. The database owner's password is only in `.env.db`, which the API container never reads.
@@ -212,6 +212,9 @@ There is no staging server. Before deploying, run the production stack locally w
 | `LOG_LEVEL` | api | `info` | Pino level |
 | `SENTRY_DSN` | api | unset | Turns Sentry on |
 | `SENTRY_ENVIRONMENT` | api, web | `production` | Tags events |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | api | unset | The Google OAuth client (type Desktop app) the laporan Drive uses |
+| `GOOGLE_REFRESH_TOKEN` | api | unset | From `pnpm drive:auth`, signed in as the Drive's owner; unset means uploads answer "Google Drive belum diatur" |
+| `GOOGLE_DRIVE_FOLDER` | api | `Akademik/Laporan-Mahasiswa` | The folder path in My Drive; the app makes it on the first upload |
 | `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
 | `SITE_DOMAIN` | caddy | none | Public domain |
 | `POSTGRES_PASSWORD` | postgres | none | Database password |
@@ -243,6 +246,7 @@ There is no staging server. Before deploying, run the production stack locally w
   - otherwise it pings `${HEALTHCHECK_PING_URL}`.
   - Healthchecks.io (free tier) alerts the owner when a ping fails or doesn't arrive.
 - Backups must also be copied off the server before go-live. The destination is the owner's decision. Until it's set up, write it down as an open risk.
+- Laporan akhir aren't on the server: they go to Google Drive (`src/lib/google-drive.ts`, plain fetch, scope `drive.file`, so the app only sees what it made). The database keeps the Drive file id and name. Who can open them is the folder's Drive sharing. Drive holds the only copy and the backups don't cover it: a replaced or removed laporan sits in the Drive owner's trash for 30 days, then it's gone. A dead Google sign-in shows as "Akses Google Drive perlu diatur ulang" and reaches Sentry; the API checks it every 6 hours.
 - How to restore is in `deploy/README.md`: stop the API, restore the database and the uploads, run migrations, start the API. It was tested on a fresh server on 2026-11-07, and gets tested again after any change to the backups, the restore steps or the Postgres version.
 - Backups don't include `.env.prod`. Keep a copy of it off the server, because a new server needs its domain, Sentry DSN and Healthchecks.io URL.
 

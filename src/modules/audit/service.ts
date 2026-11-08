@@ -43,6 +43,17 @@ export type AuditAction =
   | 'class_offering.deleted'
   | 'enrollment.created'
   | 'enrollment.deleted'
+  | 'graduation.round_created'
+  | 'graduation.round_updated'
+  | 'graduation.round_closed'
+  | 'graduation.laporan_uploaded'
+  | 'graduation.fee_paid'
+  | 'graduation.fee_unpaid'
+  | 'graduation.wisuda_set'
+  | 'graduation.wisuda_cancelled'
+  | 'graduation.tidak_ikut'
+  | 'graduation.tidak_ikut_cancelled'
+  | 'graduation.removed'
 
 export type AuditEntry = {
   actorId: string | null

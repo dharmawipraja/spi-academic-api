@@ -14,7 +14,8 @@ export type ImportOutcome = { imported: number; file?: Uint8Array; filename?: st
 
 export const ImportSummary = z.object({ imported: z.number().int() }).openapi('ImportSummary')
 
-const limit = bodyLimit({
+// Upload routes share it: the whole request, file included, up to 10 MB
+export const uploadLimit = bodyLimit({
   maxSize: 10 * 1024 * 1024,
   onError: () => {
     throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB')
@@ -42,7 +43,7 @@ export function importRoutes(opts: {
 
   const importRoute = createRoute({
     ...common,
-    middleware: [...opts.middleware, limit] as MiddlewareHandler<AppEnv>[],
+    middleware: [...opts.middleware, uploadLimit] as MiddlewareHandler<AppEnv>[],
     method: 'post',
     path: '/import',
     request: {

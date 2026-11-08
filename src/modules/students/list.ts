@@ -8,7 +8,7 @@ import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { angkatanOf, paymentOf, studentWhere } from './filter.ts'
+import { PAYMENTS, angkatanOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { GENDER_LABELS, STUDENT_STATUS_LABELS, TERM_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import { StudentSummary, selectSummaries, supervisorUser, view } from './service.ts'
@@ -23,7 +23,7 @@ export const StudentPage = z.object({
   page: z.number().int(),
   pageSize: z.number().int(),
   total: z.number().int(),
-  totals: z.object({ lunas: z.number().int(), belumLunas: z.number().int(), outstanding: z.number().int() }),
+  totals: z.object({ lunas: z.number().int(), belumLunas: z.number().int(), belumDiisi: z.number().int(), outstanding: z.number().int() }),
   facets: z.object(Object.fromEntries(facetKeys.map((k) => [k, z.array(FacetCount)])) as Record<FacetKey, z.ZodArray<typeof FacetCount>>),
 }).openapi('StudentPage')
 export type StudentPage = z.infer<typeof StudentPage>
@@ -96,7 +96,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     level: withZeros(LEVELS, level),
     jurusan: withZeros(allJurusan.map((j) => j.code), byJurusan),
     status: withZeros(studentStatusEnum.enumValues, status),
-    payment: withZeros(['lunas', 'belum'], payment),
+    payment: withZeros(PAYMENTS, payment),
     gender: withZeros(genderEnum.enumValues, gender),
     supervisor,
   }
@@ -109,6 +109,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       .select({
         lunas: sql<number>`count(*) filter (where ${studentProfiles.outstandingBalance} = 0)`.mapWith(Number),
         belumLunas: sql<number>`count(*) filter (where ${studentProfiles.outstandingBalance} > 0)`.mapWith(Number),
+        belumDiisi: sql<number>`count(*) filter (where ${studentProfiles.totalFee} is null)`.mapWith(Number),
         outstanding: sql<number>`coalesce(sum(${studentProfiles.outstandingBalance}), 0)`.mapWith(Number),
       })
       .from(studentProfiles)
@@ -119,8 +120,8 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     facets(q),
   ])
-  const shown = (v: 'lunas' | 'belum') => !q.payment?.length || q.payment.includes(v)
-  const total = (shown('lunas') ? t.lunas : 0) + (shown('belum') ? t.belumLunas : 0)
+  const shown = (v: (typeof PAYMENTS)[number]) => !q.payment?.length || q.payment.includes(v)
+  const total = (shown('lunas') ? t.lunas : 0) + (shown('belum') ? t.belumLunas : 0) + (shown('belum_diisi') ? t.belumDiisi : 0)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
 }
 
@@ -153,9 +154,9 @@ export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8A
     level: s.level.toUpperCase(),
     jurusan: s.jurusan.code,
     status: STUDENT_STATUS_LABELS[s.status],
-    totalFee: s.totalFee,
-    paidAmount: s.paidAmount,
-    balance: s.outstandingBalance,
+    totalFee: s.totalFee ?? '',
+    paidAmount: s.paidAmount ?? '',
+    balance: s.outstandingBalance ?? '',
     updated: s.balanceUpdatedAt ? witaDate(new Date(s.balanceUpdatedAt)) : '',
     email: s.email ?? '',
     phone: s.phone ?? '',

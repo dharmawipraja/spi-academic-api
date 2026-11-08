@@ -4,6 +4,7 @@ import { newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
+import { graduationCandidates, graduationResults } from '../modules/graduation/schema.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
@@ -52,6 +53,8 @@ export async function resetDemo(db: DbOrTx): Promise<{ removed: number }> {
     if (profileIds.length) {
       await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
+      await tx.delete(graduationResults).where(inArray(graduationResults.studentProfileId, profileIds))
+      await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
     }
     // A demo dosen someone put on a class would otherwise block the delete

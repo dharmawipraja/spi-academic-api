@@ -104,11 +104,17 @@ export async function makeCohort(opts: { jurusan?: string; level?: Level; intake
   return row
 }
 
+// outstandingBalance is what's left to pay; without a total, the student owes all of it. totalFee null means belum diisi.
+const paymentOf = (o: { totalFee?: number | null; outstandingBalance?: number }) => {
+  const totalFee = o.totalFee === undefined ? (o.outstandingBalance ?? 0) : o.totalFee
+  return { totalFee, paidAmount: totalFee === null ? null : totalFee - (o.outstandingBalance ?? 0) }
+}
+
 // A mahasiswa user with a known password, unless userId is given (then email and password are empty).
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
-  gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number; totalFee?: number
+  gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number; totalFee?: number | null
 }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
@@ -122,9 +128,7 @@ export async function makeStudent(opts: {
       gender: opts.gender ?? 'l',
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       intakeTerm: opts.intakeTerm ?? 'ganjil',
-      // outstandingBalance is what's left to pay; without a total, the student owes all of it
-      totalFee: opts.totalFee ?? opts.outstandingBalance ?? 0,
-      paidAmount: (opts.totalFee ?? opts.outstandingBalance ?? 0) - (opts.outstandingBalance ?? 0),
+      ...paymentOf(opts),
       status: opts.status ?? 'in_house',
     })
     .returning({ id: studentProfiles.id })

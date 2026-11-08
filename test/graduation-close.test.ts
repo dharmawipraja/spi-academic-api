@@ -1,0 +1,95 @@
+import { expect, test } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
+import { makeCandidate, makeRound } from './graduation-helpers.ts'
+
+const app = createApp()
+const OPEN = { paymentDeadline: '2099-03-31' }
+let nim = 1000
+const candidate = async (opts: { roundId: string; name: string; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut'; reason?: string; owes?: number }) => {
+  const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0 })
+  return makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, status: opts.status, reason: opts.reason })
+}
+const close = async (id: string) => call(app, 'POST', `/api/graduation-rounds/${id}/close`, { cookie: await cookieFor(app) })
+const row = async (id: string) => (await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, id)))[0]
+
+test('a round closes only when everyone is Wisuda or Tidak ikut', async () => {
+  const round = await makeRound(OPEN)
+  await candidate({ roundId: round.id, name: 'Ayu' })
+  await candidate({ roundId: round.id, name: 'Budi', status: 'wisuda', feePaid: true })
+  const res = await close(round.id)
+  expect(res.status).toBe(409)
+  // With the NIM, since names repeat
+  expect((await res.json()).error).toMatchObject({ code: 'ROUND_NOT_READY', details: { pending: [expect.stringMatching(/^Ayu \(24FBS\d{4}\)$/)], unpaidTuition: [] } })
+  expect((await db.select().from(graduationRounds))[0].closedAt).toBeNull()
+})
+
+test('a Wisuda student who owes biaya kuliah again blocks closing', async () => {
+  const round = await makeRound(OPEN)
+  const raised = await candidate({ roundId: round.id, name: 'Citra', status: 'wisuda', feePaid: true })
+  const cleared = await candidate({ roundId: round.id, name: 'Dewi', status: 'wisuda', feePaid: true })
+  await db.update(studentProfiles).set({ totalFee: 25_000_000 }).where(eq(studentProfiles.id, raised.studentProfileId))
+  await db.update(studentProfiles).set({ totalFee: null, paidAmount: null }).where(eq(studentProfiles.id, cleared.studentProfileId))
+  const res = await close(round.id)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.details).toEqual({ pending: [], unpaidTuition: [expect.stringMatching(/^Citra \(/), expect.stringMatching(/^Dewi \(/)] })
+})
+
+test('closing graduates the Wisuda students and moves the rest to waiting, keeping their fee tick', async () => {
+  const round = await makeRound(OPEN)
+  const graduate = await candidate({ roundId: round.id, name: 'Eka', status: 'wisuda', feePaid: true })
+  const skipper = await candidate({ roundId: round.id, name: 'Fajar', status: 'tidak_ikut', feePaid: true, reason: 'Kerja di luar daerah' })
+  const res = await close(round.id)
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({ graduated: 1, carried: 1 })
+
+  expect(await row(graduate.id)).toMatchObject({ status: 'sudah_diwisuda', roundId: round.id })
+  expect(await row(skipper.id)).toMatchObject({ status: 'calon', roundId: null, reason: null })
+  expect((await row(skipper.id)).feePaidAt).not.toBeNull()
+  const results = await db.select().from(graduationResults)
+  expect(results.map((r) => [r.studentProfileId, r.outcome, r.reason]).sort()).toEqual(
+    [[graduate.studentProfileId, 'sudah_diwisuda', null], [skipper.studentProfileId, 'tidak_ikut', 'Kerja di luar daerah']].sort(),
+  )
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_closed'))).toHaveLength(1)
+  expect((await close(round.id)).status).toBe(409)
+
+  // The next round takes the carried student in, still paid
+  const next = await call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json: { name: 'Gelombang 2 · 2027', paymentDeadline: '2099-09-30', paymentInstructions: 'Bayar', ceremonyAt: null, location: null } })
+  expect((await next.json()).counts).toMatchObject({ sudahBayar: 1, belumBayar: 0 })
+})
+
+test('a closed round keeps its history', async () => {
+  const round = await makeRound(OPEN)
+  await candidate({ roundId: round.id, name: 'Gede', status: 'wisuda', feePaid: true })
+  await candidate({ roundId: round.id, name: 'Intan', status: 'tidak_ikut', reason: 'Tidak ada biaya' })
+  await close(round.id)
+  const list = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
+  expect(list.map((c: { name: string; status: string; reason: string | null }) => [c.name, c.status, c.reason])).toEqual([
+    ['Gede', 'sudah_diwisuda', null],
+    ['Intan', 'tidak_ikut', 'Tidak ada biaya'],
+  ])
+  const rounds = await (await call(app, 'GET', '/api/graduation-rounds', { cookie: await cookieFor(app) })).json()
+  expect(rounds.rounds[0]).toMatchObject({ phase: 'selesai', counts: { sudahDiwisuda: 1, tidakIkut: 1 } })
+  expect(rounds.waiting).toBe(1)
+})
+
+test('the download lists the round as filtered', async () => {
+  const round = await makeRound(OPEN)
+  await candidate({ roundId: round.id, name: 'Komang' })
+  await candidate({ roundId: round.id, name: 'Made', owes: 4_500_000, feePaid: true })
+  const res = await call(app, 'GET', `/api/graduation-rounds/${round.id}/export?status=belum_bayar`, { cookie: await cookieFor(app) })
+  expect(res.status).toBe(200)
+  const rows = await readXlsx(res)
+  expect(rows[0]).toEqual(['NIM', 'Nama', 'Jurusan', 'Program', 'No HP', 'Biaya kuliah', 'Biaya wisuda', 'Status wisuda', 'Alasan'])
+  expect(rows.slice(1).map((r) => r.slice(1, 8))).toEqual([['Komang', 'FBS', 'D1', '', 'Lunas', 'Belum', 'Belum bayar']])
+  const all = await readXlsx(await call(app, 'GET', `/api/graduation-rounds/${round.id}/export`, { cookie: await cookieFor(app) }))
+  expect(all.slice(1).map((r) => [r[1], r[5], r[6], r[7]])).toEqual([['Komang', 'Lunas', 'Belum', 'Belum bayar'], ['Made', '4500000', 'Sudah', 'Sudah bayar']])
+  // The search box narrows it too, like the page
+  const searched = await readXlsx(await call(app, 'GET', `/api/graduation-rounds/${round.id}/export?search=made`, { cookie: await cookieFor(app) }))
+  expect(searched.slice(1).map((r) => r[1])).toEqual(['Made'])
+})

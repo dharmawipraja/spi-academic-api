@@ -5,7 +5,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { Email, GenderCell, Name, Nim, Phone, ProgramCell, RupiahCell, StatusCell, TermCell, YearCell } from '../../lib/fields.ts'
+import { Email, GenderCell, Name, Nim, Phone, ProgramCell, RupiahCellOrBlank, StatusCell, TermCell, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -17,6 +17,8 @@ import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
+import { graduationCandidates, graduationRounds } from '../graduation/schema.ts'
+import { GraduationStatus, displayStatus } from '../graduation/status.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { termKindEnum } from '../terms/schema.ts'
 import { insertAccount } from '../users/service.ts'
@@ -34,10 +36,11 @@ export const StudentSummary = z.object({
   level: z.enum(LEVELS),
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   status: z.enum(studentStatusEnum.enumValues),
-  totalFee: z.number().int(),
-  paidAmount: z.number().int(),
+  // All three are null while Total bayar is belum diisi
+  totalFee: z.number().int().nullable(),
+  paidAmount: z.number().int().nullable(),
   // Sisa bayar: totalFee - paidAmount, computed by the database
-  outstandingBalance: z.number().int(),
+  outstandingBalance: z.number().int().nullable(),
   balanceUpdatedAt: z.string().nullable(),
   balanceUpdatedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
   email: z.string().nullable(),
@@ -46,6 +49,8 @@ export const StudentSummary = z.object({
   ojtPlace: z.string().nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   isActive: z.boolean(),
+  // Where the student is in wisuda; null before a laporan is uploaded
+  graduation: z.object({ roundId: z.string().nullable(), roundName: z.string().nullable(), status: GraduationStatus }).nullable(),
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
 
@@ -59,6 +64,18 @@ const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus s
 const notALecturer = () => new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini bukan dosen aktif')
 const PAID_OVER_TOTAL = 'Sudah dibayar tidak boleh lebih dari Total bayar'
 const paidOverTotal = () => new AppError(400, 'PAID_OVER_TOTAL', PAID_OVER_TOTAL)
+const TOTAL_FEE_MISSING = 'Isi Total bayar dulu'
+
+// Total bayar null is belum diisi, so nothing can be paid yet: clearing the total clears Sudah dibayar, and a paid amount
+// sent without a total is refused. A total without a paid amount starts at 0 paid.
+function settlePayment(totalFee: number | null, paidAmount: number | null, paidGiven: boolean) {
+  if (totalFee === null) {
+    if (paidGiven && paidAmount !== null) throw new AppError(400, 'TOTAL_FEE_MISSING', TOTAL_FEE_MISSING)
+    return { totalFee: null, paidAmount: null }
+  }
+  if (paidAmount !== null && paidAmount > totalFee) throw paidOverTotal()
+  return { totalFee, paidAmount: paidAmount ?? 0 }
+}
 
 // Same rule as a class offering's lecturers: an active user holding the dosen role
 export const isDosen = and(eq(users.isActive, true), exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))))
@@ -108,6 +125,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ojtPlace: studentProfiles.ojtPlace,
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
+      graduation: { status: graduationCandidates.status, feePaidAt: graduationCandidates.feePaidAt, roundId: graduationCandidates.roundId, roundName: graduationRounds.name },
     })
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
@@ -116,12 +134,15 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .leftJoin(supervisorUser, eq(supervisorUser.id, studentProfiles.supervisorId))
+    .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+    .leftJoin(graduationRounds, eq(graduationRounds.id, graduationCandidates.roundId))
 
 type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, ...r }: SummaryRow): StudentSummary => ({
+export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, graduation, ...r }: SummaryRow): StudentSummary => ({
   ...r,
+  graduation: graduation?.status ? { roundId: graduation.roundId, roundName: graduation.roundName, status: displayStatus({ ...graduation, status: graduation.status }) } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   balanceUpdatedBy: balanceUpdatedBy?.id ? { id: balanceUpdatedBy.id, name: balanceUpdatedBy.name } : null,
@@ -142,8 +163,8 @@ type StudentFields = {
   level: Level
   jurusanId: string
   status: StudentStatus
-  totalFee: number
-  paidAmount: number
+  totalFee: number | null
+  paidAmount: number | null
   email: string | null
   phone: string | null
   cohortId: string | null
@@ -192,8 +213,8 @@ export type StudentInput = {
   level: Level
   jurusanId: string
   status?: StudentStatus
-  totalFee?: number
-  paidAmount?: number
+  totalFee?: number | null
+  paidAmount?: number | null
   email?: string | null
   phone?: string | null
   cohortId?: string | null
@@ -206,15 +227,13 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     ...input,
     nim: input.nim.trim().toUpperCase(),
     status: input.status ?? 'in_house',
-    totalFee: input.totalFee ?? 0,
-    paidAmount: input.paidAmount ?? 0,
+    ...settlePayment(input.totalFee ?? null, input.paidAmount ?? null, input.paidAmount != null),
     email: input.email ? normalizeEmail(input.email) : null,
     phone: input.phone ?? null,
     cohortId: input.cohortId ?? null,
     ojtPlace: ojtOf(input.ojtPlace),
     supervisorId: input.supervisorId ?? null,
   }
-  if (fields.paidAmount > fields.totalFee) throw paidOverTotal()
   try {
     return await db.transaction(async (tx) => {
       // Shared locks: the jurusan and the kelas can't be deleted before the student is in
@@ -269,10 +288,14 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         ojtPlace: profile.ojtPlace,
         supervisorId: profile.supervisorId,
       }
+      if (wanted.totalFee !== undefined || wanted.paidAmount !== undefined) {
+        const total = wanted.totalFee !== undefined ? wanted.totalFee : current.totalFee
+        const paid = wanted.paidAmount !== undefined ? wanted.paidAmount : current.paidAmount
+        Object.assign(wanted, settlePayment(total, paid, wanted.paidAmount != null))
+      }
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
-      if (next.paidAmount > next.totalFee) throw paidOverTotal()
 
       if (keys.includes('email') && next.email) {
         const [taken] = await tx.select({ id: users.id }).from(users).where(and(eq(users.email, next.email), ne(users.id, user.id)))
@@ -348,8 +371,8 @@ const RowSchema = z.object({
   level: ProgramCell,
   jurusan: z.string().trim().toUpperCase().min(1),
   status: StatusCell,
-  totalFee: RupiahCell,
-  paidAmount: RupiahCell,
+  totalFee: RupiahCellOrBlank,
+  paidAmount: RupiahCellOrBlank,
   email: Email.transform(normalizeEmail).optional(),
   phone: Phone.optional(),
   label: z.string().trim().toUpperCase().min(1).optional(),
@@ -396,8 +419,9 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
   }
   const targets: StudentFields[] = []
   for (const { row, data } of valid) {
-    if (data.paidAmount > data.totalFee) {
-      extra.push({ row, column: header('paidAmount'), message: PAID_OVER_TOTAL })
+    const paidError = data.totalFee === null ? (data.paidAmount === null ? null : TOTAL_FEE_MISSING) : data.paidAmount !== null && data.paidAmount > data.totalFee ? PAID_OVER_TOTAL : null
+    if (paidError) {
+      extra.push({ row, column: header('paidAmount'), message: paidError })
       continue
     }
     const jurusanId = jurusanByCode.get(data.jurusan)
@@ -424,7 +448,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
       }
       supervisorId = ids[0]
     }
-    targets.push({ ...data, jurusanId, cohortId, email: data.email ?? null, phone: data.phone ?? null, ojtPlace: ojtOf(data.ojtPlace), supervisorId })
+    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), jurusanId, cohortId, email: data.email ?? null, phone: data.phone ?? null, ojtPlace: ojtOf(data.ojtPlace), supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
 

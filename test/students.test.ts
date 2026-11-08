@@ -48,6 +48,23 @@ test('Sudah dibayar is never more than Total bayar, and Sisa bayar is the differ
     .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_paid_within_total' } })
 })
 
+test('Total bayar can be left empty: belum diisi, never lunas', async () => {
+  const cookie = await cookieFor(app)
+  const blank = await (await post(cookie)).json()
+  expect(blank).toMatchObject({ totalFee: null, paidAmount: null, outstandingBalance: null })
+  const paidOnly = await post(cookie, { nim: '26FBS1002', paidAmount: 1 })
+  expect(paidOnly.status).toBe(400)
+  expect((await paidOnly.json()).error.code).toBe('TOTAL_FEE_MISSING')
+  // A typed 0 is a real amount: a full scholarship, so lunas
+  expect(await (await post(cookie, { nim: '26FBS1003', totalFee: 0 })).json()).toMatchObject({ totalFee: 0, paidAmount: 0, outstandingBalance: 0 })
+
+  const s = await (await post(cookie, { nim: '26FBS1004', totalFee: 20000000, paidAmount: 15500000 })).json()
+  expect(await (await patch(cookie, s.id, { totalFee: null })).json()).toMatchObject({ totalFee: null, paidAmount: null, outstandingBalance: null })
+  expect((await patch(cookie, s.id, { paidAmount: 5 })).status).toBe(400)
+  await expect(db.update(studentProfiles).set({ paidAmount: 5 }).where(eq(studentProfiles.id, blank.id)))
+    .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_paid_needs_total' } })
+})
+
 test('Staf Keuangan sees the students and changes only the two amounts', async () => {
   const cookie = await cookieFor(app, 'staf_keuangan')
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu', totalFee: 20000000, outstandingBalance: 4500000 })

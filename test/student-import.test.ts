@@ -22,7 +22,7 @@ test('rows typed by hand with odd casing and Excel-style amounts import', async 
   expect(rows.map((r) => [r.nim, r.gender, r.intakeTerm, r.status, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([
     ['26FBS1001', 'p', 'genap', 'in_house', 20000000, 15500000, 4500000],
     ['26FBS1002', 'l', 'genap', 'on_board', 20000000, 15500000, 4500000],
-    ['26HK1001', 'l', 'ganjil', 'alumni', 0, 0, 0],
+    ['26HK1001', 'l', 'ganjil', 'alumni', null, null, null],
   ])
   expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
 })
@@ -47,6 +47,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     bad({ 'Sudah dibayar': 4500000.5 }),
     bad({ 'Total bayar': 'abc' }),
     bad({ 'Total bayar': 4000000, 'Sudah dibayar': 4500000 }),
+    bad({ 'Total bayar': '', 'Sudah dibayar': 100 }),
   ])
   expect(res.status).toBe(422)
   const money = 'Harus angka rupiah, contoh 4500000'
@@ -64,6 +65,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 12, column: 'Sudah dibayar', message: money },
     { row: 13, column: 'Total bayar', message: money },
     { row: 14, column: 'Sudah dibayar', message: 'Sudah dibayar tidak boleh lebih dari Total bayar' },
+    { row: 15, column: 'Sudah dibayar', message: 'Isi Total bayar dulu' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
 })

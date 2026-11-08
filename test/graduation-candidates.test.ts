@@ -1,0 +1,177 @@
+import { expect, test } from 'vitest'
+import { eq, sql } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
+import { files } from '../src/modules/files/schema.ts'
+import { call, cookieFor, createUser, makeStudent, ownerDb } from './helpers.ts'
+import { fakeDrive } from './fake-drive.ts'
+import { makeCandidate, makeRound } from './graduation-helpers.ts'
+
+const app = createApp()
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const pdf = (name = 'laporan.pdf') => new File([PDF], name)
+// Far in the future, so "before the deadline" holds whenever the suite runs
+const OPEN = { paymentDeadline: '2099-03-31' }
+
+const send = (cookie: string, studentProfileId: string, file: File = pdf()) => {
+  const body = new FormData()
+  body.set('studentProfileId', studentProfileId)
+  body.set('file', file)
+  return Promise.resolve(app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }))
+}
+const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
+
+test('uploading a laporan makes the student a candidate in the open round', async () => {
+  const round = await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu', totalFee: 20_000_000 })
+  const res = await send(await cookieFor(app), s.profileId)
+  expect(res.status).toBe(201)
+  const c = await res.json()
+  expect(c).toMatchObject({ nim: '24FBS1001', name: 'Ayu', jurusanCode: 'FBS', level: 'd1', status: 'belum_bayar', feePaidAt: null, reason: null, tuition: { totalFee: 20_000_000, outstandingBalance: 0, lunas: true } })
+
+  // The file goes to Google Drive, named so staff recognise it there; the server keeps only what finds it
+  expect(c.laporan).toEqual({ driveId: 'drive-1', name: '24FBS1001 - Ayu - Laporan akhir.pdf', url: 'https://drive.google.com/file/d/drive-1/view', uploadedAt: expect.any(String) })
+  expect(fakeDrive.uploads.map((u) => [u.name, u.bytes.length])).toEqual([['24FBS1001 - Ayu - Laporan akhir.pdf', PDF.length]])
+  expect(await db.select().from(files)).toEqual([])
+
+  const list = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
+  expect(list.map((x: { id: string }) => x.id)).toEqual([c.id])
+})
+
+test('on the deadline day the student joins; the day after, they wait', async () => {
+  const round = await makeRound({ paymentDeadline: '2027-03-31' })
+  const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const b = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
+  const actor = await staffActor()
+  const onTime = await uploadLaporan({ studentProfileId: a.profileId, file: pdf() }, actor, new Date('2027-03-31T15:00:00Z')) // 23:00 WITA
+  const late = await uploadLaporan({ studentProfileId: b.profileId, file: pdf() }, actor, new Date('2027-03-31T16:30:00Z')) // 00:30 WITA the next day
+  expect(onTime.status).toBe('belum_bayar')
+  expect(late.status).toBe('menunggu')
+  const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, onTime.id))
+  expect(row.roundId).toBe(round.id)
+})
+
+test('with no open round, the student waits', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  expect((await (await send(await cookieFor(app), s.profileId)).json()).status).toBe('menunggu')
+  const waiting = await (await call(app, 'GET', '/api/graduation-candidates/waiting', { cookie: await cookieFor(app) })).json()
+  expect(waiting.map((c: { nim: string }) => c.nim)).toEqual(['24FBS1001'])
+})
+
+test('uploading again replaces the laporan', async () => {
+  await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const cookie = await cookieFor(app)
+  const first = await (await send(cookie, s.profileId)).json()
+  const second = await (await send(cookie, s.profileId, pdf('revisi.pdf'))).json()
+  expect(second.id).toBe(first.id)
+  expect(second.laporan.driveId).toBe('drive-2')
+  // The old file goes to the Drive trash once the new one is saved
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.laporan_uploaded')).orderBy(auditLogs.id)
+  expect(logs).toHaveLength(2)
+  expect(logs[0].before).toBeNull()
+  expect(logs[1].before).toMatchObject({ driveId: 'drive-1' })
+  expect(logs[1].after).toMatchObject({ driveId: 'drive-2' })
+})
+
+test('when Drive fails or is not set up, nothing is saved', async () => {
+  await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const cookie = await cookieFor(app)
+  fakeDrive.fail = 'unavailable'
+  const down = await send(cookie, s.profileId)
+  expect([down.status, (await down.json()).error.code]).toEqual([502, 'DRIVE_UNAVAILABLE'])
+  fakeDrive.fail = 'not_configured'
+  const unset = await send(cookie, s.profileId)
+  expect([unset.status, (await unset.json()).error.code]).toEqual([503, 'DRIVE_NOT_CONFIGURED'])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+})
+
+test('a laporan already in Drive is trashed again when the student graduates during the upload', async () => {
+  const closed = await makeRound({ name: 'Gelombang 1 · 2026', closed: true })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  // The upload happens outside the transaction, so the round can close while the file is on its way
+  fakeDrive.onUpload = async () => {
+    await makeCandidate({ profileId: s.profileId, roundId: closed.id, status: 'sudah_diwisuda' })
+  }
+  const res = await send(await cookieFor(app), s.profileId)
+  expect(res.status).toBe(409)
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+  const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, s.profileId))
+  expect(row.laporanDriveId).not.toBe('drive-1')
+})
+
+test('when two uploads for one student overlap, the later save wins and the earlier file is trashed', async () => {
+  await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  fakeDrive.onUpload = async () => {
+    await ownerDb.insert(graduationCandidates).values({ studentProfileId: s.profileId, laporanDriveId: 'other', laporanName: 'x.pdf', laporanUploadedAt: new Date() })
+  }
+  const res = await send(await cookieFor(app), s.profileId)
+  expect(res.status).toBe(201)
+  expect(fakeDrive.trashed).toEqual(['other'])
+  const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, s.profileId))
+  expect(row.laporanDriveId).toBe('drive-1')
+})
+
+test('a graduated student cannot be given a laporan again', async () => {
+  const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const done = await makeCandidate({ profileId: s.profileId, roundId: closed.id, status: 'sudah_diwisuda' })
+  const res = await send(await cookieFor(app), s.profileId)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('ALREADY_GRADUATED')
+  const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, done.id))
+  expect(row.laporanDriveId).toBe(done.laporanDriveId)
+  expect(fakeDrive.uploads).toEqual([])
+})
+
+test('only a real PDF up to 10 MB is accepted', async () => {
+  await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const cookie = await cookieFor(app)
+  const disguised = await send(cookie, s.profileId, new File([PNG], 'laporan.pdf'))
+  expect(disguised.status).toBe(415)
+  expect((await send(cookie, s.profileId, new File([PNG], 'laporan.png'))).status).toBe(415)
+  const big = new Uint8Array(11 * 1024 * 1024)
+  big.set(PDF)
+  expect((await send(cookie, s.profileId, new File([big], 'laporan.pdf'))).status).toBe(413)
+  expect((await send(cookie, '00000000-0000-4000-8000-000000000000')).status).toBe(404)
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  expect(await db.select().from(files)).toEqual([])
+  expect(fakeDrive.uploads).toEqual([])
+})
+
+test('the Mahasiswa list shows where each student is in wisuda', async () => {
+  const round = await makeRound(OPEN)
+  const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: a.profileId, roundId: round.id })
+  const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
+  const byNim = Object.fromEntries(page.items.map((s: { nim: string; graduation: unknown }) => [s.nim, s.graduation]))
+  expect(byNim).toEqual({ '24FBS1001': { roundId: round.id, roundName: 'Gelombang 1 · 2027', status: 'belum_bayar' }, '24FBS1002': null })
+})
+
+test('placing a new student waits while a round is being opened or closed', async () => {
+  await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const actor = await staffActor()
+  let done = false
+  let upload!: Promise<void>
+  // Holds the same lock createRound and closeRound take
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('graduation_rounds'))`)
+    upload = uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor).then(() => {
+      done = true
+    })
+    await new Promise((r) => setTimeout(r, 300))
+    expect(done).toBe(false)
+  })
+  await upload
+  expect(done).toBe(true)
+})

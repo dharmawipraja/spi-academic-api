@@ -66,13 +66,13 @@ export const StatusCell = z
   })
 
 const MAX_RUPIAH = 1_000_000_000_000
-// Excel-style amounts: "Rp 4.500.000" and "4,500,000" both mean 4500000; a blank cell is 0
-export const RupiahCell = z
+// Excel-style amounts: "Rp 4.500.000" and "4,500,000" both mean 4500000; a blank cell is null (belum diisi), never 0
+export const RupiahCellOrBlank = z
   .string()
   .optional()
-  .transform((v, ctx): number => {
+  .transform((v, ctx): number | null => {
     const text = (v ?? '').replace(/rp|\s/gi, '')
-    if (text === '') return 0
+    if (text === '') return null
     // Plain digits or 3-digit groups only: any decimal part is an error, never silently multiplied
     const n = /^\d+$/.test(text) || /^\d{1,3}([.,]\d{3})+$/.test(text) ? Number(text.replace(/[.,]/g, '')) : NaN
     if (!(n <= MAX_RUPIAH)) ctx.issues.push({ code: 'custom', message: 'Harus angka rupiah, contoh 4500000', input: v })

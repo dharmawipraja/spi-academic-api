@@ -10,7 +10,8 @@ import { genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 const Angkatan = z.string().regex(/^\d{4}-(ganjil|genap)$/)
 const Level = z.enum(LEVELS)
 const Status = z.enum(studentStatusEnum.enumValues)
-const Payment = z.enum(['lunas', 'belum'])
+export const PAYMENTS = ['lunas', 'belum', 'belum_diisi'] as const
+const Payment = z.enum(PAYMENTS)
 const Gender = z.enum(genderEnum.enumValues)
 
 export const StudentFilter = z.object({
@@ -40,7 +41,7 @@ export const StudentFilterQuery = z.object({
 export type FacetKey = 'angkatan' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor'
 
 export const angkatanOf = sql<string>`${studentProfiles.intakeYear} || '-' || ${studentProfiles.intakeTerm}`
-export const paymentOf = sql<string>`case when ${studentProfiles.outstandingBalance} = 0 then 'lunas' else 'belum' end`
+export const paymentOf = sql<string>`case when ${studentProfiles.totalFee} is null then 'belum_diisi' when ${studentProfiles.outstandingBalance} = 0 then 'lunas' else 'belum' end`
 
 /** Search and facets are ANDed, a facet's options ORed. `except` leaves one facet out, for its own counts. */
 export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefined {

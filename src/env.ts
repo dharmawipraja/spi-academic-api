@@ -15,6 +15,11 @@ const schema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   SENTRY_DSN: z.string().optional().transform((v) => v || undefined),
   SENTRY_ENVIRONMENT: z.string().min(1).default('production'),
+  // Google Drive for the laporan akhir (see deploy/README.md, Google Drive). Empty: uploads say Drive isn't set up.
+  GOOGLE_CLIENT_ID: z.string().optional().transform((v) => v || undefined),
+  GOOGLE_CLIENT_SECRET: z.string().optional().transform((v) => v || undefined),
+  GOOGLE_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
+  GOOGLE_DRIVE_FOLDER: z.string().min(1).default('Akademik/Laporan-Mahasiswa'),
 })
 
 const parsed = schema.safeParse(process.env)

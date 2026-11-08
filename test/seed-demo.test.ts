@@ -7,7 +7,10 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
+import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
+import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { makeRound } from './graduation-helpers.ts'
 
 // Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
@@ -34,11 +37,11 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(seen((r) => r.p.gender)).toEqual(new Set(['l', 'p']))
   expect(seen((r) => r.p.intakeTerm)).toEqual(new Set(['ganjil', 'genap']))
   expect(seen((r) => r.p.intakeYear)).toEqual(new Set([2022, 2023, 2024, 2025, 2026]))
-  expect(rows.some((r) => r.p.outstandingBalance > 0)).toBe(true)
+  expect(rows.some((r) => (r.p.outstandingBalance ?? 0) > 0)).toBe(true)
   expect(rows.some((r) => r.p.outstandingBalance === 0)).toBe(true)
-  expect(rows.every((r) => r.p.totalFee > 0 && r.p.paidAmount <= r.p.totalFee && r.p.outstandingBalance === r.p.totalFee - r.p.paidAmount)).toBe(true)
+  expect(rows.every(({ p }) => p.totalFee !== null && p.paidAmount !== null && p.totalFee > 0 && p.paidAmount <= p.totalFee && p.outstandingBalance === p.totalFee - p.paidAmount)).toBe(true)
   // A later angkatan pays more, and some students have a discount: a program and angkatan with more than one total
-  const fees = (level: string, year: number) => rows.filter((r) => r.p.level === level && r.p.intakeYear === year).map((r) => r.p.totalFee)
+  const fees = (level: string, year: number) => rows.filter((r) => r.p.level === level && r.p.intakeYear === year).map((r) => r.p.totalFee ?? 0)
   expect(Math.max(...fees('d1', 2026))).toBeGreaterThan(Math.max(...fees('d1', 2022)))
   const groups = new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear}`))
   expect(new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear} ${r.p.totalFee}`)).size).toBeGreaterThan(groups.size)
@@ -96,4 +99,16 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   const supervisors = new Set(training.map((r) => r.supervisorId))
   expect(supervisors.size).toBeGreaterThan(1)
   expect([...supervisors].every((id) => dosen.some((d) => d.id === id))).toBe(true)
+})
+
+test('reset also clears the wisuda records of demo students', async () => {
+  const { created } = await seedDemo(db)
+  const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
+  const staff = await createUser({ roles: ['staf_akademik'] })
+  const round = await makeRound({ paymentDeadline: '2099-03-31' })
+  await uploadLaporan({ studentProfileId: demo.id, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })
+  await ownerDb.insert(graduationResults).values({ roundId: round.id, studentProfileId: demo.id, outcome: 'tidak_ikut', reason: 'Kerja di luar daerah' })
+  expect(await resetDemo(ownerDb)).toEqual({ removed: created })
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  expect(await db.select().from(graduationResults)).toEqual([])
 })

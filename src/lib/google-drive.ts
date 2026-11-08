@@ -1,0 +1,152 @@
+import * as Sentry from '@sentry/node'
+import { env } from '../env.ts'
+import { AppError } from './errors.ts'
+import { logger } from './logger.ts'
+
+/**
+ * Google Drive for the laporan akhir: the server acts as one Google account through a refresh token from a one-time
+ * sign-in (pnpm drive:auth), with the drive.file scope, so it only ever sees the files and folders it made itself.
+ * Plain fetch against the REST API instead of Google's client library; a handful of calls are all it needs.
+ */
+export type DriveFile = { id: string; name: string }
+export type Drive = {
+  /** Uploads into the configured folder, making the folder path the first time */
+  upload(file: { name: string; bytes: Uint8Array; mimeType: string }): Promise<DriveFile>
+  /** Moves a file to the Drive trash, where the account owner can still restore it for 30 days */
+  trash(id: string): Promise<void>
+  /** Uses the sign-in once: Google drops a refresh token left unused for six months */
+  ping(): Promise<void>
+  /** The folder's link, making the path if it isn't there yet */
+  folderUrl(): Promise<string>
+}
+export type DriveConfig = { clientId: string; clientSecret: string; refreshToken: string; folderPath: string }
+
+export const driveFileUrl = (id: string): string => `https://drive.google.com/file/d/${id}/view`
+
+const unavailable = () => new AppError(502, 'DRIVE_UNAVAILABLE', 'Google Drive tidak bisa dihubungi. Coba lagi sebentar lagi, atau hubungi admin.')
+const reauth = () => new AppError(503, 'DRIVE_REAUTH_NEEDED', 'Akses Google Drive perlu diatur ulang. Hubungi admin.')
+const full = () => new AppError(503, 'DRIVE_FULL', 'Penyimpanan Google Drive penuh. Hubungi admin.')
+const FOLDER = 'application/vnd.google-apps.folder'
+const API = 'https://www.googleapis.com/drive/v3/files'
+
+export function createGoogleDrive(
+  config: DriveConfig,
+  fetchImpl: typeof fetch = fetch,
+  { timeoutMs = 20_000, uploadTimeoutMs = 60_000 } = {},
+): Drive {
+  let token: { value: string; expiresAt: number } | null = null
+  let folderId: Promise<string> | null = null
+
+  const request = (step: string, url: string, init: RequestInit, timeout = timeoutMs): Promise<Response> =>
+    fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeout) }).catch((err: unknown) => {
+      logger.error({ step, err, cause: (err as { cause?: { code?: string } }).cause?.code }, 'google drive unreachable')
+      throw unavailable()
+    })
+
+  // Logs Google's error code only: its error bodies can echo request details
+  const failure = async (step: string, res: Response): Promise<AppError> => {
+    const body = (await res.json().catch(() => ({}))) as { error?: string | { errors?: { reason?: string }[] } }
+    const reason = typeof body.error === 'string' ? body.error : body.error?.errors?.[0]?.reason
+    logger.error({ step, status: res.status, reason }, 'google drive request failed')
+    if (res.status >= 500 || res.status === 429) return unavailable()
+    // A refusal won't pass on its own: someone has to sign in again, fix the settings or free up space
+    Sentry.captureMessage(`Google Drive refused ${step}: ${reason ?? res.status}`, 'error')
+    if (step === 'token') return reauth()
+    if (reason === 'storageQuotaExceeded') return full()
+    return unavailable()
+  }
+
+  const accessToken = async (): Promise<string> => {
+    // A minute's margin, so a token never runs out between this check and Google receiving the request
+    if (token && token.expiresAt - 60_000 > Date.now()) return token.value
+    const body = new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, refresh_token: config.refreshToken, grant_type: 'refresh_token' })
+    const res = await request('token', 'https://oauth2.googleapis.com/token', { method: 'POST', body })
+    if (!res.ok) throw await failure('token', res)
+    const t = (await res.json()) as { access_token: string; expires_in: number }
+    token = { value: t.access_token, expiresAt: Date.now() + t.expires_in * 1000 }
+    return token.value
+  }
+
+  // A 401 means the access token died early (revoked, clock skew): one retry with a fresh one. `allow404` hands a 404 back.
+  const authed = async (step: string, url: string, init: RequestInit = {}, opts: { timeout?: number; allow404?: boolean } = {}): Promise<Response> => {
+    for (let retried = false; ; retried = true) {
+      const res = await request(step, url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${await accessToken()}` } }, opts.timeout)
+      if (res.ok || (res.status === 404 && opts.allow404)) return res
+      if (res.status === 401 && !retried) {
+        token = null
+        continue
+      }
+      throw await failure(step, res)
+    }
+  }
+  const json = async <T>(step: string, url: string, init: RequestInit = {}): Promise<T> => (await (await authed(step, url, init)).json()) as T
+
+  // Walks the path from My Drive, finding each folder the app made before or making it
+  const findOrMakePath = async (): Promise<string> => {
+    let parent = 'root'
+    for (const name of config.folderPath.split('/').filter(Boolean)) {
+      const q = `name = '${name.replace(/['\\]/g, '\\$&')}' and mimeType = '${FOLDER}' and '${parent}' in parents and trashed = false`
+      const found = await json<{ files: { id: string }[] }>('find folder', `${API}?${new URLSearchParams({ q, fields: 'files(id)', spaces: 'drive' })}`)
+      parent = found.files[0]?.id
+        ?? (await json<{ id: string }>('make folder', API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, parents: [parent] }) })).id
+    }
+    return parent
+  }
+  // Shared while in flight, so uploads at once make the path once; forgotten on failure so the next upload tries again
+  const folder = (): Promise<string> =>
+    (folderId ??= findOrMakePath().catch((err: unknown) => {
+      folderId = null
+      throw err
+    }))
+
+  return {
+    // Two steps, Google's way for files over 5 MB: send the name and folder for an upload address, then the bytes to it
+    async upload(file) {
+      for (let attempt = 1; ; attempt++) {
+        const parent = await folder()
+        const start = await authed('upload start', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': file.mimeType, 'X-Upload-Content-Length': String(file.bytes.length) },
+          body: JSON.stringify({ name: file.name, parents: [parent] }),
+        }, { allow404: attempt === 1 })
+        // The folder was deleted since it was found: find or make the path again
+        if (start.status === 404) {
+          folderId = null
+          continue
+        }
+        const session = start.headers.get('location')
+        if (!session) {
+          logger.error({ step: 'upload start' }, 'google drive gave no upload address')
+          throw unavailable()
+        }
+        const done = await authed('upload', session, { method: 'PUT', headers: { 'Content-Type': file.mimeType }, body: file.bytes as Uint8Array<ArrayBuffer> }, { timeout: uploadTimeoutMs })
+        return (await done.json()) as DriveFile
+      }
+    },
+    async trash(id) {
+      await authed('trash', `${API}/${encodeURIComponent(id)}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) })
+    },
+    async ping() {
+      token = null
+      await accessToken()
+    },
+    async folderUrl() {
+      return `https://drive.google.com/drive/folders/${await folder()}`
+    },
+  }
+}
+
+type DriveEnv = { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_REFRESH_TOKEN?: string; GOOGLE_DRIVE_FOLDER: string }
+
+export const driveConfigured = (e: DriveEnv): boolean => !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REFRESH_TOKEN)
+
+export function driveFromEnv(e: DriveEnv): Drive {
+  if (!e.GOOGLE_CLIENT_ID || !e.GOOGLE_CLIENT_SECRET || !e.GOOGLE_REFRESH_TOKEN) {
+    throw new AppError(503, 'DRIVE_NOT_CONFIGURED', 'Google Drive belum diatur. Hubungi admin.')
+  }
+  return createGoogleDrive({ clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET, refreshToken: e.GOOGLE_REFRESH_TOKEN, folderPath: e.GOOGLE_DRIVE_FOLDER })
+}
+
+let shared: Drive | undefined
+/** The one Drive client for this process, so the access token and folder id are reused across uploads */
+export const getDrive = (): Drive => (shared ??= driveFromEnv(env))

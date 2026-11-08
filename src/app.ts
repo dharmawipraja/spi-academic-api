@@ -9,6 +9,7 @@ import { originCheck } from './lib/origin.ts'
 import { auditRoutes } from './modules/audit/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
 import { fileRoutes } from './modules/files/routes.ts'
+import { graduationCandidateRoutes, graduationMeRoutes, graduationRoundRoutes } from './modules/graduation/routes.ts'
 import { cohortRoutes } from './modules/cohorts/routes.ts'
 import { courseRoutes } from './modules/courses/routes.ts'
 import { curriculumRoutes } from './modules/curriculum/routes.ts'
@@ -44,9 +45,12 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.route('/curriculum-packages', curriculumRoutes)
   app.route('/employees', employeeRoutes)
   app.route('/files', fileRoutes)
+  app.route('/graduation-candidates', graduationCandidateRoutes)
+  app.route('/graduation-rounds', graduationRoundRoutes)
   app.route('/jurusan', jurusanRoutes)
   app.route('/lecturers', lecturerRoutes)
   app.route('/me', meRoutes)
+  app.route('/me', graduationMeRoutes)
   app.route('/students', studentRoutes)
   app.route('/terms', termRoutes)
   app.route('/users', userRoutes)

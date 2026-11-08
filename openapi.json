@@ -948,6 +948,371 @@
           "count"
         ]
       },
+      "GraduationCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "studentProfileId": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "jurusanCode": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "d1",
+              "d2",
+              "d3"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "laporan": {
+            "type": "object",
+            "properties": {
+              "driveId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "uploadedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "driveId",
+              "name",
+              "url",
+              "uploadedAt"
+            ]
+          },
+          "tuition": {
+            "type": "object",
+            "properties": {
+              "totalFee": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "outstandingBalance": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lunas": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "totalFee",
+              "outstandingBalance",
+              "lunas"
+            ]
+          },
+          "feePaidAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GraduationStatus"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "studentProfileId",
+          "nim",
+          "name",
+          "jurusanCode",
+          "level",
+          "phone",
+          "laporan",
+          "tuition",
+          "feePaidAt",
+          "status",
+          "reason"
+        ]
+      },
+      "GraduationStatus": {
+        "type": "string",
+        "enum": [
+          "belum_bayar",
+          "sudah_bayar",
+          "wisuda",
+          "tidak_ikut",
+          "sudah_diwisuda",
+          "menunggu",
+          "dikeluarkan"
+        ]
+      },
+      "CandidateActionResult": {
+        "type": "object",
+        "properties": {
+          "updated": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "nim": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "BIAYA_KULIAH_BELUM_LUNAS",
+                    "BIAYA_WISUDA_BELUM",
+                    "TIDAK_DI_GELOMBANG_INI",
+                    "STATUS_TIDAK_SESUAI"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "nim",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "updated",
+          "skipped"
+        ]
+      },
+      "CandidateAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "tandai_bayar",
+                  "tandai_belum_bayar",
+                  "tetapkan_wisuda",
+                  "batalkan_wisuda",
+                  "batalkan_tidak_ikut"
+                ]
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500
+              }
+            },
+            "required": [
+              "action",
+              "ids"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "tidak_ikut"
+                ]
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "action",
+              "ids",
+              "reason"
+            ]
+          }
+        ]
+      },
+      "RoundList": {
+        "type": "object",
+        "properties": {
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundSummary"
+            }
+          },
+          "waiting": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rounds",
+          "waiting"
+        ]
+      },
+      "RoundSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RoundInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "closedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "pendaftaran",
+                  "menunggu_wisuda",
+                  "selesai"
+                ]
+              },
+              "counts": {
+                "type": "object",
+                "properties": {
+                  "belumBayar": {
+                    "type": "integer"
+                  },
+                  "sudahBayar": {
+                    "type": "integer"
+                  },
+                  "wisuda": {
+                    "type": "integer"
+                  },
+                  "tidakIkut": {
+                    "type": "integer"
+                  },
+                  "sudahDiwisuda": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "belumBayar",
+                  "sudahBayar",
+                  "wisuda",
+                  "tidakIkut",
+                  "sudahDiwisuda"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "closedAt",
+              "phase",
+              "counts"
+            ]
+          }
+        ]
+      },
+      "RoundInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "paymentDeadline": {
+            "type": "string",
+            "format": "date"
+          },
+          "paymentInstructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "ceremonyAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name",
+          "paymentDeadline",
+          "paymentInstructions",
+          "ceremonyAt",
+          "location"
+        ]
+      },
+      "RoundCloseResult": {
+        "type": "object",
+        "properties": {
+          "graduated": {
+            "type": "integer"
+          },
+          "carried": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "graduated",
+          "carried"
+        ]
+      },
       "JurusanPage": {
         "type": "object",
         "properties": {
@@ -1157,6 +1522,98 @@
           "items"
         ]
       },
+      "MyGraduation": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/GraduationStatus"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "laporanUploadedAt": {
+            "type": "string"
+          },
+          "tuition": {
+            "type": "object",
+            "properties": {
+              "totalFee": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "outstandingBalance": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lunas": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "totalFee",
+              "outstandingBalance",
+              "lunas"
+            ]
+          },
+          "feePaid": {
+            "type": "boolean"
+          },
+          "round": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "paymentDeadline": {
+                "type": "string"
+              },
+              "paymentInstructions": {
+                "type": "string"
+              },
+              "ceremonyAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "location": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "paymentDeadline",
+              "paymentInstructions",
+              "ceremonyAt",
+              "location"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "laporanUploadedAt",
+          "tuition",
+          "feePaid",
+          "round"
+        ]
+      },
       "StudentPage": {
         "type": "object",
         "properties": {
@@ -1184,6 +1641,9 @@
               "belumLunas": {
                 "type": "integer"
               },
+              "belumDiisi": {
+                "type": "integer"
+              },
               "outstanding": {
                 "type": "integer"
               }
@@ -1191,6 +1651,7 @@
             "required": [
               "lunas",
               "belumLunas",
+              "belumDiisi",
               "outstanding"
             ]
           },
@@ -1332,13 +1793,22 @@
             ]
           },
           "totalFee": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "paidAmount": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "outstandingBalance": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "balanceUpdatedAt": {
             "type": [
@@ -1420,6 +1890,34 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "graduation": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "roundId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "roundName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/GraduationStatus"
+              }
+            },
+            "required": [
+              "roundId",
+              "roundName",
+              "status"
+            ]
           }
         },
         "required": [
@@ -1443,7 +1941,8 @@
           "cohort",
           "ojtPlace",
           "supervisor",
-          "isActive"
+          "isActive",
+          "graduation"
         ]
       },
       "BulkStatusPreview": {
@@ -1597,7 +2096,8 @@
               "type": "string",
               "enum": [
                 "lunas",
-                "belum"
+                "belum",
+                "belum_diisi"
               ]
             }
           },
@@ -5127,6 +5627,821 @@
         }
       }
     },
+    "/api/graduation-candidates/waiting": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mahasiswa yang menunggu gelombang berikutnya, urut NIM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GraduationCandidate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-candidates/actions": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Jumlah yang berubah, dan yang dilewati beserta alasannya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateActionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-candidates/{id}/remove": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Mahasiswa dikeluarkan dari wisuda"
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Data wisuda mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mahasiswa ini sudah diwisuda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-candidates": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "studentProfileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "studentProfileId",
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Laporan diunggah; mahasiswa masuk gelombang yang terbuka, atau menunggu gelombang berikutnya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraduationCandidate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mahasiswa ini sudah diwisuda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File lebih dari 10 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Laporan harus berupa PDF",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gelombang wisuda, yang terbuka dulu, dan jumlah mahasiswa yang menunggu gelombang berikutnya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Gelombang dibuka; mahasiswa yang menunggu masuk ke dalamnya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Masih ada gelombang yang belum ditutup, atau nama gelombang sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds/{id}": {
+      "patch": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "paymentDeadline": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "paymentInstructions": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "ceremonyAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "location": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Gelombang diperbarui",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gelombang sudah ditutup, atau nama gelombang sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds/{id}/candidates": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mahasiswa di gelombang ini, urut NIM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GraduationCandidate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds/{id}/close": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gelombang ditutup: Wisuda menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundCloseResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gelombang sudah ditutup, atau belum bisa ditutup; details.pending dan details.unpaidTuition berisi nama mahasiswanya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds/{id}/export": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/GraduationStatus"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama)",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jurusan": {
       "get": {
         "tags": [
@@ -5646,6 +6961,50 @@
         }
       }
     },
+    "/api/me/graduation": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Wisuda mahasiswa yang masuk, atau null sebelum ada laporan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyGraduation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/students": {
       "get": {
         "tags": [
@@ -5733,7 +7092,8 @@
                 "type": "string",
                 "enum": [
                   "lunas",
-                  "belum"
+                  "belum",
+                  "belum_diisi"
                 ]
               }
             },
@@ -5935,12 +7295,18 @@
                     ]
                   },
                   "totalFee": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0,
                     "maximum": 1000000000000
                   },
                   "paidAmount": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0,
                     "maximum": 1000000000000
                   },
@@ -6153,7 +7519,8 @@
                 "type": "string",
                 "enum": [
                   "lunas",
-                  "belum"
+                  "belum",
+                  "belum_diisi"
                 ]
               }
             },
@@ -6486,12 +7853,18 @@
                     ]
                   },
                   "totalFee": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0,
                     "maximum": 1000000000000
                   },
                   "paidAmount": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0,
                     "maximum": 1000000000000
                   },
@@ -6637,12 +8010,18 @@
                 "type": "object",
                 "properties": {
                   "totalFee": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0,
                     "maximum": 1000000000000
                   },
                   "paidAmount": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0,
                     "maximum": 1000000000000
                   }

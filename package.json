@@ -33,6 +33,7 @@
     "db:migrate": "node --env-file=.env src/db/migrate.ts",
     "seed:admin": "node --env-file=.env src/scripts/seed-admin.ts",
     "seed:demo": "node --env-file=.env src/scripts/seed-demo.ts",
+    "drive:auth": "node --env-file=.env src/scripts/drive-auth.ts",
     "openapi:export": "node --env-file=.env src/scripts/export-openapi.ts"
   }
 }

@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { env } from './env.ts'
+import { driveConfigured, getDrive } from './lib/google-drive.ts'
 import { logger } from './lib/logger.ts'
 import { deleteExpiredSessions } from './modules/auth/sessions.ts'
 
@@ -16,5 +17,15 @@ const sweepSessions = () =>
   deleteExpiredSessions()
     .then((deleted) => logger.info({ deleted }, 'expired sessions deleted'))
     .catch((err) => logger.error({ err }, 'expired session cleanup failed'))
-void sweepSessions()
-setInterval(sweepSessions, 6 * 3600_000).unref()
+// Same timer, the laporan Drive's sign-in: Google drops one unused for six months, and a dead one reaches Sentry
+// here within hours instead of at the next upload
+const checkDrive = () =>
+  driveConfigured(env)
+    ? getDrive().ping().catch((err) => logger.warn({ err }, 'google drive sign-in check failed'))
+    : undefined
+const everySixHours = () => {
+  void sweepSessions()
+  void checkDrive()
+}
+everySixHours()
+setInterval(everySixHours, 6 * 3600_000).unref()

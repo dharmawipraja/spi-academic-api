@@ -1,0 +1,100 @@
+import { expect, test } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
+import { listRounds, updateRound } from '../src/modules/graduation/rounds.ts'
+import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
+import { makeCandidate, makeRound } from './graduation-helpers.ts'
+
+const app = createApp()
+const body = { name: 'Gelombang 1 · 2027', paymentDeadline: '2027-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali', ceremonyAt: null, location: null }
+const create = async (json: object = body) => call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json })
+const patch = async (id: string, json: object) => call(app, 'PATCH', `/api/graduation-rounds/${id}`, { cookie: await cookieFor(app), json })
+
+test('staff create a round; the date and location can wait', async () => {
+  const res = await create()
+  expect(res.status).toBe(201)
+  const round = await res.json()
+  expect(round).toMatchObject({ ...body, closedAt: null, counts: { belumBayar: 0, sudahBayar: 0, wisuda: 0, tidakIkut: 0, sudahDiwisuda: 0 } })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created'))
+  expect(log.entityId).toBe(round.id)
+})
+
+test('a second round waits until the first is closed', async () => {
+  await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
+  expect((await create()).status).toBe(201)
+  const second = await create({ ...body, name: 'Gelombang 2 · 2027' })
+  expect(second.status).toBe(409)
+  expect((await second.json()).error.code).toBe('ROUND_STILL_OPEN')
+})
+
+test('a round name is used once', async () => {
+  await makeRound({ name: body.name, closed: true })
+  const res = await create()
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('ROUND_NAME_TAKEN')
+})
+
+test('creating a round brings in everyone waiting, but not those taken out of wisuda', async () => {
+  const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const b = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
+  const waiting = await makeCandidate({ profileId: a.profileId, feePaid: true })
+  const removed = await makeCandidate({ profileId: b.profileId, status: 'dikeluarkan', reason: 'Keluar dari SPI' })
+  expect(await (await call(app, 'GET', '/api/graduation-rounds', { cookie: await cookieFor(app) })).json()).toEqual({ rounds: [], waiting: 1 })
+
+  const round = await (await create()).json()
+  expect(round.counts).toMatchObject({ belumBayar: 0, sudahBayar: 1 })
+  const roundOf = async (id: string) => (await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, id)))[0].roundId
+  expect(await roundOf(waiting.id)).toBe(round.id)
+  expect(await roundOf(removed.id)).toBeNull()
+})
+
+test('the phase follows the payment deadline in WITA', async () => {
+  await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
+  await makeRound({ paymentDeadline: '2027-03-31' })
+  const phases = async (iso: string) => (await listRounds(new Date(iso))).rounds.map((r) => [r.name, r.phase])
+  expect(await phases('2027-03-31T15:59:00Z')).toEqual([['Gelombang 1 · 2027', 'pendaftaran'], ['Gelombang 2 · 2026', 'selesai']]) // 23:59 WITA
+  expect((await phases('2027-03-31T16:00:00Z'))[0][1]).toBe('menunggu_wisuda') // 00:00 WITA the next day
+})
+
+test('staff fill in the date and location later; a closed round can no longer be edited', async () => {
+  const open = await makeRound()
+  const res = await patch(open.id, { ceremonyAt: '2027-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ ceremonyAt: '2027-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' })
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))).toHaveLength(1)
+
+  const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
+  const refused = await patch(closed.id, { location: 'Tempat lain' })
+  expect(refused.status).toBe(409)
+  expect((await refused.json()).error.code).toBe('ROUND_CLOSED')
+  expect((await patch('00000000-0000-4000-8000-000000000000', { location: 'X' })).status).toBe(404)
+})
+
+test.each(['staf_keuangan', 'admin_sistem', 'mahasiswa'] as const)('%s cannot see rounds', async (role) => {
+  expect((await call(app, 'GET', '/api/graduation-rounds', { cookie: await cookieFor(app, role) })).status).toBe(403)
+})
+
+test('moving the deadline later brings in students who uploaded after the old one', async () => {
+  const round = await makeRound({ paymentDeadline: '2027-03-31' })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const staff = await createUser({ roles: ['staf_akademik'] })
+  const actor = { id: staff.id, ip: null }
+  const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2027-04-02T02:00:00Z'))
+  expect(late.status).toBe('menunggu')
+  // A new deadline that has also passed changes nothing
+  await updateRound(round.id, { paymentDeadline: '2027-04-01' }, actor, new Date('2027-04-03T02:00:00Z'))
+  expect((await db.select().from(graduationCandidates))[0].roundId).toBeNull()
+  await updateRound(round.id, { paymentDeadline: '2027-04-15' }, actor, new Date('2027-04-03T02:00:00Z'))
+  expect((await db.select().from(graduationCandidates))[0].roundId).toBe(round.id)
+})
+
+test('the same ceremony time written another way is not an edit', async () => {
+  const round = await makeRound({ ceremonyAt: '2027-06-12T01:00:00.000Z' })
+  const res = await patch(round.id, { ceremonyAt: '2027-06-12T09:00:00+08:00' })
+  expect(res.status).toBe(200)
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))).toEqual([])
+})
