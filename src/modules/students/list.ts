@@ -8,7 +8,7 @@ import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { PAYMENTS, angkatanOf, paymentOf, studentWhere } from './filter.ts'
+import { NO_SUPERVISOR, PAYMENTS, angkatanOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { GENDER_LABELS, STUDENT_STATUS_LABELS, TERM_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import { StudentSummary, selectSummaries, supervisorUser, view } from './service.ts'
@@ -68,14 +68,15 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
 
 const withZeros = (options: readonly string[], found: Map<string, number>) => options.map((value) => ({ value, count: found.get(value) ?? 0 }))
 
-// Every dosen who supervises at least one student, by name
+// Belum ada first, then every dosen who supervises at least one student, by name
 async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets']['supervisor']> {
-  const found = await facetCounts(f, 'supervisor', sql<string>`${studentProfiles.supervisorId}::text`)
-  // Students without a pembimbing group under null
-  const ids = [...found.keys()].filter(Boolean)
-  if (!ids.length) return []
+  // Students without a pembimbing group under 'none' (NO_SUPERVISOR), written inline: a bound value would break the GROUP BY
+  const found = await facetCounts(f, 'supervisor', sql<string>`coalesce(${studentProfiles.supervisorId}::text, 'none')`)
+  const none = found.has(NO_SUPERVISOR) ? [{ value: NO_SUPERVISOR, label: 'Belum ada', count: found.get(NO_SUPERVISOR)! }] : []
+  const ids = [...found.keys()].filter((k) => k !== NO_SUPERVISOR)
+  if (!ids.length) return none
   const dosen = await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids)).orderBy(asc(users.name), asc(users.id))
-  return dosen.map((d) => ({ value: d.id, label: d.name, count: found.get(d.id) ?? 0 }))
+  return [...none, ...dosen.map((d) => ({ value: d.id, label: d.name, count: found.get(d.id) ?? 0 }))]
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {

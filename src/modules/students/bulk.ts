@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -9,17 +10,15 @@ import { jurusan } from '../jurusan/schema.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, mapPgError } from './service.ts'
+import { anotherActive, assertLecturer, mapPgError, ojtOf } from './service.ts'
 
 const Status = z.enum(studentStatusEnum.enumValues)
 
-export const BulkStatusBody = z.object({
-  target: z.union([
-    z.object({ ids: z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda') }).strict(),
-    z.object({ filter: StudentFilter }).strict(),
-  ]),
-  status: Status,
-}).openapi('BulkStatusBody')
+const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
+const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
+type BulkTarget = z.infer<typeof BulkTarget>
+
+export const BulkStatusBody = z.object({ target: BulkTarget, status: Status }).openapi('BulkStatusBody')
 export type BulkStatusBody = z.infer<typeof BulkStatusBody>
 
 export const BulkStatusPreview = z.object({
@@ -30,11 +29,18 @@ export const BulkStatusPreview = z.object({
 
 export const BulkStatusResult = z.object({ changed: z.number().int() }).openapi('BulkStatusResult')
 
-// Ids that match nothing are skipped, like rows a filter no longer matches
-async function targets(body: BulkStatusBody, tx: DbOrTx, lock: boolean) {
-  const where = 'ids' in body.target ? inArray(studentProfiles.id, body.target.ids) : studentWhere(body.target.filter)
+// Ids that match nothing (or fall outside `scope`) are skipped, like rows a filter no longer matches
+async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, scope?: SQL) {
+  const where = and('ids' in target ? inArray(studentProfiles.id, target.ids) : studentWhere(target.filter), scope)
   const q = tx
-    .select({ id: studentProfiles.id, userId: studentProfiles.userId, nim: studentProfiles.nim, status: studentProfiles.status })
+    .select({
+      id: studentProfiles.id,
+      userId: studentProfiles.userId,
+      nim: studentProfiles.nim,
+      status: studentProfiles.status,
+      ojtPlace: studentProfiles.ojtPlace,
+      supervisorId: studentProfiles.supervisorId,
+    })
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
@@ -44,7 +50,7 @@ async function targets(body: BulkStatusBody, tx: DbOrTx, lock: boolean) {
 }
 
 export async function previewBulkStatus(body: BulkStatusBody): Promise<z.infer<typeof BulkStatusPreview>> {
-  const rows = await targets(body, db, false)
+  const rows = await targets(body.target, db, false)
   return {
     total: rows.length,
     byStatus: studentStatusEnum.enumValues
@@ -64,7 +70,7 @@ export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promi
 
 async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<{ changed: number }> {
   return db.transaction(async (tx) => {
-    const rows = await targets(body, tx, true)
+    const rows = await targets(body.target, tx, true)
     const changing = rows.filter((r) => r.status !== body.status)
     if (!changing.length) return { changed: 0 }
 
@@ -83,6 +89,65 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<{
     await tx.update(studentProfiles).set({ status: body.status, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
     for (const r of changing) {
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id, before: { status: r.status }, after: { status: body.status }, ip: actor.ip }, tx)
+    }
+    return { changed: changing.length }
+  })
+}
+
+const OjtPlace = z.string().max(200).nullable()
+
+// A field left out stays as it is; null clears it.
+// startTraining: only In house students are changed, and they become Training, so both fields must be filled.
+export const BulkPlacementBody = z.object({
+  target: BulkTarget,
+  ojtPlace: OjtPlace.optional(),
+  supervisorId: z.uuid().nullable().optional(),
+  startTraining: z.boolean().optional(),
+})
+  .refine((b) => b.ojtPlace !== undefined || b.supervisorId !== undefined, 'Isi tempat OJT atau dosen pembimbing')
+  .refine((b) => !b.startTraining || (!!b.ojtPlace?.trim() && !!b.supervisorId), 'Mulai magang perlu tempat OJT dan dosen pembimbing')
+  .openapi('BulkPlacementBody')
+
+// A dosen only sets the tempat OJT, of their own students; the pembimbing is Staf Akademik's choice
+export const SupervisedPlacementBody = z.object({ ids: Ids, ojtPlace: OjtPlace }).openapi('SupervisedPlacementBody')
+
+export const BulkPlacementResult = z.object({ changed: z.number().int() }).openapi('BulkPlacementResult')
+
+type Placement = { status?: StudentStatus; ojtPlace?: string | null; supervisorId?: string | null }
+
+/**
+ * Sets the tempat OJT and/or pembimbing. `startTraining` limits it to In house students and makes them Training.
+ * `supervisorOf` limits it to that dosen's students in Training.
+ */
+export async function applyBulkPlacement(
+  target: BulkTarget,
+  input: Omit<Placement, 'status'> & { startTraining?: boolean },
+  actor: Actor,
+  supervisorOf?: string,
+): Promise<{ changed: number }> {
+  const next: Placement = {}
+  // In house to Training keeps the profile current, so the one-current-profile rule can't break here
+  if (input.startTraining) next.status = 'training'
+  if (input.ojtPlace !== undefined) next.ojtPlace = ojtOf(input.ojtPlace)
+  if (input.supervisorId !== undefined) next.supervisorId = input.supervisorId
+  const keys = Object.keys(next) as (keyof Placement)[]
+  const scope = and(
+    input.startTraining ? eq(studentProfiles.status, 'in_house') : undefined,
+    supervisorOf ? and(eq(studentProfiles.supervisorId, supervisorOf), eq(studentProfiles.status, 'training')) : undefined,
+  )
+  return db.transaction(async (tx) => {
+    if (next.supervisorId) await assertLecturer(tx, next.supervisorId)
+    const rows = await targets(target, tx, true, scope)
+    const changing = rows.filter((r) => keys.some((k) => r[k] !== next[k]))
+    if (!changing.length) return { changed: 0 }
+
+    await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
+    for (const r of changing) {
+      const changed = keys.filter((k) => r[k] !== next[k])
+      await recordAudit({
+        actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id,
+        before: Object.fromEntries(changed.map((k) => [k, r[k]])), after: Object.fromEntries(changed.map((k) => [k, next[k]])), ip: actor.ip,
+      }, tx)
     }
     return { changed: changing.length }
   })

@@ -10,9 +10,12 @@ import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { termKindEnum } from '../terms/schema.ts'
 import { genderEnum, studentStatusEnum } from './schema.ts'
-import { BulkStatusBody, BulkStatusPreview, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
+import {
+  BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
+} from './bulk.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
+import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { STUDENT_COLUMNS, StudentSummary, createStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
@@ -62,6 +65,40 @@ const bulkApplyRoute = createRoute({
     200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
     ...authErrors,
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+// Registered before /{id}
+const bulkPlacementRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/bulk-placement',
+  request: { body: { content: json(BulkPlacementBody), required: true } },
+  responses: {
+    200: { content: json(BulkPlacementResult), description: 'Tempat OJT dan/atau dosen pembimbing diatur; dengan startTraining, mahasiswa In house juga menjadi Training (yang lain dilewati)' },
+    400: errors('Dosen pembimbing bukan dosen aktif'),
+    ...authErrors,
+    422: errors('Data tidak valid'),
+  },
+})
+
+const supervisedRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'get',
+  path: '/supervised-students',
+  responses: { 200: { content: json(SupervisedStudents), description: 'Mahasiswa bimbingan dosen yang berstatus Training' }, ...authErrors },
+})
+
+const supervisedPlacementRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'post',
+  path: '/supervised-students/bulk-placement',
+  request: { body: { content: json(SupervisedPlacementBody), required: true } },
+  responses: {
+    200: { content: json(BulkPlacementResult), description: 'Tempat OJT diatur; mahasiswa yang bukan bimbingan dosen ini atau tidak berstatus Training dilewati' },
+    ...authErrors,
     422: errors('Data tidak valid'),
   },
 })
@@ -159,6 +196,10 @@ export const studentRoutes = createRouter()
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query')), 'database-mahasiswa.xlsx') as never)
   .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
+  .openapi(bulkPlacementRoute, async (c) => {
+    const { target, ...placement } = c.req.valid('json')
+    return c.json(await applyBulkPlacement(target, placement, actorOf(c)), 200)
+  })
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(paymentRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
@@ -170,3 +211,10 @@ export const studentRoutes = createRouter()
     returns: 'summary',
     run: importStudents,
   }))
+
+export const studentMeRoutes = createRouter()
+  .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))
+  .openapi(supervisedPlacementRoute, async (c) => {
+    const { ids, ojtPlace } = c.req.valid('json')
+    return c.json(await applyBulkPlacement({ ids }, { ojtPlace }, actorOf(c), c.get('user').id), 200)
+  })

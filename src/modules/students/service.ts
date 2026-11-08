@@ -86,12 +86,12 @@ function settlePayment(totalFee: number | null, paidAmount: number | null, paidG
 // Same rule as a class offering's lecturers: an active user holding the dosen role
 export const isDosen = and(eq(users.isActive, true), exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))))
 
-async function assertLecturer(tx: DbOrTx, id: string): Promise<void> {
+export async function assertLecturer(tx: DbOrTx, id: string): Promise<void> {
   const [found] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, id), isDosen))
   if (!found) throw notALecturer()
 }
 
-const ojtOf = (v: string | null | undefined) => v?.trim() || null
+export const ojtOf = (v: string | null | undefined) => v?.trim() || null
 
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {

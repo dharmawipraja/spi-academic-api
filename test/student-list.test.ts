@@ -139,13 +139,14 @@ test('the Dosen pembimbing filter shows who each dosen supervises', async () => 
   await db.update(studentProfiles).set({ supervisorId: made.id }).where(inArray(studentProfiles.nim, ['26FBS1001', '26HK1001']))
   await db.update(studentProfiles).set({ supervisorId: ketut.id }).where(eq(studentProfiles.nim, '25HK2001'))
   expect((await list()).facets.supervisor).toEqual([
+    { value: 'none', label: 'Belum ada', count: 3 },
     { value: made.id, label: 'I Made Sudarma', count: 2 },
     { value: ketut.id, label: 'Ketut Ardana', count: 1 },
   ])
   const r = await list(`?supervisor=${made.id}`)
   expect(r.items.map((s: { nim: string }) => s.nim)).toEqual(['26FBS1001', '26HK1001'])
   expect(r.items[0].supervisor).toEqual({ id: made.id, name: 'I Made Sudarma' })
-  expect(counts((await list(`?supervisor=${made.id}&jurusan=HK`)).facets.supervisor)).toEqual({ [made.id]: 1, [ketut.id]: 1 })
+  expect(counts((await list(`?supervisor=${made.id}&jurusan=HK`)).facets.supervisor)).toEqual({ none: 1, [made.id]: 1, [ketut.id]: 1 })
   const rows = await readXlsx(await call(app, 'GET', `/api/students/export?supervisor=${made.id}`, { cookie }))
   expect(rows.slice(1).map((row) => row.at(-1))).toEqual(['I Made Sudarma', 'I Made Sudarma'])
 })

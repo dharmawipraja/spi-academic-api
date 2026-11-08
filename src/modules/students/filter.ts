@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, or, sql } from 'drizzle-orm'
+import { and, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { many } from '../../lib/fields.ts'
@@ -13,6 +13,9 @@ const Status = z.enum(studentStatusEnum.enumValues)
 export const PAYMENTS = ['lunas', 'belum', 'belum_diisi'] as const
 const Payment = z.enum(PAYMENTS)
 const Gender = z.enum(genderEnum.enumValues)
+// A dosen's id, or 'none' for students without a pembimbing
+export const NO_SUPERVISOR = 'none'
+const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
 
 export const StudentFilter = z.object({
   search: z.string().max(200).optional(),
@@ -22,7 +25,7 @@ export const StudentFilter = z.object({
   status: z.array(Status).optional(),
   payment: z.array(Payment).optional(),
   gender: z.array(Gender).optional(),
-  supervisor: z.array(z.uuid()).optional(),
+  supervisor: z.array(Supervisor).optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -35,7 +38,7 @@ export const StudentFilterQuery = z.object({
   status: many(Status),
   payment: many(Payment),
   gender: many(Gender),
-  supervisor: many(z.uuid()),
+  supervisor: many(Supervisor),
 })
 
 export type FacetKey = 'angkatan' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor'
@@ -62,6 +65,11 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     status ? inArray(studentProfiles.status, status) : undefined,
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(studentProfiles.gender, gender) : undefined,
-    supervisor ? inArray(studentProfiles.supervisorId, supervisor) : undefined,
+    supervisor ? supervisedBy(supervisor) : undefined,
   )
+}
+
+function supervisedBy(values: string[]): SQL | undefined {
+  const ids = values.filter((v) => v !== NO_SUPERVISOR)
+  return or(ids.length ? inArray(studentProfiles.supervisorId, ids) : undefined, values.includes(NO_SUPERVISOR) ? isNull(studentProfiles.supervisorId) : undefined)
 }

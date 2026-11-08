@@ -115,6 +115,7 @@ const paymentOf = (o: { totalFee?: number | null; outstandingBalance?: number })
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
   gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number; totalFee?: number | null
+  ojtPlace?: string; supervisorId?: string
 }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
@@ -130,6 +131,8 @@ export async function makeStudent(opts: {
       intakeTerm: opts.intakeTerm ?? 'ganjil',
       ...paymentOf(opts),
       status: opts.status ?? 'in_house',
+      ojtPlace: opts.ojtPlace,
+      supervisorId: opts.supervisorId,
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
