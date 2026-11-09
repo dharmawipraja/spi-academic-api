@@ -1,42 +1,112 @@
 # Production deploy
 
-One VPS runs three containers with Docker Compose: `postgres`, `api` and `caddy`. Caddy is the only one that publishes ports (80 and 443). It serves the web app at `/` and proxies `/api` to the API. A fourth service, `migrate`, only runs during a release. Nothing sets `TZ`, so everything runs in UTC.
+Production runs on a Hostinger VPS that came with Coolify installed. Coolify builds from GitHub on every push to `main`, gets the HTTPS certificate, and runs the backups. Everything lives in one Coolify project as three resources:
+
+| Resource | Coolify type | Built from | Reachable from |
+|---|---|---|---|
+| Database | PostgreSQL 18 | Coolify's image | the API only |
+| API | Docker Compose, `compose.coolify.yml` | `academic-api`, `main` | the web container only (no domain) |
+| Web | Dockerfile | `academic-web`, `main` | the domain |
+
+A request goes from the browser to Coolify's proxy (HTTPS), then to the web container. That container's Caddy (`academic-web/Caddyfile`) adds the security headers, serves the web app at `/`, and passes `/api` to the API container over Coolify's Docker network. Nothing sets `TZ`, so the containers run in UTC.
+
+Each API deploy runs three containers in order:
+
+1. `backup` dumps the database to `pre-deploy-<stamp>.dump` in the stack's `predeploy-backups` volume and keeps 14 days of them.
+2. `migrate` applies migrations as the database owner and sets up `academic_app`.
+3. `api` starts the new API. If step 1 or 2 fails, the old API keeps running and the deploy is marked as failed.
 
 Postgres has two login roles:
 
-- `academic`, the owner. Migrations, backups and restores use it. Its password lives in `.env.db`, which only the `postgres` container and the `migrate` step read.
-- `academic_app`, the API's own role. It reads and writes rows, but it can't change tables, and it can only add to `audit_logs`, never change or delete them. The `migrate` step creates it and sets its password from `DATABASE_URL` in `.env.prod` on every release.
-
-All `docker compose` commands below run from `/srv/academic/api/deploy` on the server, with `-f compose.prod.yml --env-file .env.prod`.
+- `academic`, the owner, which is the user Coolify creates for the database. Migrations, the pre-deploy dump and restores use it. Its URL goes only to the `backup` and `migrate` containers. The running API never gets it.
+- `academic_app`, the API's own role. It reads and writes rows, but it can't change tables, and it can only add to `audit_logs`, never change or delete them. `migrate` creates it and sets its password from `DATABASE_URL` on every deploy.
 
 ## First-time setup
 
-The first real deploy needs the VPS and domain from the Phase 0 checklist. It must happen before go-live 1.
+### 1. Lock down the server and Coolify
 
-1. Start from a fresh Ubuntu VPS where you can log in as root with your SSH key (`ssh-copy-id root@<host>` if the provider gave you a password). Then run the setup script from your laptop:
+Do these the day the VPS is ready, in this order.
+
+1. Open `http://<vps-ip>:8000` and register right away. The first account to register becomes the admin, so whoever finds the page first gets the server.
+2. Switch SSH to keys only. In hPanel → VPS → Settings → SSH keys, add your public key and check that `ssh root@<vps-ip>` works without a password. Then, on the server:
 
    ```bash
-   scp deploy/server-setup.sh root@<host>: && ssh root@<host> bash server-setup.sh
+   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-hardening.conf
+   sshd -t && systemctl reload ssh
    ```
 
-   It does the following:
-   - creates the `deploy` user with root's SSH keys, in the `docker` group and with sudo;
-   - turns off root logins and password logins over SSH;
-   - turns on a firewall that lets in only ports 22, 80 and 443;
-   - turns on automatic security updates, rebooting at 03:30 WITA when an update needs it;
-   - installs Docker, the Compose plugin and `rsync`;
-   - sets the clock to UTC;
-   - creates `/srv/academic/api/deploy` and `/srv/academic/backups`, owned by `deploy`.
+   Root keeps logging in with a key, because Coolify manages the server over SSH as root with its own key. Before closing your terminal, check in a new one that you can still log in.
+3. Set up the firewall in hPanel → VPS → Security → Firewall. Allow in only TCP 22, 80 and 443, plus 8000, 6001 and 6002 for now. Use Hostinger's firewall rather than `ufw`: Docker publishes container ports past `ufw`, and Hostinger's firewall sits outside the server, where Docker can't reach it.
+4. Give Coolify its own domain. Point an A record such as `coolify.<domain>` at the VPS. In Coolify → Settings → General, set the URL to `https://coolify.<domain>`. When the dashboard and its terminal work there, remove 8000, 6001 and 6002 from the firewall.
+5. In Coolify → Notifications, set up email or Telegram, and turn on alerts for failed deployments, failed backups and stopped containers.
+6. For backups off the server, add an S3-compatible bucket in Coolify → Storages, for example Cloudflare R2 or Backblaze B2. Keep the bucket private. The backups hold personal data and password hashes. Which provider to use, and whether to encrypt backups at rest, is the owner's call. Until it's set up, backups exist only on the VPS, and that's an open risk.
 
-   Before closing your terminal, check that `ssh deploy@<host> docker ps` works in a new one. From now on you log in as `deploy`. The script is safe to run again with `sudo`.
-2. Point a DNS A record for the domain at the VPS.
-3. Create `.env.prod` and `.env.db` in `/srv/academic/api/deploy` from `.env.prod.example` and `.env.db.example` in this folder, for example with `scp deploy/.env.prod.example deploy@<host>:/srv/academic/api/deploy/.env.prod`, and fill both in. Use two different passwords, letters and digits only, because each one also sits inside a URL.
-4. From your laptop, run `deploy/deploy.sh deploy@<host>`. See [Releasing](#releasing).
-5. Seed the first admin. The temporary password is shown once.
+Ubuntu installs security updates on its own (`systemctl status unattended-upgrades` shows it's on). Coolify updates itself unless you turn that off in Settings.
+
+### 2. Connect GitHub
+
+In Coolify → Sources, add a GitHub App and install it on `spi-academic-api` and `spi-academic-web`. A push to `main` in either repo then deploys that repo's resource.
+
+### 3. The database
+
+New resource → PostgreSQL. Keep the default image (PostgreSQL 18). Set the username to `academic` and the initial database to `academic_prod`. Leave **Make it publicly available** off. Start it, then copy its **Postgres URL (internal)**: that's `DATABASE_OWNER_URL`.
+
+Under **Backups**, add a schedule:
+
+- Frequency `0 18 * * *`. Coolify reads it in the server's timezone, and with the default (UTC) that's 02:00 WITA.
+- Turn on S3 with the storage from step 1.6.
+- Keep 14 days, and set the alert for a missing backup to 1 day.
+
+### 4. The API
+
+New resource → your GitHub App → `spi-academic-api`, branch `main`, build pack **Docker Compose**, Docker Compose location `/compose.coolify.yml`.
+
+- Leave every service without a domain.
+- Under Advanced, turn on **Connect to predefined network**. That lets the API reach the database and lets the web container reach the API.
+- Environment variables (Coolify lists the ones the compose file uses):
+
+  | Variable | Value |
+  |---|---|
+  | `DATABASE_OWNER_URL` | the internal URL from step 3 |
+  | `DATABASE_URL` | the same URL with `academic_app` and a new password instead of `academic` and the owner's. Use letters and digits only, because it sits inside a URL. |
+  | `APP_ORIGIN` | `https://<domain>`, with no trailing slash |
+  | `SENTRY_DSN` | the API's Sentry DSN, or empty |
+  | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | see [Google Drive](#google-drive-laporan-akhir) |
+  | `GMAIL_REFRESH_TOKEN` | see [Email](#email-gmail) |
+
+  The rest have working defaults. `APP_VERSION` comes from the deployed commit.
+- Under **Persistent Storage**, open the `uploads` volume and add a backup schedule like the database's (`0 18 * * *`, S3, 14 days).
+- Under Advanced, set **Images to keep** to 5.
+
+Deploy. The log should show the backup, then `Migrations applied`, then a healthy `api`. Then find the API container's name in the server's terminal (Coolify → Servers → Terminal):
 
 ```bash
-docker compose -f compose.prod.yml --env-file .env.prod exec api node src/scripts/seed-admin.ts --email admin@example.com --name "Admin Sistem"
+docker ps --format '{{.Names}}' | grep '^api-'
 ```
+
+### 5. The web app
+
+Point an A record for `<domain>` at the VPS first, so the certificate can be issued. If the DNS is on Cloudflare, leave the record **DNS only** (grey cloud). Behind Cloudflare's proxy, every visitor would reach the API as a Cloudflare address, and the per-address login limit would lump them together.
+
+New resource → `spi-academic-web`, branch `main`, build pack **Dockerfile**, exposed port `80`, domain `https://<domain>`.
+
+- `API_UPSTREAM`: the container name from step 4 plus `:3000`, for example `api-abc123:3000`.
+- `VITE_SENTRY_DSN`: the browser's Sentry DSN, marked as a build variable. Leave it out to keep Sentry off.
+- Under Advanced, set **Images to keep** to 5.
+
+Deploy, then open `https://<domain>/api/health`. It should answer `{"status":"ok","version":"<commit>"}`.
+
+### 6. The first admin
+
+Coolify → the API resource → Terminal → the `api` container:
+
+```bash
+node src/scripts/seed-admin.ts --email admin@example.com --name "Admin Sistem"
+```
+
+The temporary password is shown once.
+
+Before go-live, run through [Restore](#restore) once on a copy, and write the result under [Last test](#last-test).
 
 ## Google Drive (laporan akhir)
 
@@ -52,7 +122,7 @@ Once, in the [Google Cloud console](https://console.cloud.google.com/), with any
 Then, on your laptop (it needs a browser):
 
 5. In `academic-api/.env`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and run `pnpm drive:auth`. Open the link it prints, sign in with **the Google account whose Drive should hold the laporan**, and allow access, with the Google Drive box ticked. The script makes the folder, uploads a test file and moves it to the trash, then prints the folder's link and `GOOGLE_REFRESH_TOKEN=...`. Don't put that token in your laptop's `.env`: with it, your dev API would upload into the real folder.
-6. On the server, put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` in `.env.prod` and release (or `docker compose -f compose.prod.yml --env-file .env.prod up -d api`). The token is a password: keep it out of chats and repos.
+6. In Coolify, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` in the API resource's environment variables and redeploy it. The token is a password: keep it out of chats and repos.
 7. Share **Akademik/Laporan-Mahasiswa** with whoever should open laporan, as **Viewer**: every laporan is in it, and an Editor could delete them. The Wisuda page's "Buka di Drive" links work for them.
 
 Keep in mind:
@@ -80,7 +150,7 @@ Once, in the same Google Cloud project:
 Then, on your laptop:
 
 4. Run `pnpm gmail:auth --to <your own email>`. Open the link, sign in with **SPI's Gmail account**, and allow access with the Gmail box ticked. The script sends a test email to the address you gave, then prints `GMAIL_REFRESH_TOKEN=...`. Keep it out of your laptop's `.env` too, or your dev API would email real people.
-5. On the server, add `GMAIL_REFRESH_TOKEN` to `.env.prod` (next to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`) and release. Like the Drive token, it's a password.
+5. In Coolify, add `GMAIL_REFRESH_TOKEN` to the API resource's environment variables, next to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and redeploy it. Like the Drive token, it's a password.
 
 Run steps 4 and 5 again when:
 
@@ -92,111 +162,86 @@ A free Gmail account sends up to about 500 emails a day, far more than new emplo
 
 ## Releasing
 
-`deploy/deploy.sh user@host`, run from your laptop:
+1. Run `pnpm check` in each repo you changed. For the API that's the typecheck, the tests and `pnpm audit --prod --audit-level high`; for the web it's the tests, the build and the same audit. Nothing else runs these: there's no CI, and Coolify only builds.
+2. Push `main`. Coolify deploys that repo's resource.
 
-1. Stops if either repo has uncommitted changes, so what goes out is exactly a commit.
-2. Runs `pnpm check` in both repos: typecheck, tests and `pnpm audit --prod --audit-level high` for the API; tests, build and the same audit for the web. The web check also builds `dist/`.
-3. Syncs the API source to the server, and `dist/` to `deploy/web-releases/<version>/`. The version names both commits, e.g. `api-1f85454.web-bd67fa2`.
-4. Runs `deploy/release.sh <version>` on the server, which:
-   - builds the API image `academic-api:<version>`;
-   - starts Postgres if it isn't running;
-   - runs `backup.sh`, so there's a dump from just before the migration;
-   - runs the `migrate` service with the new image, which applies migrations and sets up `academic_app`;
-   - copies the web build into `web-dist/`, points `academic-api:current` at the new image and starts it;
-   - restarts Caddy. The Caddyfile is mounted as a single file that rsync replaces, so Caddy only sees changes after a restart;
-   - keeps the last 5 releases for rollback and deletes older ones.
+Keep in mind:
 
-The API restarts during the release, so expect a few seconds of errors. Release outside class hours.
-
-`curl https://<domain>/api/health` shows the deployed version.
-
-To change the API's database password, change it in `DATABASE_URL` in `.env.prod` and release again.
-
-To try the stack on your own machine first:
-
-1. Create `deploy/.env.prod` from `.env.prod.example` with `SITE_DOMAIN=localhost`, `APP_ORIGIN=https://localhost` and `COOKIE_SECURE=true`.
-2. Create `deploy/.env.db` from `.env.db.example`.
-3. Copy the web build to `deploy/web-releases/local`.
-4. From `deploy/`, run `BACKUP_DIR=/tmp/academic-backups ./release.sh local`.
-5. Afterwards, run `docker compose -f compose.prod.yml --env-file .env.prod down -v` to remove the stack and its volumes, then `docker image rm academic-api:local academic-api:current`.
+- When a change needs both repos (say the web reads a new API field), push the API first and wait for its deploy to finish, then push the web.
+- The API restarts during its deploy, so expect a few seconds of errors. Release outside class hours.
+- `https://<domain>/api/health` shows the deployed commit.
+- Coolify only passes changed environment variables to the containers on the next deploy, so redeploy after changing one.
+- To change `academic_app`'s password, change it in `DATABASE_URL` and redeploy the API. `migrate` sets the new one.
 
 ## Rolling back
 
-Every release keeps its API image (`academic-api:<version>`) and its web build (`web-releases/<version>/`). The last 5 stay; a release deletes older ones when it finishes. On the server, from `/srv/academic/api/deploy`:
+- Web: the resource's Rollback tab lists the last 5 images. Pick the one before the bad release. It takes seconds and builds nothing.
+- API: `git revert` the bad commit and push `main`. That's a normal deploy: backup, migrate, then the API.
 
-```bash
-./release.sh rollback                            # shows the live version and the kept ones
-./release.sh rollback api-1f85454.web-bd67fa2    # switches back to that one
-```
-
-A rollback takes a few seconds. It doesn't build, back up or migrate anything. It doesn't undo two things:
-
-- **The database.** Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). Going back further than one release is only safe if no migration in between dropped or renamed something the older one uses. If a migration damaged data, roll back first, then restore the backup taken just before the release (see [Restore](#restore)). In that order, the restore's migration step runs the older release's migrations, so the bad one isn't applied again. Anything saved after that backup is lost.
-- **The deploy files.** `compose.prod.yml`, the `Caddyfile` and the scripts stay at the newer version. To undo a change there, check out the older commit and deploy it the normal way.
+Neither one undoes the database. Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). If a migration damaged data, revert first, then restore the pre-deploy dump taken just before the bad release (see [Restore](#restore)). In that order, the restore's migrate step runs the reverted code's migrations, so the bad one isn't applied again. Anything saved after that dump is lost.
 
 ## Backups
 
-`backup.sh` writes `db-<stamp>.dump` and `uploads-<stamp>.tar.gz` to `/srv/academic/backups` and deletes files older than 14 days. Every release runs it too, before migrating. Add it to the deploy user's crontab:
+| What | When | Where | Kept |
+|---|---|---|---|
+| Database | daily, 02:00 WITA | VPS and S3 | 14 days |
+| `uploads` volume (payment proofs and other files) | daily, 02:00 WITA | VPS and S3 | 14 days |
+| Pre-deploy dump | every API deploy, before migrating | VPS only, in the `predeploy-backups` volume | 14 days |
 
-```
-0 18 * * * /srv/academic/api/deploy/backup.sh >> /srv/academic/backups/backup.log 2>&1
-```
+Coolify alerts on a failed backup, and on a day with no database backup.
 
-That is 02:00 WITA, because the server clock stays on UTC.
+Two things aren't in any backup:
 
-When it finishes, it pings `HEALTHCHECK_PING_URL`, or `HEALTHCHECK_PING_URL/fail` if the backup disk is more than 80% full. If the dump fails, the script stops before pinging, and Healthchecks.io alerts on the missing ping.
-
-Copy the backups off the server before go-live. Where they go is the owner's call. Until that is set up, it is an open risk. Whether to encrypt backups at rest (for example with age) is decided together with that destination.
-
-Backups hold personal data and password hashes, so the script creates the folder as 700 and the files as 600.
+- The laporan akhir. They live in Google Drive. A replaced laporan goes to the Drive owner's trash, which Google empties after 30 days.
+- Coolify's environment variables. Keep a copy of both resources' variables in a password manager. A new server needs the domain, the Google and Gmail tokens and the Sentry DSNs. The database passwords can be new ones.
 
 ## Monitoring
 
-- UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes.
-- Healthchecks.io: a check with a daily period and a 2-hour grace time. Put its ping URL in `HEALTHCHECK_PING_URL` in `.env.prod`.
-- Sentry: put the API's DSN in `SENTRY_DSN` in `.env.prod`. For the browser, set `VITE_SENTRY_DSN` when building the web app.
-
-Read the API logs with `docker compose -f compose.prod.yml --env-file .env.prod logs api`.
+- UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
+- Coolify notifications: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
+- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` on the web resource.
+- Logs: each resource's Logs tab in Coolify.
 
 ## Restore
 
-From `/srv/academic/api/deploy`, with the backup files in `/srv/academic/backups` (use a database dump and an uploads archive with the same stamp):
+Not yet tested on Coolify; see [Last test](#last-test). Anything saved after the backup was taken is lost.
 
-```bash
-# 1. Stop the API, so nobody writes into a half-restored database
-docker compose -f compose.prod.yml --env-file .env.prod stop api
-# 2. The database. This replaces every table, including sessions, so people stay logged in.
-docker compose -f compose.prod.yml --env-file .env.prod exec -T postgres pg_restore -U academic -d academic_prod --clean --if-exists < /srv/academic/backups/db-<stamp>.dump
-# 3. The uploaded files
-docker run --rm -v academic_uploads:/data -v /srv/academic/backups:/in alpine:3.20 tar xzf /in/uploads-<stamp>.tar.gz -C /data
-# 4. Migrations: a backup from before the latest release has an older schema. This also re-applies academic_app's permissions.
-docker compose -f compose.prod.yml --env-file .env.prod run --rm migrate
-# 5. Start the API again
-docker compose -f compose.prod.yml --env-file .env.prod start api
-```
+1. Stop the API (the API resource → Stop), so nobody writes into a half-restored database.
+2. Restore the database from one of these:
+   - A nightly backup: the database resource → Import Backups. Pick the backup from S3, or upload a file, and import it so it replaces the existing tables.
+   - A pre-deploy dump, in the server's terminal:
 
-Anything saved after the backup was taken is lost. Laporan akhir live in Google Drive, not in the backup: a laporan replaced after the backup was taken is in the Drive owner's trash (for 30 days), and the restored database still points at it. Restore it from the Drive trash, or upload it again from the Wisuda page.
+     ```bash
+     docker volume ls --format '{{.Name}}' | grep predeploy-backups    # the volume's full name
+     docker run --rm -v <that volume>:/backups:ro alpine:3.20 ls -l /backups
+     docker run --rm --network coolify -v <that volume>:/backups:ro postgres:18-alpine \
+       pg_restore --clean --if-exists -d '<DATABASE_OWNER_URL>' /backups/pre-deploy-<stamp>.dump
+     ```
+
+   Restoring replaces every table, sessions included, so people stay logged in.
+3. If the uploads need restoring too, download the volume backup from S3 to the server, for example into `/root/restore`, then extract it into the volume:
+
+   ```bash
+   docker volume ls --format '{{.Name}}' | grep uploads
+   docker run --rm -v <that volume>:/data -v /root/restore:/in alpine:3.20 tar xzf /in/<archive> -C /data
+   ```
+
+   Check the archive's format during the first restore test, and fix this command if Coolify's archive isn't a `.tar.gz`.
+4. Redeploy the API. Start alone would skip `migrate`, which brings an older backup's schema up to date and applies `academic_app`'s permissions again before the API starts.
+
+The restored database still points at the laporan akhir in Drive. One replaced after the backup was taken is in the Drive owner's trash for 30 days: restore it from there, or upload it again from the Wisuda page.
 
 ### Onto a new server
 
-When the old server is gone:
-
-1. Set up the new one and deploy to it, as in [First-time setup](#first-time-setup) steps 1 to 4, with the same `SITE_DOMAIN`. Point the domain's DNS at the new address; Caddy gets a new certificate on its own.
-2. Copy the newest database dump and uploads archive into `/srv/academic/backups`.
-3. Restore them as above.
-4. Add the backup cron line again (see [Backups](#backups)).
-
-Backups don't include `.env.prod` or `.env.db`, so keep a copy of `.env.prod` somewhere off the server, such as a password manager. It holds the domain, the Sentry DSN and the Healthchecks.io URL. The passwords can be new ones, because the new server's database starts empty and the migration sets `academic_app`'s password from `.env.prod`.
+1. Get a new Hostinger VPS with Coolify, and do [First-time setup](#first-time-setup) steps 1 to 5 with the same domain. Point the domain's DNS at the new address, and Coolify gets a new certificate.
+2. Add the S3 storage, then restore the database and the uploads from it as above.
+3. Skip step 6 of the setup: the admin accounts come back with the database.
 
 ### Last test
 
-2026-11-07, on a fresh Ubuntu 24.04 machine, from a backup of 146 users, 140 students and 100 uploaded files (112 MB):
+Not yet done on Coolify. The restore was last tested on 2026-11-07 with the old setup (rsync and Caddy on a plain VPS), and it has changed since. Before go-live:
 
-| Step | Time |
-|---|---|
-| `server-setup.sh` | 41 s |
-| `deploy.sh`, including both repos' checks and the image build | 2 min 6 s |
-| Copying the backups over (on a local network; downloading from off-site storage takes longer) | 1 s |
-| Restore, steps 1 to 4 | 2 s (the first time, 6 s more to download the `alpine` image) |
-
-Every table came back identical (row counts and content checksums), all 100 files were byte-identical, a session from the old server still worked, and so did a password changed before the backup. Test it again after changing `backup.sh`, the restore steps or the Postgres version.
+1. Make a second PostgreSQL resource and import the newest nightly backup into it. Compare row counts with the live database.
+2. Restore a pre-deploy dump into it with the command above, pointed at the second resource's internal URL.
+3. Extract the newest uploads archive into a scratch volume and spot-check a few files.
+4. Delete the second resource, then write down here the date, the backup sizes and how long each step took.

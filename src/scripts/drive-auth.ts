@@ -1,5 +1,5 @@
 // One-time Google sign-in for the laporan Drive: run `pnpm drive:auth` on a computer with a browser, sign in with the
-// Google account that owns the Drive, and put the printed refresh token in the server's .env.prod as GOOGLE_REFRESH_TOKEN.
+// Google account that owns the Drive, and put the printed refresh token in the API's Coolify variables as GOOGLE_REFRESH_TOKEN.
 // Needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (an OAuth client of type "Desktop app") in .env. See deploy/README.md.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -102,6 +102,6 @@ if (import.meta.main) {
     console.error(`Login berhasil, tetapi tes unggah ke Google Drive gagal: ${(err as Error).message}`)
     process.exit(1)
   }
-  console.log('\nTambahkan ke .env.prod di server (rahasia, jangan dibagikan):\n')
+  console.log('\nTambahkan ke Environment Variables resource API di Coolify (rahasia, jangan dibagikan):\n')
   console.log(`GOOGLE_REFRESH_TOKEN=${tokens.refreshToken}\n`)
 }

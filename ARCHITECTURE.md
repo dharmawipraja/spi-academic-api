@@ -15,7 +15,10 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
             Browser (staff, lecturers, students, applicants)
                                │ HTTPS, one domain
                     ┌──────────▼──────────┐
-                    │ Caddy 2             │  automatic HTTPS, security headers
+                    │ Coolify's proxy     │  HTTPS certificate
+                    └──────────┬──────────┘
+                    ┌──────────▼──────────┐
+                    │ web: Caddy 2        │  security headers
                     │  /       → web build│  (static files, SPA fallback)
                     │  /api/*  → api:3000 │
                     └──────────┬──────────┘
@@ -27,8 +30,8 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
             ┌───────────▼───┐   ┌─────▼──────────────┐
             │ PostgreSQL 18 │   │ uploads volume     │
             └───────────────┘   └────────────────────┘
-   All of the above: Docker Compose on one VPS. Nightly backup to disk, copied off the server.
-   Outside: UptimeRobot checks /api/health; Healthchecks.io watches the backup cron.
+   All of the above: Coolify on one Hostinger VPS. Nightly backups to the VPS and to S3 storage off it.
+   Outside: UptimeRobot checks /api/health; Coolify alerts on failed deploys and backups.
 ```
 
 There is one API process and one database. There are no queues, no caches and no background workers. Scale is a few hundred students, and one modest VPS handles that.
@@ -40,8 +43,9 @@ There is one API process and one database. There are no queues, no caches and no
 | Node.js | 24 LTS | The API runs `.ts` files directly (type stripping), with no build step. |
 | pnpm | 12 | Pinned with `packageManager` in each `package.json`. |
 | PostgreSQL | 18 | `postgres:18-alpine` image. From 18 the image keeps data in `/var/lib/postgresql/<major>/docker`, so the volume mounts at `/var/lib/postgresql`. A major upgrade needs a dump and restore (or `pg_upgrade`); changing the tag alone starts an empty database. |
-| Caddy | 2 | `caddy:2-alpine` image. |
-| Docker Compose | v2 or later | Dev database and the production stack. |
+| Caddy | 2 | `caddy:2-alpine` image, the base of the web image (`academic-web/Dockerfile`). |
+| Docker Compose | v2 or later | Dev database, and the API's stack on Coolify (`compose.coolify.yml`). |
+| Coolify | 4 | Runs production on the VPS: builds from GitHub on push to `main`, HTTPS, database and volume backups. Hostinger installs it with the VPS. |
 
 Library versions are whatever is latest stable when a repo is scaffolded, and `pnpm-lock.yaml` is the record. Major upgrades are their own commit with the tests passing.
 
@@ -132,7 +136,7 @@ src/
 - Grade scores are `numeric(5,2)`.
 - Fixed sets (roles, statuses) are Postgres enums with lowercase snake_case values (`draft`, `diajukan`, `perlu_perbaikan`, `belum_bayar`). The web maps them to labels like "Perlu Perbaikan".
 - Every rule the spec puts on data (uniqueness, one active term, one active StudentProfile) has a database constraint or a unique or partial index behind it, in addition to any check in code.
-- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run as a release step (`deploy/release.sh`), after a fresh backup and before the new API starts. They must keep the previous release working, both while it runs until the restart and after a rollback to it: add things first, and drop or rename them in a later release, once the code no longer uses them.
+- Migrations come from `pnpm db:generate`. Generated SQL can be edited before its first commit (for data backfills), never after. They run in the `migrate` container of `compose.coolify.yml`, after its `backup` container dumps the database and before the new API starts. They must keep the previous release working, both while it runs until the restart and after a rollback to it: add things first, and drop or rename them in a later release, once the code no longer uses them.
 - Two Postgres roles. The owner (`DATABASE_OWNER_URL`) runs migrations, backups and dev tools. The API logs in as `academic_app` (`DATABASE_URL`), which can read and write rows and nothing else: no schema changes, `audit_logs` is add-only, and `users` rows can't be deleted (deleting one would blank `actor_id` on its audit rows; accounts are deactivated instead). `src/db/roles.ts` sets this up after every migration, so new tables are covered without extra grants.
 - The API's connections cut off any statement after 30 s and any transaction left idle for 60 s (`src/db/client.ts`). Long work belongs outside a single statement or an open transaction.
 - Anything that changes more than one row, or writes an audit row, runs in `db.transaction`.
@@ -179,15 +183,15 @@ src/
 - Sessions are 32 random bytes in an httpOnly, Secure, SameSite=Lax cookie called `sid`. Only the SHA-256 of the token is stored. Sessions are revoked on logout, password change, password reset and deactivation. The API deletes expired sessions at startup and every 6 hours, because each one keeps an IP address and browser string.
 - When a login email doesn't exist, the code still verifies against a dummy argon2 hash, so the response takes as long as a real wrong password and doesn't reveal which emails exist.
 - Failed logins are limited to 5 per account per 15 minutes. When the identifier matches an account, the count is kept against the user ID, so a student's email and NIMs share one limit. When it matches nothing, the count is kept against the identifier, trimmed and lowercased.
-- Failed logins are also limited to 50 per IP address per 15 minutes, so one address can't spray guesses across many accounts. IPv6 addresses count per /64, because one customer holds a whole /64. The limit is high because a whole campus Wi-Fi shares one address. It's counted in the API's memory (`src/lib/attempt-limiter.ts`), so a restart clears it. It keeps at most 50,000 addresses, dropping the oldest first. It has to move to Postgres if the API ever runs as more than one process. The address comes from `X-Forwarded-For`, which Caddy overwrites with the real client address, so a client can't fake it. State-changing requests with a foreign `Origin` header get a 403.
+- Failed logins are also limited to 50 per IP address per 15 minutes, so one address can't spray guesses across many accounts. IPv6 addresses count per /64, because one customer holds a whole /64. The limit is high because a whole campus Wi-Fi shares one address. It's counted in the API's memory (`src/lib/attempt-limiter.ts`), so a restart clears it. It keeps at most 50,000 addresses, dropping the oldest first. It has to move to Postgres if the API ever runs as more than one process. The address comes from the first entry of `X-Forwarded-For`. The web container's Caddy replaces that header with the client address it reads from Coolify's proxy, right to left and trusting only private addresses (`academic-web/Caddyfile`), so a client can't fake it. A CDN proxy in front (Cloudflare's orange cloud) would make every visitor share its addresses, so the DNS record stays DNS-only. State-changing requests with a foreign `Origin` header get a 403.
 - Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public. The one exception is the laporan akhir, which go to Google Drive (§8): whoever the Drive folder is shared with can open them, so share it as Viewer, and only with people who may see every laporan.
 - Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter.
 - Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings.
 - A new employee's temporary password may be emailed only to that account's own address (Pegawai → Tambah, ticked by default), through SPI's Gmail. The email goes out after the account is saved, so a failed send never undoes the account: the admin still sees the password once and hands it over in person.
-- Secrets live in `.env` (dev), and in `deploy/.env.prod` and `deploy/.env.db` (on the server only). None of them is ever committed. The database owner's password is only in `.env.db`, which the API container never reads.
+- Secrets live in `.env` (dev) and in each Coolify resource's environment variables (production). None of them is ever committed. The database owner's URL goes only to the `backup` and `migrate` containers; the API container's environment never has it.
 - Raw SQL is only written through Drizzle's `sql` template tag, never built by joining strings.
-- Caddy sends a Content-Security-Policy (`deploy/Caddyfile`). Only our own scripts run: no inline scripts and no `eval`. The browser only talks to our own origin and Sentry, and no other site can frame the app. Styles allow inline because sonner and Radix's scroll lock add `<style>` tags at runtime. Loading anything from another site (a script, font, image or API) means adding it to the policy and walking the app in a browser to check for violations.
-- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it, and `deploy.sh` won't deploy until it passes.
+- Caddy sends a Content-Security-Policy (`academic-web/Caddyfile`). Only our own scripts run: no inline scripts and no `eval`. The browser only talks to our own origin and Sentry, and no other site can frame the app. Styles allow inline because sonner and Radix's scroll lock add `<style>` tags at runtime. Loading anything from another site (a script, font, image or API) means adding it to the policy and walking the app in a browser to check for violations.
+- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it. A push to `main` deploys, so run `pnpm check` before pushing.
 
 ## 8. Infrastructure and operations
 
@@ -196,17 +200,17 @@ src/
 | Environment | What runs |
 |---|---|
 | Dev | `docker compose up -d` runs Postgres with two databases: `academic_dev` for the app and `academic_test`, which only the tests use. Production's database is `academic_prod`, in its own Postgres on the VPS. The API and web run on the host with `pnpm dev`. |
-| Production | `deploy/compose.prod.yml`: `postgres`, `api` and `caddy` on one VPS. Only Caddy publishes ports (80 and 443). |
+| Production | Coolify on one Hostinger VPS: a PostgreSQL resource, the API stack (`compose.coolify.yml`: `backup`, `migrate`, `api`) and the web image (`academic-web/Dockerfile`). Only Coolify's proxy is public; the API and the database have no domain or published port. |
 
-There is no staging server. Before deploying, run the production stack locally with `SITE_DOMAIN=localhost`.
+There is no staging server. `pnpm check` in both repos is the gate before pushing `main`.
 
 ### 8.2 Environment variables
 
 | Variable | Where | Default | Purpose |
 |---|---|---|---|
 | `DATABASE_URL` | api | none | Postgres connection, as the `academic_app` role |
-| `DATABASE_OWNER_URL` | migrate, dev tools, tests | unset | Postgres connection as the owner. Never given to the running API |
-| `APP_VERSION` | api | `dev` | The deployed commits, set by the release and shown by `/api/health` |
+| `DATABASE_OWNER_URL` | backup and migrate, dev tools, tests | unset | Postgres connection as the owner. Never given to the running API |
+| `APP_VERSION` | api | `dev` | The deployed commit (Coolify's `SOURCE_COMMIT`), shown by `/api/health` |
 | `APP_ORIGIN` | api | none | The only Origin allowed on state-changing requests |
 | `UPLOAD_DIR` | api | `./uploads` | Where uploads are written (`/data/uploads` in production) |
 | `PORT` | api | `3000` | API port |
@@ -220,9 +224,7 @@ There is no staging server. Before deploying, run the production stack locally w
 | `GOOGLE_DRIVE_FOLDER` | api | `Akademik/Laporan-Mahasiswa` | The folder path in My Drive; the app makes it on the first upload |
 | `GMAIL_REFRESH_TOKEN` | api | unset | From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out and the admin hands passwords over in person |
 | `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
-| `SITE_DOMAIN` | caddy | none | Public domain |
-| `POSTGRES_PASSWORD` | postgres | none | Database password |
-| `HEALTHCHECK_PING_URL` | backup.sh | unset | Healthchecks.io ping URL |
+| `API_UPSTREAM` | web (Caddy) | none | The API container on Coolify's network, e.g. `api-<uuid>:3000` |
 
 `src/env.ts` parses the API's variables with Zod at startup, and the process exits with a clear message if one is missing or invalid.
 
@@ -230,7 +232,7 @@ There is no staging server. Before deploying, run the production stack locally w
 - Pino writes JSON to stdout. Every line has `requestId`, and `userId` once a user is known.
 - One access line per request: method, path without the query string, status and duration in ms.
 - The `redact` option removes `req.headers.cookie`, `*.password`, `*.currentPassword`, `*.newPassword`, `*.temporaryPassword` and `*.token`. Request bodies are never logged.
-- In production, Docker's `json-file` driver rotates logs (`max-size: 10m`, `max-file: 5`). Read them with `docker compose -f compose.prod.yml logs api`.
+- In production, read them in the API resource's Logs tab in Coolify. Coolify's installer sets Docker to rotate container logs; check once that `/etc/docker/daemon.json` on the VPS has `log-opts` with a `max-size`.
 - `pino-pretty` is used in dev only, through the `dev` script.
 - The audit log (database) and the application log (stdout) are separate. Business events go in the audit log; technical events go in the application log.
 
@@ -245,21 +247,19 @@ There is no staging server. Before deploying, run the production stack locally w
 
 ### 8.5 Uptime and backups
 - UptimeRobot (free tier) checks `https://<domain>/api/health` every 5 minutes and alerts the owner. The health route runs `select 1`, so it fails when the database is down.
-- `deploy/backup.sh` runs from cron at 02:00 WITA, written as `0 18 * * *` because the server clock is UTC. It writes `pg_dump -Fc` plus a tar of the uploads volume, keeps 14 days, and then:
-  - when disk use is above 80%, it pings `${HEALTHCHECK_PING_URL}/fail`;
-  - otherwise it pings `${HEALTHCHECK_PING_URL}`.
-  - Healthchecks.io (free tier) alerts the owner when a ping fails or doesn't arrive.
-- Backups must also be copied off the server before go-live. The destination is the owner's decision. Until it's set up, write it down as an open risk.
+- Coolify backs up the database and the uploads volume every night at 02:00 WITA (`0 18 * * *`, because the server clock is UTC), keeps 14 days on the VPS, and copies them to S3-compatible storage off the server. It alerts the owner when a backup fails or a day passes without one.
+- Every API deploy also dumps the database before migrating (`compose.coolify.yml`'s `backup` service), kept 14 days on the VPS, for undoing a bad migration.
+- The S3 destination is the owner's decision. Until it's set up, backups exist only on the VPS: write it down as an open risk.
 - Laporan akhir aren't on the server: they go to Google Drive (`src/lib/google-drive.ts`, plain fetch, scope `drive.file`, so the app only sees what it made). The database keeps the Drive file id and name. Who can open them is the folder's Drive sharing. Drive holds the only copy and the backups don't cover it: a replaced or removed laporan sits in the Drive owner's trash for 30 days, then it's gone. A dead Google sign-in shows as "Akses Google Drive perlu diatur ulang" and reaches Sentry; the API checks it every 6 hours.
-- How to restore is in `deploy/README.md`: stop the API, restore the database and the uploads, run migrations, start the API. It was tested on a fresh server on 2026-11-07, and gets tested again after any change to the backups, the restore steps or the Postgres version.
-- Backups don't include `.env.prod`. Keep a copy of it off the server, because a new server needs its domain, Sentry DSN and Healthchecks.io URL.
+- How to restore is in `deploy/README.md`: stop the API, restore the database and the uploads, then redeploy the API so migrations run. It was tested on 2026-11-07 with the previous setup and must be tested again on Coolify before go-live, then after any change to the backups, the restore steps or the Postgres version.
+- Backups don't include Coolify's environment variables. Keep a copy of them in a password manager, because a new server needs the domain, the Google and Gmail tokens and the Sentry DSNs.
 
 ### 8.6 Deploying
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
-- `deploy/server-setup.sh` prepares a fresh Ubuntu VPS once, run as root. It creates the `deploy` user, allows SSH logins with keys only and never as root, opens only ports 22, 80 and 443, and turns on automatic security updates with a reboot at 03:30 WITA when needed. Docker publishes container ports past that firewall, so `compose.prod.yml` publishes nothing except Caddy's 80 and 443.
-- `deploy/deploy.sh deploy@host` refuses uncommitted changes, runs `pnpm check` in both repos, syncs the API source and `dist/`, and runs `deploy/release.sh` on the server. That script builds the image, takes a backup, runs migrations, then starts the new API. `deploy/release.sh rollback <version>` switches the API and the web app back to one of the last 5 releases, without touching the database. Details are in `deploy/README.md`.
-- There's no CI yet. When the repos move to GitHub, CI runs the same `pnpm check`.
-- Seed the first admin with `docker compose -f compose.prod.yml exec api node src/scripts/seed-admin.ts --email ... --name ...`.
+- The VPS comes from Hostinger with Coolify installed. SSH takes keys only (root too, with a key, because Coolify manages the server as root over SSH). Hostinger's firewall, which sits outside the server so Docker can't publish past it, lets in only 22, 80 and 443 once Coolify's dashboard has its own domain. Setup steps are in `deploy/README.md`.
+- A push to `main` deploys that repo: Coolify builds the API stack or the web image and swaps it in. The web resource keeps its last 5 images for Coolify's Rollback; the API rolls back with `git revert` and a push. Neither touches the database.
+- There's no CI yet. `pnpm check` runs on the laptop before pushing; CI would run the same.
+- Seed the first admin from the API container's terminal in Coolify: `node src/scripts/seed-admin.ts --email ... --name ...`.
 
 ## 9. Testing rules
 

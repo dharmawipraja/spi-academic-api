@@ -1,5 +1,5 @@
 // One-time Google sign-in for sending email: run `pnpm gmail:auth --to <your email>` on a computer with a browser, sign
-// in with SPI's Gmail account, and put the printed refresh token in the server's .env.prod as GMAIL_REFRESH_TOKEN.
+// in with SPI's Gmail account, and put the printed refresh token in the API's Coolify variables as GMAIL_REFRESH_TOKEN.
 // Uses the same OAuth client as drive:auth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET). See deploy/README.md, Email.
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
@@ -29,6 +29,6 @@ if (import.meta.main) {
     console.error(`Login berhasil, tetapi tes kirim email gagal: ${(err as Error).message}`)
     process.exit(1)
   }
-  console.log(`\nEmail tes dikirim ke ${values.to}. Tambahkan ke .env.prod di server (rahasia, jangan dibagikan):\n`)
+  console.log(`\nEmail tes dikirim ke ${values.to}. Tambahkan ke Environment Variables resource API di Coolify (rahasia, jangan dibagikan):\n`)
   console.log(`GMAIL_REFRESH_TOKEN=${tokens.refreshToken}\n`)
 }

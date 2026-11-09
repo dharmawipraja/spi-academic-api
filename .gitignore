@@ -9,7 +9,3 @@ node_modules/
 .env
 uploads/
 .tmp/
-deploy/.env.prod
-deploy/.env.db
-deploy/web-dist/
-deploy/web-releases/

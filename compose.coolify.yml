@@ -1,0 +1,73 @@
+# Production, deployed by Coolify on every push to main (deploy/README.md). The database is Coolify's own PostgreSQL
+# resource and the web app is academic-web's resource, whose Caddy passes /api here over Coolify's Docker network.
+# Nothing below has a published port or a domain, so none of it is public.
+#
+# Each deploy runs, in order: backup (dump the database), migrate (as the owner), then the new api.
+# No shell variables ($x, $(...)) in the commands: Coolify and Compose would substitute them first. ${...} below is
+# Compose filling in a Coolify variable, which is intended.
+
+services:
+  # One-off: the database as it was right before this release's migrations, kept 14 days
+  backup:
+    image: postgres:18-alpine
+    restart: "no"
+    exclude_from_hc: true
+    volumes:
+      - predeploy-backups:/backups
+    command:
+      - sh
+      - -c
+      - >-
+        set -e; umask 077; cd /backups;
+        pg_dump -Fc -d '${DATABASE_OWNER_URL:?}' -f dump.part;
+        mv dump.part pre-deploy-`date -u +%Y%m%dT%H%M%SZ`.dump;
+        find . -name 'pre-deploy-*.dump' -mtime +14 -delete
+
+  # One-off: applies migrations as the owner and sets up the API's own role. The api never gets the owner's URL.
+  migrate:
+    build: .
+    restart: "no"
+    exclude_from_hc: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      DATABASE_OWNER_URL: ${DATABASE_OWNER_URL:?}
+      APP_ORIGIN: ${APP_ORIGIN:?}
+    command: ["node", "src/db/migrate.ts"]
+    depends_on:
+      backup:
+        condition: service_completed_successfully
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      APP_ORIGIN: ${APP_ORIGIN:?}
+      APP_VERSION: ${SOURCE_COMMIT:-unknown}
+      UPLOAD_DIR: /data/uploads
+      COOKIE_SECURE: "true"
+      PORT: "3000"
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REFRESH_TOKEN: ${GOOGLE_REFRESH_TOKEN:-}
+      GOOGLE_DRIVE_FOLDER: ${GOOGLE_DRIVE_FOLDER:-Akademik/Laporan-Mahasiswa}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+    volumes:
+      - uploads:/data/uploads
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  uploads:
+  predeploy-backups:

@@ -11,5 +11,5 @@ USER node
 # Last, so a new version doesn't rebuild the layers above
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
-# Migrations are their own step (the compose file's migrate service), run by release.sh after a backup
+# Migrations are their own step: compose.coolify.yml's migrate service, after its backup service dumps the database
 CMD ["node", "--import", "./src/instrument.ts", "src/index.ts"]
