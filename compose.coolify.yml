@@ -43,6 +43,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?}
       APP_ORIGIN: ${APP_ORIGIN:?}
+      # The same value as the web resource's: only requests carrying it may set the client address
+      PROXY_SECRET: ${PROXY_SECRET:?}
       APP_VERSION: ${SOURCE_COMMIT:-unknown}
       UPLOAD_DIR: /data/uploads
       COOKIE_SECURE: "true"

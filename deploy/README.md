@@ -70,6 +70,7 @@ New resource → your GitHub App → `spi-academic-api`, branch `main`, build pa
   | `DATABASE_OWNER_URL` | the internal URL from step 3 |
   | `DATABASE_URL` | the same URL with `academic_app` and a new password instead of `academic` and the owner's. Use letters and digits only, because it sits inside a URL. |
   | `APP_ORIGIN` | `https://<domain>`, with no trailing slash |
+  | `PROXY_SECRET` | a random value from `openssl rand -hex 32`. The web resource gets the same one. |
   | `SENTRY_DSN` | the API's Sentry DSN, or empty |
   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | see [Google Drive](#google-drive-laporan-akhir) |
   | `GMAIL_REFRESH_TOKEN` | see [Email](#email-gmail) |
@@ -91,6 +92,7 @@ Point an A record for `<domain>` at the VPS first, so the certificate can be iss
 New resource → `spi-academic-web`, branch `main`, build pack **Dockerfile**, exposed port `80`, domain `https://<domain>`.
 
 - `API_UPSTREAM`: the container name from step 4 plus `:3000`, for example `api-abc123:3000`.
+- `PROXY_SECRET`: the same value as on the API. The API only takes the visitor's address from requests that carry it, so another container on the server can't fake one. The web container won't start without these two.
 - `VITE_SENTRY_DSN`: the browser's Sentry DSN, marked as a build variable. Leave it out to keep Sentry off.
 - Under Advanced, set **Images to keep** to 5.
 

@@ -22,6 +22,12 @@ const schema = z.object({
   // From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out
   GMAIL_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
   GOOGLE_DRIVE_FOLDER: z.string().min(1).default('Akademik/Laporan-Mahasiswa'),
+  // Shared with the web container's Caddy; only requests carrying it may set the client address (src/lib/request.ts)
+  PROXY_SECRET: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined)
+    .refine((v) => v === undefined || v.length >= 32, 'must be at least 32 characters (openssl rand -hex 32)'),
 })
 
 const parsed = schema.safeParse(process.env)

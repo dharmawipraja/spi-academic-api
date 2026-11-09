@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest'
+import { Hono } from 'hono'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { createApp } from '../src/app.ts'
+import { env } from '../src/env.ts'
 import { createAttemptLimiter } from '../src/lib/attempt-limiter.ts'
-import { networkOf } from '../src/lib/request.ts'
+import { clientIp, networkOf } from '../src/lib/request.ts'
 import { LOGIN_IP_LIMIT, loginIpLimiter } from '../src/modules/auth/service.ts'
 import type { AppEnv } from '../src/types.ts'
 import { createUser } from './helpers.ts'
@@ -91,4 +93,19 @@ test('another address in the same IPv6 /64 shares the limit', async () => {
   for (let i = 0; i < LOGIN_IP_LIMIT; i++) loginIpLimiter.take(networkOf('2001:db8:aa:bb::1'))
   expect((await loginFrom(app, '2001:db8:aa:bb:1234::99', user.email, user.password)).status).toBe(429)
   expect((await loginFrom(app, '2001:db8:aa:bc::1', user.email, user.password)).status).toBe(200)
+})
+
+test('with PROXY_SECRET set, only a request carrying it may set the client address', async () => {
+  const secret = 's'.repeat(32)
+  const app = new Hono().get('/', (c) => c.text(String(clientIp(c))))
+  const ipOf = async (headers: Record<string, string>) => (await app.request('/', { headers })).text()
+  env.PROXY_SECRET = secret
+  try {
+    expect(await ipOf({ 'X-Forwarded-For': '6.6.6.6', 'X-Proxy-Secret': secret })).toBe('6.6.6.6')
+    // Another container calling the API directly: its header is ignored, and the socket address (none here) counts
+    expect(await ipOf({ 'X-Forwarded-For': '6.6.6.6' })).toBe('null')
+    expect(await ipOf({ 'X-Forwarded-For': '6.6.6.6', 'X-Proxy-Secret': 'x'.repeat(32) })).toBe('null')
+  } finally {
+    env.PROXY_SECRET = undefined
+  }
 })
