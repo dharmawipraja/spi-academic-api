@@ -187,7 +187,7 @@ Neither one undoes the database. Migrations only run forward, so the older API r
 | What | When | Where | Kept |
 |---|---|---|---|
 | Database | daily, 02:00 WITA | VPS and S3 | 14 days |
-| `uploads` volume (payment proofs and other files) | daily, 02:00 WITA | VPS and S3 | 14 days |
+| `uploads` volume (files saved through `saveUpload`; no feature does yet, so it stays empty) | daily, 02:00 WITA | VPS and S3 | 14 days |
 | Pre-deploy dump | every API deploy, before migrating | VPS only, in the `predeploy-backups` volume | 14 days |
 
 Coolify alerts on a failed backup, and on a day with no database backup.
