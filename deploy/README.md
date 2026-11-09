@@ -67,6 +67,29 @@ Sign in again (step 5 and 6) when:
 - access was removed in that Google account's security settings (Third-party connections);
 - uploads answer "Akses Google Drive perlu diatur ulang", and Sentry reports `Google Drive refused token: invalid_grant`. The API uses the sign-in at startup and every 6 hours, so a dead one shows up there within hours, and Google's six-month expiry for unused sign-ins never kicks in while the API runs.
 
+## Email (Gmail)
+
+When Admin Sistem adds an employee on the Pegawai page, the API can email the temporary password to the employee's own address. It sends from SPI's Gmail account through the Gmail API, using the same OAuth client as Google Drive but its own refresh token. That way SPI's Gmail can send even while the laporan Drive is on another account. The permission is `gmail.send` only: the server can send as that account, but it can't read, search or delete its mail. Until this is set up, the employee is still created and the admin sees "Pengiriman email belum diatur", then hands the password over in person.
+
+Once, in the same Google Cloud project:
+
+1. APIs & Services: enable the **Gmail API**.
+2. OAuth consent screen, data access: add the scope `https://www.googleapis.com/auth/gmail.send`. Google counts it as sensitive, so the sign-in page says "Google hasn't verified this app". Choose Advanced and continue: it's your own app, and only one account (SPI's Gmail) ever signs in, so you don't need Google's review.
+3. In Gmail, signed in as SPI, check the sender name (Settings → Accounts → Send mail as → edit info), for example "SPI Bali". Employees see that name.
+
+Then, on your laptop:
+
+4. Run `pnpm gmail:auth --to <your own email>`. Open the link, sign in with **SPI's Gmail account**, and allow access with the Gmail box ticked. The script sends a test email to the address you gave, then prints `GMAIL_REFRESH_TOKEN=...`. Keep it out of your laptop's `.env` too, or your dev API would email real people.
+5. On the server, add `GMAIL_REFRESH_TOKEN` to `.env.prod` (next to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`) and release. Like the Drive token, it's a password.
+
+Run steps 4 and 5 again when:
+
+- SPI's Gmail password is changed. Google cancels the server's Gmail access whenever the account password changes;
+- access was removed under that account's Third-party connections;
+- the admin sees "Email gagal dikirim" and Sentry reports `Gmail refused token: invalid_grant`. The API checks the sign-in at startup and every 6 hours, like Drive's.
+
+A free Gmail account sends up to about 500 emails a day, far more than new employees need.
+
 ## Releasing
 
 `deploy/deploy.sh user@host`, run from your laptop:

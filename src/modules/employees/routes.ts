@@ -1,5 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
+import { EMAIL_STATUSES } from '../users/account-email.ts'
 import { Email, Name, Phone } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
@@ -48,12 +49,17 @@ const createEmployeeRoute = createRoute({
         employeeNumber: Nip.nullable().optional(),
         position: Position.nullable().optional(),
         roles: z.array(z.enum(EMPLOYEE_ROLES)).min(1),
+        // Emails the temporary password to the employee's own address, through SPI's Gmail
+        sendEmail: z.boolean().default(true),
       })),
       required: true,
     },
   },
   responses: {
-    201: { content: json(z.object({ employee: EmployeeSummary, temporaryPassword: z.string() })), description: 'Pegawai dibuat; kata sandi sementara hanya tampil sekali' },
+    201: {
+      content: json(z.object({ employee: EmployeeSummary, temporaryPassword: z.string(), emailStatus: z.enum(EMAIL_STATUSES) }).openapi('EmployeeCreated')),
+      description: 'Pegawai dibuat; kata sandi sementara hanya tampil sekali. emailStatus: sent, failed (akun tetap dibuat), not_configured (Gmail belum diatur), atau not_requested',
+    },
     ...authErrors,
     409: errors('NIP atau email sudah digunakan'),
     422: errors('Data tidak valid'),

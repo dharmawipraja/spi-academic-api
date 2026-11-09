@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { env } from './env.ts'
+import { getMailer } from './lib/gmail.ts'
 import { driveConfigured, getDrive } from './lib/google-drive.ts'
 import { logger } from './lib/logger.ts'
 import { deleteExpiredSessions } from './modules/auth/sessions.ts'
@@ -23,9 +24,12 @@ const checkDrive = () =>
   driveConfigured(env)
     ? getDrive().ping().catch((err) => logger.warn({ err }, 'google drive sign-in check failed'))
     : undefined
+// And the Gmail sign-in, for the same reasons: new employees are rare, so a send alone could leave it unused for months
+const checkMail = () => getMailer()?.ping().catch((err) => logger.warn({ err }, 'gmail sign-in check failed'))
 const everySixHours = () => {
   void sweepSessions()
   void checkDrive()
+  void checkMail()
 }
 everySixHours()
 setInterval(everySixHours, 6 * 3600_000).unref()

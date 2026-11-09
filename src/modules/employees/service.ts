@@ -13,6 +13,8 @@ import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
 import type { Actor, EmployeeRole } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { emailTemporaryPassword } from '../users/account-email.ts'
+import type { EmailStatus } from '../users/account-email.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { insertAccount } from '../users/service.ts'
@@ -87,21 +89,25 @@ const numberInUse = async (tx: DbOrTx, employeeNumber: string, exceptUserId?: st
   (await tx.select({ id: employeeProfiles.userId }).from(employeeProfiles).where(and(eq(employeeProfiles.employeeNumber, employeeNumber), exceptUserId ? ne(employeeProfiles.userId, exceptUserId) : undefined))).length > 0
 
 export async function createEmployee(
-  input: { name: string; email: string; phone?: string | null; employeeNumber?: string | null; position?: string | null; roles: EmployeeRole[] },
+  input: { name: string; email: string; phone?: string | null; employeeNumber?: string | null; position?: string | null; roles: EmployeeRole[]; sendEmail?: boolean },
   actor: Actor,
-): Promise<{ employee: EmployeeSummary; temporaryPassword: string }> {
+): Promise<{ employee: EmployeeSummary; temporaryPassword: string; emailStatus: EmailStatus }> {
   const { temporaryPassword, passwordHash } = await newTemporaryPassword()
+  const email = normalizeEmail(input.email)
+  let employee: EmployeeSummary
   try {
-    const employee = await db.transaction(async (tx) => {
+    employee = await db.transaction(async (tx) => {
       if (input.employeeNumber && (await numberInUse(tx, input.employeeNumber))) throw numberTaken()
-      const id = await insertAccount(tx, { name: input.name, email: normalizeEmail(input.email), phone: input.phone, roles: inRolesOrder(input.roles), passwordHash }, actor)
+      const id = await insertAccount(tx, { name: input.name, email, phone: input.phone, roles: inRolesOrder(input.roles), passwordHash }, actor)
       if (input.employeeNumber || input.position) await tx.insert(employeeProfiles).values({ userId: id, employeeNumber: input.employeeNumber || null, position: input.position || null })
       return (await load(id, tx))!
     })
-    return { employee, temporaryPassword }
   } catch (err) {
     throw mapPgError(err)
   }
+  // After the commit, outside the transaction: the account exists whether or not the email goes out
+  const emailStatus = input.sendEmail === false ? 'not_requested' : await emailTemporaryPassword({ userId: employee.userId, name: employee.name, email }, temporaryPassword)
+  return { employee, temporaryPassword, emailStatus }
 }
 
 export async function updateEmployee(

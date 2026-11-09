@@ -22,6 +22,7 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
                     ┌──────────▼──────────┐
                     │ api (Hono, Node 24) │──► Sentry (errors, personal data stripped)
                     └───┬─────────────┬───┘──► Google Drive (laporan akhir PDFs)
+                        │             │   ──► Gmail (new employees' temporary passwords)
                         │             │
             ┌───────────▼───┐   ┌─────▼──────────────┐
             │ PostgreSQL 18 │   │ uploads volume     │
@@ -58,6 +59,7 @@ Library versions are whatever is latest stable when a repo is scaffolded, and `p
 | Error tracking | `@sentry/node` | Only when `SENTRY_DSN` is set. See section 8.4. |
 | PDF output | `pdfmake` | KHS, Transkrip and letters, generated server-side from data. |
 | Excel and CSV | `exceljs` | Imports and report exports. |
+| Email | written by hand (`src/lib/gmail.ts`) | Plain fetch to the Gmail API as SPI's Gmail, scope `gmail.send` only. It builds the MIME message itself, so no mail library is needed for one API call. |
 | Zip reading | `jszip` | The zip reader inside `exceljs`, used to cap how much an uploaded .xlsx unzips to before `exceljs` loads it, so the check and the loader read the file the same way. |
 | Tests | `vitest` | Against a real Postgres test database. |
 
@@ -181,6 +183,7 @@ src/
 - Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public. The one exception is the laporan akhir, which go to Google Drive (§8): whoever the Drive folder is shared with can open them, so share it as Viewer, and only with people who may see every laporan.
 - Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter.
 - Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings.
+- A new employee's temporary password may be emailed only to that account's own address (Pegawai → Tambah, ticked by default), through SPI's Gmail. The email goes out after the account is saved, so a failed send never undoes the account: the admin still sees the password once and hands it over in person.
 - Secrets live in `.env` (dev), and in `deploy/.env.prod` and `deploy/.env.db` (on the server only). None of them is ever committed. The database owner's password is only in `.env.db`, which the API container never reads.
 - Raw SQL is only written through Drizzle's `sql` template tag, never built by joining strings.
 - Caddy sends a Content-Security-Policy (`deploy/Caddyfile`). Only our own scripts run: no inline scripts and no `eval`. The browser only talks to our own origin and Sentry, and no other site can frame the app. Styles allow inline because sonner and Radix's scroll lock add `<style>` tags at runtime. Loading anything from another site (a script, font, image or API) means adding it to the policy and walking the app in a browser to check for violations.
@@ -215,6 +218,7 @@ There is no staging server. Before deploying, run the production stack locally w
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | api | unset | The Google OAuth client (type Desktop app) the laporan Drive uses |
 | `GOOGLE_REFRESH_TOKEN` | api | unset | From `pnpm drive:auth`, signed in as the Drive's owner; unset means uploads answer "Google Drive belum diatur" |
 | `GOOGLE_DRIVE_FOLDER` | api | `Akademik/Laporan-Mahasiswa` | The folder path in My Drive; the app makes it on the first upload |
+| `GMAIL_REFRESH_TOKEN` | api | unset | From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out and the admin hands passwords over in person |
 | `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
 | `SITE_DOMAIN` | caddy | none | Public domain |
 | `POSTGRES_PASSWORD` | postgres | none | Database password |

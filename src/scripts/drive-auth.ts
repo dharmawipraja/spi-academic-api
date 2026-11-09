@@ -12,12 +12,13 @@ const SCOPE = 'https://www.googleapis.com/auth/drive.file'
 
 export const codeChallenge = (verifier: string): string => createHash('sha256').update(verifier).digest('base64url')
 
-export const consentUrl = (clientId: string, redirectUri: string, state: string, challenge: string): string =>
+// gmail-auth.ts asks for its own scope through the same sign-in
+export const consentUrl = (clientId: string, redirectUri: string, state: string, challenge: string, scope = SCOPE): string =>
   `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPE,
+    scope,
     access_type: 'offline',
     prompt: 'consent',
     state,
@@ -25,16 +26,27 @@ export const consentUrl = (clientId: string, redirectUri: string, state: string,
     code_challenge_method: 'S256',
   })}`
 
-// Google's consent screen lets the account owner untick the Drive permission and still finish
-export const grantsDriveFile = (scope: string | undefined): boolean => (scope ?? '').split(' ').includes(SCOPE)
+// Google's consent screen lets the account owner untick a permission and still finish
+export const grants = (granted: string | undefined, wanted: string): boolean => (granted ?? '').split(' ').includes(wanted)
+export const grantsDriveFile = (scope: string | undefined): boolean => grants(scope, SCOPE)
 
-if (import.meta.main) {
+/** The client id and secret from .env, or exits telling the owner to set them */
+export function oauthClient(): { clientId: string; clientSecret: string } {
   const clientId = env.GOOGLE_CLIENT_ID
   const clientSecret = env.GOOGLE_CLIENT_SECRET
   if (!clientId || !clientSecret) {
     console.error('Isi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di .env dulu (lihat deploy/README.md, Google Drive).')
     process.exit(1)
   }
+  return { clientId, clientSecret }
+}
+
+/**
+ * The browser sign-in: prints Google's consent link for `scope`, waits on a one-off local address for Google to send
+ * the browser back, and trades the code for a refresh token. Exits on cancel or failure. `who` names the account to use.
+ */
+export async function googleSignIn(scope: string, who: string): Promise<{ refreshToken: string; scope?: string }> {
+  const { clientId, clientSecret } = oauthClient()
   const state = randomUUID()
   const verifier = randomBytes(32).toString('base64url')
   let redirectUri = ''
@@ -53,8 +65,8 @@ if (import.meta.main) {
     })
     server.listen(0, '127.0.0.1', () => {
       redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-      console.log('Buka tautan ini di browser dan masuk dengan akun Google pemilik Drive:\n')
-      console.log(consentUrl(clientId, redirectUri, state, codeChallenge(verifier)))
+      console.log(`Buka tautan ini di browser dan masuk dengan ${who}:\n`)
+      console.log(consentUrl(clientId, redirectUri, state, codeChallenge(verifier), scope))
     })
   })
   if (!code) {
@@ -70,12 +82,18 @@ if (import.meta.main) {
     console.error(`Gagal mengambil refresh token: ${tokens.error ?? tokenRes.status}`)
     process.exit(1)
   }
+  return { refreshToken: tokens.refresh_token, scope: tokens.scope }
+}
+
+if (import.meta.main) {
+  const { clientId, clientSecret } = oauthClient()
+  const tokens = await googleSignIn(SCOPE, 'akun Google pemilik Drive')
   if (!grantsDriveFile(tokens.scope)) {
     console.error('Izin Google Drive tidak dicentang saat login. Jalankan lagi dan centang izin Google Drive.')
     process.exit(1)
   }
   // Proves the sign-in end to end before it goes on the server: makes the folder path, puts a file in it, trashes it
-  const drive = createGoogleDrive({ clientId, clientSecret, refreshToken: tokens.refresh_token, folderPath: env.GOOGLE_DRIVE_FOLDER })
+  const drive = createGoogleDrive({ clientId, clientSecret, refreshToken: tokens.refreshToken, folderPath: env.GOOGLE_DRIVE_FOLDER })
   try {
     const probe = await drive.upload({ name: 'Tes koneksi (boleh dihapus).txt', bytes: new TextEncoder().encode('Tes koneksi dari sistem akademik.'), mimeType: 'text/plain' })
     await drive.trash(probe.id)
@@ -85,5 +103,5 @@ if (import.meta.main) {
     process.exit(1)
   }
   console.log('\nTambahkan ke .env.prod di server (rahasia, jangan dibagikan):\n')
-  console.log(`GOOGLE_REFRESH_TOKEN=${tokens.refresh_token}\n`)
+  console.log(`GOOGLE_REFRESH_TOKEN=${tokens.refreshToken}\n`)
 }

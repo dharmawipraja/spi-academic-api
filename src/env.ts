@@ -19,6 +19,8 @@ const schema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional().transform((v) => v || undefined),
   GOOGLE_CLIENT_SECRET: z.string().optional().transform((v) => v || undefined),
   GOOGLE_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
+  // From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out
+  GMAIL_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
   GOOGLE_DRIVE_FOLDER: z.string().min(1).default('Akademik/Laporan-Mahasiswa'),
 })
 

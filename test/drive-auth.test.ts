@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { codeChallenge, consentUrl, grantsDriveFile } from '../src/scripts/drive-auth.ts'
+import { codeChallenge, consentUrl, grants, grantsDriveFile } from '../src/scripts/drive-auth.ts'
 
 test('the sign-in asks for offline access to the files this app makes, and nothing more', () => {
   const url = new URL(consentUrl('cid', 'http://127.0.0.1:5555', 'state-1', 'challenge-1'))
@@ -28,4 +28,12 @@ test('a sign-in with the Drive box unticked is caught', () => {
   expect(grantsDriveFile('openid https://www.googleapis.com/auth/drive.file')).toBe(true)
   expect(grantsDriveFile('openid')).toBe(false)
   expect(grantsDriveFile(undefined)).toBe(false)
+})
+
+test('the Gmail sign-in asks to send email and nothing more, and an unticked box is caught', async () => {
+  const { GMAIL_SCOPE } = await import('../src/scripts/gmail-auth.ts')
+  expect(GMAIL_SCOPE).toBe('https://www.googleapis.com/auth/gmail.send')
+  expect(new URL(consentUrl('cid', 'http://127.0.0.1:5555', 's', 'c', GMAIL_SCOPE)).searchParams.get('scope')).toBe(GMAIL_SCOPE)
+  expect(grants(`openid ${GMAIL_SCOPE}`, GMAIL_SCOPE)).toBe(true)
+  expect(grants('openid https://www.googleapis.com/auth/drive.file', GMAIL_SCOPE)).toBe(false)
 })

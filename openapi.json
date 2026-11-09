@@ -948,6 +948,31 @@
           "count"
         ]
       },
+      "EmployeeCreated": {
+        "type": "object",
+        "properties": {
+          "employee": {
+            "$ref": "#/components/schemas/EmployeeSummary"
+          },
+          "temporaryPassword": {
+            "type": "string"
+          },
+          "emailStatus": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "failed",
+              "not_configured",
+              "not_requested"
+            ]
+          }
+        },
+        "required": [
+          "employee",
+          "temporaryPassword",
+          "emailStatus"
+        ]
+      },
       "GraduationCandidate": {
         "type": "object",
         "properties": {
@@ -5261,6 +5286,10 @@
                       ]
                     },
                     "minItems": 1
+                  },
+                  "sendEmail": {
+                    "type": "boolean",
+                    "default": true
                   }
                 },
                 "required": [
@@ -5274,23 +5303,11 @@
         },
         "responses": {
           "201": {
-            "description": "Pegawai dibuat; kata sandi sementara hanya tampil sekali",
+            "description": "Pegawai dibuat; kata sandi sementara hanya tampil sekali. emailStatus: sent, failed (akun tetap dibuat), not_configured (Gmail belum diatur), atau not_requested",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "employee": {
-                      "$ref": "#/components/schemas/EmployeeSummary"
-                    },
-                    "temporaryPassword": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "employee",
-                    "temporaryPassword"
-                  ]
+                  "$ref": "#/components/schemas/EmployeeCreated"
                 }
               }
             }
