@@ -202,7 +202,15 @@ Two things aren't in any backup:
 - UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
 - Coolify notifications: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
 - Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` on the web resource.
-- Logs: each resource's Logs tab in Coolify.
+- Logs: each resource's Logs tab in Coolify. For the API, that tab only goes back to the last deploy. The API also writes its log to daily files in the stack's `logs` volume, and those survive deploys. `info.<date>.<n>.log` has every line, and `error.<date>.<n>.log` has only the errors. Dates are UTC days. A file also rolls over at 20 MB, and the newest 14 of each kind are kept. To read them, open Coolify → Servers → Terminal:
+
+  ```sh
+  docker volume ls --format '{{.Name}}' | grep logs    # the volume's full name
+  ls -l /var/lib/docker/volumes/<that volume>/_data
+  tail -n 50 /var/lib/docker/volumes/<that volume>/_data/error.*.log
+  ```
+
+  The files hold user IDs, so they're left out of the backups on purpose. Don't add a backup schedule to this volume.
 
 ## Restore
 

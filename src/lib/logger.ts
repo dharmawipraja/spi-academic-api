@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import pino from 'pino'
 import { DrizzleQueryError } from 'drizzle-orm'
 import type { Context, MiddlewareHandler } from 'hono'
@@ -18,7 +19,22 @@ export function safeError(err: unknown) {
   return { name: e.name, message: mask(e.message), code: e.code, constraint: e.constraint_name, table: e.table_name, stack: mask(e.stack) }
 }
 
-export function createLogger(destination?: pino.DestinationStream): pino.Logger {
+// One file per UTC day, the newest 14 kept (removeOtherLogFiles, so files from before a restart count too).
+// The size cap stops a log storm from filling the disk the database shares.
+export const logFileTargets = (dir: string): pino.TransportTargetOptions[] =>
+  (['info', 'error'] as const).map((level) => ({
+    target: 'pino-roll',
+    level,
+    options: { file: join(dir, level), frequency: 'daily', dateFormat: 'yyyy-MM-dd', size: '20m', mkdir: true, limit: { count: 14, removeOtherLogFiles: true } },
+  }))
+
+// stdout always, so Coolify's Logs tab keeps working; with LOG_DIR, the daily files as well
+const defaultDestination = () =>
+  env.LOG_DIR
+    ? pino.transport({ targets: [{ target: 'pino/file', level: env.LOG_LEVEL, options: { destination: 1 } }, ...logFileTargets(env.LOG_DIR)] })
+    : undefined
+
+export function createLogger(destination: pino.DestinationStream | undefined = defaultDestination()): pino.Logger {
   return pino(
     {
       level: env.LOG_LEVEL,

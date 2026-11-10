@@ -1,8 +1,12 @@
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { DrizzleQueryError } from 'drizzle-orm'
 import * as Sentry from '@sentry/node'
+import pino from 'pino'
 import { expect, test, vi } from 'vitest'
-import { createLogger, safeError } from '../src/lib/logger.ts'
+import { createLogger, logFileTargets, safeError } from '../src/lib/logger.ts'
 import { scrubEvent } from '../src/instrument.ts'
 import { AppError, handleError } from '../src/lib/errors.ts'
 import { createApp } from '../src/app.ts'
@@ -32,6 +36,28 @@ test('the logger redacts secrets', () => {
   const out = lines.join('')
   expect(out).toContain('[Redacted]')
   expect(out).not.toMatch(/rahasia|baru|tmp/)
+})
+
+test('LOG_DIR gets a daily info file with everything and an error file with errors only', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'logs-'))
+  const transport = pino.transport({ targets: logFileTargets(dir) })
+  const log = createLogger(transport)
+  log.level = 'info'
+  log.info('hello')
+  log.error({ body: { password: 'rahasia' } }, 'bad')
+  await new Promise((resolve) => {
+    transport.on('close', resolve)
+    transport.end()
+  })
+
+  const files = readdirSync(dir).sort()
+  const day = new Date().toISOString().slice(0, 10)
+  expect(files).toEqual([`error.${day}.1.log`, `info.${day}.1.log`])
+  const read = (name: string) => readFileSync(join(dir, name), 'utf8')
+  expect(read(`info.${day}.1.log`)).toMatch(/hello[\s\S]*bad/)
+  expect(read(`error.${day}.1.log`)).not.toContain('hello')
+  expect(read(`error.${day}.1.log`)).toContain('bad')
+  expect(read(`error.${day}.1.log`)).not.toContain('rahasia') // redaction still applies to the files
 })
 
 test('scrubEvent strips request data, cookies, query and headers, extra and exception params', () => {

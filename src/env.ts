@@ -13,6 +13,8 @@ const schema = z.object({
   COOKIE_SECURE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  // Unset: stdout only. Set: also daily info and error files there (src/lib/logger.ts)
+  LOG_DIR: z.string().optional().transform((v) => v || undefined),
   SENTRY_DSN: z.string().optional().transform((v) => v || undefined),
   SENTRY_ENVIRONMENT: z.string().min(1).default('production'),
   // Google Drive for the laporan akhir (see deploy/README.md, Google Drive). Empty: uploads say Drive isn't set up.

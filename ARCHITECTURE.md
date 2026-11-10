@@ -59,7 +59,7 @@ Library versions are whatever is latest stable when a repo is scaffolded, and `p
 | Password hashing | `@node-rs/argon2` | argon2id with the library defaults. |
 | Sessions and auth | written by hand (`src/modules/auth/`) | Better Auth was considered and turned down (section 10). |
 | Request ID | `hono/request-id` (built in) | Put on every log line and Sentry event. |
-| Logging | `pino`, plus `pino-pretty` in dev only | See section 8.3. |
+| Logging | `pino`, `pino-roll` for the daily log files, plus `pino-pretty` in dev only | See section 8.3. `pino-roll` rolls the files by day and size and deletes old ones, which would take well over 20 lines by hand. |
 | Error tracking | `@sentry/node` | Only when `SENTRY_DSN` is set. See section 8.4. |
 | PDF output | `pdfmake` | KHS, Transkrip and letters, generated server-side from data. |
 | Excel and CSV | `exceljs` | Imports and report exports. |
@@ -217,6 +217,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `COOKIE_SECURE` | api | `true` | `false` only for local http dev |
 | `SESSION_TTL_DAYS` | api | `7` | Session lifetime, extended while in use |
 | `LOG_LEVEL` | api | `info` | Pino level |
+| `LOG_DIR` | api | unset | Also write the log to daily files here (`/data/logs` in production) |
 | `SENTRY_DSN` | api | unset | Turns Sentry on |
 | `SENTRY_ENVIRONMENT` | api, web | `production` | Tags events |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | api | unset | The Google OAuth client (type Desktop app) the laporan Drive uses |
@@ -233,7 +234,8 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 - Pino writes JSON to stdout. Every line has `requestId`, and `userId` once a user is known.
 - One access line per request: method, path without the query string, status and duration in ms.
 - The `redact` option removes `req.headers.cookie`, `*.password`, `*.currentPassword`, `*.newPassword`, `*.temporaryPassword` and `*.token`. Request bodies are never logged.
-- In production, read them in the API resource's Logs tab in Coolify. Coolify's installer sets Docker to rotate container logs; check once that `/etc/docker/daemon.json` on the VPS has `log-opts` with a `max-size`.
+- In production, read them in the API resource's Logs tab in Coolify, which only goes back to the last deploy. With `LOG_DIR` set, the API also writes them to files through `pino-roll` (`src/lib/logger.ts`). `info.<UTC date>.<n>.log` gets every line and `error.<UTC date>.<n>.log` gets only the errors. A file rolls over each UTC day or at 20 MB, and the newest 14 of each kind are kept. In production they go to the `logs` volume, which isn't backed up because the lines hold user IDs. How to read them is in `deploy/README.md` (Monitoring).
+- Coolify's installer sets Docker to rotate container logs; check once that `/etc/docker/daemon.json` on the VPS has `log-opts` with a `max-size`.
 - `pino-pretty` is used in dev only, through the `dev` script.
 - The audit log (database) and the application log (stdout) are separate. Business events go in the audit log; technical events go in the application log.
 

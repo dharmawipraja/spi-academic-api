@@ -6,7 +6,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 COPY src ./src
 COPY drizzle ./drizzle
-RUN mkdir -p /data/uploads && chown node:node /data/uploads
+RUN mkdir -p /data/uploads /data/logs && chown node:node /data/uploads /data/logs
 USER node
 # Last, so a new version doesn't rebuild the layers above
 ARG APP_VERSION=dev

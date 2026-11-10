@@ -51,6 +51,7 @@ services:
       PORT: "3000"
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /data/logs
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -60,6 +61,8 @@ services:
       GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
     volumes:
       - uploads:/data/uploads
+      # Survives deploys, unlike the container's own log; not backed up (deploy/README.md, Monitoring)
+      - logs:/data/logs
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
       interval: 30s
@@ -72,4 +75,5 @@ services:
 
 volumes:
   uploads:
+  logs:
   predeploy-backups:
