@@ -32,7 +32,7 @@ The API logs in to Postgres as `academic_app` (`DATABASE_URL`). That role can re
 ## Demo data
 
 ```bash
-pnpm seed:demo            # about 140 made-up students and 5 dosen on @demo.local emails
+pnpm seed:demo            # about 140 made-up students and 5 dosen on @demo.local emails, plus 10 partners (mitra)
 pnpm seed:demo --reset    # remove them again
 ```
 
@@ -49,7 +49,7 @@ It refuses to run with `NODE_ENV=production` or when the database already holds 
 | `pnpm db:generate` | Generate a migration after a schema change |
 | `pnpm db:migrate` | Apply migrations, set up the `academic_app` role, and seed reference data |
 | `pnpm seed:admin` | Create an Admin Sistem account |
-| `pnpm seed:demo` | Fill the dev database with demo students (`--reset` removes them) |
+| `pnpm seed:demo` | Fill the dev database with demo students, dosen and partners (`--reset` removes them) |
 | `pnpm openapi:export` | Write `openapi.json` |
 
 A task is done when `pnpm test` and `pnpm typecheck` both pass.

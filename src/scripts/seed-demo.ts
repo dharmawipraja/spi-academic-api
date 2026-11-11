@@ -6,6 +6,7 @@ import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationCandidates, graduationResults } from '../modules/graduation/schema.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
+import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 import { insertAccount } from '../modules/users/service.ts'
@@ -21,7 +22,20 @@ const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 
 const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
 // Made-up names and places
 const LECTURERS = ['I Made Sudarma', 'Ni Ketut Ariani', 'I Wayan Gunawan', 'Ni Luh Putu Sartika', 'Gede Arya Pratama']
-const OJT_PLACES = ['Hotel Nusa Dua Indah', 'Ubud Garden Resort', 'Seminyak Beach Villa', 'Jimbaran Bay Hotel', 'Sanur Sunrise Resort', 'Kapal Pesiar Ocean Star', 'Kuta Harbour Hotel']
+// The partners (mitra), each with an MoU term; a Training student's tempat OJT is one of their names
+export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
+  { name: 'Hotel Nusa Dua Indah', type: 'hotel', startDate: '2024-01-15', endDate: '2027-01-14' },
+  { name: 'Ubud Garden Resort', type: 'hotel', startDate: '2024-07-01', endDate: '2027-06-30' },
+  { name: 'Seminyak Beach Villa', type: 'hotel', startDate: '2025-03-01', endDate: '2028-02-28' },
+  { name: 'Jimbaran Bay Hotel', type: 'hotel', startDate: '2025-08-18', endDate: '2027-08-17' },
+  { name: 'Sanur Sunrise Resort', type: 'hotel', startDate: '2026-02-02', endDate: '2029-02-01' },
+  { name: 'Kuta Harbour Hotel', type: 'hotel', startDate: '2026-09-01', endDate: '2028-08-31' },
+  { name: 'Restoran Teras Sanur', type: 'restaurant', startDate: '2024-11-01', endDate: '2026-12-31' },
+  { name: 'Dapur Pantai Jimbaran', type: 'restaurant', startDate: '2025-05-12', endDate: '2027-05-11' },
+  { name: 'Warung Bukit Ubud', type: 'restaurant', startDate: '2026-01-05', endDate: '2028-01-04' },
+  { name: 'Kedai Laut Canggu', type: 'restaurant', startDate: '2026-06-15', endDate: '2027-06-14' },
+]
+const OJT_PLACES = DEMO_PARTNERS.map((p) => p.name)
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
 // Small seeded PRNG so every run produces the same students
@@ -39,8 +53,11 @@ const demoEmail = like(users.email, `%@${DEMO_EMAIL_DOMAIN}`)
 // Demo student emails start with the NIM's digits, so this only ever matches the demo dosen
 const demoLecturerEmail = like(users.email, `dosen%@${DEMO_EMAIL_DOMAIN}`)
 
-export async function resetDemo(db: DbOrTx): Promise<{ removed: number }> {
+export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Promise<{ removed: number }> {
   return db.transaction(async (tx) => {
+    // Demo partners have no email to mark them, only their names. Production never has them (seedDemo refuses there),
+    // so a real partner that happens to share a name is left alone.
+    if (opts.nodeEnv !== 'production') await tx.delete(partners).where(inArray(partners.name, OJT_PLACES))
     const demo = await tx
       .select({ profileId: studentProfiles.id, userId: users.id })
       .from(studentProfiles)
@@ -85,6 +102,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
       .limit(1)
     if (real) throw new Error('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
     await resetDemo(tx)
+    await tx.insert(partners).values(DEMO_PARTNERS)
 
     const jurusanRows = await tx.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).orderBy(jurusan.code)
     const wanted = ['FBP', 'FBS', 'HK'].map((code) => jurusanRows.find((j) => j.code === code))
@@ -145,8 +163,8 @@ if (import.meta.main) {
   const db = (await import('../db/client.ts')).connectOwner()
   const nodeEnv = process.env.NODE_ENV
   try {
-    if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db)).removed} mahasiswa contoh`)
-    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv })).created} mahasiswa contoh dan ${LECTURERS.length} dosen contoh`)
+    if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db, { nodeEnv })).removed} mahasiswa contoh`)
+    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv })).created} mahasiswa contoh, ${LECTURERS.length} dosen contoh dan ${DEMO_PARTNERS.length} mitra contoh`)
   } catch (err) {
     console.error(err instanceof Error ? err.message : err)
     process.exitCode = 1

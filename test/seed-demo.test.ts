@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { partners } from '../src/modules/partners/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
@@ -22,6 +23,7 @@ test('the demo set is the same every run and covers every option', async () => {
   const b = await seedDemo(ownerDb, { now: NOW })
   expect(b.created).toBe(a.created)
   expect(await snapshot()).toEqual(first)
+  expect(await db.select().from(partners)).toHaveLength(10)
   expect(a.created).toBeGreaterThanOrEqual(110)
   expect(first).toHaveLength(a.created)
 
@@ -69,8 +71,10 @@ test('reset removes only demo students, class enrollments included', async () =>
   await db.insert(offeringLecturers).values({ offeringId: offering.id, userId: demoDosen.id })
   const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
   const realDosen = await makeDosen()
+  await db.insert(partners).values({ name: 'Mitra Asli', type: 'hotel', startDate: '2026-01-01', endDate: '2027-01-01' })
 
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })
+  expect((await db.select().from(partners)).map((p) => p.name)).toEqual(['Mitra Asli'])
   expect(await db.select({ id: studentProfiles.id }).from(studentProfiles)).toEqual([{ id: real.profileId }])
   expect(await db.select().from(enrollments)).toHaveLength(0)
   expect(await db.select().from(classOfferings)).toHaveLength(1)
@@ -78,6 +82,14 @@ test('reset removes only demo students, class enrollments included', async () =>
   expect(await db.select().from(offeringLecturers)).toHaveLength(0)
   expect(await db.select({ id: users.id }).from(users).where(eq(users.id, realDosen.id))).toHaveLength(1)
   expect(await db.select().from(auditLogs).where(inArray(auditLogs.action, ['user.created']))).toHaveLength(0)
+})
+
+test('reset in production leaves partners alone, even one named like a demo partner', async () => {
+  await db.insert(partners).values({ name: 'Jimbaran Bay Hotel', type: 'hotel', startDate: '2026-01-01', endDate: '2027-01-01' })
+  await resetDemo(ownerDb, { nodeEnv: 'production' })
+  expect(await db.select().from(partners)).toHaveLength(1)
+  await resetDemo(ownerDb)
+  expect(await db.select().from(partners)).toHaveLength(0)
 })
 
 test('still seeds in a month with no cohort in Training', async () => {
@@ -91,6 +103,11 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   const training = rows.filter((r) => r.status === 'training')
   expect(training.length).toBeGreaterThan(0)
   expect(training.every((r) => r.ojtPlace && r.supervisorId)).toBe(true)
+  // The tempat OJT is one of the demo partners, which are hotels and restaurants with an MoU term
+  const mitra = await db.select().from(partners)
+  expect(new Set(mitra.map((p) => p.type))).toEqual(new Set(['hotel', 'restaurant']))
+  expect(mitra.every((p) => p.endDate > p.startDate && p.mouDriveId === null)).toBe(true)
+  expect(training.every((r) => mitra.some((p) => p.name === r.ojtPlace))).toBe(true)
   expect(rows.filter((r) => r.status !== 'training').every((r) => r.ojtPlace === null && r.supervisorId === null)).toBe(true)
   const dosen = await db.select({ id: users.id, email: users.email }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
   expect(dosen.length).toBeGreaterThan(1)
