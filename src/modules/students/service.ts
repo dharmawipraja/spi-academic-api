@@ -6,7 +6,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { driveFileUrl } from '../../lib/google-drive.ts'
-import { Email, GenderCell, Name, Nim, Phone, ProgramCell, RupiahCellOrBlank, StatusCell, TermCell, YearCell } from '../../lib/fields.ts'
+import { AngkatanCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, RupiahCellOrBlank, StatusCell, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -21,19 +21,19 @@ import { cohortName } from '../cohorts/service.ts'
 import { graduationCandidates, graduationRounds } from '../graduation/schema.ts'
 import { GraduationStatus, displayStatus } from '../graduation/status.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { termKindEnum } from '../terms/schema.ts'
 import { insertAccount } from '../users/service.ts'
-import { CURRENT_STATUSES, GENDER_LABELS, STUDENT_STATUS_LABELS, TERM_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, GENDER_LABELS, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
   id: z.string(),
   userId: z.string(),
   nim: z.string(),
+  nik: z.string().nullable(),
   name: z.string(),
   gender: z.enum(genderEnum.enumValues),
   intakeYear: z.number().int(),
-  intakeTerm: z.enum(termKindEnum.enumValues),
+  angkatan: z.number().int().nullable(),
   level: z.enum(LEVELS),
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   status: z.enum(studentStatusEnum.enumValues),
@@ -113,10 +113,11 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       id: studentProfiles.id,
       userId: studentProfiles.userId,
       nim: studentProfiles.nim,
+      nik: studentProfiles.nik,
       name: users.name,
       gender: studentProfiles.gender,
       intakeYear: studentProfiles.intakeYear,
-      intakeTerm: studentProfiles.intakeTerm,
+      angkatan: studentProfiles.angkatan,
       level: studentProfiles.level,
       jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
       status: studentProfiles.status,
@@ -177,10 +178,11 @@ async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undef
 
 type StudentFields = {
   nim: string
+  nik: string | null
   name: string
   gender: Gender
   intakeYear: number
-  intakeTerm: 'ganjil' | 'genap'
+  angkatan: number | null
   level: Level
   jurusanId: string
   status: StudentStatus
@@ -207,9 +209,10 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
     .values({
       userId,
       nim: s.nim,
+      nik: s.nik,
       gender: s.gender,
       intakeYear: s.intakeYear,
-      intakeTerm: s.intakeTerm,
+      angkatan: s.angkatan,
       jurusanId: s.jurusanId,
       level: s.level,
       status: s.status,
@@ -227,10 +230,11 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
 
 export type StudentInput = {
   nim: string
+  nik?: string | null
   name: string
   gender: Gender
   intakeYear: number
-  intakeTerm: 'ganjil' | 'genap'
+  angkatan?: number | null
   level: Level
   jurusanId: string
   status?: StudentStatus
@@ -247,6 +251,8 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   const fields: StudentFields = {
     ...input,
     nim: input.nim.trim().toUpperCase(),
+    nik: input.nik ?? null,
+    angkatan: input.angkatan ?? null,
     status: input.status ?? 'in_house',
     ...settlePayment(input.totalFee ?? null, input.paidAmount ?? null, input.paidAmount != null),
     email: input.email ? normalizeEmail(input.email) : null,
@@ -294,10 +300,11 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const current: StudentFields = {
         nim: profile.nim,
+        nik: profile.nik,
         name: user.name,
         gender: profile.gender,
         intakeYear: profile.intakeYear,
-        intakeTerm: profile.intakeTerm,
+        angkatan: profile.angkatan,
         level: profile.level,
         jurusanId: profile.jurusanId,
         status: profile.status,
@@ -367,10 +374,11 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
 
 export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'nim', header: 'NIM', example: '26FBS1001', text: true, note: 'Wajib. Nomor dari SPI, tidak boleh sama dengan NIM lain.' },
+  { key: 'nik', header: 'NIK', example: '5171014501070001', text: true, note: 'Boleh kosong. 16 angka sesuai KTP.' },
   { key: 'name', header: 'Nama', example: 'Ayu Lestari' },
   { key: 'gender', header: 'Gender', example: 'Perempuan', options: Object.values(GENDER_LABELS) },
-  { key: 'intakeYear', header: 'Tahun masuk', example: '2026', note: 'Tahun angkatan, contoh 2026' },
-  { key: 'intakeTerm', header: 'Gelombang', example: 'Genap', options: Object.values(TERM_LABELS) },
+  { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
+  { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Boleh kosong. Nomor angkatan, contoh 26.' },
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', options: ['FBP', 'FBS', 'HK'] },
   { key: 'status', header: 'Status pendidikan', example: 'In house', options: Object.values(STUDENT_STATUS_LABELS) },
@@ -385,10 +393,11 @@ export const STUDENT_COLUMNS: readonly Column[] = [
 
 const RowSchema = z.object({
   nim: Nim,
+  nik: Nik.optional(),
   name: Name,
   gender: GenderCell,
   intakeYear: YearCell,
-  intakeTerm: TermCell,
+  angkatan: AngkatanCell.optional(),
   level: ProgramCell,
   jurusan: z.string().trim().toUpperCase().min(1),
   status: StatusCell,
@@ -469,7 +478,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
       }
       supervisorId = ids[0]
     }
-    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), jurusanId, cohortId, email: data.email ?? null, phone: data.phone ?? null, ojtPlace: ojtOf(data.ojtPlace), supervisorId })
+    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPlace: ojtOf(data.ojtPlace), supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
 

@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Email, Name, Nim, Phone } from '../../lib/fields.ts'
+import { Angkatan, Email, Name, Nik, Nim, Phone } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
@@ -8,7 +8,6 @@ import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { termKindEnum } from '../terms/schema.ts'
 import { genderEnum, studentStatusEnum } from './schema.ts'
 import {
   BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
@@ -105,10 +104,11 @@ const supervisedPlacementRoute = createRoute({
 
 const Fields = {
   nim: Nim,
+  nik: Nik.nullable(),
   name: Name,
   gender: z.enum(genderEnum.enumValues),
   intakeYear: z.number().int().min(2000).max(2100),
-  intakeTerm: z.enum(termKindEnum.enumValues),
+  angkatan: Angkatan.nullable(),
   level: z.enum(LEVELS),
   jurusanId: z.uuid(),
   status: Status,
@@ -131,6 +131,8 @@ const createStudentRoute = createRoute({
     body: {
       content: json(z.object({
         ...Fields,
+        nik: Fields.nik.optional(),
+        angkatan: Fields.angkatan.optional(),
         status: Status.optional(),
         totalFee: Fields.totalFee.optional(),
         paidAmount: Fields.paidAmount.optional(),

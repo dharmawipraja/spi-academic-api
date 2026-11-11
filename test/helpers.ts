@@ -114,7 +114,7 @@ const paymentOf = (o: { totalFee?: number | null; outstandingBalance?: number })
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
-  gender?: Gender; intakeYear?: number; intakeTerm?: 'ganjil' | 'genap'; outstandingBalance?: number; totalFee?: number | null
+  gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
   ojtPlace?: string; supervisorId?: string
 }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
@@ -128,7 +128,6 @@ export async function makeStudent(opts: {
       level: cohort?.level ?? opts.level!,
       gender: opts.gender ?? 'l',
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
-      intakeTerm: opts.intakeTerm ?? 'ganjil',
       ...paymentOf(opts),
       status: opts.status ?? 'in_house',
       ojtPlace: opts.ojtPlace,

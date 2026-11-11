@@ -129,7 +129,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           await tx.insert(studentProfiles).values({
-            userId, nim, jurusanId: j.id, level, gender, intakeYear: year, intakeTerm: term, status, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt,
+            userId, nim, jurusanId: j.id, level, gender, intakeYear: year, status, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt,
             ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPlace: pick(OJT_PLACES) } : {}),
           })
           created++

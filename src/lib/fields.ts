@@ -26,6 +26,13 @@ export const Nim = z
   .toUpperCase()
   .regex(/^[A-Z0-9][A-Z0-9./-]{2,19}$/, 'NIM hanya boleh huruf, angka, titik, garis miring atau tanda hubung, 3-20 karakter')
 
+// 16 digits as on the KTP
+export const Nik = z.string().trim().regex(/^\d{16}$/, 'NIK harus 16 angka')
+
+const ANGKATAN = 'Angkatan harus angka 1-999, contoh 25'
+export const Angkatan = z.number(ANGKATAN).int(ANGKATAN).min(1, ANGKATAN).max(999, ANGKATAN)
+export const AngkatanCell = z.coerce.number(ANGKATAN).pipe(Angkatan)
+
 export const LevelCell = z
   .string()
   .transform((v) => v.trim().toLowerCase())
@@ -50,11 +57,6 @@ export const GenderCell = z
     if (!g) ctx.issues.push({ code: 'custom', message: 'Gender harus Laki-laki atau Perempuan', input: v })
     return g
   })
-
-export const TermCell = z
-  .string()
-  .transform((v) => lower(v))
-  .pipe(z.enum(['ganjil', 'genap'], 'Gelombang harus Ganjil atau Genap'))
 
 const STATUS_BY_LABEL = new Map(Object.entries(STUDENT_STATUS_LABELS).map(([k, label]) => [label.toLowerCase(), k as StudentStatus]))
 export const StatusCell = z

@@ -8,16 +8,16 @@ import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { NO_SUPERVISOR, PAYMENTS, angkatanOf, paymentOf, studentWhere } from './filter.ts'
+import { NO_SUPERVISOR, PAYMENTS, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
-import { GENDER_LABELS, STUDENT_STATUS_LABELS, TERM_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { GENDER_LABELS, STUDENT_STATUS_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import { StudentSummary, selectSummaries, supervisorUser, view } from './service.ts'
 
-export const StudentSort = z.enum(['nim', 'name', 'gender', 'angkatan', 'level', 'jurusan', 'status', 'ojtPlace', 'supervisor', 'balance', 'balanceUpdatedAt'])
+export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPlace', 'supervisor', 'balance', 'balanceUpdatedAt'])
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['angkatan', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -30,13 +30,12 @@ export type StudentPage = z.infer<typeof StudentPage>
 
 type Sorting = { sort?: StudentSort; dir?: 'asc' | 'desc' }
 
-// Genap before Ganjil inside a year, so a descending sort lists the newer intake first
-const termRank = sql`case ${studentProfiles.intakeTerm} when 'genap' then 0 else 1 end`
 const SORT_COLUMNS = {
   nim: [studentProfiles.nim],
   name: [users.name],
   gender: [studentProfiles.gender],
-  angkatan: [studentProfiles.intakeYear, termRank],
+  intakeYear: [studentProfiles.intakeYear],
+  angkatan: [studentProfiles.angkatan],
   level: [studentProfiles.level],
   jurusan: [jurusan.code],
   status: [studentProfiles.status],
@@ -46,8 +45,8 @@ const SORT_COLUMNS = {
   balanceUpdatedAt: [studentProfiles.balanceUpdatedAt],
 }
 
-// Most students have neither, so the filled rows lead in both directions
-const EMPTY_LAST: readonly StudentSort[] = ['ojtPlace', 'supervisor']
+// Often empty, so the filled rows lead in both directions
+const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPlace', 'supervisor']
 
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>
@@ -80,8 +79,8 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets'][
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [angkatan, level, byJurusan, status, payment, gender, supervisor, allJurusan] = await Promise.all([
-    facetCounts(f, 'angkatan', angkatanOf),
+  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, allJurusan] = await Promise.all([
+    facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
     facetCounts(f, 'status', sql<string>`${studentProfiles.status}::text`),
@@ -90,10 +89,9 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     supervisorFacet(f),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])
-  // Newest first: later year, then Ganjil before Genap (see termRank)
-  const angkatanOptions = [...angkatan.keys()].sort((a, b) => b.slice(0, 4).localeCompare(a.slice(0, 4)) || a.localeCompare(b))
   return {
-    angkatan: withZeros(angkatanOptions, angkatan),
+    // Newest first
+    intakeYear: withZeros([...intakeYear.keys()].sort().reverse(), intakeYear),
     level: withZeros(LEVELS, level),
     jurusan: withZeros(allJurusan.map((j) => j.code), byJurusan),
     status: withZeros(studentStatusEnum.enumValues, status),
@@ -128,8 +126,10 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
 
 const EXPORT_COLUMNS: Column[] = [
   { key: 'nim', header: 'NIM', example: '', text: true },
+  { key: 'nik', header: 'NIK', example: '', text: true },
   { key: 'name', header: 'Nama', example: '' },
   { key: 'gender', header: 'Gender', example: '' },
+  { key: 'intakeYear', header: 'Tahun masuk', example: '' },
   { key: 'angkatan', header: 'Angkatan', example: '' },
   { key: 'level', header: 'Program', example: '' },
   { key: 'jurusan', header: 'Jurusan', example: '' },
@@ -149,9 +149,11 @@ export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8A
   const rows = (await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q))).map(view)
   return writeSheet(EXPORT_COLUMNS, rows.map((s) => ({
     nim: s.nim,
+    nik: s.nik ?? '',
     name: s.name,
     gender: GENDER_LABELS[s.gender],
-    angkatan: `${s.intakeYear} ${TERM_LABELS[s.intakeTerm]}`,
+    intakeYear: s.intakeYear,
+    angkatan: s.angkatan ?? '',
     level: s.level.toUpperCase(),
     jurusan: s.jurusan.code,
     status: STUDENT_STATUS_LABELS[s.status],

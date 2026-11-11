@@ -18,13 +18,13 @@ const statusOf = async (id: string) => (await db.select({ status: studentProfile
 const audits = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))
 
 test('preview and apply agree for a filter', async () => {
-  const d1 = { jurusan: 'FBS', level: 'd1' as const, intakeYear: 2026, intakeTerm: 'genap' as const }
+  const d1 = { jurusan: 'FBS', level: 'd1' as const, intakeYear: 2026 }
   await makeStudent({ nim: '26FBS1001', ...d1 })
   await makeStudent({ nim: '26FBS1002', ...d1 })
   await makeStudent({ nim: '26FBS1003', ...d1 })
   await makeStudent({ nim: '26FBS1004', ...d1, status: 'cuti' })
-  const old = await makeStudent({ nim: '25FBS2001', jurusan: 'FBS', level: 'd1', intakeYear: 2025, intakeTerm: 'ganjil' })
-  const body = { target: { filter: { angkatan: ['2026-genap'], level: ['d1'] } }, status: 'training' }
+  const old = await makeStudent({ nim: '25FBS2001', jurusan: 'FBS', level: 'd1', intakeYear: 2025 })
+  const body = { target: { filter: { intakeYear: ['2026'], level: ['d1'] } }, status: 'training' }
 
   const preview = await post('/preview', body)
   expect(preview.status).toBe(200)

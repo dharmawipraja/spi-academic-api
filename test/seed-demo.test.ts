@@ -35,7 +35,6 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(seen((r) => r.p.level)).toEqual(new Set(['d1', 'd2', 'd3']))
   expect(seen((r) => r.code)).toEqual(new Set(['FBP', 'FBS', 'HK']))
   expect(seen((r) => r.p.gender)).toEqual(new Set(['l', 'p']))
-  expect(seen((r) => r.p.intakeTerm)).toEqual(new Set(['ganjil', 'genap']))
   expect(seen((r) => r.p.intakeYear)).toEqual(new Set([2022, 2023, 2024, 2025, 2026]))
   expect(rows.some((r) => (r.p.outstandingBalance ?? 0) > 0)).toBe(true)
   expect(rows.some((r) => r.p.outstandingBalance === 0)).toBe(true)

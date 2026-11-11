@@ -58,7 +58,7 @@ test('student rows in the listing leave out both amounts', async () => {
   const adminCookie = await loginAs(app, admin)
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
-  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000 } })).json()
+  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000 } })).json()
   await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { totalFee: 18_000_000, paidAmount: 18_000_000 } })
 
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()

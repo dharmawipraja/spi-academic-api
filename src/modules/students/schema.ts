@@ -24,17 +24,22 @@ export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
   keluar: 'Keluar',
 }
 export const GENDER_LABELS: Record<Gender, string> = { l: 'Laki-laki', p: 'Perempuan' }
-export const TERM_LABELS = { ganjil: 'Ganjil', genap: 'Genap' } as const
 
 export const studentProfiles = pgTable('student_profiles', {
   id: uuid().primaryKey().defaultRandom(),
   userId: uuid().notNull().references(() => users.id),
   nim: text().notNull().unique(),
+  // KTP number, typed in by Staf Akademik. Not unique: someone who comes back for another program gets a new profile.
+  nik: text(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
   level: levelEnum().notNull(),
   gender: genderEnum().notNull(),
   intakeYear: integer().notNull(),
-  intakeTerm: termKindEnum().notNull(),
+  // SPI's own angkatan number (24, 25), typed in by Staf Akademik; not worked out from the tahun masuk
+  angkatan: integer(),
+  // Unused since 2026-11-11: SPI doesn't need the gelombang. Left in place, nullable, so the release before keeps working;
+  // drop it in a later release (ARCHITECTURE.md, Database).
+  intakeTerm: termKindEnum(),
   status: studentStatusEnum().notNull().default('in_house'),
   // Total bayar and Sudah dibayar, typed in from SPI's finance system. The total differs by angkatan and discount.
   // Null means belum diisi: never typed in, which a typed 0 (a full scholarship) must not be mistaken for.
@@ -52,7 +57,9 @@ export const studentProfiles = pgTable('student_profiles', {
 }, (t) => [
   check('student_profiles_nim_normalized', sql`${t.nim} = upper(btrim(${t.nim}))`),
   check('student_profiles_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
+  check('student_profiles_nik_format', sql`${t.nik} ~ '^[0-9]{16}$'`),
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
+  check('student_profiles_angkatan_range', sql`${t.angkatan} between 1 and 999`),
   check('student_profiles_paid_min', sql`${t.paidAmount} >= 0`),
   check('student_profiles_paid_within_total', sql`${t.paidAmount} <= ${t.totalFee}`),
   check('student_profiles_paid_needs_total', sql`(${t.totalFee} is null) = (${t.paidAmount} is null)`),

@@ -10,18 +10,18 @@ import { call, cookieFor, createUser, jurusanId, makeCohort, makeDosen, makeStud
 const app = createApp()
 
 const base = async (over: object = {}) => ({
-  nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', jurusanId: await jurusanId('FBS'), ...over,
+  nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: await jurusanId('FBS'), ...over,
 })
 const post = async (cookie: string, over: object = {}) => call(app, 'POST', '/api/students', { cookie, json: await base(over) })
 const patch = (cookie: string, id: string, json: object) => call(app, 'PATCH', `/api/students/${id}`, { cookie, json })
 
 test('staff add a student with every field and no login is handed out', async () => {
   const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: {
-    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1',
+    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, level: 'd1',
     jurusanId: await jurusanId('FBS'), status: 'in_house', totalFee: 20000000, paidAmount: 15500000 } })
   expect(res.status).toBe(201)
   const s = await res.json()
-  expect(s).toMatchObject({ nim: '26FBS1001', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', level: 'd1', status: 'in_house', totalFee: 20000000, paidAmount: 15500000, outstandingBalance: 4500000, cohort: null })
+  expect(s).toMatchObject({ nim: '26FBS1001', nik: null, gender: 'p', intakeYear: 2026, angkatan: null, level: 'd1', status: 'in_house', totalFee: 20000000, paidAmount: 15500000, outstandingBalance: 4500000, cohort: null })
   expect(s.balanceUpdatedBy).toMatchObject({ name: expect.any(String) })
   expect(s).not.toHaveProperty('temporaryPassword')
   const [u] = await db.select().from(users).where(eq(users.id, s.userId))
@@ -203,12 +203,28 @@ test.each([
   let res!: Promise<Response>
   await db.transaction(async (tx) => {
     const [u] = await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', passwordHash: 'x' }).returning({ id: users.id })
-    await tx.insert(studentProfiles).values({ userId: u.id, nim: '26FBS2005', jurusanId: await jurusanId('FBS'), level: 'd2', gender: 'l', intakeYear: 2026, intakeTerm: 'ganjil' })
+    await tx.insert(studentProfiles).values({ userId: u.id, nim: '26FBS2005', jurusanId: await jurusanId('FBS'), level: 'd2', gender: 'l', intakeYear: 2026 })
     res = post(cookie, { nim: '26FBS9999', ...json })
     // Commit once the request waits on this transaction, so its pre-check has already passed
     while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
   })
   expect((await (await res).json()).error.code).toBe(code)
+})
+
+test('Staf Akademik fills in NIK and angkatan, changes them and clears them', async () => {
+  const cookie = await cookieFor(app)
+  const s = await (await post(cookie, { nik: ' 5171014501070001 ', angkatan: 25 })).json()
+  expect(s).toMatchObject({ nik: '5171014501070001', angkatan: 25, intakeYear: 2026 })
+  expect(await (await patch(cookie, s.id, { angkatan: 24 })).json()).toMatchObject({ nik: '5171014501070001', angkatan: 24 })
+  expect(await (await patch(cookie, s.id, { nik: null, angkatan: null })).json()).toMatchObject({ nik: null, angkatan: null })
+  for (const bad of [{ nik: '517101450107' }, { nik: '51710145010700AB' }, { angkatan: 0 }, { angkatan: 2025 }, { angkatan: 24.5 }]) {
+    expect((await patch(cookie, s.id, bad)).status).toBe(422)
+    expect((await post(cookie, { nim: '26FBS1002', ...bad })).status).toBe(422)
+  }
+  // Staf Keuangan's route drops everything but the two amounts
+  const keuangan = await cookieFor(app, 'staf_keuangan')
+  await call(app, 'PATCH', `/api/students/${s.id}/payment`, { cookie: keuangan, json: { nik: '5171014501070001', angkatan: 30, totalFee: 100 } })
+  expect(await (await patch(cookie, s.id, {})).json()).toMatchObject({ nik: null, angkatan: null, totalFee: 100 })
 })
 
 test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', async () => {

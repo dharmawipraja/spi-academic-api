@@ -7,7 +7,7 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 
-const Angkatan = z.string().regex(/^\d{4}-(ganjil|genap)$/)
+const IntakeYear = z.string().regex(/^\d{4}$/)
 const Level = z.enum(LEVELS)
 const Status = z.enum(studentStatusEnum.enumValues)
 export const PAYMENTS = ['lunas', 'belum', 'belum_diisi'] as const
@@ -19,7 +19,7 @@ const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
 
 export const StudentFilter = z.object({
   search: z.string().max(200).optional(),
-  angkatan: z.array(Angkatan).optional(),
+  intakeYear: z.array(IntakeYear).optional(),
   level: z.array(Level).optional(),
   jurusan: z.array(z.string().max(20)).optional(),
   status: z.array(Status).optional(),
@@ -32,7 +32,7 @@ export type StudentFilter = z.infer<typeof StudentFilter>
 
 export const StudentFilterQuery = z.object({
   search: z.string().max(200).optional(),
-  angkatan: many(Angkatan),
+  intakeYear: many(IntakeYear),
   level: many(Level),
   jurusan: many(z.string().max(20)),
   status: many(Status),
@@ -41,16 +41,15 @@ export const StudentFilterQuery = z.object({
   supervisor: many(Supervisor),
 })
 
-export type FacetKey = 'angkatan' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor'
+export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor'
 
-export const angkatanOf = sql<string>`${studentProfiles.intakeYear} || '-' || ${studentProfiles.intakeTerm}`
 export const paymentOf = sql<string>`case when ${studentProfiles.totalFee} is null then 'belum_diisi' when ${studentProfiles.outstandingBalance} = 0 then 'lunas' else 'belum' end`
 
 /** Search and facets are ANDed, a facet's options ORed. `except` leaves one facet out, for its own counts. */
 export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefined {
   const term = f.search?.trim() ? `%${f.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
   const pick = <K extends FacetKey>(key: K) => (key === except || !f[key]?.length ? undefined : f[key])
-  const angkatan = pick('angkatan')
+  const intakeYear = pick('intakeYear')
   const level = pick('level')
   const jur = pick('jurusan')
   const status = pick('status')
@@ -59,7 +58,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const supervisor = pick('supervisor')
   return and(
     term ? or(ilike(users.name, term), ilike(studentProfiles.nim, term)) : undefined,
-    angkatan ? inArray(angkatanOf, angkatan) : undefined,
+    intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,
     jur ? inArray(jurusan.code, jur) : undefined,
     status ? inArray(studentProfiles.status, status) : undefined,

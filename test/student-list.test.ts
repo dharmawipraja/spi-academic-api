@@ -13,12 +13,12 @@ let cookie: string
 beforeEach(async () => {
   cookie = await cookieFor(app)
   const s = (o: Parameters<typeof makeStudent>[0]) => makeStudent(o)
-  await s({ nim: '26FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', status: 'in_house', outstandingBalance: M })
-  await s({ nim: '26FBS1002', name: 'Budi Santoso', jurusan: 'FBS', level: 'd1', gender: 'l', intakeYear: 2026, intakeTerm: 'genap', status: 'training' })
-  await s({ nim: '25FBS2001', name: 'Ayu Dewi', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025, intakeTerm: 'ganjil', status: 'alumni', outstandingBalance: M })
-  await s({ nim: '25HK2001', name: 'Citra Wulan', jurusan: 'HK', level: 'd2', gender: 'p', intakeYear: 2025, intakeTerm: 'ganjil', status: 'in_house' })
-  await s({ nim: '26HK1001', name: 'Dani Putra', jurusan: 'HK', level: 'd1', gender: 'l', intakeYear: 2026, intakeTerm: 'genap', status: 'in_house', outstandingBalance: M })
-  await s({ nim: '26HK1002', name: 'Eka Sari', jurusan: 'HK', level: 'd1', gender: 'p', intakeYear: 2026, intakeTerm: 'genap', status: 'in_house' })
+  await s({ nim: '26FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2026, status: 'in_house', outstandingBalance: M })
+  await s({ nim: '26FBS1002', name: 'Budi Santoso', jurusan: 'FBS', level: 'd1', gender: 'l', intakeYear: 2026, status: 'training' })
+  await s({ nim: '25FBS2001', name: 'Ayu Dewi', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025, status: 'alumni', outstandingBalance: M })
+  await s({ nim: '25HK2001', name: 'Citra Wulan', jurusan: 'HK', level: 'd2', gender: 'p', intakeYear: 2025, status: 'in_house' })
+  await s({ nim: '26HK1001', name: 'Dani Putra', jurusan: 'HK', level: 'd1', gender: 'l', intakeYear: 2026, status: 'in_house', outstandingBalance: M })
+  await s({ nim: '26HK1002', name: 'Eka Sari', jurusan: 'HK', level: 'd1', gender: 'p', intakeYear: 2026, status: 'in_house' })
 })
 
 const list = async (qs = '') => {
@@ -42,21 +42,19 @@ test('counts for one filter follow every other filter and the search', async () 
   expect(counts(ayu.facets.jurusan)).toMatchObject({ FBS: 2, HK: 0 })
   expect(counts(ayu.facets.gender)).toEqual({ l: 0, p: 2 })
   expect(counts(ayu.facets.payment)).toEqual({ lunas: 0, belum: 2, belum_diisi: 0 })
-  expect(counts(ayu.facets.angkatan)).toEqual({ '2026-genap': 1, '2025-ganjil': 1 })
+  expect(counts(ayu.facets.intakeYear)).toEqual({ '2026': 1, '2025': 1 })
 })
 
-test('zero options still appear and angkatan is newest first', async () => {
+test('zero options still appear and tahun masuk is newest first', async () => {
   const r = await list()
   expect(r.facets.status).toEqual([
     { value: 'in_house', count: 4 }, { value: 'training', count: 1 }, { value: 'on_board', count: 0 }, { value: 'landbase', count: 0 },
     { value: 'alumni', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 0 },
   ])
-  expect(r.facets.angkatan.map((f: { value: string }) => f.value)).toEqual(['2026-genap', '2025-ganjil'])
+  expect(r.facets.intakeYear.map((f: { value: string }) => f.value)).toEqual(['2026', '2025'])
   expect(r.facets.payment).toEqual([{ value: 'lunas', count: 3 }, { value: 'belum', count: 3 }, { value: 'belum_diisi', count: 0 }])
-  // an angkatan with no match under the other filters stays listed with zero
-  expect(counts((await list('?status=training')).facets.angkatan)).toEqual({ '2026-genap': 1, '2025-ganjil': 0 })
-  await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1', intakeYear: 2026, intakeTerm: 'ganjil' })
-  expect((await list()).facets.angkatan.map((f: { value: string }) => f.value)).toEqual(['2026-ganjil', '2026-genap', '2025-ganjil'])
+  // a tahun masuk with no match under the other filters stays listed with zero
+  expect(counts((await list('?status=training')).facets.intakeYear)).toEqual({ '2026': 1, '2025': 0 })
 })
 
 test('totals cover the whole filter, not just the page', async () => {
@@ -100,8 +98,8 @@ test('payment and gender filters', async () => {
   expect(belum.items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001', '26FBS1001', '26HK1001'])
   const lunasP = await list('?payment=lunas&gender=p')
   expect(lunasP.items.map((i: { nim: string }) => i.nim)).toEqual(['25HK2001', '26HK1002'])
-  expect((await list('?angkatan=2025-ganjil&status=alumni&status=training')).items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001'])
-  expect((await call(app, 'GET', '/api/students?angkatan=2025', { cookie })).status).toBe(422)
+  expect((await list('?intakeYear=2025&status=alumni&status=training')).items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001'])
+  expect((await call(app, 'GET', '/api/students?intakeYear=2025-ganjil', { cookie })).status).toBe(422)
 })
 
 test('sorting by a column, ties broken by NIM', async () => {
@@ -109,7 +107,12 @@ test('sorting by a column, ties broken by NIM', async () => {
   expect(await nims('?sort=balance&dir=desc')).toEqual(['25FBS2001', '26FBS1001', '26HK1001', '25HK2001', '26FBS1002', '26HK1002'])
   expect(await nims('?sort=balance')).toEqual(['25HK2001', '26FBS1002', '26HK1002', '25FBS2001', '26FBS1001', '26HK1001'])
   expect(await nims('?sort=status')).toEqual(['25HK2001', '26FBS1001', '26HK1001', '26HK1002', '26FBS1002', '25FBS2001'])
-  expect(await nims('?sort=angkatan&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '26HK1002', '25FBS2001', '25HK2001'])
+  expect(await nims('?sort=intakeYear&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '26HK1002', '25FBS2001', '25HK2001'])
+  // Angkatan is empty for most: the filled rows lead in both directions
+  await db.update(studentProfiles).set({ angkatan: 25 }).where(eq(studentProfiles.nim, '26HK1002'))
+  await db.update(studentProfiles).set({ angkatan: 24 }).where(eq(studentProfiles.nim, '25HK2001'))
+  expect((await nims('?sort=angkatan')).slice(0, 3)).toEqual(['25HK2001', '26HK1002', '25FBS2001'])
+  expect((await nims('?sort=angkatan&dir=desc')).slice(0, 3)).toEqual(['26HK1002', '25HK2001', '25FBS2001'])
   expect(await nims('?sort=name')).toEqual(['25FBS2001', '26FBS1001', '26FBS1002', '25HK2001', '26HK1001', '26HK1002'])
 })
 
@@ -118,11 +121,11 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'Nama', 'Gender', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
-  expect(rows.slice(1).map((r) => r.slice(0, 11))).toEqual([
-    ['25HK2001', 'Citra Wulan', 'Perempuan', '2025 Ganjil', 'D2', 'HK', 'In house', '0', '0', '0', ''],
-    ['26HK1001', 'Dani Putra', 'Laki-laki', '2026 Genap', 'D1', 'HK', 'In house', '4500000', '0', '4500000', ''],
-    ['26HK1002', 'Eka Sari', 'Perempuan', '2026 Genap', 'D1', 'HK', 'In house', '0', '0', '0', ''],
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect(rows.slice(1).map((r) => r.slice(0, 13))).toEqual([
+    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '', 'D2', 'HK', 'In house', '0', '0', '0', ''],
+    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '', 'D1', 'HK', 'In house', '4500000', '0', '4500000', ''],
+    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', '', 'D1', 'HK', 'In house', '0', '0', '0', ''],
   ])
 })
 

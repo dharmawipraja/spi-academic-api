@@ -127,6 +127,20 @@
       "when": 1794104668557,
       "tag": "0017_graduation",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1794411663344,
+      "tag": "0018_student_nik_angkatan",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1794412907705,
+      "tag": "0019_student_intake_term_optional",
+      "breakpoints": true
     }
   ]
 }
