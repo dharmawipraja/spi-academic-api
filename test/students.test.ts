@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, createUser, jurusanId, makeCohort, makeDosen, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, makeCohort, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
 
@@ -237,13 +237,20 @@ test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', as
 test('a student keeps a tempat OJT and an active dosen as pembimbing, and both can be cleared', async () => {
   const cookie = await cookieFor(app)
   const dosen = await makeDosen({ name: 'I Made Sudarma' })
-  const res = await post(cookie, { ojtPlace: '  Hotel Mulia Bali ', supervisorId: dosen.id })
+  const mulia = await makePartner('Hotel Mulia Bali')
+  const res = await post(cookie, { ojtPartnerId: mulia.id, supervisorId: dosen.id })
   expect(res.status).toBe(201)
   const s = await res.json()
-  expect(s).toMatchObject({ ojtPlace: 'Hotel Mulia Bali', supervisor: { id: dosen.id, name: 'I Made Sudarma' } })
+  expect(s).toMatchObject({ ojtPartner: { id: mulia.id, name: 'Hotel Mulia Bali' }, supervisor: { id: dosen.id, name: 'I Made Sudarma' } })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(log.after).toMatchObject({ ojtPlace: 'Hotel Mulia Bali', supervisorId: dosen.id })
-  expect(await (await patch(cookie, s.id, { ojtPlace: ' ', supervisorId: null })).json()).toMatchObject({ ojtPlace: null, supervisor: null })
+  expect(log.after).toMatchObject({ ojtPartnerId: mulia.id, supervisorId: dosen.id })
+  // The tempat OJT is picked from the partners: an unknown one is refused, on a new student and on an edit
+  const unknown = '0b7e5f7e-2f6a-4c2b-9a51-3c1f0f6a9d10'
+  for (const res of [await post(cookie, { nim: '26FBS1002', ojtPartnerId: unknown }), await patch(cookie, s.id, { ojtPartnerId: unknown })]) {
+    expect([res.status, (await res.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
+  }
+  expect((await patch(cookie, s.id, { ojtPartnerId: 'Hotel Mulia Bali' })).status).toBe(422)
+  expect(await (await patch(cookie, s.id, { ojtPartnerId: null, supervisorId: null })).json()).toMatchObject({ ojtPartner: null, supervisor: null })
 })
 
 test('only an active dosen can be a pembimbing', async () => {

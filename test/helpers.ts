@@ -8,6 +8,7 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
@@ -110,12 +111,17 @@ const paymentOf = (o: { totalFee?: number | null; outstandingBalance?: number })
   return { totalFee, paidAmount: totalFee === null ? null : totalFee - (o.outstandingBalance ?? 0) }
 }
 
+export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant' = 'hotel'): Promise<{ id: string; name: string }> {
+  const [row] = await db.insert(partners).values({ name, type, startDate: '2026-01-01', endDate: '2027-12-31' }).returning({ id: partners.id, name: partners.name })
+  return row
+}
+
 // A mahasiswa user with a known password, unless userId is given (then email and password are empty).
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
   gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
-  ojtPlace?: string; supervisorId?: string
+  ojtPartnerId?: string; supervisorId?: string
 }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
@@ -130,7 +136,7 @@ export async function makeStudent(opts: {
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       ...paymentOf(opts),
       status: opts.status ?? 'in_house',
-      ojtPlace: opts.ojtPlace,
+      ojtPartnerId: opts.ojtPartnerId,
       supervisorId: opts.supervisorId,
     })
     .returning({ id: studentProfiles.id })

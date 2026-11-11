@@ -7,10 +7,11 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, assertLecturer, mapPgError, ojtOf } from './service.ts'
+import { anotherActive, assertLecturer, mapPgError } from './service.ts'
 
 const Status = z.enum(studentStatusEnum.enumValues)
 
@@ -38,7 +39,7 @@ async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, scope?: SQ
       userId: studentProfiles.userId,
       nim: studentProfiles.nim,
       status: studentProfiles.status,
-      ojtPlace: studentProfiles.ojtPlace,
+      ojtPartnerId: studentProfiles.ojtPartnerId,
       supervisorId: studentProfiles.supervisorId,
     })
     .from(studentProfiles)
@@ -94,26 +95,27 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<{
   })
 }
 
-const OjtPlace = z.string().max(200).nullable()
+// The tempat OJT is one of the partners (mitra)
+const OjtPartnerId = z.uuid().nullable()
 
 // A field left out stays as it is; null clears it.
 // startTraining: only In house students are changed, and they become Training, so both fields must be filled.
 export const BulkPlacementBody = z.object({
   target: BulkTarget,
-  ojtPlace: OjtPlace.optional(),
+  ojtPartnerId: OjtPartnerId.optional(),
   supervisorId: z.uuid().nullable().optional(),
   startTraining: z.boolean().optional(),
 })
-  .refine((b) => b.ojtPlace !== undefined || b.supervisorId !== undefined, 'Isi tempat OJT atau dosen pembimbing')
-  .refine((b) => !b.startTraining || (!!b.ojtPlace?.trim() && !!b.supervisorId), 'Mulai magang perlu tempat OJT dan dosen pembimbing')
+  .refine((b) => b.ojtPartnerId !== undefined || b.supervisorId !== undefined, 'Isi tempat OJT atau dosen pembimbing')
+  .refine((b) => !b.startTraining || (!!b.ojtPartnerId && !!b.supervisorId), 'Mulai magang perlu tempat OJT dan dosen pembimbing')
   .openapi('BulkPlacementBody')
 
 // A dosen only sets the tempat OJT, of their own students; the pembimbing is Staf Akademik's choice
-export const SupervisedPlacementBody = z.object({ ids: Ids, ojtPlace: OjtPlace }).openapi('SupervisedPlacementBody')
+export const SupervisedPlacementBody = z.object({ ids: Ids, ojtPartnerId: OjtPartnerId }).openapi('SupervisedPlacementBody')
 
 export const BulkPlacementResult = z.object({ changed: z.number().int() }).openapi('BulkPlacementResult')
 
-type Placement = { status?: StudentStatus; ojtPlace?: string | null; supervisorId?: string | null }
+type Placement = { status?: StudentStatus; ojtPartnerId?: string | null; supervisorId?: string | null }
 
 /**
  * Sets the tempat OJT and/or pembimbing. `startTraining` limits it to In house students and makes them Training.
@@ -128,7 +130,7 @@ export async function applyBulkPlacement(
   const next: Placement = {}
   // In house to Training keeps the profile current, so the one-current-profile rule can't break here
   if (input.startTraining) next.status = 'training'
-  if (input.ojtPlace !== undefined) next.ojtPlace = ojtOf(input.ojtPlace)
+  if (input.ojtPartnerId !== undefined) next.ojtPartnerId = input.ojtPartnerId
   if (input.supervisorId !== undefined) next.supervisorId = input.supervisorId
   const keys = Object.keys(next) as (keyof Placement)[]
   const scope = and(
@@ -136,6 +138,7 @@ export async function applyBulkPlacement(
     supervisorOf ? and(eq(studentProfiles.supervisorId, supervisorOf), eq(studentProfiles.status, 'training')) : undefined,
   )
   return db.transaction(async (tx) => {
+    if (next.ojtPartnerId) await assertPartner(tx, next.ojtPartnerId)
     if (next.supervisorId) await assertLecturer(tx, next.supervisorId)
     const rows = await targets(target, tx, true, scope)
     const changing = rows.filter((r) => keys.some((k) => r[k] !== next[k]))

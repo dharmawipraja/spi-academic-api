@@ -75,6 +75,17 @@ test('only a PDF for a known partner is uploaded, and Drive being down changes n
   expect((await (await call(app, 'GET', '/api/partners', { cookie })).json()).items[0].mou).toBeNull()
 })
 
+test('Staf Akademik and dosen get the partner names for the Tempat OJT picker, and nothing about the MoU', async () => {
+  const cookie = await cookieFor(app)
+  const hotel = await add(cookie)
+  const resto = await add(cookie, { name: 'Bebek Tepi Sawah', type: 'restaurant', startDate: '2026-03-01', endDate: '2026-03-01' })
+  for (const role of ['staf_akademik', 'dosen'] as const) {
+    const page = await (await call(app, 'GET', '/api/partners/options?pageSize=100', { cookie: await cookieFor(app, role) })).json()
+    expect(page).toEqual({ items: [{ id: resto.id, name: 'Bebek Tepi Sawah', type: 'restaurant' }, { id: hotel.id, name: 'Hotel Mulia Bali', type: 'hotel' }], page: 1, pageSize: 100, total: 2 })
+  }
+  for (const role of ['staf_keuangan', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/partners/options', { cookie: await cookieFor(app, role) })).status).toBe(403)
+})
+
 test('partners are for Staf Akademik only', async () => {
   const p = await add(await cookieFor(app))
   for (const role of ['staf_keuangan', 'pimpinan', 'dosen'] as const) {

@@ -3,7 +3,7 @@ import { asc } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -121,22 +121,30 @@ test('imported students cannot log in until an admin resets their password', asy
   expect((await login(temporaryPassword)).status).toBe(200)
 })
 
-test('Tempat OJT and Dosen pembimbing import, the dosen matched by name', async () => {
+test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched by name', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   await makeDosen({ name: 'Ketut Ardana' })
   await makeDosen({ name: 'Ketut Ardana' })
   await makeDosen({ name: 'Nyoman Pensiun', isActive: false })
   await createUser({ name: 'Wayan Staf', roles: ['staf_akademik'] })
   const row = (nim: string, ojt: string, dosen: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'Training', 0, 0, '', '', '', ojt, dosen]
-  const bad = await run([row('26FBS1001', 'Hotel Mulia', 'Tidak Ada'), row('26FBS1002', '', 'ketut ardana'), row('26FBS1003', '', 'Wayan Staf'), row('26FBS1004', '', 'Nyoman Pensiun')])
+  const mulia = await makePartner('Hotel Mulia Bali')
+  await makePartner('Warung Kembar')
+  await makePartner('Warung Kembar', 'restaurant')
+  const bad = await run([
+    row('26FBS1001', '', 'Tidak Ada'), row('26FBS1002', '', 'ketut ardana'), row('26FBS1003', '', 'Wayan Staf'), row('26FBS1004', '', 'Nyoman Pensiun'),
+    row('26FBS1005', 'Hotel Tidak Ada', ''), row('26FBS1006', 'warung kembar', ''),
+  ])
   expect(bad.status).toBe(422)
   expect(await errorsOf(bad)).toEqual([
     { row: 2, column: 'Dosen pembimbing', message: 'Dosen Tidak Ada tidak ditemukan' },
     { row: 3, column: 'Dosen pembimbing', message: 'Ada lebih dari satu dosen bernama ketut ardana; pilih pembimbingnya lewat formulir mahasiswa' },
     { row: 4, column: 'Dosen pembimbing', message: 'Dosen Wayan Staf tidak ditemukan' },
     { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak ditemukan' },
+    { row: 6, column: 'Tempat OJT', message: 'Mitra Hotel Tidak Ada tidak ditemukan' },
+    { row: 7, column: 'Tempat OJT', message: 'Ada lebih dari satu mitra bernama warung kembar; pilih tempat OJT lewat formulir mahasiswa' },
   ])
-  expect(await (await run([row('26FBS1001', ' Hotel Mulia Bali ', 'i made  sudarma'), row('26FBS1002', '', '')])).json()).toEqual({ imported: 2 })
+  expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), row('26FBS1002', '', '')])).json()).toEqual({ imported: 2 })
   const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
-  expect(rows.map((r) => [r.ojtPlace, r.supervisorId])).toEqual([['Hotel Mulia Bali', made.id], [null, null]])
+  expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
 })

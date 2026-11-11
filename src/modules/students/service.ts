@@ -21,6 +21,8 @@ import { cohortName } from '../cohorts/service.ts'
 import { graduationCandidates, graduationRounds } from '../graduation/schema.ts'
 import { GraduationStatus, displayStatus } from '../graduation/status.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { partners } from '../partners/schema.ts'
+import { assertPartner } from '../partners/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -47,7 +49,8 @@ export const StudentSummary = z.object({
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
-  ojtPlace: z.string().nullable(),
+  // Tempat OJT: one of the partners (mitra)
+  ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   isActive: z.boolean(),
   // Where the student is in wisuda, and their laporan in Google Drive (the folder's sharing decides who can open it); null before a laporan is uploaded
@@ -91,8 +94,6 @@ export async function assertLecturer(tx: DbOrTx, id: string): Promise<void> {
   if (!found) throw notALecturer()
 }
 
-export const ojtOf = (v: string | null | undefined) => v?.trim() || null
-
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
@@ -129,7 +130,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       email: users.email,
       phone: users.phone,
       cohort: { id: cohorts.id, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label },
-      ojtPlace: studentProfiles.ojtPlace,
+      ojtPartner: { id: partners.id, name: partners.name },
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
       graduation: {
@@ -148,6 +149,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(balanceUpdater, eq(balanceUpdater.id, studentProfiles.balanceUpdatedById))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+    .leftJoin(partners, eq(partners.id, studentProfiles.ojtPartnerId))
     .leftJoin(supervisorUser, eq(supervisorUser.id, studentProfiles.supervisorId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .leftJoin(graduationRounds, eq(graduationRounds.id, graduationCandidates.roundId))
@@ -155,7 +157,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, graduation: g, ...r }: SummaryRow): StudentSummary => ({
+export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
     ? {
@@ -165,6 +167,7 @@ export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, supervisor, g
         laporan: { name: g.laporanName, url: driveFileUrl(g.laporanDriveId), uploadedAt: g.laporanUploadedAt.toISOString() },
       }
     : null,
+  ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   balanceUpdatedBy: balanceUpdatedBy?.id ? { id: balanceUpdatedBy.id, name: balanceUpdatedBy.name } : null,
@@ -191,7 +194,7 @@ type StudentFields = {
   email: string | null
   phone: string | null
   cohortId: string | null
-  ojtPlace: string | null
+  ojtPartnerId: string | null
   supervisorId: string | null
 }
 
@@ -220,7 +223,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       paidAmount: s.paidAmount,
       balanceUpdatedAt: new Date(),
       balanceUpdatedById: actor.id,
-      ojtPlace: s.ojtPlace,
+      ojtPartnerId: s.ojtPartnerId,
       supervisorId: s.supervisorId,
     })
     .returning({ id: studentProfiles.id })
@@ -243,7 +246,7 @@ export type StudentInput = {
   email?: string | null
   phone?: string | null
   cohortId?: string | null
-  ojtPlace?: string | null
+  ojtPartnerId?: string | null
   supervisorId?: string | null
 }
 
@@ -258,7 +261,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     email: input.email ? normalizeEmail(input.email) : null,
     phone: input.phone ?? null,
     cohortId: input.cohortId ?? null,
-    ojtPlace: ojtOf(input.ojtPlace),
+    ojtPartnerId: input.ojtPartnerId ?? null,
     supervisorId: input.supervisorId ?? null,
   }
   try {
@@ -271,6 +274,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, fields)) throw cohortMismatch()
       }
+      if (fields.ojtPartnerId) await assertPartner(tx, fields.ojtPartnerId)
       if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
       const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nim, fields.nim))
       if (taken) throw nimTaken()
@@ -290,7 +294,6 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
     ...patch,
     nim: patch.nim?.trim().toUpperCase(),
     email: patch.email ? normalizeEmail(patch.email) : patch.email,
-    ojtPlace: patch.ojtPlace === undefined ? undefined : ojtOf(patch.ojtPlace),
   }
   try {
     return await db.transaction(async (tx) => {
@@ -313,7 +316,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         email: user.email,
         phone: user.phone,
         cohortId: open?.cohortId ?? null,
-        ojtPlace: profile.ojtPlace,
+        ojtPartnerId: profile.ojtPartnerId,
         supervisorId: profile.supervisorId,
       }
       if (wanted.totalFee !== undefined || wanted.paidAmount !== undefined) {
@@ -344,6 +347,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
       }
+      if (keys.includes('ojtPartnerId') && next.ojtPartnerId) await assertPartner(tx, next.ojtPartnerId)
       if (keys.includes('supervisorId') && next.supervisorId) await assertLecturer(tx, next.supervisorId)
       if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
         const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.userId, profile.userId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
@@ -387,7 +391,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Boleh kosong' },
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
-  { key: 'ojtPlace', header: 'Tempat OJT', example: '', note: 'Boleh kosong. Nama tempat mahasiswa training (OJT), contoh Hotel Mulia Bali.' },
+  { key: 'ojtPartner', header: 'Tempat OJT', example: '', note: 'Boleh kosong. Nama mitra persis seperti di halaman Mitra; mitranya harus sudah ada.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Boleh kosong. Nama dosen persis seperti di halaman Pegawai; dosennya harus sudah ada dan aktif.' },
 ]
 
@@ -406,11 +410,17 @@ const RowSchema = z.object({
   email: Email.transform(normalizeEmail).optional(),
   phone: Phone.optional(),
   label: z.string().trim().toUpperCase().min(1).optional(),
-  ojtPlace: z.string().trim().max(200).optional(),
+  ojtPartner: Name.optional(),
   supervisor: Name.optional(),
 })
 
 const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
+// A typed name finds its record when exactly one has it, whatever the casing and spacing
+const idsByName = (rows: { id: string; name: string }[]): Map<string, string[]> => {
+  const map = new Map<string, string[]>()
+  for (const r of rows) map.set(nameKey(r.name), [...(map.get(nameKey(r.name)) ?? []), r.id])
+  return map
+}
 
 export async function importStudents(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, STUDENT_COLUMNS, RowSchema)
@@ -441,12 +451,8 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
   const years = [...new Set(valid.filter((v) => v.data.label).map((v) => v.data.intakeYear))]
   const cohortRows = years.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.intakeYear, years)) : []
   const cohortByName = new Map(cohortRows.map((c) => [cohortName(c), c.id]))
-  const dosenIdsByName = new Map<string, string[]>()
-  if (valid.some((v) => v.data.supervisor)) {
-    for (const d of await db.select({ id: users.id, name: users.name }).from(users).where(isDosen)) {
-      dosenIdsByName.set(nameKey(d.name), [...(dosenIdsByName.get(nameKey(d.name)) ?? []), d.id])
-    }
-  }
+  const dosenIdsByName = idsByName(valid.some((v) => v.data.supervisor) ? await db.select({ id: users.id, name: users.name }).from(users).where(isDosen) : [])
+  const partnerIdsByName = idsByName(valid.some((v) => v.data.ojtPartner) ? await db.select({ id: partners.id, name: partners.name }).from(partners) : [])
   const targets: StudentFields[] = []
   for (const { row, data } of valid) {
     const paidError = data.totalFee === null ? (data.paidAmount === null ? null : TOTAL_FEE_MISSING) : data.paidAmount !== null && data.paidAmount > data.totalFee ? PAID_OVER_TOTAL : null
@@ -468,6 +474,16 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
         continue
       }
     }
+    let ojtPartnerId: string | null = null
+    if (data.ojtPartner) {
+      const ids = partnerIdsByName.get(nameKey(data.ojtPartner)) ?? []
+      if (ids.length !== 1) {
+        const message = ids.length ? `Ada lebih dari satu mitra bernama ${data.ojtPartner}; pilih tempat OJT lewat formulir mahasiswa` : `Mitra ${data.ojtPartner} tidak ditemukan`
+        extra.push({ row, column: header('ojtPartner'), message })
+        continue
+      }
+      ojtPartnerId = ids[0]
+    }
     let supervisorId: string | null = null
     if (data.supervisor) {
       const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
@@ -478,7 +494,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
       }
       supervisorId = ids[0]
     }
-    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPlace: ojtOf(data.ojtPlace), supervisorId })
+    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
 

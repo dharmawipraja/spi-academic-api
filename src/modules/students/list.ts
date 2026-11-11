@@ -8,12 +8,13 @@ import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { partners } from '../partners/schema.ts'
 import { NO_SUPERVISOR, PAYMENTS, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { GENDER_LABELS, STUDENT_STATUS_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import { StudentSummary, selectSummaries, supervisorUser, view } from './service.ts'
 
-export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPlace', 'supervisor', 'balance', 'balanceUpdatedAt'])
+export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt'])
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
@@ -39,14 +40,14 @@ const SORT_COLUMNS = {
   level: [studentProfiles.level],
   jurusan: [jurusan.code],
   status: [studentProfiles.status],
-  ojtPlace: [studentProfiles.ojtPlace],
+  ojtPartner: [partners.name],
   supervisor: [supervisorUser.name],
   balance: [studentProfiles.outstandingBalance],
   balanceUpdatedAt: [studentProfiles.balanceUpdatedAt],
 }
 
 // Often empty, so the filled rows lead in both directions
-const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPlace', 'supervisor']
+const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'supervisor']
 
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>
@@ -141,7 +142,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'email', header: 'Email', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
   { key: 'cohort', header: 'Kelas', example: '' },
-  { key: 'ojtPlace', header: 'Tempat OJT', example: '' },
+  { key: 'ojtPartner', header: 'Tempat OJT', example: '' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
 ]
 
@@ -164,7 +165,7 @@ export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8A
     email: s.email ?? '',
     phone: s.phone ?? '',
     cohort: s.cohort?.name ?? '',
-    ojtPlace: s.ojtPlace ?? '',
+    ojtPartner: s.ojtPartner?.name ?? '',
     supervisor: s.supervisor?.name ?? '',
   })))
 }

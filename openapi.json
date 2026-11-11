@@ -1671,10 +1671,22 @@
                     "name"
                   ]
                 },
-                "ojtPlace": {
+                "ojtPartner": {
                   "type": [
-                    "string",
+                    "object",
                     "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
                   ]
                 }
               },
@@ -1683,7 +1695,7 @@
                 "nim",
                 "name",
                 "jurusan",
-                "ojtPlace"
+                "ojtPartner"
               ]
             }
           }
@@ -1715,17 +1727,17 @@
             "minItems": 1,
             "maxItems": 2000
           },
-          "ojtPlace": {
+          "ojtPartnerId": {
             "type": [
               "string",
               "null"
             ],
-            "maxLength": 200
+            "format": "uuid"
           }
         },
         "required": [
           "ids",
-          "ojtPlace"
+          "ojtPartnerId"
         ]
       },
       "PartnerPage": {
@@ -1806,6 +1818,55 @@
           "startDate",
           "endDate",
           "mou"
+        ]
+      },
+      "PartnerOptionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerOption"
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ]
+      },
+      "PartnerOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "restaurant",
+              "hotel"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type"
         ]
       },
       "StudentPage": {
@@ -2063,10 +2124,22 @@
               "name"
             ]
           },
-          "ojtPlace": {
+          "ojtPartner": {
             "type": [
-              "string",
+              "object",
               "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
             ]
           },
           "supervisor": {
@@ -2159,7 +2232,7 @@
           "email",
           "phone",
           "cohort",
-          "ojtPlace",
+          "ojtPartner",
           "supervisor",
           "isActive",
           "graduation"
@@ -2398,12 +2471,12 @@
               }
             ]
           },
-          "ojtPlace": {
+          "ojtPartnerId": {
             "type": [
               "string",
               "null"
             ],
-            "maxLength": 200
+            "format": "uuid"
           },
           "supervisorId": {
             "type": [
@@ -7381,6 +7454,16 @@
               }
             }
           },
+          "404": {
+            "description": "Mitra (tempat OJT) tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {
@@ -7534,6 +7617,83 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/partners/options": {
+      "get": {
+        "tags": [
+          "partners"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nama dan jenis mitra, urut nama, untuk pilihan Tempat OJT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOptionPage"
                 }
               }
             }
@@ -7967,7 +8127,7 @@
                 "level",
                 "jurusan",
                 "status",
-                "ojtPlace",
+                "ojtPartner",
                 "supervisor",
                 "balance",
                 "balanceUpdatedAt"
@@ -8166,12 +8326,12 @@
                     ],
                     "format": "uuid"
                   },
-                  "ojtPlace": {
+                  "ojtPartnerId": {
                     "type": [
                       "string",
                       "null"
                     ],
-                    "maxLength": 200
+                    "format": "uuid"
                   },
                   "supervisorId": {
                     "type": [
@@ -8235,7 +8395,7 @@
             }
           },
           "404": {
-            "description": "Jurusan atau kelas tidak ditemukan",
+            "description": "Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -8412,7 +8572,7 @@
                 "level",
                 "jurusan",
                 "status",
-                "ojtPlace",
+                "ojtPartner",
                 "supervisor",
                 "balance",
                 "balanceUpdatedAt"
@@ -8679,6 +8839,16 @@
               }
             }
           },
+          "404": {
+            "description": "Mitra (tempat OJT) tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {
@@ -8816,12 +8986,12 @@
                     ],
                     "format": "uuid"
                   },
-                  "ojtPlace": {
+                  "ojtPartnerId": {
                     "type": [
                       "string",
                       "null"
                     ],
-                    "maxLength": 200
+                    "format": "uuid"
                   },
                   "supervisorId": {
                     "type": [
@@ -8877,7 +9047,7 @@
             }
           },
           "404": {
-            "description": "Mahasiswa, jurusan atau kelas tidak ditemukan",
+            "description": "Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {

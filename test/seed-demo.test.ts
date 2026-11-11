@@ -99,16 +99,16 @@ test('still seeds in a month with no cohort in Training', async () => {
 
 test('every Training student gets a demo dosen as pembimbing and a tempat OJT', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ status: studentProfiles.status, ojtPlace: studentProfiles.ojtPlace, supervisorId: studentProfiles.supervisorId }).from(studentProfiles)
+  const rows = await db.select({ status: studentProfiles.status, ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId }).from(studentProfiles)
   const training = rows.filter((r) => r.status === 'training')
   expect(training.length).toBeGreaterThan(0)
-  expect(training.every((r) => r.ojtPlace && r.supervisorId)).toBe(true)
+  expect(training.every((r) => r.ojtPartnerId && r.supervisorId)).toBe(true)
   // The tempat OJT is one of the demo partners, which are hotels and restaurants with an MoU term
   const mitra = await db.select().from(partners)
   expect(new Set(mitra.map((p) => p.type))).toEqual(new Set(['hotel', 'restaurant']))
   expect(mitra.every((p) => p.endDate > p.startDate && p.mouDriveId === null)).toBe(true)
-  expect(training.every((r) => mitra.some((p) => p.name === r.ojtPlace))).toBe(true)
-  expect(rows.filter((r) => r.status !== 'training').every((r) => r.ojtPlace === null && r.supervisorId === null)).toBe(true)
+  expect(training.every((r) => mitra.some((p) => p.id === r.ojtPartnerId))).toBe(true)
+  expect(rows.filter((r) => r.status !== 'training').every((r) => r.ojtPartnerId === null && r.supervisorId === null)).toBe(true)
   const dosen = await db.select({ id: users.id, email: users.email }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
   expect(dosen.length).toBeGreaterThan(1)
   expect(dosen.every((d) => /^dosen\d{2}@demo\.local$/.test(d.email!))).toBe(true)

@@ -3,6 +3,7 @@ import { bigint, check, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, 
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
+import { partners } from '../partners/schema.ts'
 import { termKindEnum } from '../terms/schema.ts'
 
 export const studentStatusEnum = pgEnum('student_status', ['in_house', 'training', 'on_board', 'landbase', 'alumni', 'cuti', 'keluar'])
@@ -49,7 +50,11 @@ export const studentProfiles = pgTable('student_profiles', {
   outstandingBalance: bigint({ mode: 'number' }).generatedAlwaysAs(sql`"total_fee" - "paid_amount"`),
   balanceUpdatedAt: timestamp({ withTimezone: true }),
   balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  // Tempat OJT as free text, unused since 2026-11-12: it is now one of the partners (ojtPartnerId). Left in place so the
+  // release before keeps working; drop it in a later release (ARCHITECTURE.md, Database).
   ojtPlace: text(),
+  // Tempat OJT: the partner (mitra) the student trains at
+  ojtPartnerId: uuid().references(() => partners.id, { onDelete: 'set null' }),
   // Dosen pembimbing: a user with the dosen role, checked in the service
   supervisorId: uuid().references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

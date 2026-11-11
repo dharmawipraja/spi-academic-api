@@ -1,6 +1,7 @@
 import { asc, count, eq } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
 import { env } from '../../env.ts'
 import { AppError } from '../../lib/errors.ts'
 import { driveFileUrl, getDrive } from '../../lib/google-drive.ts'
@@ -21,6 +22,9 @@ export const Partner = z.object({
   mou: z.object({ name: z.string(), url: z.string(), uploadedAt: z.string() }).nullable(),
 }).openapi('Partner')
 export type Partner = z.infer<typeof Partner>
+
+// What a Tempat OJT picker needs; the MoU's dates and document stay with Staf Akademik
+export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).openapi('PartnerOption')
 
 export type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string }
 
@@ -44,6 +48,17 @@ export async function listPartners(q: { page: number; pageSize: number }) {
   const [{ total }] = await db.select({ total: count() }).from(partners)
   const rows = await db.select().from(partners).orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
+}
+
+export async function listPartnerOptions(q: { page: number; pageSize: number }) {
+  const page = await listPartners(q)
+  return { ...page, items: page.items.map(({ id, name, type }) => ({ id, name, type })) }
+}
+
+/** A student's tempat OJT must be one of the partners */
+export async function assertPartner(tx: DbOrTx, id: string): Promise<void> {
+  const [found] = await tx.select({ id: partners.id }).from(partners).where(eq(partners.id, id))
+  if (!found) throw notFound()
 }
 
 export async function createPartner(input: PartnerInput, actor: Actor): Promise<Partner> {

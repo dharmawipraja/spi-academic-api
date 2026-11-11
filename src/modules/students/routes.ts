@@ -79,6 +79,7 @@ const bulkPlacementRoute = createRoute({
     200: { content: json(BulkPlacementResult), description: 'Tempat OJT dan/atau dosen pembimbing diatur; dengan startTraining, mahasiswa In house juga menjadi Training (yang lain dilewati)' },
     400: errors('Dosen pembimbing bukan dosen aktif'),
     ...authErrors,
+    404: errors('Mitra (tempat OJT) tidak ditemukan'),
     422: errors('Data tidak valid'),
   },
 })
@@ -98,6 +99,7 @@ const supervisedPlacementRoute = createRoute({
   responses: {
     200: { content: json(BulkPlacementResult), description: 'Tempat OJT diatur; mahasiswa yang bukan bimbingan dosen ini atau tidak berstatus Training dilewati' },
     ...authErrors,
+    404: errors('Mitra (tempat OJT) tidak ditemukan'),
     422: errors('Data tidak valid'),
   },
 })
@@ -118,7 +120,7 @@ const Fields = {
   email: Email.nullable(),
   phone: Phone.nullable(),
   cohortId: z.uuid().nullable(),
-  ojtPlace: z.string().max(200).nullable(),
+  ojtPartnerId: z.uuid().nullable(),
   supervisorId: z.uuid().nullable(),
 }
 
@@ -139,7 +141,7 @@ const createStudentRoute = createRoute({
         email: Fields.email.optional(),
         phone: Fields.phone.optional(),
         cohortId: Fields.cohortId.optional(),
-        ojtPlace: Fields.ojtPlace.optional(),
+        ojtPartnerId: Fields.ojtPartnerId.optional(),
         supervisorId: Fields.supervisorId.optional(),
       })),
       required: true,
@@ -149,7 +151,7 @@ const createStudentRoute = createRoute({
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
     400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
     ...authErrors,
-    404: errors('Jurusan atau kelas tidak ditemukan'),
+    404: errors('Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan'),
     422: errors('Data tidak valid'),
   },
@@ -168,7 +170,7 @@ const updateRoute = createRoute({
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
     400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
     ...authErrors,
-    404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
+    404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti'),
     422: errors('Data tidak valid'),
   },
@@ -217,6 +219,6 @@ export const studentRoutes = createRouter()
 export const studentMeRoutes = createRouter()
   .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))
   .openapi(supervisedPlacementRoute, async (c) => {
-    const { ids, ojtPlace } = c.req.valid('json')
-    return c.json(await applyBulkPlacement({ ids }, { ojtPlace }, actorOf(c), c.get('user').id), 200)
+    const { ids, ojtPartnerId } = c.req.valid('json')
+    return c.json(await applyBulkPlacement({ ids }, { ojtPartnerId }, actorOf(c), c.get('user').id), 200)
   })

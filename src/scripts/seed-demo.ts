@@ -22,7 +22,7 @@ const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 
 const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
 // Made-up names and places
 const LECTURERS = ['I Made Sudarma', 'Ni Ketut Ariani', 'I Wayan Gunawan', 'Ni Luh Putu Sartika', 'Gede Arya Pratama']
-// The partners (mitra), each with an MoU term; a Training student's tempat OJT is one of their names
+// The partners (mitra), each with an MoU term; a Training student's tempat OJT is one of them
 export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
   { name: 'Hotel Nusa Dua Indah', type: 'hotel', startDate: '2024-01-15', endDate: '2027-01-14' },
   { name: 'Ubud Garden Resort', type: 'hotel', startDate: '2024-07-01', endDate: '2027-06-30' },
@@ -35,7 +35,6 @@ export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
   { name: 'Warung Bukit Ubud', type: 'restaurant', startDate: '2026-01-05', endDate: '2028-01-04' },
   { name: 'Kedai Laut Canggu', type: 'restaurant', startDate: '2026-06-15', endDate: '2027-06-14' },
 ]
-const OJT_PLACES = DEMO_PARTNERS.map((p) => p.name)
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
 // Small seeded PRNG so every run produces the same students
@@ -57,7 +56,7 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
   return db.transaction(async (tx) => {
     // Demo partners have no email to mark them, only their names. Production never has them (seedDemo refuses there),
     // so a real partner that happens to share a name is left alone.
-    if (opts.nodeEnv !== 'production') await tx.delete(partners).where(inArray(partners.name, OJT_PLACES))
+    if (opts.nodeEnv !== 'production') await tx.delete(partners).where(inArray(partners.name, DEMO_PARTNERS.map((p) => p.name)))
     const demo = await tx
       .select({ profileId: studentProfiles.id, userId: users.id })
       .from(studentProfiles)
@@ -102,7 +101,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
       .limit(1)
     if (real) throw new Error('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
     await resetDemo(tx)
-    await tx.insert(partners).values(DEMO_PARTNERS)
+    const partnerIds = (await tx.insert(partners).values(DEMO_PARTNERS).returning({ id: partners.id })).map((p) => p.id)
 
     const jurusanRows = await tx.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).orderBy(jurusan.code)
     const wanted = ['FBP', 'FBS', 'HK'].map((code) => jurusanRows.find((j) => j.code === code))
@@ -148,7 +147,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           await tx.insert(studentProfiles).values({
             userId, nim, jurusanId: j.id, level, gender, intakeYear: year, status, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt,
-            ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPlace: pick(OJT_PLACES) } : {}),
+            ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPartnerId: pick(partnerIds) } : {}),
           })
           created++
         }

@@ -9,9 +9,9 @@ import { actorOf } from '../../lib/request.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { partnerTypeEnum } from './schema.ts'
-import { Partner, createPartner, listPartners, updatePartner, uploadMou } from './service.ts'
+import { Partner, PartnerOption, createPartner, listPartnerOptions, listPartners, updatePartner, uploadMou } from './service.ts'
 
-// The whole module is Staf Akademik's
+// The module is Staf Akademik's, apart from the names a dosen picks a Tempat OJT from
 const common = { tags: ['partners'], security, middleware: allow('staf_akademik') }
 const Fields = z.object({ name: Name, type: z.enum(partnerTypeEnum.enumValues), startDate: z.iso.date(), endDate: z.iso.date() })
 const TERM = 'Tanggal berakhir sebelum tanggal mulai'
@@ -22,6 +22,15 @@ const listRoute = createRoute({
   path: '/',
   request: { query: PaginationQuery },
   responses: { 200: { content: json(pageSchema(Partner).openapi('PartnerPage')), description: 'Daftar mitra, urut nama' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+const optionsRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik', 'dosen'),
+  method: 'get',
+  path: '/options',
+  request: { query: PaginationQuery },
+  responses: { 200: { content: json(pageSchema(PartnerOption).openapi('PartnerOptionPage')), description: 'Nama dan jenis mitra, urut nama, untuk pilihan Tempat OJT' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const createPartnerRoute = createRoute({
@@ -63,6 +72,7 @@ const mouRoute = createRoute({
 
 export const partnerRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listPartners(c.req.valid('query')), 200))
+  .openapi(optionsRoute, async (c) => c.json(await listPartnerOptions(c.req.valid('query')), 200))
   .openapi(createPartnerRoute, async (c) => c.json(await createPartner(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updatePartner(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(mouRoute, async (c) => c.json(await uploadMou(c.req.valid('param').id, c.req.valid('form').file, actorOf(c)), 200))

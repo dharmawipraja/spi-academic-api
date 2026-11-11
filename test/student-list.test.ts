@@ -3,7 +3,7 @@ import { createApp } from '../src/app.ts'
 import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeDosen, makeStudent, readXlsx } from './helpers.ts'
+import { call, cookieFor, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 
 const app = createApp()
 const M = 4_500_000
@@ -157,11 +157,17 @@ test('the Dosen pembimbing filter shows who each dosen supervises', async () => 
 test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last, either way', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const ketut = await makeDosen({ name: 'Ketut Ardana' })
-  await db.update(studentProfiles).set({ supervisorId: ketut.id, ojtPlace: 'Ubud Garden Resort' }).where(eq(studentProfiles.nim, '26FBS1002'))
-  await db.update(studentProfiles).set({ supervisorId: made.id, ojtPlace: 'Kuta Harbour Hotel' }).where(eq(studentProfiles.nim, '26HK1002'))
+  const ubud = await makePartner('Ubud Garden Resort')
+  const kuta = await makePartner('Kuta Harbour Hotel')
+  await db.update(studentProfiles).set({ supervisorId: ketut.id, ojtPartnerId: ubud.id }).where(eq(studentProfiles.nim, '26FBS1002'))
+  await db.update(studentProfiles).set({ supervisorId: made.id, ojtPartnerId: kuta.id }).where(eq(studentProfiles.nim, '26HK1002'))
   const firstThree = async (qs: string) => (await list(qs)).items.slice(0, 3).map((s: { nim: string }) => s.nim)
   expect(await firstThree('?sort=supervisor')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
   expect(await firstThree('?sort=supervisor&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])
-  expect(await firstThree('?sort=ojtPlace')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
-  expect(await firstThree('?sort=ojtPlace&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])
+  expect(await firstThree('?sort=ojtPartner')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
+  expect(await firstThree('?sort=ojtPartner&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])
+  // The list and the download name the partner
+  expect((await list('?sort=ojtPartner')).items[0].ojtPartner).toEqual({ id: kuta.id, name: 'Kuta Harbour Hotel' })
+  const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?sort=ojtPartner', { cookie }))
+  expect(sheet[1].slice(16, 18)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
 })
