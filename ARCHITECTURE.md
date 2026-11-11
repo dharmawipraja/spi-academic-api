@@ -24,7 +24,7 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
                     └──────────┬──────────┘
                     ┌──────────▼──────────┐
                     │ api (Hono, Node 24) │──► Sentry (errors, personal data stripped)
-                    └───┬─────────────┬───┘──► Google Drive (laporan akhir PDFs)
+                    └───┬─────────────┬───┘──► Google Drive (laporan akhir and MoU PDFs)
                         │             │   ──► Gmail (new employees' temporary passwords)
                         │             │
             ┌───────────▼───┐   ┌─────▼──────────────┐
@@ -184,7 +184,7 @@ src/
 - When a login email doesn't exist, the code still verifies against a dummy argon2 hash, so the response takes as long as a real wrong password and doesn't reveal which emails exist.
 - Failed logins are limited to 5 per account per 15 minutes. When the identifier matches an account, the count is kept against the user ID, so a student's email and NIMs share one limit. When it matches nothing, the count is kept against the identifier, trimmed and lowercased.
 - Failed logins are also limited to 50 per IP address per 15 minutes, so one address can't spray guesses across many accounts. IPv6 addresses count per /64, because one customer holds a whole /64. The limit is high because a whole campus Wi-Fi shares one address. It's counted in the API's memory (`src/lib/attempt-limiter.ts`), so a restart clears it. It keeps at most 50,000 addresses, dropping the oldest first. It has to move to Postgres if the API ever runs as more than one process. The address comes from the first entry of `X-Forwarded-For`. The web container's Caddy replaces that header with the client address it reads from Coolify's proxy, right to left and trusting only private addresses (`academic-web/Caddyfile`), so a client can't fake it. Caddy also sends `PROXY_SECRET`, and the API trusts the header only on requests that carry it (`src/lib/request.ts`), so another container on Coolify's network can't fake it either. A CDN proxy in front (Cloudflare's orange cloud) would make every visitor share its addresses, so the DNS record stays DNS-only. State-changing requests with a foreign `Origin` header get a 403.
-- Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public. The one exception is the laporan akhir, which go to Google Drive (§8): whoever the Drive folder is shared with can open them, so share it as Viewer, and only with people who may see every laporan.
+- Files the system keeps (payment proofs, applicant documents, submissions, materials) go through `saveUpload` (10 MB limit, extension and file-signature check). They're only read back through `GET /api/files/{id}` with `canReadFile`, and are never public. The two exceptions are the laporan akhir and the partners' MoU documents, which go to Google Drive (§8), each in its own folder. Whoever a folder is shared with can open every file in it, so share it as Viewer, and only with people who may see all of them.
 - Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter.
 - Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings.
 - A new employee's temporary password may be emailed only to that account's own address (Pegawai → Tambah, ticked by default), through SPI's Gmail. The email goes out after the account is saved, so a failed send never undoes the account: the admin still sees the password once and hands it over in person.
@@ -220,9 +220,10 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `LOG_DIR` | api | unset | Also write the log to daily files here (`/data/logs` in production) |
 | `SENTRY_DSN` | api | unset | Turns Sentry on |
 | `SENTRY_ENVIRONMENT` | api, web | `production` | Tags events |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | api | unset | The Google OAuth client (type Desktop app) the laporan Drive uses |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | api | unset | The Google OAuth client (type Desktop app) the Drive uploads use |
 | `GOOGLE_REFRESH_TOKEN` | api | unset | From `pnpm drive:auth`, signed in as the Drive's owner; unset means uploads answer "Google Drive belum diatur" |
 | `GOOGLE_DRIVE_FOLDER` | api | `Akademik/Laporan-Mahasiswa` | The folder path in My Drive; the app makes it on the first upload |
+| `GOOGLE_DRIVE_MOU_FOLDER` | api | `Akademik/MoU-Mitra` | The folder for the partners' MoU documents, made the same way |
 | `GMAIL_REFRESH_TOKEN` | api | unset | From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out and the admin hands passwords over in person |
 | `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
 | `API_UPSTREAM` | web (Caddy) | none | The API container on Coolify's network, e.g. `api-<uuid>:3000` |
@@ -253,7 +254,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 - Coolify backs up the database and the uploads volume every night at 02:00 WITA (`0 18 * * *`, because the server clock is UTC), keeps 14 days on the VPS, and copies them to S3-compatible storage off the server. It alerts the owner when a backup fails or a day passes without one.
 - Every API deploy also dumps the database before migrating (`compose.coolify.yml`'s `backup` service), kept 14 days on the VPS, for undoing a bad migration.
 - The S3 destination is the owner's decision. Until it's set up, backups exist only on the VPS: write it down as an open risk.
-- Laporan akhir aren't on the server: they go to Google Drive (`src/lib/google-drive.ts`, plain fetch, scope `drive.file`, so the app only sees what it made). The database keeps the Drive file id and name. Who can open them is the folder's Drive sharing. Drive holds the only copy and the backups don't cover it: a replaced or removed laporan sits in the Drive owner's trash for 30 days, then it's gone. A dead Google sign-in shows as "Akses Google Drive perlu diatur ulang" and reaches Sentry; the API checks it every 6 hours.
+- Laporan akhir aren't on the server: they go to Google Drive (`src/lib/google-drive.ts`, plain fetch, scope `drive.file`, so the app only sees what it made). The database keeps the Drive file id and name. Who can open them is the folder's Drive sharing. Drive holds the only copy and the backups don't cover it: a replaced or removed laporan sits in the Drive owner's trash for 30 days, then it's gone. A dead Google sign-in shows as "Akses Google Drive perlu diatur ulang" and reaches Sentry; the API checks it every 6 hours. The partners' MoU documents (Mitra page) go to Drive the same way, into the `GOOGLE_DRIVE_MOU_FOLDER` folder.
 - How to restore is in `deploy/README.md`: stop the API, restore the database and the uploads, then redeploy the API so migrations run. It was tested on 2026-11-07 with the previous setup and must be tested again on Coolify before go-live, then after any change to the backups, the restore steps or the Postgres version.
 - Backups don't include Coolify's environment variables. Keep a copy of them in a password manager, because a new server needs the domain, the Google and Gmail tokens and the Sentry DSNs.
 

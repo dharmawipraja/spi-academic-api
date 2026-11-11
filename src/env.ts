@@ -24,6 +24,8 @@ const schema = z.object({
   // From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out
   GMAIL_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
   GOOGLE_DRIVE_FOLDER: z.string().min(1).default('Akademik/Laporan-Mahasiswa'),
+  // The partners' MoU documents, kept apart from the laporan
+  GOOGLE_DRIVE_MOU_FOLDER: z.string().min(1).default('Akademik/MoU-Mitra'),
   // Shared with the web container's Caddy; only requests carrying it may set the client address (src/lib/request.ts)
   PROXY_SECRET: z
     .string()

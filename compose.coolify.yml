@@ -58,6 +58,7 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REFRESH_TOKEN: ${GOOGLE_REFRESH_TOKEN:-}
       GOOGLE_DRIVE_FOLDER: ${GOOGLE_DRIVE_FOLDER:-Akademik/Laporan-Mahasiswa}
+      GOOGLE_DRIVE_MOU_FOLDER: ${GOOGLE_DRIVE_MOU_FOLDER:-Akademik/MoU-Mitra}
       GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
     volumes:
       - uploads:/data/uploads

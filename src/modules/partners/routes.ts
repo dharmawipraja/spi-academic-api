@@ -1,0 +1,68 @@
+import type { MiddlewareHandler } from 'hono'
+import { createRoute, z } from '@hono/zod-openapi'
+import { createRouter } from '../../lib/errors.ts'
+import { Name } from '../../lib/fields.ts'
+import { uploadLimit } from '../../lib/import-routes.ts'
+import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
+import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { actorOf } from '../../lib/request.ts'
+import type { AppEnv } from '../../types.ts'
+import { allow } from '../auth/middleware.ts'
+import { partnerTypeEnum } from './schema.ts'
+import { Partner, createPartner, listPartners, updatePartner, uploadMou } from './service.ts'
+
+// The whole module is Staf Akademik's
+const common = { tags: ['partners'], security, middleware: allow('staf_akademik') }
+const Fields = z.object({ name: Name, type: z.enum(partnerTypeEnum.enumValues), startDate: z.iso.date(), endDate: z.iso.date() })
+const TERM = 'Tanggal berakhir sebelum tanggal mulai'
+
+const listRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/',
+  request: { query: PaginationQuery },
+  responses: { 200: { content: json(pageSchema(Partner).openapi('PartnerPage')), description: 'Daftar mitra, urut nama' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+const createPartnerRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/',
+  request: { body: { content: json(Fields), required: true } },
+  responses: { 201: { content: json(Partner), description: 'Mitra dibuat' }, 400: errors(TERM), ...authErrors, 422: errors('Data tidak valid') },
+})
+
+const updateRoute = createRoute({
+  ...common,
+  method: 'patch',
+  path: '/{id}',
+  request: { params: IdParam, body: { content: json(Fields.partial()), required: true } },
+  responses: { 200: { content: json(Partner), description: 'Mitra diperbarui' }, 400: errors(TERM), ...authErrors, 404: errors('Mitra tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const mouRoute = createRoute({
+  ...common,
+  middleware: [...allow('staf_akademik'), uploadLimit] as MiddlewareHandler<AppEnv>[],
+  method: 'post',
+  path: '/{id}/mou',
+  request: {
+    params: IdParam,
+    body: { content: { 'multipart/form-data': { schema: z.object({ file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }) }) } }, required: true },
+  },
+  responses: {
+    200: { content: json(Partner), description: 'Dokumen MoU diunggah ke Google Drive; yang lama, bila ada, dipindah ke sampah Drive' },
+    ...authErrors,
+    404: errors('Mitra tidak ditemukan'),
+    413: errors('File lebih dari 10 MB'),
+    415: errors('Dokumen MoU harus berupa PDF'),
+    422: errors('Data tidak valid'),
+    502: errors('Google Drive tidak bisa dihubungi'),
+    503: errors('Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh'),
+  },
+})
+
+export const partnerRoutes = createRouter()
+  .openapi(listRoute, async (c) => c.json(await listPartners(c.req.valid('query')), 200))
+  .openapi(createPartnerRoute, async (c) => c.json(await createPartner(c.req.valid('json'), actorOf(c)), 201))
+  .openapi(updateRoute, async (c) => c.json(await updatePartner(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
+  .openapi(mouRoute, async (c) => c.json(await uploadMou(c.req.valid('param').id, c.req.valid('form').file, actorOf(c)), 200))

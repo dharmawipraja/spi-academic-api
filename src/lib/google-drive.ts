@@ -147,6 +147,10 @@ export function driveFromEnv(e: DriveEnv): Drive {
   return createGoogleDrive({ clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET, refreshToken: e.GOOGLE_REFRESH_TOKEN, folderPath: e.GOOGLE_DRIVE_FOLDER })
 }
 
-let shared: Drive | undefined
-/** The one Drive client for this process, so the access token and folder id are reused across uploads */
-export const getDrive = (): Drive => (shared ??= driveFromEnv(env))
+const shared = new Map<string, Drive>()
+/** One Drive client per folder for this process, so the access token and folder id are reused across uploads */
+export function getDrive(folderPath = env.GOOGLE_DRIVE_FOLDER): Drive {
+  let drive = shared.get(folderPath)
+  if (!drive) shared.set(folderPath, (drive = driveFromEnv({ ...env, GOOGLE_DRIVE_FOLDER: folderPath })))
+  return drive
+}

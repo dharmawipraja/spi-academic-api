@@ -141,6 +141,13 @@
       "when": 1794412907705,
       "tag": "0019_student_intake_term_optional",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1794412908000,
+      "tag": "0020_partners",
+      "breakpoints": true
     }
   ]
 }

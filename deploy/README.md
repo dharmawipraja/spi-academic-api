@@ -114,6 +114,8 @@ Before go-live, run through [Restore](#restore) once on a copy, and write the re
 
 Laporan akhir from the Wisuda page go to Google Drive, into **Akademik/Laporan-Mahasiswa** in the Drive of one Google account (yours for now, SPI's later). The server keeps only each file's Drive id and name. It signs in to Google with a refresh token from a one-time sign-in; nobody has to stay logged in on the server.
 
+MoU documents from the Mitra page go to the same Drive, into **Akademik/MoU-Mitra**. The app makes that folder on the first MoU upload, and everything below applies to it too.
+
 Once, in the [Google Cloud console](https://console.cloud.google.com/), with any Google account:
 
 1. Create a project, for example "SPI Akademik", and enable the **Google Drive API** under APIs & Services.
@@ -125,7 +127,7 @@ Then, on your laptop (it needs a browser):
 
 5. In `academic-api/.env`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and run `pnpm drive:auth`. Open the link it prints, sign in with **the Google account whose Drive should hold the laporan**, and allow access, with the Google Drive box ticked. The script makes the folder, uploads a test file and moves it to the trash, then prints the folder's link and `GOOGLE_REFRESH_TOKEN=...`. Don't put that token in your laptop's `.env`: with it, your dev API would upload into the real folder.
 6. In Coolify, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` in the API resource's environment variables and redeploy it. The token is a password: keep it out of chats and repos.
-7. Share **Akademik/Laporan-Mahasiswa** with whoever should open laporan, as **Viewer**: every laporan is in it, and an Editor could delete them. The Wisuda page's "Buka di Drive" links work for them.
+7. Share **Akademik/Laporan-Mahasiswa** with whoever should open laporan, as **Viewer**: every laporan is in it, and an Editor could delete them. The Wisuda page's "Buka di Drive" links work for them. Share **Akademik/MoU-Mitra** the same way with whoever should read the MoUs.
 
 Keep in mind:
 
@@ -194,7 +196,7 @@ Coolify alerts on a failed backup, and on a day with no database backup.
 
 Two things aren't in any backup:
 
-- The laporan akhir. They live in Google Drive. A replaced laporan goes to the Drive owner's trash, which Google empties after 30 days.
+- The laporan akhir and the MoU documents. They live in Google Drive. A replaced one goes to the Drive owner's trash, which Google empties after 30 days.
 - Coolify's environment variables. Keep a copy of both resources' variables in a password manager. A new server needs the domain, the Google and Gmail tokens and the Sentry DSNs. The database passwords can be new ones.
 
 ## Monitoring
