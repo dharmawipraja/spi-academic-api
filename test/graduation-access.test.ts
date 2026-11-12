@@ -11,6 +11,7 @@ const routes: [string, string, object?][] = [
   ['PATCH', `/api/graduation-rounds/${id}`, {}],
   ['GET', `/api/graduation-rounds/${id}/candidates`],
   ['POST', `/api/graduation-rounds/${id}/close`],
+  ['GET', `/api/graduation-rounds/${id}/close-preview`],
   ['GET', `/api/graduation-rounds/${id}/export`],
   ['GET', '/api/graduation-candidates/waiting'],
   ['POST', '/api/graduation-candidates', {}],

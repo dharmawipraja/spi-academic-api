@@ -1329,11 +1329,42 @@
           },
           "carried": {
             "type": "integer"
+          },
+          "alumni": {
+            "type": "integer"
           }
         },
         "required": [
           "graduated",
-          "carried"
+          "carried",
+          "alumni"
+        ]
+      },
+      "RoundClosePreview": {
+        "type": "object",
+        "properties": {
+          "wisuda": {
+            "type": "integer"
+          },
+          "tidakIkut": {
+            "type": "integer"
+          },
+          "keluarWisuda": {
+            "type": "integer"
+          },
+          "becomeAlumni": {
+            "type": "integer"
+          },
+          "keepAlumni": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wisuda",
+          "tidakIkut",
+          "keluarWisuda",
+          "becomeAlumni",
+          "keepAlumni"
         ]
       },
       "JurusanPage": {
@@ -6899,7 +6930,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Gelombang ditutup: Wisuda menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya",
+            "description": "Gelombang ditutup: Wisuda menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni",
             "content": {
               "application/json": {
                 "schema": {
@@ -6940,6 +6971,81 @@
           },
           "409": {
             "description": "Gelombang sudah ditutup, atau belum bisa ditutup; details.pending dan details.unpaidTuition berisi nama mahasiswanya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds/{id}/close-preview": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Yang akan terjadi saat gelombang ditutup, sebelum dikonfirmasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundClosePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gelombang sudah ditutup",
             "content": {
               "application/json": {
                 "schema": {

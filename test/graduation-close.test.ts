@@ -1,18 +1,21 @@
 import { expect, test } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
+import { witaDate } from '../src/lib/time.ts'
+import { closeRound } from '../src/modules/graduation/close.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
+import type { AlumniStatus } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 const OPEN = { paymentDeadline: '2099-03-31' }
 let nim = 1000
-const candidate = async (opts: { roundId: string; name: string; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut'; reason?: string; owes?: number }) => {
-  const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0 })
+const candidate = async (opts: { roundId: string; name: string; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut'; reason?: string; owes?: number; alumni?: { alumniStatus: AlumniStatus; workplace?: string; alumniSince?: string } }) => {
+  const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0, ...(opts.alumni && { status: 'lulus' as const, ...opts.alumni }) })
   return makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, status: opts.status, reason: opts.reason })
 }
 const close = async (id: string) => call(app, 'POST', `/api/graduation-rounds/${id}/close`, { cookie: await cookieFor(app) })
@@ -46,7 +49,7 @@ test('closing graduates the Wisuda students and moves the rest to waiting, keepi
   const skipper = await candidate({ roundId: round.id, name: 'Fajar', status: 'tidak_ikut', feePaid: true, reason: 'Kerja di luar daerah' })
   const res = await close(round.id)
   expect(res.status).toBe(200)
-  expect(await res.json()).toEqual({ graduated: 1, carried: 1 })
+  expect(await res.json()).toEqual({ graduated: 1, carried: 1, alumni: 2 })
 
   expect(await row(graduate.id)).toMatchObject({ status: 'sudah_diwisuda', roundId: round.id })
   expect(await row(skipper.id)).toMatchObject({ status: 'calon', roundId: null, reason: null })
@@ -92,4 +95,40 @@ test('the download lists the round as filtered', async () => {
   // The search box narrows it too, like the page
   const searched = await readXlsx(await call(app, 'GET', `/api/graduation-rounds/${round.id}/export?search=made`, { cookie: await cookieFor(app) }))
   expect(searched.slice(1).map((r) => r[1])).toEqual(['Made'])
+})
+
+const alumniOf = async (profileId: string) => {
+  const [p] = await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId))
+  return { status: p.alumniStatus, since: p.alumniSince, workplace: p.workplace }
+}
+
+test('closing makes everyone Alumni that day, except those staff already placed; the preview says so first', async () => {
+  const round = await makeRound(OPEN)
+  const eka = await candidate({ roundId: round.id, name: 'Eka', status: 'wisuda', feePaid: true })
+  const fajar = await candidate({ roundId: round.id, name: 'Fajar', status: 'tidak_ikut', reason: 'Kerja di luar daerah' })
+  const gita = await candidate({ roundId: round.id, name: 'Gita', status: 'wisuda', feePaid: true, alumni: { alumniStatus: 'landbase', workplace: 'The Mulia Resort', alumniSince: '2027-01-05' } })
+  const hadi = await makeStudent({ nim: '24FBS2001', jurusan: 'FBS', level: 'd1', name: 'Hadi', status: 'lulus' })
+  await makeCandidate({ profileId: hadi.profileId, status: 'dikeluarkan', reason: 'Tidak akan ikut' })
+
+  const preview = await call(app, 'GET', `/api/graduation-rounds/${round.id}/close-preview`, { cookie: await cookieFor(app) })
+  expect(await preview.json()).toEqual({ wisuda: 2, tidakIkut: 1, keluarWisuda: 1, becomeAlumni: 3, keepAlumni: 1 })
+
+  expect(await (await close(round.id)).json()).toEqual({ graduated: 2, carried: 1, alumni: 3 })
+  const today = witaDate(new Date())
+  for (const id of [eka.studentProfileId, fajar.studentProfileId, hadi.profileId]) expect(await alumniOf(id)).toEqual({ status: 'alumni', since: today, workplace: null })
+  expect(await alumniOf(gita.studentProfileId)).toEqual({ status: 'landbase', since: '2027-01-05', workplace: 'The Mulia Resort' })
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.alumni_updated'))).toHaveLength(3)
+})
+
+test('a later close leaves an earlier Status alumni alone', async () => {
+  const first = await makeRound({ ...OPEN, name: 'Gelombang 1' })
+  const skipper = await candidate({ roundId: first.id, name: 'Fajar', status: 'tidak_ikut', feePaid: true, reason: 'Sakit' })
+  const out = await makeStudent({ nim: '24FBS2001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  await makeCandidate({ profileId: out.profileId, status: 'dikeluarkan', reason: 'Tidak akan ikut' })
+  await closeRound(first.id, { id: null, ip: null }, new Date('2027-07-20T02:00:00Z'))
+  const second = await makeRound({ ...OPEN, name: 'Gelombang 2' })
+  await db.update(graduationCandidates).set({ roundId: second.id, status: 'wisuda' }).where(eq(graduationCandidates.id, skipper.id))
+  expect(await closeRound(second.id, { id: null, ip: null }, new Date('2028-01-15T02:00:00Z'))).toEqual({ graduated: 1, carried: 0, alumni: 0 })
+  expect((await alumniOf(skipper.studentProfileId)).since).toBe('2027-07-20')
+  expect((await alumniOf(out.profileId)).since).toBe('2027-07-20')
 })

@@ -1,22 +1,66 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { studentProfiles } from '../students/schema.ts'
 import { selectCandidates } from './candidates.ts'
 import { lockRounds } from './rounds.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
 import { tuitionLunas } from './status.ts'
 
-export const CloseResult = z.object({ graduated: z.number().int(), carried: z.number().int() }).openapi('RoundCloseResult')
+export const CloseResult = z.object({ graduated: z.number().int(), carried: z.number().int(), alumni: z.number().int() }).openapi('RoundCloseResult')
+
+export const ClosePreview = z.object({
+  wisuda: z.number().int(),
+  tidakIkut: z.number().int(),
+  keluarWisuda: z.number().int(),
+  becomeAlumni: z.number().int(),
+  keepAlumni: z.number().int(),
+}).openapi('RoundClosePreview')
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** What closing would do, counted once for both the preview and the close so they cannot disagree. */
+async function closingPlan(tx: Tx | typeof db, id: string) {
+  const inRound = await tx
+    .select({ profileId: graduationCandidates.studentProfileId, state: graduationCandidates.status, alumniStatus: studentProfiles.alumniStatus })
+    .from(graduationCandidates)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
+    .where(eq(graduationCandidates.roundId, id))
+  const out = await tx
+    .select({ profileId: graduationCandidates.studentProfileId })
+    .from(graduationCandidates)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
+    .where(and(eq(graduationCandidates.status, 'dikeluarkan'), isNull(studentProfiles.alumniStatus)))
+  const becomeIds = [...inRound.filter((r) => !r.alumniStatus).map((r) => r.profileId), ...out.map((r) => r.profileId)]
+  const counts: z.infer<typeof ClosePreview> = {
+    wisuda: inRound.filter((r) => r.state === 'wisuda').length,
+    tidakIkut: inRound.filter((r) => r.state === 'tidak_ikut').length,
+    keluarWisuda: out.length,
+    becomeAlumni: becomeIds.length,
+    keepAlumni: inRound.filter((r) => r.alumniStatus).length,
+  }
+  return { counts, becomeIds }
+}
+
+/** The numbers staff see before they confirm Tutup gelombang. */
+export async function previewClose(id: string): Promise<z.infer<typeof ClosePreview>> {
+  const [round] = await db.select().from(graduationRounds).where(eq(graduationRounds.id, id))
+  if (!round) throw new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
+  if (round.closedAt) throw new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup')
+  return (await closingPlan(db, id)).counts
+}
 
 /**
  * Tutup gelombang, after the ceremony. Only when every student is Wisuda (with biaya kuliah still lunas) or Tidak ikut
  * with a reason. Wisuda become Sudah diwisuda; Tidak ikut go back to waiting for the next round, keeping their fee
- * tick. What each ended as is kept per round.
+ * tick. What each ended as is kept per round. Every student of the round, and every Keluar wisuda student, with no
+ * Status alumni yet becomes Alumni on the closing day.
  */
-export async function closeRound(id: string, actor: Actor): Promise<z.infer<typeof CloseResult>> {
+export async function closeRound(id: string, actor: Actor, now = new Date()): Promise<z.infer<typeof CloseResult>> {
   return db.transaction(async (tx) => {
     await lockRounds(tx)
     const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
@@ -31,6 +75,7 @@ export async function closeRound(id: string, actor: Actor): Promise<z.infer<type
       throw new AppError(409, 'ROUND_NOT_READY', 'Gelombang belum bisa ditutup: masih ada mahasiswa yang belum Wisuda atau Tidak ikut, atau biaya kuliahnya belum lunas', { pending, unpaidTuition })
     }
 
+    const { becomeIds } = await closingPlan(tx, id)
     const graduates = rows.filter((r) => r.c.status === 'wisuda')
     const skippers = rows.filter((r) => r.c.status === 'tidak_ikut')
     if (rows.length) {
@@ -39,12 +84,19 @@ export async function closeRound(id: string, actor: Actor): Promise<z.infer<type
         ...skippers.map((r) => ({ roundId: id, studentProfileId: r.c.studentProfileId, outcome: 'tidak_ikut' as const, reason: r.c.reason })),
       ])
     }
-    const now = new Date()
     if (graduates.length) await tx.update(graduationCandidates).set({ status: 'sudah_diwisuda', updatedAt: now }).where(inArray(graduationCandidates.id, graduates.map((r) => r.c.id)))
     // Their reason lives on in the round's results; as waiting candidates they carry none
     if (skippers.length) await tx.update(graduationCandidates).set({ status: 'calon', roundId: null, reason: null, updatedAt: now }).where(inArray(graduationCandidates.id, skippers.map((r) => r.c.id)))
     await tx.update(graduationRounds).set({ closedAt: now, updatedAt: now }).where(eq(graduationRounds.id, id))
-    const result = { graduated: graduates.length, carried: skippers.length }
+    // The WHERE re-checks the Status alumni, so one staff set a moment ago is never overwritten
+    const alumniSince = witaDate(now)
+    const placed = becomeIds.length
+      ? await tx.update(studentProfiles).set({ alumniStatus: 'alumni', alumniSince, updatedAt: now }).where(and(inArray(studentProfiles.id, becomeIds), isNull(studentProfiles.alumniStatus))).returning({ id: studentProfiles.id })
+      : []
+    for (const p of placed) {
+      await recordAudit({ actorId: actor.id, action: 'student.alumni_updated', entityType: 'student', entityId: p.id, before: { alumniStatus: null }, after: { alumniStatus: 'alumni', alumniSince, roundId: id }, ip: actor.ip }, tx)
+    }
+    const result = { graduated: graduates.length, carried: skippers.length, alumni: placed.length }
     await recordAudit({ actorId: actor.id, action: 'graduation.round_closed', entityType: 'graduation_round', entityId: id, after: { name: round.name, ...result }, ip: actor.ip }, tx)
     return result
   })

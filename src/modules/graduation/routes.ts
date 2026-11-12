@@ -9,7 +9,7 @@ import type { AppEnv } from '../../types.ts'
 import { allow, requireAuth } from '../auth/middleware.ts'
 import { ActionResult, CandidateAction, Reason, applyAction, removeCandidate } from './actions.ts'
 import { CancelLulusBody, Candidate, cancelLulus, exportCandidates, listCandidates, listWaiting, uploadLaporan } from './candidates.ts'
-import { CloseResult, closeRound } from './close.ts'
+import { ClosePreview, CloseResult, closeRound, previewClose } from './close.ts'
 import { MyGraduation, myGraduation } from './me.ts'
 import { RoundInput, RoundList, RoundSummary, createRound, listRounds, updateRound } from './rounds.ts'
 import { GraduationStatus } from './status.ts'
@@ -65,10 +65,23 @@ const closeRoundRoute = createRoute({
   path: '/{id}/close',
   request: { params: IdParam },
   responses: {
-    200: { content: json(CloseResult), description: 'Gelombang ditutup: Wisuda menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya' },
+    200: { content: json(CloseResult), description: 'Gelombang ditutup: Wisuda menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni' },
     ...authErrors,
     404: errors('Gelombang tidak ditemukan'),
     409: errors('Gelombang sudah ditutup, atau belum bisa ditutup; details.pending dan details.unpaidTuition berisi nama mahasiswanya'),
+  },
+})
+
+const closePreviewRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/{id}/close-preview',
+  request: { params: IdParam },
+  responses: {
+    200: { content: json(ClosePreview), description: 'Yang akan terjadi saat gelombang ditutup, sebelum dikonfirmasi' },
+    ...authErrors,
+    404: errors('Gelombang tidak ditemukan'),
+    409: errors('Gelombang sudah ditutup'),
   },
 })
 
@@ -181,4 +194,5 @@ export const graduationRoundRoutes = createRouter()
   .openapi(updateRoundRoute, async (c) => c.json(await updateRound(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(roundCandidatesRoute, async (c) => c.json(await listCandidates(c.req.valid('param').id), 200))
   .openapi(closeRoundRoute, async (c) => c.json(await closeRound(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(closePreviewRoute, async (c) => c.json(await previewClose(c.req.valid('param').id), 200))
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportCandidates(c.req.valid('param').id, c.req.valid('query')), 'daftar-wisuda.xlsx') as never)
