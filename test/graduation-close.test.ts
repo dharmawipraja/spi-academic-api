@@ -89,9 +89,9 @@ test('the download lists the round as filtered', async () => {
   expect(res.status).toBe(200)
   const rows = await readXlsx(res)
   expect(rows[0]).toEqual(['NIM', 'Nama', 'Jurusan', 'Program', 'No HP', 'Biaya kuliah', 'Biaya wisuda', 'Status wisuda', 'Alasan'])
-  expect(rows.slice(1).map((r) => r.slice(1, 8))).toEqual([['Komang', 'FBS', 'D1', '', 'Lunas', 'Belum', 'Belum bayar']])
+  expect(rows.slice(1).map((r) => r.slice(1, 8))).toEqual([['Komang', 'FBS', 'D1', '', 'Lunas', 'Belum', 'Bisa wisuda']])
   const all = await readXlsx(await call(app, 'GET', `/api/graduation-rounds/${round.id}/export`, { cookie: await cookieFor(app) }))
-  expect(all.slice(1).map((r) => [r[1], r[5], r[6], r[7]])).toEqual([['Komang', 'Lunas', 'Belum', 'Belum bayar'], ['Made', '4500000', 'Sudah', 'Sudah bayar']])
+  expect(all.slice(1).map((r) => [r[1], r[5], r[6], r[7]])).toEqual([['Komang', 'Lunas', 'Belum', 'Bisa wisuda'], ['Made', '4500000', 'Sudah', 'Bisa wisuda']])
   // The search box narrows it too, like the page
   const searched = await readXlsx(await call(app, 'GET', `/api/graduation-rounds/${round.id}/export?search=made`, { cookie: await cookieFor(app) }))
   expect(searched.slice(1).map((r) => r[1])).toEqual(['Made'])

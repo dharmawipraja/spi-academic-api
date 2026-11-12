@@ -8,17 +8,19 @@ import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { graduationCandidates } from '../graduation/schema.ts'
+import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../graduation/status.ts'
 import { partners } from '../partners/schema.ts'
 import { NO_SUPERVISOR, PAYMENTS, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
-import { GENDER_LABELS, STUDENT_STATUS_LABELS, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
-import { StudentSummary, selectSummaries, supervisorUser, view } from './service.ts'
+import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
 
 export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt'])
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -62,6 +64,7 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .groupBy(expr)
   return new Map(rows.map((r) => [r.value, r.count]))
 }
@@ -80,7 +83,7 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets'][
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, allJurusan] = await Promise.all([
+  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, allJurusan] = await Promise.all([
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
@@ -88,6 +91,8 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'payment', paymentOf),
     facetCounts(f, 'gender', sql<string>`${studentProfiles.gender}::text`),
     supervisorFacet(f),
+    facetCounts(f, 'wisuda', wisudaStatusSql),
+    facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])
   return {
@@ -99,6 +104,8 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     payment: withZeros(PAYMENTS, payment),
     gender: withZeros(genderEnum.enumValues, gender),
     supervisor,
+    wisuda: withZeros(WISUDA_STATUSES, wisuda),
+    alumni: withZeros(alumniStatusEnum.enumValues, alumni),
   }
 }
 
@@ -115,6 +122,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       .from(studentProfiles)
       .innerJoin(users, eq(users.id, studentProfiles.userId))
       .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+      .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
       // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
       .where(studentWhere(q, 'payment')),
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
@@ -122,7 +130,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
   ])
   const shown = (v: (typeof PAYMENTS)[number]) => !q.payment?.length || q.payment.includes(v)
   const total = (shown('lunas') ? t.lunas : 0) + (shown('belum') ? t.belumLunas : 0) + (shown('belum_diisi') ? t.belumDiisi : 0)
-  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
+  return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
 }
 
 const EXPORT_COLUMNS: Column[] = [
@@ -135,6 +143,12 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'level', header: 'Program', example: '' },
   { key: 'jurusan', header: 'Jurusan', example: '' },
   { key: 'status', header: 'Status perkuliahan', example: '' },
+  { key: 'statusSince', header: 'Sejak', example: '' },
+  { key: 'wisuda', header: 'Status wisuda', example: '' },
+  { key: 'round', header: 'Gelombang', example: '' },
+  { key: 'alumni', header: 'Status alumni', example: '' },
+  { key: 'workplace', header: 'Tempat kerja', example: '' },
+  { key: 'alumniSince', header: 'Alumni sejak', example: '' },
   { key: 'totalFee', header: 'Total bayar', example: '' },
   { key: 'paidAmount', header: 'Sudah dibayar', example: '' },
   { key: 'balance', header: 'Sisa bayar', example: '' },
@@ -147,7 +161,7 @@ const EXPORT_COLUMNS: Column[] = [
 ]
 
 export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8Array> {
-  const rows = (await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q))).map(view)
+  const rows = await summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
   return writeSheet(EXPORT_COLUMNS, rows.map((s) => ({
     nim: s.nim,
     nik: s.nik ?? '',
@@ -158,6 +172,12 @@ export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8A
     level: s.level.toUpperCase(),
     jurusan: s.jurusan.code,
     status: STUDENT_STATUS_LABELS[s.status],
+    statusSince: s.statusSince ?? '',
+    wisuda: s.graduation ? WISUDA_STATUS_LABELS[s.graduation.wisudaStatus] : '',
+    round: s.graduation?.roundName ?? '',
+    alumni: s.alumni ? ALUMNI_STATUS_LABELS[s.alumni.status] : '',
+    workplace: s.alumni?.workplace ?? '',
+    alumniSince: s.alumni?.since ?? '',
     totalFee: s.totalFee ?? '',
     paidAmount: s.paidAmount ?? '',
     balance: s.outstandingBalance ?? '',

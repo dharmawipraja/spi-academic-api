@@ -3,7 +3,7 @@ import { eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
@@ -157,7 +157,16 @@ test('the Mahasiswa list shows where each student is in wisuda', async () => {
   const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
   const byNim = Object.fromEntries(page.items.map((s: { nim: string; graduation: unknown }) => [s.nim, s.graduation]))
   const laporan = { name: 'laporan.pdf', url: `https://drive.google.com/file/d/${c.laporanDriveId}/view`, uploadedAt: c.laporanUploadedAt.toISOString() }
-  expect(byNim).toEqual({ '24FBS1001': { roundId: round.id, roundName: 'Gelombang 1 · 2027', status: 'belum_bayar', laporan }, '24FBS1002': null })
+  expect(byNim).toEqual({ '24FBS1001': { roundId: round.id, roundName: 'Gelombang 1 · 2027', status: 'belum_bayar', wisudaStatus: 'bisa_wisuda', feePaid: false, ceremonyAt: null, reason: null, skipped: [], laporan }, '24FBS1002': null })
+})
+
+test('the Mahasiswa list names the closed rounds a student skipped', async () => {
+  const old = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: s.profileId, roundId: null })
+  await db.insert(graduationResults).values({ roundId: old.id, studentProfileId: s.profileId, outcome: 'tidak_ikut', reason: 'Sakit' })
+  const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
+  expect(page.items[0].graduation).toMatchObject({ status: 'menunggu', wisudaStatus: 'bisa_wisuda', skipped: [{ roundName: 'Gelombang 2 · 2026', reason: 'Sakit' }] })
 })
 
 test('placing a new student waits while a round is being opened or closed', async () => {

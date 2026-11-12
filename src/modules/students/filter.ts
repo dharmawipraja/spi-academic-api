@@ -5,13 +5,16 @@ import { many } from '../../lib/fields.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { WISUDA_STATUSES, wisudaStatusSql } from '../graduation/status.ts'
+import { alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
 const Level = z.enum(LEVELS)
 const Status = z.enum(studentStatusEnum.enumValues)
 export const PAYMENTS = ['lunas', 'belum', 'belum_diisi'] as const
 const Payment = z.enum(PAYMENTS)
+const Wisuda = z.enum(WISUDA_STATUSES)
+const Alumni = z.enum(alumniStatusEnum.enumValues)
 const Gender = z.enum(genderEnum.enumValues)
 // A dosen's id, or 'none' for students without a pembimbing
 export const NO_SUPERVISOR = 'none'
@@ -26,6 +29,8 @@ export const StudentFilter = z.object({
   payment: z.array(Payment).optional(),
   gender: z.array(Gender).optional(),
   supervisor: z.array(Supervisor).optional(),
+  wisuda: z.array(Wisuda).optional(),
+  alumni: z.array(Alumni).optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -39,9 +44,11 @@ export const StudentFilterQuery = z.object({
   payment: many(Payment),
   gender: many(Gender),
   supervisor: many(Supervisor),
+  wisuda: many(Wisuda),
+  alumni: many(Alumni),
 })
 
-export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor'
+export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni'
 
 export const paymentOf = sql<string>`case when ${studentProfiles.totalFee} is null then 'belum_diisi' when ${studentProfiles.outstandingBalance} = 0 then 'lunas' else 'belum' end`
 
@@ -56,6 +63,8 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const payment = pick('payment')
   const gender = pick('gender')
   const supervisor = pick('supervisor')
+  const wisuda = pick('wisuda')
+  const alumni = pick('alumni')
   return and(
     term ? or(ilike(users.name, term), ilike(studentProfiles.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
@@ -65,6 +74,8 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(studentProfiles.gender, gender) : undefined,
     supervisor ? supervisedBy(supervisor) : undefined,
+    wisuda ? inArray(wisudaStatusSql, wisuda) : undefined,
+    alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
   )
 }
 

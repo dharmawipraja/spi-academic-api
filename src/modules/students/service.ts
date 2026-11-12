@@ -1,4 +1,4 @@
-import { and, eq, exists, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -19,8 +19,8 @@ import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
-import { graduationCandidates, graduationRounds } from '../graduation/schema.ts'
-import { GraduationStatus, displayStatus } from '../graduation/status.ts'
+import { graduationCandidates, graduationResults, graduationRounds } from '../graduation/schema.ts'
+import { GraduationStatus, WisudaStatus, displayStatus, wisudaStatusOf } from '../graduation/status.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
@@ -63,6 +63,12 @@ export const StudentSummary = z.object({
     roundId: z.string().nullable(),
     roundName: z.string().nullable(),
     status: GraduationStatus,
+    wisudaStatus: WisudaStatus,
+    feePaid: z.boolean(),
+    ceremonyAt: z.string().nullable(),
+    reason: z.string().nullable(),
+    // Closed rounds the student ended as Tidak ikut, oldest first
+    skipped: z.array(z.object({ roundName: z.string(), reason: z.string().nullable() })),
     laporan: z.object({ name: z.string(), url: z.string(), uploadedAt: z.string() }),
   }).nullable(),
 }).openapi('StudentSummary')
@@ -148,6 +154,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
         feePaidAt: graduationCandidates.feePaidAt,
         roundId: graduationCandidates.roundId,
         roundName: graduationRounds.name,
+        ceremonyAt: graduationRounds.ceremonyAt,
+        reason: graduationCandidates.reason,
         laporanDriveId: graduationCandidates.laporanDriveId,
         laporanName: graduationCandidates.laporanName,
         laporanUploadedAt: graduationCandidates.laporanUploadedAt,
@@ -164,10 +172,11 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .leftJoin(graduationRounds, eq(graduationRounds.id, graduationCandidates.roundId))
 
-type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
+type Skipped = { roundName: string; reason: string | null }
+export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
   graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
@@ -175,6 +184,11 @@ export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, s
         roundId: g.roundId,
         roundName: g.roundName,
         status: displayStatus({ ...g, status: g.status }),
+        wisudaStatus: wisudaStatusOf(g.status),
+        feePaid: g.feePaidAt !== null,
+        ceremonyAt: g.ceremonyAt?.toISOString() ?? null,
+        reason: g.reason,
+        skipped,
         laporan: { name: g.laporanName, url: driveFileUrl(g.laporanDriveId), uploadedAt: g.laporanUploadedAt.toISOString() },
       }
     : null,
@@ -185,6 +199,18 @@ export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, s
   cohort: cohort?.id ? { id: cohort.id, name: cohortName({ jurusanCode: r.jurusan.code, ...cohort }) } : null,
 })
 
+/** The rows as StudentSummary, with one extra query for every row's skipped rounds */
+export async function summaries(rows: SummaryRow[], tx: DbOrTx = db): Promise<StudentSummary[]> {
+  if (!rows.length) return []
+  const found = await tx
+    .select({ studentProfileId: graduationResults.studentProfileId, roundName: graduationRounds.name, reason: graduationResults.reason })
+    .from(graduationResults)
+    .innerJoin(graduationRounds, eq(graduationRounds.id, graduationResults.roundId))
+    .where(and(inArray(graduationResults.studentProfileId, rows.map((r) => r.id)), eq(graduationResults.outcome, 'tidak_ikut')))
+    .orderBy(asc(graduationRounds.closedAt), asc(graduationRounds.name))
+  return rows.map((r) => view(r, found.filter((f) => f.studentProfileId === r.id).map(({ roundName, reason }) => ({ roundName, reason }))))
+}
+
 export async function getStudent(id: string): Promise<StudentSummary> {
   const s = await load(id)
   if (!s) throw notFound()
@@ -193,7 +219,7 @@ export async function getStudent(id: string): Promise<StudentSummary> {
 
 async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
-  return row && view(row)
+  return row && (await summaries([row], tx))[0]
 }
 
 type StudentFields = {

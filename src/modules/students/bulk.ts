@@ -8,6 +8,7 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { graduationCandidates } from '../graduation/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
@@ -54,6 +55,7 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(where)
     .orderBy(asc(studentProfiles.id))
   return lock ? q.for('no key update', { of: studentProfiles }) : q

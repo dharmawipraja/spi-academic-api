@@ -1983,6 +1983,18 @@
                 "items": {
                   "$ref": "#/components/schemas/FacetCount"
                 }
+              },
+              "wisuda": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "alumni": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
               }
             },
             "required": [
@@ -1992,7 +2004,9 @@
               "status",
               "payment",
               "gender",
-              "supervisor"
+              "supervisor",
+              "wisuda",
+              "alumni"
             ]
           }
         },
@@ -2250,6 +2264,45 @@
               "status": {
                 "$ref": "#/components/schemas/GraduationStatus"
               },
+              "wisudaStatus": {
+                "$ref": "#/components/schemas/WisudaStatus"
+              },
+              "feePaid": {
+                "type": "boolean"
+              },
+              "ceremonyAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "roundName": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "roundName",
+                    "reason"
+                  ]
+                }
+              },
               "laporan": {
                 "type": "object",
                 "properties": {
@@ -2274,6 +2327,11 @@
               "roundId",
               "roundName",
               "status",
+              "wisudaStatus",
+              "feePaid",
+              "ceremonyAt",
+              "reason",
+              "skipped",
               "laporan"
             ]
           }
@@ -2304,6 +2362,15 @@
           "isActive",
           "alumni",
           "graduation"
+        ]
+      },
+      "WisudaStatus": {
+        "type": "string",
+        "enum": [
+          "bisa_wisuda",
+          "wisuda",
+          "tidak_ikut",
+          "keluar_wisuda"
         ]
       },
       "BulkStatusPreview": {
@@ -2479,6 +2546,29 @@
                     "none"
                   ]
                 }
+              ]
+            }
+          },
+          "wisuda": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "bisa_wisuda",
+                "wisuda",
+                "tidak_ikut",
+                "keluar_wisuda"
+              ]
+            }
+          },
+          "alumni": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "alumni",
+                "landbase",
+                "on_board"
               ]
             }
           }
@@ -8459,6 +8549,39 @@
           },
           {
             "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "bisa_wisuda",
+                  "wisuda",
+                  "tidak_ikut",
+                  "keluar_wisuda"
+                ]
+              }
+            },
+            "required": false,
+            "name": "wisuda",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "alumni",
+                  "landbase",
+                  "on_board"
+                ]
+              }
+            },
+            "required": false,
+            "name": "alumni",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "nim",
@@ -8895,6 +9018,39 @@
             },
             "required": false,
             "name": "supervisor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "bisa_wisuda",
+                  "wisuda",
+                  "tidak_ikut",
+                  "keluar_wisuda"
+                ]
+              }
+            },
+            "required": false,
+            "name": "wisuda",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "alumni",
+                  "landbase",
+                  "on_board"
+                ]
+              }
+            },
+            "required": false,
+            "name": "alumni",
             "in": "query"
           },
           {
