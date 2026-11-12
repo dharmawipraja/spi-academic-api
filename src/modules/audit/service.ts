@@ -128,6 +128,11 @@ export async function listAuditLogs(q: {
   const hideBalance = (log: { entityType: string | null }, v: unknown) => {
     if (log.entityType !== 'student' || !v || typeof v !== 'object' || Array.isArray(v)) return v
     const { totalFee: _total, paidAmount: _paid, outstandingBalance: _balance, nik: _nik, phone: _phone, statusReason: _reason, ...rest } = v as Record<string, unknown>
+    // A download's filter can read "belum lunas" next to one NIM and a count of 1, which is a payment fact about that student
+    if (rest.filter && typeof rest.filter === 'object') {
+      const { payment: _payment, ...filter } = rest.filter as Record<string, unknown>
+      rest.filter = filter
+    }
     return rest
   }
   const items: AuditLogEntry[] = rows.map(({ log, actorName }) => ({

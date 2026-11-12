@@ -75,3 +75,16 @@ test('student rows in the listing leave out the amounts, the NIK, the phone and 
   // What stays visible is enough to follow the change
   expect(page.items.find((i: { action: string }) => i.action === 'student.updated').after).toMatchObject({ status: 'cuti' })
 })
+
+test('a download row in the listing leaves out the payment filter, which next to a NIM would tell who still owes', async () => {
+  const staff = await cookieFor(app)
+  const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
+  await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000 } })
+  expect((await call(app, 'GET', '/api/students/export?payment=belum&search=26FBS1001', { cookie: staff })).status).toBe(200)
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=student.exported', { cookie: admin })).json()
+  expect(page.items).toHaveLength(1)
+  expect(page.items[0].after).toEqual({ count: 1, filter: { search: '26FBS1001' } })
+  const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
+  expect(stored.after).toEqual({ count: 1, filter: { search: '26FBS1001', payment: ['belum'] } })
+})
