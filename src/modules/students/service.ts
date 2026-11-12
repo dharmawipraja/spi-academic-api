@@ -25,7 +25,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { CURRENT_STATUSES, GENDER_LABELS, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
@@ -56,6 +56,8 @@ export const StudentSummary = z.object({
   ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   isActive: z.boolean(),
+  // Status alumni, set by hand; null until a Lulus student has one
+  alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: z.string().nullable(), workplace: z.string().nullable() }).nullable(),
   // Where the student is in wisuda, and their laporan in Google Drive (the folder's sharing decides who can open it); null before a laporan is uploaded
   graduation: z.object({
     roundId: z.string().nullable(),
@@ -138,6 +140,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ojtPartner: { id: partners.id, name: partners.name },
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
+      alumniStatus: studentProfiles.alumniStatus,
+      alumniSince: studentProfiles.alumniSince,
+      workplace: studentProfiles.workplace,
       graduation: {
         status: graduationCandidates.status,
         feePaidAt: graduationCandidates.feePaidAt,
@@ -162,8 +167,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, ...r }: SummaryRow): StudentSummary => ({
+export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow): StudentSummary => ({
   ...r,
+  alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
   graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
     ? {
         roundId: g.roundId,

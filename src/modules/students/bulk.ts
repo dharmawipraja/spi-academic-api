@@ -17,7 +17,7 @@ import { anotherActive, assertLecturer, mapPgError } from './service.ts'
 const Status = z.enum(MANUAL_STATUSES)
 
 const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
-const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
+export const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
 export type BulkTarget = z.infer<typeof BulkTarget>
 
 export const BulkStatusBody = z.object({ target: BulkTarget, status: Status }).openapi('BulkStatusBody')

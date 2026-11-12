@@ -2165,6 +2165,39 @@
           "isActive": {
             "type": "boolean"
           },
+          "alumni": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "alumni",
+                  "landbase",
+                  "on_board"
+                ]
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "workplace": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "since",
+              "workplace"
+            ]
+          },
           "graduation": {
             "type": [
               "object",
@@ -2238,6 +2271,7 @@
           "ojtPartner",
           "supervisor",
           "isActive",
+          "alumni",
           "graduation"
         ]
       },
@@ -2447,6 +2481,101 @@
         "required": [
           "changed",
           "skipped"
+        ]
+      },
+      "AlumniStatusResult": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nim": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "nim",
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "changed",
+          "skipped"
+        ]
+      },
+      "AlumniStatusBody": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 2000
+                  }
+                },
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "$ref": "#/components/schemas/StudentFilter"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "alumniStatus": {
+            "type": "string",
+            "enum": [
+              "alumni",
+              "landbase",
+              "on_board"
+            ]
+          },
+          "workplace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "target",
+          "alumniStatus",
+          "workplace",
+          "since"
         ]
       },
       "BulkPlacementBody": {
@@ -8859,6 +8988,70 @@
           },
           "409": {
             "description": "Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/alumni-status": {
+      "post": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlumniStatusBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Status alumni diatur; mahasiswa yang belum Lulus dilewati dan disebut di skipped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlumniStatusResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
             "content": {
               "application/json": {
                 "schema": {

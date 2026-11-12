@@ -12,6 +12,7 @@ import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import {
   BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
 } from './bulk.ts'
+import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
@@ -64,6 +65,20 @@ const bulkApplyRoute = createRoute({
     200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
     ...authErrors,
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+// Registered before /{id}
+const alumniStatusRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/alumni-status',
+  request: { body: { content: json(AlumniStatusBody), required: true } },
+  responses: {
+    200: { content: json(AlumniStatusResult), description: 'Status alumni diatur; mahasiswa yang belum Lulus dilewati dan disebut di skipped' },
+    ...authErrors,
     422: errors('Data tidak valid'),
   },
 })
@@ -213,6 +228,7 @@ export const studentRoutes = createRouter()
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query')), 'database-mahasiswa.xlsx') as never)
   .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
+  .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(bulkPlacementRoute, async (c) => {
     const { target, ...placement } = c.req.valid('json')
     return c.json(await applyBulkPlacement(target, placement, actorOf(c)), 200)
