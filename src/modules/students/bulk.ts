@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
 import { Reason } from '../../lib/fields.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -15,7 +16,7 @@ import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, assertLecturer, isAway, mapPgError, placementRequired } from './service.ts'
+import { anotherActive, assertLecturer, isAway, isDosen, keepsPlacement, mapPgError, placementKept, placementRequired } from './service.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
@@ -102,7 +103,8 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
 
     if ((CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)) {
       const perUser = new Map<string, number>()
-      for (const r of rows) perUser.set(r.userId, (perUser.get(r.userId) ?? 0) + 1)
+      // Lulus rows are skipped above, so they never become one of the person's current rows
+      for (const r of rows) if (r.status !== 'lulus') perUser.set(r.userId, (perUser.get(r.userId) ?? 0) + 1)
       const outside = await tx
         .select({ userId: studentProfiles.userId })
         .from(studentProfiles)
@@ -116,6 +118,9 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     if (body.status === 'training') {
       const nims = changing.filter((r) => !r.ojtPartnerId || !r.supervisorId).map((r) => r.nim).sort()
       if (nims.length) throw placementRequired({ nims })
+      const active = new Set((await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, changing.map((r) => r.supervisorId!)), isDosen))).map((u) => u.id))
+      const gone = changing.filter((r) => !active.has(r.supervisorId!)).map((r) => r.nim).sort()
+      if (gone.length) throw new AppError(400, 'NOT_A_LECTURER', 'Dosen pembimbing mahasiswa ini sudah tidak aktif. Ganti pembimbingnya dulu.', { nims: gone })
     }
 
     const next = { status: body.status, statusSince: body.since ?? witaDate(new Date()), statusReason: isAway(body.status) ? body.reason! : null }
@@ -132,7 +137,7 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
 // The tempat OJT is one of the partners (mitra)
 const OjtPartnerId = z.uuid().nullable()
 
-// A field left out stays as it is; null clears it.
+// A field left out stays as it is; null clears it, which a student in Training or already Lulus refuses.
 // startTraining: only In house students are changed, and they become Training, so both fields must be filled.
 export const BulkPlacementBody = z.object({
   target: BulkTarget,
@@ -175,6 +180,10 @@ export async function applyBulkPlacement(
     if (next.ojtPartnerId) await assertPartner(tx, next.ojtPartnerId)
     if (next.supervisorId) await assertLecturer(tx, next.supervisorId)
     const rows = await targets(target, tx, true, scope)
+    if (next.ojtPartnerId === null || next.supervisorId === null) {
+      const nims = rows.filter((r) => keepsPlacement(r.status) && keys.some((k) => next[k] === null && r[k] !== null)).map((r) => r.nim).sort()
+      if (nims.length) throw placementKept({ nims })
+    }
     const changing = rows.filter((r) => keys.some((k) => r[k] !== next[k]))
     if (!changing.length) return { changed: 0 }
 

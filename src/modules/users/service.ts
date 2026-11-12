@@ -11,6 +11,7 @@ import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
+import { studentProfiles } from '../students/schema.ts'
 
 export const UserSummary = z
   .object({
@@ -109,6 +110,13 @@ export async function listUsers(q: { search?: string; role?: Role; isActive?: bo
   return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total }
 }
 
+// A dosen who still supervises students in magang can't be switched off or lose the role: those students would be left
+// with a pembimbing who can no longer act, and no filter would show it
+async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
+  const [{ n }] = await tx.select({ n: count() }).from(studentProfiles).where(and(eq(studentProfiles.supervisorId, id), eq(studentProfiles.status, 'training')))
+  if (n) throw new AppError(409, 'STILL_SUPERVISING', `Dosen ini masih membimbing ${n} mahasiswa Training. Ganti pembimbing mereka dulu di halaman Magang.`)
+}
+
 export async function updateUser(
   id: string,
   patch: { name?: string; email?: string; isActive?: boolean },
@@ -121,6 +129,7 @@ export async function updateUser(
       const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
       if (!current) throw notFound()
       if (email !== undefined && (await emailInUse(tx, email, id))) throw emailTaken()
+      if (patch.isActive === false && current.isActive) await assertNotSupervising(tx, id)
 
       const changes = { name: patch.name, email, isActive: patch.isActive }
       const keys = (Object.keys(changes) as (keyof typeof changes)[]).filter((k) => changes[k] !== undefined)
@@ -146,6 +155,7 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
     const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
     if (!current) throw notFound()
     const before = inRolesOrder((await tx.select().from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role))
+    if (before.includes('dosen') && !next.includes('dosen')) await assertNotSupervising(tx, id)
     await tx.delete(userRoles).where(eq(userRoles.userId, id))
     await tx.insert(userRoles).values(next.map((role) => ({ userId: id, role })))
     await recordAudit({ actorId: actor.id, action: 'user.roles_changed', entityType: 'user', entityId: id, before: { roles: before }, after: { roles: next }, ip: actor.ip }, tx)

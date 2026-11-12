@@ -4,6 +4,7 @@ import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { lockRounds } from '../graduation/rounds.ts'
 import { graduationResults } from '../graduation/schema.ts'
 import { BulkTarget, targets } from './bulk.ts'
 import { alumniStatusEnum, studentProfiles } from './schema.ts'
@@ -33,6 +34,8 @@ export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): P
   const next = { alumniStatus: body.alumniStatus, workplace: body.workplace, alumniSince: body.since }
   try {
     return await db.transaction(async (tx) => {
+      // Taking a status away waits for a round that is closing, which would otherwise write its results in between
+      if (next.alumniStatus === null) await lockRounds(tx)
       const rows = await targets(body.target, tx, true)
       // Only Lulus students have a Status alumni
       const skipped = rows.filter((r) => r.status !== 'lulus').map((r) => ({ nim: r.nim, name: r.name })).sort((a, b) => a.nim.localeCompare(b.nim))

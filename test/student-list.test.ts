@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
@@ -230,4 +231,22 @@ test('the Wisuda filter agrees with the four-word reading for every stage', asyn
     expect(page.items.map((x: { nim: string }) => x.nim)).toEqual([nim])
     expect(page.items[0].graduation.wisudaStatus).toBe(wisudaStatusOf(status))
   }
+})
+
+test('two programs of one person share a NIM and still each land on one page', async () => {
+  const d1 = await makeStudent({ nim: '20FBS0001', name: 'Zul', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  const d2 = await makeStudent({ nim: '20FBS0001', name: 'Zul', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  for (const sort of ['nim', 'name', 'status']) {
+    const page = async (n: number) => (await (await call(app, 'GET', `/api/students?search=20FBS0001&pageSize=1&page=${n}&sort=${sort}`, { cookie })).json()).items[0].id as string
+    expect([await page(1), await page(2)].sort()).toEqual([d1.profileId, d2.profileId].sort())
+  }
+})
+
+test('downloading the student list leaves an audit row with who, how many and which filter', async () => {
+  const res = await call(app, 'GET', '/api/students/export?level=d1&search=Ayu', { cookie })
+  expect(res.status).toBe(200)
+  const rows = (await readXlsx(res)).length - 1
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
+  expect(log).toMatchObject({ entityType: 'student', after: { count: rows, filter: { level: ['d1'], search: 'Ayu' } } })
+  expect(log.actorId).toBeTruthy()
 })

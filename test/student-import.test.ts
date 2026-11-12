@@ -8,25 +8,26 @@ import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartne
 const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak']
 const run = async (rows: (string | number)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
 test('rows typed by hand with odd casing and Excel-style amounts import', async () => {
   const res = await run([
     ['26fbs1001', 'Ayu', 'perempuan', 2026, 26, 'd1', ' FBS ', 'in house', 20000000, 15500000, '', '', ''],
-    ['26FBS1002', 'Budi', 'L', 2026, ' 26 ', 'D1', 'FBS', 'Keluar', 'Rp 20.000.000', 'Rp 15.500.000', '', '', ''],
-    ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Keluar', '', '', '', '', ''],
+    ['26FBS1002', 'Budi', 'L', 2026, ' 26 ', 'D1', 'FBS', 'Keluar', 'Rp 20.000.000', 'Rp 15.500.000', '', '', '', '', '', '', ' Pindah kampus ', '2026-08-01'],
+    ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Cuti', '', '', '', '', '', '', '', '', 'Sakit', ''],
   ])
   expect(await res.json()).toEqual({ imported: 3 })
   const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
   expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([
     ['26FBS1001', 'p', 26, 'in_house', 20000000, 15500000, 4500000],
     ['26FBS1002', 'l', 26, 'keluar', 20000000, 15500000, 4500000],
-    ['26HK1001', 'l', null, 'keluar', null, null, null],
+    ['26HK1001', 'l', null, 'cuti', null, null, null],
   ])
   expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
-  expect(rows.every((r) => r.statusSince === null)).toBe(true)
+  // The reason and the day come from the sheet; a blank Sejak stays empty
+  expect(rows.map((r) => [r.statusReason, r.statusSince])).toEqual([[null, null], ['Pindah kampus', '2026-08-01'], ['Sakit', null]])
 })
 
 test('bad cells are listed by row and column and nothing is written', async () => {
@@ -102,7 +103,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has the student columns in order', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Alasan', 'Sejak', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
 })
 
 test('a NIK imports as typed, all 16 digits', async () => {
@@ -154,4 +155,20 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
   expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toEqual({ imported: 2 })
   const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
   expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
+})
+
+test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async () => {
+  const row = (nim: string, status: string, alasan: string, sejak: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', status, 0, 0, '', '', '', '', '', '', alasan, sejak]
+  const res = await run([row('26FBS1001', 'Keluar', '', ''), row('26FBS1002', 'Cuti', '', '2026-08-01'), row('26FBS1003', 'In house', '', '01/08/2026'), row('26FBS1004', 'Keluar', 'Pindah', '2026-02-30')])
+  expect(res.status).toBe(422)
+  expect(await errorsOf(res)).toEqual([
+    { row: 2, column: 'Alasan', message: 'Alasan wajib diisi untuk status Cuti dan Keluar' },
+    { row: 3, column: 'Alasan', message: 'Alasan wajib diisi untuk status Cuti dan Keluar' },
+    { row: 4, column: 'Sejak', message: 'Tanggal ditulis TTTT-BB-HH, contoh 2026-08-01' },
+    { row: 5, column: 'Sejak', message: 'Tanggal ditulis TTTT-BB-HH, contoh 2026-08-01' },
+  ])
+  expect(await db.select().from(studentProfiles)).toEqual([])
+  // A reason typed for a status that has none is dropped
+  expect(await (await run([row('26FBS1001', 'In house', 'Tidak perlu', '2026-08-01')])).json()).toEqual({ imported: 1 })
+  expect((await db.select().from(studentProfiles))[0]).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
 })

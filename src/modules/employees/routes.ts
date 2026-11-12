@@ -94,7 +94,7 @@ const updateRoute = createRoute({
 
 export const employeeRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listEmployees(c.req.valid('query')), 200))
-  .openapi(exportRoute, async (c) => xlsxResponse(c, await exportEmployees(c.req.valid('query')), 'database-pegawai.xlsx') as never)
+  .openapi(exportRoute, async (c) => xlsxResponse(c, await exportEmployees(c.req.valid('query'), actorOf(c)), 'database-pegawai.xlsx') as never)
   .openapi(createEmployeeRoute, async (c) => c.json(await createEmployee(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateEmployee(c.req.valid('param').userId, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({

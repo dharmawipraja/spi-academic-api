@@ -6,7 +6,8 @@ import { users } from '../src/modules/auth/schema.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import type { UserSummary } from '../src/modules/users/service.ts'
 import { seedAdmin } from '../src/scripts/seed-admin.ts'
-import { call, createUser, loginAs } from './helpers.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { call, createUser, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
 
@@ -127,4 +128,30 @@ test('an admin cannot reset their own password and keeps their session', async (
 
 test('the database rejects an email that is not lowercase and trimmed', async () => {
   await expect(db.insert(users).values({ name: 'X', email: 'A@SPI.test', passwordHash: 'h' })).rejects.toThrow()
+})
+
+test('a dosen who still supervises students in magang cannot be deactivated or lose the dosen role', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const dosen = await makeDosen({ name: 'Bu Sari' })
+  const hotel = await makePartner()
+  const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: hotel.id, supervisorId: dosen.id })
+  await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: hotel.id, supervisorId: dosen.id })
+  // A student who is not in magang yet does not hold the dosen back
+  await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', supervisorId: dosen.id })
+  for (const res of [
+    await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } }),
+    await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['staf_akademik'] } }),
+  ]) {
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toEqual({ code: 'STILL_SUPERVISING', message: 'Dosen ini masih membimbing 2 mahasiswa Training. Ganti pembimbing mereka dulu di halaman Magang.' })
+  }
+  expect((await db.select().from(users).where(eq(users.id, dosen.id)))[0].isActive).toBe(true)
+  // Other edits, and adding a role, still go through
+  expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { name: 'Bu Sari Dewi' } })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['dosen', 'staf_akademik'] } })).status).toBe(200)
+  // Once the students have another pembimbing, the account can go
+  const next = await makeDosen()
+  await db.update(studentProfiles).set({ supervisorId: next.id }).where(eq(studentProfiles.supervisorId, dosen.id))
+  expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
+  expect(a.profileId).toBeTruthy()
 })

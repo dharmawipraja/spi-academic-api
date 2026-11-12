@@ -169,6 +169,20 @@
       "when": 1794485757537,
       "tag": "0023_flow_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1794495569229,
+      "tag": "0024_v1_audit_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1794498089815,
+      "tag": "0025_alumni_checks",
+      "breakpoints": true
     }
   ]
 }

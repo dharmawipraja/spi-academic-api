@@ -38,13 +38,35 @@ test('Staf Akademik sets the tempat OJT and pembimbing of the picked students, a
 test('a field left out stays, null clears it, and a filter picks every match', async () => {
   const dosen = await makeDosen()
   const hotelB = await makePartner('Hotel B')
-  const training = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', ojtPartnerId: (await makePartner('Hotel A')).id, supervisorId: dosen.id })
+  const cuti = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'cuti', ojtPartnerId: (await makePartner('Hotel A')).id, supervisorId: dosen.id })
   const inHouse = await makeStudent({ nim: '26FBS1002', ...fbs, ojtPartnerId: hotelB.id })
 
-  const res = await staffPlace({ target: { filter: { status: ['training'] } }, ojtPartnerId: null })
+  const res = await staffPlace({ target: { filter: { status: ['cuti'] } }, ojtPartnerId: null })
   expect(await res.json()).toEqual({ changed: 1 })
-  expect(await placementOf(training.profileId)).toEqual({ ojtPartnerId: null, supervisorId: dosen.id })
+  expect(await placementOf(cuti.profileId)).toEqual({ ojtPartnerId: null, supervisorId: dosen.id })
   expect(await placementOf(inHouse.profileId)).toEqual({ ojtPartnerId: hotelB.id, supervisorId: null })
+})
+
+test('a student in Training keeps a tempat OJT and a pembimbing: neither staff nor the dosen can empty them', async () => {
+  const dosen = await makeDosen()
+  const hotelA = await makePartner('Hotel A')
+  const hotelB = await makePartner('Hotel B')
+  const training = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', ojtPartnerId: hotelA.id, supervisorId: dosen.id })
+  const inHouse = await makeStudent({ nim: '26FBS1002', ...fbs, ojtPartnerId: hotelA.id })
+  const target = { ids: [training.profileId, inHouse.profileId] }
+  for (const body of [{ target, ojtPartnerId: null }, { target, supervisorId: null }, { target, ojtPartnerId: hotelB.id, supervisorId: null }]) {
+    const res = await staffPlace(body)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatchObject({ code: 'PLACEMENT_REQUIRED', details: { nims: ['26FBS1001'] } })
+  }
+  // Nobody in the batch changed, not even the In house student
+  expect(await placementOf(inHouse.profileId)).toEqual({ ojtPartnerId: hotelA.id, supervisorId: null })
+  const own = await call(app, 'POST', '/api/me/supervised-students/bulk-placement', { cookie: await loginAs(app, dosen), json: { ids: [training.profileId], ojtPartnerId: null } })
+  expect((await own.json()).error.code).toBe('PLACEMENT_REQUIRED')
+  expect(await placementOf(training.profileId)).toEqual({ ojtPartnerId: hotelA.id, supervisorId: dosen.id })
+  // Moving to another place is still fine
+  expect(await (await staffPlace({ target, ojtPartnerId: hotelB.id })).json()).toEqual({ changed: 2 })
+  expect(await audits()).toHaveLength(2)
 })
 
 test('the pembimbing must be an active dosen, the tempat OJT a known partner, and the body must change something', async () => {

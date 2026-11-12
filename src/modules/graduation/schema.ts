@@ -45,6 +45,8 @@ export const graduationCandidates = pgTable('graduation_candidates', {
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('graduation_candidates_reason', sql`(${t.status} in ('tidak_ikut', 'dikeluarkan')) = (${t.reason} is not null)`),
+  // Wisuda is only set once the wisuda fee is ticked, and the tick can't be taken back afterwards
+  check('graduation_candidates_wisuda_paid', sql`${t.status} not in ('wisuda', 'sudah_diwisuda') or ${t.feePaidAt} is not null`),
   check('graduation_candidates_round', sql`case
     when ${t.status} in ('wisuda', 'tidak_ikut', 'sudah_diwisuda') then ${t.roundId} is not null
     when ${t.status} = 'dikeluarkan' then ${t.roundId} is null

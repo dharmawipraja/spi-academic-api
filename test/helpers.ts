@@ -141,8 +141,9 @@ export async function makeStudent(opts: {
       supervisorId: opts.supervisorId,
       statusSince: opts.statusSince,
       alumniStatus: opts.alumniStatus,
-      alumniSince: opts.alumniSince,
-      workplace: opts.workplace,
+      // A Status alumni always has a day, and Landbase and Onboard a workplace (database checks)
+      alumniSince: opts.alumniSince ?? (opts.alumniStatus ? '2027-01-01' : undefined),
+      workplace: opts.workplace ?? (opts.alumniStatus === 'landbase' || opts.alumniStatus === 'on_board' ? 'Hotel A' : undefined),
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })

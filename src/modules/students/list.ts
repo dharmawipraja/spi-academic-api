@@ -6,6 +6,8 @@ import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
@@ -55,6 +57,8 @@ const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>
     dir === 'desc' ? sql`${c} desc nulls last` : EMPTY_LAST.includes(sort) ? sql`${c} asc nulls last` : sql`${c} asc nulls first`),
   asc(studentProfiles.nim),
+  // Two programs of one person share a NIM, so the id settles their order between pages
+  asc(studentProfiles.id),
 ]
 
 // One grouped query over every student: the group set is what exists, the count is what matches the other filters
@@ -160,8 +164,11 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
 ]
 
-export async function exportStudents(q: StudentFilter & Sorting): Promise<Uint8Array> {
+export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): Promise<Uint8Array> {
   const rows = await summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
+  // The file leaves with NIK, phone and payments in it, so who took it and how much is kept
+  const { sort: _sort, dir: _dir, ...filter } = q
+  await recordAudit({ actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip })
   return writeSheet(EXPORT_COLUMNS, rows.map((s) => ({
     nim: s.nim,
     nik: s.nik ?? '',

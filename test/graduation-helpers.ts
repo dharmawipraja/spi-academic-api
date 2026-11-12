@@ -28,7 +28,8 @@ export async function makeCandidate(opts: { profileId: string; roundId?: string 
       laporanName: 'laporan.pdf',
       laporanUploadedAt: new Date(),
       laporanUploadedById: profile.userId,
-      feePaidAt: opts.feePaid ? new Date() : null,
+      // Wisuda is only ever set with the fee ticked (a database check), so those two states carry the tick
+      feePaidAt: opts.feePaid || opts.status === 'wisuda' || opts.status === 'sudah_diwisuda' ? new Date() : null,
       roundId: opts.roundId ?? null,
       status: opts.status ?? 'calon',
       reason: opts.reason ?? null,

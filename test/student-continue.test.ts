@@ -76,3 +76,15 @@ test('one NIM, one person: another student cannot take it, by the form or in the
   expect((await (await patch(d2.id, '27FBS2001')).json()).nim).toBe('27FBS2001')
   expect((await (await patch(d2.id, '25FBS1001')).json()).nim).toBe('25FBS1001')
 })
+
+test('Lanjut program looks at every record of the person, not only the one clicked', async () => {
+  const d1 = await graduate()
+  await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId, status: 'lulus' })
+  const hk = await makeStudent({ nim: '25FBS1001', jurusan: 'HK', level: 'd1', userId: d1.userId, status: 'keluar' })
+  const res = await lanjut(d1.profileId) // D2 FBS, which the person already finished
+  expect([res.status, (await res.json()).error.code]).toEqual([400, 'SAME_PROGRAM'])
+  // A program they left may be taken again
+  expect((await lanjut(d1.profileId, { level: 'd1', jurusanId: await jurusanId('HK') })).status).toBe(201)
+  expect(await db.select().from(studentProfiles).where(eq(studentProfiles.userId, d1.userId))).toHaveLength(4)
+  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, hk.profileId)))[0].status).toBe('keluar')
+})

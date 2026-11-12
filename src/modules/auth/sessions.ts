@@ -6,6 +6,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { env } from '../../env.ts'
 import { ROLES } from '../../types.ts'
+import { leftSpi } from './identifier.ts'
 import type { SessionUser } from '../../types.ts'
 import { sessions, userRoles, users } from './schema.ts'
 
@@ -28,11 +29,11 @@ export async function createSession(
 export async function getSessionUser(token: string) {
   const id = sha256(token)
   const [row] = await db
-    .select({ expiresAt: sessions.expiresAt, user: users })
+    .select({ expiresAt: sessions.expiresAt, user: users, left: leftSpi })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(eq(sessions.id, id))
-  if (!row || row.expiresAt.getTime() <= Date.now() || !row.user.isActive) return null
+  if (!row || row.expiresAt.getTime() <= Date.now() || !row.user.isActive || row.left) return null
 
   const roleRows = await db.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, row.user.id))
   const held = new Set(roleRows.map((r) => r.role))

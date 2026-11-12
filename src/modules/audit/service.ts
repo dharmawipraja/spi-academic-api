@@ -36,8 +36,10 @@ export type AuditAction =
   | 'student.updated'
   | 'student.imported'
   | 'student.continued'
+  | 'student.exported'
   | 'employee.updated'
   | 'employee.imported'
+  | 'employee.exported'
   | 'class_offering.generated'
   | 'class_offering.lecturers_changed'
   | 'class_offering.schedule_changed'
@@ -61,6 +63,7 @@ export type AuditAction =
   | 'graduation.tidak_ikut_cancelled'
   | 'graduation.removed'
   | 'graduation.removal_cancelled'
+  | 'graduation.exported'
 
 export type AuditEntry = {
   actorId: string | null
@@ -120,10 +123,11 @@ export async function listAuditLogs(q: {
     .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
-  // Payment amounts are not for the audit reader (Admin Sistem), so the student rows show everything but the amounts (outstandingBalance is in rows from before Total bayar)
+  // The audit reader (Admin Sistem) has no access to student data, so the student rows leave out the amounts (outstandingBalance is in
+  // rows from before Total bayar), the NIK, the phone number and the reason for a Cuti or Keluar. The stored rows keep everything.
   const hideBalance = (log: { entityType: string | null }, v: unknown) => {
     if (log.entityType !== 'student' || !v || typeof v !== 'object' || Array.isArray(v)) return v
-    const { totalFee: _total, paidAmount: _paid, outstandingBalance: _balance, ...rest } = v as Record<string, unknown>
+    const { totalFee: _total, paidAmount: _paid, outstandingBalance: _balance, nik: _nik, phone: _phone, statusReason: _reason, ...rest } = v as Record<string, unknown>
     return rest
   }
   const items: AuditLogEntry[] = rows.map(({ log, actorName }) => ({

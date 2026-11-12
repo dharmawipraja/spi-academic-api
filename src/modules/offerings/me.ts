@@ -1,11 +1,11 @@
-import { and, eq, exists } from 'drizzle-orm'
+import { and, eq, exists, inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { classOfferings, enrollments, offeringLecturers } from './schema.ts'
-import { ClassOffering, ScheduleSlot, offeringViews } from './service.ts'
+import { ClassOffering, STUDYING_STATUSES, ScheduleSlot, offeringViews } from './service.ts'
 
 const TermRef = z.object({ id: z.string(), name: z.string() })
 
@@ -34,7 +34,8 @@ export async function myKrs(userId: string): Promise<MyKrs> {
   const term = await activeTerm()
   if (!term) return { term: null, items: [], totalSks: 0 }
   const mine = db.select().from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
-    .where(and(eq(enrollments.offeringId, classOfferings.id), eq(studentProfiles.userId, userId)))
+    // Only the program the student is In house in: a finished or paused one keeps its rows but is not this term's KRS
+    .where(and(eq(enrollments.offeringId, classOfferings.id), eq(studentProfiles.userId, userId), inArray(studentProfiles.status, STUDYING_STATUSES)))
   const offerings = await offeringViews(db, and(eq(classOfferings.termId, term.id), exists(mine)))
   const items = offerings
     .map((o) => ({ offeringId: o.id, course: { code: o.course.code, name: o.course.name, sks: o.course.sks }, cohortName: o.cohort.name, lecturers: o.lecturers.map((l) => l.name), slots: o.slots }))

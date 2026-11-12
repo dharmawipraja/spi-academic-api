@@ -90,6 +90,10 @@ export const studentProfiles = pgTable('student_profiles', {
   check('student_profiles_alumni_needs_lulus', sql`${t.alumniStatus} is null or ${t.status} = 'lulus'`),
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),
   check('student_profiles_workplace_fits', sql`${t.workplace} is null or (${t.alumniStatus} is not null and ${t.alumniStatus} in ('landbase', 'on_board') and ${t.workplace} = btrim(${t.workplace}) and ${t.workplace} <> '')`),
+  // A Status alumni always has its day, and Landbase and Onboard always say where. Named to sort after the checks above:
+  // Postgres reports the first failing check by name, and the ones above give the more useful message.
+  check('student_profiles_alumni_since_needed', sql`${t.alumniStatus} is null or ${t.alumniSince} is not null`),
+  check('student_profiles_workplace_needed', sql`${t.alumniStatus} is null or ${t.alumniStatus} = 'alumni' or ${t.workplace} is not null`),
   // The old index, on the old column, stays for the release before; student_profiles_one_studying replaces it
   uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.legacyStatus} in ('in_house', 'training', 'cuti')`),
   uniqueIndex('student_profiles_one_studying').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),

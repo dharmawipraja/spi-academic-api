@@ -108,11 +108,12 @@ const EXPORT_COLUMNS: Column[] = [
 ]
 
 /** The round's list as filtered on the page (status chip and search box), for staff to message students themselves */
-export async function exportCandidates(roundId: string, filter: { status?: GraduationStatus; search?: string } = {}): Promise<Uint8Array> {
+export async function exportCandidates(roundId: string, filter: { status?: GraduationStatus; search?: string }, actor: Actor): Promise<Uint8Array> {
   const term = filter.search?.trim().toLowerCase()
   const rows = (await listCandidates(roundId))
     .filter((c) => !filter.status || c.status === filter.status)
     .filter((c) => !term || c.name.toLowerCase().includes(term) || c.nim.toLowerCase().includes(term))
+  await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', entityId: roundId, after: { count: rows.length, filter }, ip: actor.ip })
   return writeSheet(EXPORT_COLUMNS, rows.map((c) => ({
     nim: c.nim,
     name: c.name,
@@ -156,11 +157,14 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     .where(eq(studentProfiles.id, input.studentProfileId))
   if (!profile) throw studentNotFound()
   if (profile.candidate === 'sudah_diwisuda') throw alreadyGraduated()
-  if (!profile.candidate) assertMayGraduate(profile)
+  // Already Lulus with no wisuda record: a graduate from before these records existed. The laporan gives them one.
+  if (!profile.candidate && profile.status !== 'lulus') assertMayGraduate(profile)
   const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
   let result: { candidate: Candidate; replaced: string | null }
   try {
     result = await db.transaction(async (tx) => {
+      // The rounds lock comes first, as in closing a round, so the two can't each wait for what the other holds
+      await lockRounds(tx)
       // Two uploads for the same student wait for each other here; 'no key update' still lets other rows point at the profile
       const [locked] = await tx
         .select({ id: studentProfiles.id, status: studentProfiles.status, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
@@ -171,7 +175,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
       // Again: the student's round may have closed while the file was on its way to Drive
       if (existing?.status === 'sudah_diwisuda') throw alreadyGraduated()
-      if (!existing) assertMayGraduate(locked)
+      if (!existing && locked.status !== 'lulus') assertMayGraduate(locked)
       let becameLulus = false
 
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanUploadedAt: now, laporanUploadedById: actorId, updatedAt: new Date() }
@@ -180,7 +184,6 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         await tx.update(graduationCandidates).set(laporan).where(eq(graduationCandidates.id, existing.id))
         id = existing.id
       } else {
-        await lockRounds(tx)
         const round = await currentRound(tx)
         const roundId = round && witaDate(now) <= round.paymentDeadline ? round.id : null
         // Someone taken out of wisuda comes back as a fresh candidate, keeping their fee tick
@@ -191,8 +194,10 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         } else {
           const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id }).returning({ id: graduationCandidates.id })
           id = row.id
-          await tx.update(studentProfiles).set({ status: 'lulus', statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
-          becameLulus = true
+          if (locked.status !== 'lulus') {
+            await tx.update(studentProfiles).set({ status: 'lulus', statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
+            becameLulus = true
+          }
         }
       }
       const [row] = await selectCandidates(tx).where(eq(graduationCandidates.id, id))
@@ -222,6 +227,8 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
   let driveId: string
   try {
     driveId = await db.transaction(async (tx) => {
+      // The rounds lock first, in the same order as closing a round
+      await lockRounds(tx)
       const [locked] = await tx
         .select({ id: studentProfiles.id, status: studentProfiles.status, alumniStatus: studentProfiles.alumniStatus })
         .from(studentProfiles)

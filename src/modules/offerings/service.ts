@@ -154,10 +154,12 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .values(pkgCourses.map((p) => ({ termId: input.termId, cohortId, courseId: p.courseId, semester })))
         .onConflictDoNothing()
         .returning({ id: classOfferings.id })
-      // Every offering the cohort has in this term, so a re-run also enrolls members who joined since.
+      // Every member goes into the offerings made in this run. The cohort's older offerings only take members who have none
+      // of them yet, the ones who joined since: a re-run must not put back a student staff took out of one class by hand.
       // The insert-select relies on the enrollments column list and defaults; revisit it when the table changes.
-      // The notExists skips students already holding the course in this term (any kelas), which also keeps re-runs idempotent.
+      // The first notExists skips students already holding the course in this term (any kelas), which also keeps re-runs idempotent.
       const held = alias(classOfferings, 'held')
+      const ofKelas = alias(classOfferings, 'of_kelas')
       const enrolled = await tx
         .insert(enrollments)
         .select(
@@ -172,6 +174,14 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
                   .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
+              ),
+              or(
+                created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined,
+                notExists(
+                  tx.select({ one: sql`1` }).from(enrollments)
+                    .innerJoin(ofKelas, eq(ofKelas.id, enrollments.offeringId))
+                    .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(ofKelas.termId, input.termId), eq(ofKelas.cohortId, cohortId))),
+                ),
               ),
             )),
         )
@@ -248,7 +258,9 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
   const [lecturers, slots, counts] = await Promise.all([
     tx.select({ offeringId: offeringLecturers.offeringId, id: users.id, name: users.name }).from(offeringLecturers).innerJoin(users, eq(users.id, offeringLecturers.userId)).where(inArray(offeringLecturers.offeringId, ids)).orderBy(asc(users.name), asc(users.id)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, ids)).orderBy(asc(offeringSlots.day), asc(offeringSlots.startsAt), asc(offeringSlots.id)),
-    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments).where(inArray(enrollments.offeringId, ids)).groupBy(enrollments.offeringId),
+    // Only students still In house count: one who left for magang, Cuti, Keluar or Lulus keeps the row but is no longer in the room
+    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
+      .where(and(inArray(enrollments.offeringId, ids), inArray(studentProfiles.status, STUDYING_STATUSES))).groupBy(enrollments.offeringId),
   ])
   return rows.map((r) => ({
     id: r.id,

@@ -6,7 +6,8 @@ import { FacetCount } from '../../lib/pagination.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
-import type { EmployeeRole } from '../../types.ts'
+import type { Actor, EmployeeRole } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { employeeProfiles } from './schema.ts'
 import { EmployeeSummary, ROLE_LABELS, hasEmployeeRole, summaries } from './service.ts'
@@ -107,8 +108,10 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'status', header: 'Status', example: '' },
 ]
 
-export async function exportEmployees(q: Filter & Sorting): Promise<Uint8Array> {
+export async function exportEmployees(q: Filter & Sorting, actor: Actor): Promise<Uint8Array> {
   const rows = await summaries(employeeWhere(q), db, undefined, orderBy(q))
+  const { sort: _sort, dir: _dir, ...filter } = q
+  await recordAudit({ actorId: actor.id, action: 'employee.exported', entityType: 'employee', after: { count: rows.length, filter }, ip: actor.ip })
   return writeSheet(EXPORT_COLUMNS, rows.map((e) => ({
     name: e.name,
     employeeNumber: e.employeeNumber ?? '',

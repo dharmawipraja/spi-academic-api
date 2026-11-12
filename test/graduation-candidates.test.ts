@@ -310,3 +310,24 @@ test('a payment taken back during the upload is refused and the file is trashed'
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   expect((await profile(s.profileId)).status).toBe('training')
 })
+
+test('a graduate from before wisuda records existed gets one with a laporan, and stays Lulus as they were', async () => {
+  await makeRound(OPEN)
+  // Lulus, no wisuda record, biaya kuliah never filled in, and already working: the old data's shape
+  const s = await makeAnyStudent({ nim: '22FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2023-09-01', totalFee: null, alumniStatus: 'on_board', alumniSince: '2023-10-01', workplace: 'MV Sam' })
+  const res = await send(await cookieFor(app), s.profileId)
+  expect(res.status).toBe(201)
+  expect(await res.json()).toMatchObject({ nim: '22FBS1001', status: 'belum_bayar' })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2023-09-01', alumniStatus: 'on_board' })
+})
+
+test('the database refuses Wisuda without the wisuda fee ticked', async () => {
+  const round = await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const c = await makeCandidate({ profileId: s.profileId, roundId: round.id })
+  for (const status of ['wisuda', 'sudah_diwisuda'] as const) {
+    await expect(db.update(graduationCandidates).set({ status }).where(eq(graduationCandidates.id, c.id))).rejects.toMatchObject({ cause: { constraint_name: 'graduation_candidates_wisuda_paid' } })
+  }
+  await db.update(graduationCandidates).set({ status: 'wisuda', feePaidAt: new Date() }).where(eq(graduationCandidates.id, c.id))
+  await expect(db.update(graduationCandidates).set({ feePaidAt: null }).where(eq(graduationCandidates.id, c.id))).rejects.toMatchObject({ cause: { constraint_name: 'graduation_candidates_wisuda_paid' } })
+})

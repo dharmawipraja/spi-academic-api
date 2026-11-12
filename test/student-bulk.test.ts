@@ -3,6 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
@@ -150,4 +151,26 @@ test('students set to Keluar in bulk are signed out', async () => {
   expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(200)
   await post('', { target: { ids: [s.profileId] }, status: 'keluar', reason: 'Mengundurkan diri' })
   expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
+})
+
+test('a person who continued to another program: their Lulus row is skipped and the current one changes', async () => {
+  const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu', status: 'lulus' })
+  const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  const other = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
+  const body = { target: { ids: [d1.profileId, d2.profileId, other.profileId] }, status: 'cuti', reason: 'Sakit' }
+  expect(await (await post('', body)).json()).toEqual({ changed: 2, skipped: [{ nim: '25FBS1001', name: 'Ayu' }] })
+  expect([await statusOf(d1.profileId), await statusOf(d2.profileId), await statusOf(other.profileId)]).toEqual(['lulus', 'cuti', 'cuti'])
+  // The same through a filter that matches both rows of the person
+  expect(await (await post('', { target: { filter: { search: '25FBS1001' } }, status: 'in_house' })).json()).toEqual({ changed: 1, skipped: [{ nim: '25FBS1001', name: 'Ayu' }] })
+})
+
+test('Training in bulk needs a pembimbing who is still an active dosen', async () => {
+  const gone = await makeDosen({ name: 'Pak Pensiun' })
+  const hotel = await makePartner()
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti', ojtPartnerId: hotel.id, supervisorId: gone.id })
+  await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id))
+  const res = await post('', { target: { ids: [s.profileId] }, status: 'training' })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error).toMatchObject({ code: 'NOT_A_LECTURER', details: { nims: ['26FBS1001'] } })
+  expect(await statusOf(s.profileId)).toBe('cuti')
 })

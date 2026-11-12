@@ -204,6 +204,9 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 - Migration 0023 creates the `btree_gist` extension, so the database owner must be allowed to create extensions. The `academic` user Coolify makes for the database is a superuser, so there is nothing to set up. If the migrate container fails on `CREATE EXTENSION`, the owner is a different user: run `CREATE EXTENSION btree_gist;` once as a superuser, then redeploy.
 - The rules that change for staff: a laporan is only taken from a Training student whose biaya kuliah is lunas, Training needs a tempat OJT and a dosen pembimbing, Cuti and Keluar need a reason, and a student who is Keluar can no longer log in.
 - The Staf Keuangan role is gone: SPI has no such role in this system. An account that only had it can still log in but sees no menu, so give it another role or deactivate it on the Pengguna page. Staf Akademik enters Total bayar and Sudah dibayar. The role's name stays in the database type, unused, until a later release drops it.
+- Migration 0024 adds a database check that a Wisuda student always has the wisuda fee ticked. If an existing row breaks it, the migrate container fails and the old API keeps running. Check first with `select count(*) from graduation_candidates where status in ('wisuda','sudah_diwisuda') and fee_paid_at is null`, and tick the fee on those rows.
+- The student import template has two new columns, Alasan and Sejak. A sheet made from the old template is refused with "Kolom ... tidak ada", so staff download the template again.
+- A dosen who still supervises Training students can't be deactivated or lose the dosen role. Give those students another pembimbing on the Magang page first.
 - No data needs fixing. Students who are already Lulus stay Lulus, and Training students without a tempat OJT or pembimbing stay as they are until someone changes their status.
 
 ## Backups

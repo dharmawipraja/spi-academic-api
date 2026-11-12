@@ -13,9 +13,14 @@ test('the database keeps a Status alumni for Lulus students only, and a workplac
   await set({ status: 'lulus' })
   await rejected({ alumniSince: '2027-01-05' }, 'student_profiles_alumni_since_fits') // a date with no status
   await rejected({ workplace: 'Hotel A' }, 'student_profiles_workplace_fits') // Lulus, but no Status alumni
-  await rejected({ alumniStatus: 'alumni', workplace: 'Hotel A' }, 'student_profiles_workplace_fits')
-  await rejected({ alumniStatus: 'landbase', workplace: '  ' }, 'student_profiles_workplace_fits')
-  await rejected({ alumniStatus: 'landbase', workplace: '' }, 'student_profiles_workplace_fits')
+  const since = { alumniSince: '2027-01-05' }
+  await rejected({ alumniStatus: 'alumni', workplace: 'Hotel A', ...since }, 'student_profiles_workplace_fits')
+  await rejected({ alumniStatus: 'landbase', workplace: '  ', ...since }, 'student_profiles_workplace_fits')
+  await rejected({ alumniStatus: 'landbase', workplace: '', ...since }, 'student_profiles_workplace_fits')
+  // A Status alumni needs its day, and Landbase and Onboard need to say where
+  await rejected({ alumniStatus: 'alumni' }, 'student_profiles_alumni_since_needed')
+  await rejected({ alumniStatus: 'landbase', ...since }, 'student_profiles_workplace_needed')
+  await rejected({ alumniStatus: 'on_board', ...since }, 'student_profiles_workplace_needed')
   await set({ alumniStatus: 'landbase', workplace: 'The Mulia Resort', alumniSince: '2027-01-05' })
   await rejected({ status: 'training' }, 'student_profiles_alumni_needs_lulus') // leaving Lulus with a Status alumni
 })
@@ -27,7 +32,7 @@ test('the old status column follows the new ones until it is dropped', async () 
   expect(await legacy()).toBe('training')
   await set({ status: 'lulus' })
   expect(await legacy()).toBe('alumni')
-  await set({ alumniStatus: 'on_board', workplace: 'Kapal Ocean Pearl' })
+  await set({ alumniStatus: 'on_board', workplace: 'Kapal Ocean Pearl', alumniSince: '2027-01-05' })
   expect(await legacy()).toBe('on_board')
   await set({ legacyStatus: 'cuti' }) // a write that touches neither new column is left as written
   expect(await legacy()).toBe('cuti')

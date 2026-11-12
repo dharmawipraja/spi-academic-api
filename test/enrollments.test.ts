@@ -4,7 +4,9 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
+import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { enrollments } from '../src/modules/offerings/schema.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
@@ -129,4 +131,49 @@ test('the me routes are role-bound', async () => {
   expect((await call(app, 'GET', '/api/me/krs', { cookie: await cookieFor(app, 'dosen') })).status).toBe(403)
   expect((await call(app, 'GET', '/api/me/teaching', { cookie: await cookieFor(app, 'mahasiswa') })).status).toBe(403)
   expect((await call(app, 'GET', '/api/me/krs')).status).toBe(401)
+})
+
+test('a class counts only students still In house, and the KRS of one who left is empty', async () => {
+  const { term, a, sA, cookie, m1, dosen } = await setup()
+  const second = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })
+  await gen(cookie, term.id, a.id)
+  const count = async () => (await (await call(app, 'GET', `/api/class-offerings/${m1}`, { cookie })).json()).studentCount
+  expect(await count()).toBe(2)
+  // Off to magang: still on the class list with the new status, no longer counted
+  await db.update(studentProfiles).set({ status: 'training' }).where(eq(studentProfiles.id, sA.profileId))
+  expect(await count()).toBe(1)
+  const detail = await (await call(app, 'GET', `/api/class-offerings/${m1}`, { cookie })).json()
+  expect(detail.students.map((s: { nim: string; status: string }) => [s.nim, s.status])).toEqual([['26FBS2001', 'training'], ['26FBS2002', 'in_house']])
+  expect((await (await call(app, 'GET', '/api/me/teaching', { cookie: await loginAs(app, dosen) })).json()).items[0].studentCount).toBe(1)
+  expect(await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, sA) })).json()).toMatchObject({ items: [], totalSks: 0 })
+  expect((await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, second) })).json()).items).toHaveLength(2)
+})
+
+test('someone in a second program sees only that program in the KRS', async () => {
+  const { term, b, sA, cookie } = await setup()
+  // The first program is finished but its class rows are still there
+  await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, sA.profileId))
+  await makeStudent({ cohortId: b.id, nim: '26FBS2001', userId: sA.userId })
+  await gen(cookie, term.id, b.id)
+  const krs = await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, sA) })).json()
+  expect(krs.items.map((i: { cohortName: string }) => i.cohortName)).toEqual(['FBS D2 2025 A', 'FBS D2 2025 A'])
+  expect(krs.totalSks).toBe(5)
+})
+
+test('running Buat kelas kuliah again takes in a new member but does not put back a student removed by hand', async () => {
+  const { term, a, sA, cookie, m1, m2 } = await setup()
+  const [gone] = await db.select().from(enrollments).where(eq(enrollments.offeringId, m1))
+  expect((await call(app, 'DELETE', `/api/class-offerings/${m1}/enrollments/${gone.id}`, { cookie })).status).toBe(204)
+  const joined = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })
+  const again = await (await gen(cookie, term.id, a.id)).json()
+  expect(again.items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 2 })
+  const inClass = async (offeringId: string) => (await db.select().from(enrollments).where(eq(enrollments.offeringId, offeringId))).map((e) => e.studentProfileId).sort()
+  expect(await inClass(m1)).toEqual([joined.profileId])
+  expect(await inClass(m2)).toEqual([sA.profileId, joined.profileId].sort())
+  // A course added to the package later becomes a new class, and everyone In house goes into it
+  const [pkg] = await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1))
+  await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: (await makeCourse('MK103', 2)).id })
+  const third = await (await gen(cookie, term.id, a.id)).json()
+  expect(third.items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
+  expect(await inClass(m1)).toEqual([joined.profileId])
 })

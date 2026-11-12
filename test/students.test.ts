@@ -360,3 +360,58 @@ test('someone who finished one program and left another can still sign in', asyn
   await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: s.userId, status: 'keluar' })
   expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: '24FBS1001', password: s.password } })).status).toBe(200)
 })
+
+test('a Training student cannot have the tempat OJT or the pembimbing emptied through the form', async () => {
+  const cookie = await cookieFor(app)
+  const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  const { id } = await (await post(cookie, { status: 'training', ...placement })).json()
+  for (const json of [{ ojtPartnerId: null }, { supervisorId: null }, { ojtPartnerId: null, supervisorId: null }]) {
+    const res = await patch(cookie, id, json)
+    expect([res.status, (await res.json()).error.code]).toEqual([400, 'PLACEMENT_REQUIRED'])
+  }
+  // A graduate keeps the record of where they trained
+  const lulus = await makeStudent({ nim: '25FBS1009', jurusan: 'FBS', level: 'd1', status: 'lulus', ...placement })
+  expect((await (await patch(cookie, lulus.profileId, { supervisorId: null })).json()).error.code).toBe('PLACEMENT_REQUIRED')
+  // Leaving Training and emptying them in one save is fine, and so is changing the place
+  expect((await patch(cookie, id, { ojtPartnerId: (await makePartner('Hotel B')).id })).status).toBe(200)
+  expect(await (await patch(cookie, id, { status: 'in_house', ojtPartnerId: null, supervisorId: null })).json()).toMatchObject({ status: 'in_house', ojtPartner: null, supervisor: null })
+})
+
+test('magang cannot start under a pembimbing whose account has been deactivated', async () => {
+  const cookie = await cookieFor(app)
+  const gone = await makeDosen({ name: 'Pak Pensiun' })
+  const { id } = await (await post(cookie, { ojtPartnerId: (await makePartner()).id, supervisorId: gone.id })).json()
+  await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id))
+  const res = await patch(cookie, id, { status: 'training' })
+  expect([res.status, (await res.json()).error.code]).toEqual([400, 'NOT_A_LECTURER'])
+  expect((await patch(cookie, id, { status: 'training', supervisorId: (await makeDosen()).id })).status).toBe(200)
+})
+
+test('what a graduate finished is locked: program and jurusan cannot be changed on a Lulus record', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  for (const json of [{ level: 'd2' }, { jurusanId: await jurusanId('HK') }]) {
+    const res = await patch(cookie, s.profileId, json)
+    expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_LOCKED'])
+  }
+  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0]).toMatchObject({ level: 'd1', status: 'lulus' })
+  // The rest of the record still edits, and a student who has not graduated can still be moved
+  expect((await patch(cookie, s.profileId, { name: 'Nama Baru', angkatan: 25 })).status).toBe(200)
+  const current = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
+  expect((await (await patch(cookie, current.profileId, { level: 'd2' })).json()).level).toBe('d2')
+})
+
+test('a session held by a student who is Keluar stops working, however it came to exist', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  const session = await loginAs(app, s)
+  // Straight in the database, so no code path ends the session: the check on every request has to catch it
+  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Mengundurkan diri' }).where(eq(studentProfiles.id, s.profileId))
+  expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
+})
+
+test('someone who left as a student but works here now can still sign in', async () => {
+  const s = await makeStudent({ nim: '20FBS1001', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+  await db.insert(userRoles).values({ userId: s.userId, role: 'staf_akademik' })
+  const cookie = await loginAs(app, s)
+  expect((await call(app, 'GET', '/api/students', { cookie })).status).toBe(200)
+})
