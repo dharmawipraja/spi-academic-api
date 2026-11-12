@@ -184,6 +184,20 @@ Keep in mind:
 
 Neither one undoes the database. Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). If a migration damaged data, revert first, then restore the pre-deploy dump taken just before the bad release (see [Restore](#restore)). In that order, the restore's migrate step runs the reverted code's migrations, so the bad one isn't applied again. Anything saved after that dump is lost.
 
+### The three statuses release
+
+- Deploy the API first and wait for it to finish, then the web. The new web reads fields the older API doesn't send.
+- Deploy it when no staff are working. The migration keeps the old `status` column following the new columns, but only one way: what the older release writes while it runs (between migrate and restart, or for as long as a rollback lasts) never reaches the new columns.
+- After any rollback that is followed by rolling forward again, run this once. It is safe to run again. Without it, a laporan uploaded by the older release leaves a wisuda record on a student who is not Lulus, and "Tutup gelombang" fails on a database check.
+
+```sql
+UPDATE student_profiles p SET study_status = 'lulus',
+  status_since = coalesce(p.status_since, (c.laporan_uploaded_at AT TIME ZONE 'Asia/Makassar')::date)
+FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_status <> 'lulus';
+```
+
+- Then check by hand any student whose status the older release changed meanwhile. The statement does not copy those edits over.
+
 ## Backups
 
 | What | When | Where | Kept |

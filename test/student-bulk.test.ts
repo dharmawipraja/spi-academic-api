@@ -80,6 +80,10 @@ test('bad bodies and other roles', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   expect((await post('', { target: { ids: [] }, status: 'keluar' })).status).toBe(422)
   expect((await post('/preview', { target: { ids: [a.profileId, a.profileId] }, status: 'keluar' })).status).toBe(422)
+  for (const status of ['lulus', 'alumni']) {
+    expect((await post('', { target: { ids: [a.profileId] }, status })).status).toBe(422)
+    expect((await post('/preview', { target: { ids: [a.profileId] }, status })).status).toBe(422)
+  }
   const keu = await cookieFor(app, 'staf_keuangan')
   expect((await post('', { target: { ids: [a.profileId] }, status: 'keluar' }, keu)).status).toBe(403)
   expect((await post('/preview', { target: { ids: [a.profileId] }, status: 'keluar' }, keu)).status).toBe(403)

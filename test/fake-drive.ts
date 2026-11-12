@@ -6,12 +6,15 @@ export const fakeDrive = {
   uploads: [] as { id: string; name: string; bytes: Uint8Array }[],
   trashed: [] as string[],
   fail: null as null | 'unavailable' | 'not_configured',
+  // getDrive() itself throws, as the real one does before a token is set
+  notSetUp: false,
   // Runs during an upload, before it returns: lets a test change the database mid-upload
   onUpload: null as null | (() => Promise<void>),
   reset() {
     this.uploads = []
     this.trashed = []
     this.fail = null
+    this.notSetUp = false
     this.onUpload = null
   },
 }

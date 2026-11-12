@@ -66,6 +66,15 @@ test('closing graduates the Wisuda students and moves the rest to waiting, keepi
   expect((await next.json()).counts).toMatchObject({ sudahBayar: 1, belumBayar: 0 })
 })
 
+test('the close preview answers 404 for an unknown round and 409 for a closed one', async () => {
+  const preview = async (id: string) => call(app, 'GET', `/api/graduation-rounds/${id}/close-preview`, { cookie: await cookieFor(app) })
+  expect((await preview(crypto.randomUUID())).status).toBe(404)
+  const round = await makeRound(OPEN)
+  await candidate({ roundId: round.id, name: 'Eka', status: 'wisuda', feePaid: true })
+  expect((await close(round.id)).status).toBe(200)
+  expect((await preview(round.id)).status).toBe(409)
+})
+
 test('a closed round keeps its history', async () => {
   const round = await makeRound(OPEN)
   await candidate({ roundId: round.id, name: 'Gede', status: 'wisuda', feePaid: true })

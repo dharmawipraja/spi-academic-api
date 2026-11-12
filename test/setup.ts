@@ -9,7 +9,7 @@ import { fakeDrive, fakeDriveClient } from './fake-drive.ts'
 import { fakeMail, fakeMailer } from './fake-mail.ts'
 
 // No test ever reaches a real Google Drive
-vi.mock('../src/lib/google-drive.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/google-drive.ts')>()), getDrive: () => fakeDriveClient }))
+vi.mock('../src/lib/google-drive.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/google-drive.ts')>()), getDrive: () => { if (fakeDrive.notSetUp) throw new Error('Google Drive belum diatur'); return fakeDriveClient } }))
 // ...nor a real Gmail
 vi.mock('../src/lib/gmail.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/gmail.ts')>()), getMailer: () => (fakeMail.configured ? fakeMailer : null) }))
 

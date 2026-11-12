@@ -43,7 +43,7 @@ const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa 
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
 const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa In house atau Training yang bisa diluluskan')
 const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
-// The one rule for becoming Lulus; a second syarat lulus later changes only this
+// Which current statuses may become Lulus; the rule on who may, not a list of what Lulus requires
 const canGraduate = (status: string) => status === 'in_house' || status === 'training'
 export const alreadyGraduated = () => new AppError(409, 'ALREADY_GRADUATED', 'Mahasiswa ini sudah diwisuda')
 
@@ -231,5 +231,10 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
   } catch (err) {
     throw mapPgError(err)
   }
-  await getDrive().trash(driveId).catch((e: unknown) => logger.warn({ err: e, driveId }, 'cancelled laporan not trashed'))
+  // getDrive() throws at once when Drive is not set up; the cancel is already saved, so only log
+  try {
+    await getDrive().trash(driveId)
+  } catch (e) {
+    logger.warn({ err: e, driveId }, 'cancelled laporan not trashed')
+  }
 }

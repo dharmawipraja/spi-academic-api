@@ -30,10 +30,17 @@ test('staff set Landbase with the workplace and the date, then back to Alumni wh
 test('only Lulus students change, by ids or by the whole filter; the rest are skipped and named', async () => {
   const a = await lulus('24FBS1001', 'Ayu')
   const b = await makeStudent({ nim: '26FBS1001', name: 'Budi', jurusan: 'FBS', level: 'd1' })
+  const c = await makeStudent({ nim: '26FBS1002', name: 'Citra', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  const d = await makeStudent({ nim: '26FBS1003', name: 'Dewi', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+  const e = await makeStudent({ nim: '26FBS1004', name: 'Eka', jurusan: 'FBS', level: 'd1', status: 'training' })
   const body = { alumniStatus: 'on_board', workplace: 'Kapal Ocean Pearl', since: '2027-03-01' }
-  expect(await (await post({ ...body, target: { ids: [a.profileId, b.profileId] } })).json()).toEqual({ changed: 1, skipped: [{ nim: '26FBS1001', name: 'Budi' }] })
+  const skipped = [{ nim: '26FBS1001', name: 'Budi' }]
+  expect(await (await post({ ...body, target: { ids: [a.profileId, b.profileId] } })).json()).toEqual({ changed: 1, skipped })
   expect((await one(b.profileId)).alumni).toBeNull()
-  expect(await (await post({ ...body, since: '2027-04-01', target: { filter: {} } })).json()).toEqual({ changed: 1, skipped: [{ nim: '26FBS1001', name: 'Budi' }] })
+  const whole = await (await post({ ...body, since: '2027-04-01', target: { filter: {} } })).json()
+  expect(whole.changed).toBe(1)
+  expect(whole.skipped.map((s: { nim: string }) => s.nim).sort()).toEqual(['26FBS1001', '26FBS1002', '26FBS1003', '26FBS1004'])
+  for (const s of [b, c, d, e]) expect((await one(s.profileId)).alumni).toBeNull()
   expect(await (await post({ ...body, target: { filter: { search: 'tidak ada' } } })).json()).toEqual({ changed: 0, skipped: [] })
 })
 

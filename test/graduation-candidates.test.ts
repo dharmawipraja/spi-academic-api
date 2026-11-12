@@ -235,6 +235,15 @@ test('Batalkan lulus takes the student back, removes the wisuda record and trash
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.lulus_cancelled'))).toHaveLength(1)
 })
 
+test('Batalkan lulus still answers 204 when Drive cannot be had to trash the laporan', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
+  await send(await cookieFor(app), s.profileId)
+  fakeDrive.notSetUp = true
+  expect((await cancel(s.profileId, 'in_house')).status).toBe(204)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house' })
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+})
+
 test('Batalkan lulus is refused once the fee is ticked, the student is past Bisa wisuda, or has a Status alumni', async () => {
   const round = await makeRound(OPEN)
   const mk = async (n: number, c: Partial<Parameters<typeof makeCandidate>[0]>, alumni = false) => {

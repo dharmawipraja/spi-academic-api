@@ -138,6 +138,15 @@ test.each(['pimpinan', 'admin_sistem'] as const)('%s cannot list or download', a
   expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)
 })
 
+test('only Staf Akademik and Staf Keuangan read one student', async () => {
+  const id = (await db.select().from(studentProfiles).where(eq(studentProfiles.nim, '26FBS1001')))[0].id
+  expect((await call(app, 'GET', `/api/students/${id}`)).status).toBe(401)
+  for (const role of ['dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, role) })).status).toBe(403)
+  const missing = await call(app, 'GET', `/api/students/${crypto.randomUUID()}`, { cookie })
+  expect([missing.status, (await missing.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])
+  expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, 'staf_keuangan') })).status).toBe(200)
+})
+
 test('the Dosen pembimbing filter shows who each dosen supervises', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const ketut = await makeDosen({ name: 'Ketut Ardana' })
