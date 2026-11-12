@@ -15,7 +15,7 @@ test('a cohort is unique per jurusan, level, intake year and label', async () =>
 })
 
 test('only staf_akademik can create a cohort', async () => {
-  const cookie = await cookieFor(app, 'staf_keuangan')
+  const cookie = await cookieFor(app, 'pimpinan')
   const json = { jurusanId: await jurusanId('FBS'), level: 'd2', intakeYear: 2026, label: 'A', currentSemester: 1 }
   expect((await call(app, 'POST', '/api/cohorts', { cookie, json })).status).toBe(403)
 })

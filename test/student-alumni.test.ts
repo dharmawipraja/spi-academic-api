@@ -3,8 +3,10 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { graduationResults } from '../src/modules/graduation/schema.ts'
 import type { Role } from '../src/types.ts'
 import { call, cookieFor, makeStudent } from './helpers.ts'
+import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 
@@ -54,8 +56,52 @@ test('the workplace goes with Landbase and Onboard, and only Staf Akademik may s
     { target, alumniStatus: 'landbase', workplace: 'x'.repeat(201), since: '2027-01-05' },
     { target, alumniStatus: 'landbase', workplace: 'Hotel A', since: 'besok' },
     { target, alumniStatus: 'pensiun', workplace: null, since: '2027-01-05' },
+    { target, alumniStatus: 'alumni', workplace: null, since: null },
+    { target, alumniStatus: null, workplace: null, since: '2027-01-05' },
+    { target, alumniStatus: null, workplace: 'Hotel A', since: null },
   ]
   for (const json of bad) expect((await post(json)).status).toBe(422)
-  expect((await post({ target, alumniStatus: 'alumni', workplace: null, since: '2027-01-05' }, 'staf_keuangan')).status).toBe(403)
+  expect((await post({ target, alumniStatus: 'alumni', workplace: null, since: '2027-01-05' }, 'pimpinan')).status).toBe(403)
   expect((await one(s.profileId)).alumni).toBeNull()
+})
+
+test('a Status alumni set by a wrong click can be taken away again, which frees Batalkan lulus', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', name: 'Ayu', jurusan: 'FBS', level: 'd1', status: 'training' })
+  await makeCandidate({ profileId: s.profileId })
+  const target = { ids: [s.profileId] }
+  await post({ target, alumniStatus: 'landbase', workplace: 'Hotel A', since: '2027-01-05' })
+  const cancel = async () => call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
+  expect((await cancel()).status).toBe(409)
+
+  const clear = { target, alumniStatus: null, workplace: null, since: null }
+  expect(await (await post(clear)).json()).toEqual({ changed: 1, skipped: [] })
+  expect((await one(s.profileId)).alumni).toBeNull()
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.alumni_updated')).orderBy(auditLogs.id).offset(1)
+  expect([log.before, log.after]).toEqual([{ alumniStatus: 'landbase', workplace: 'Hotel A', alumniSince: '2027-01-05' }, { alumniStatus: null, workplace: null, alumniSince: null }])
+  // Nothing left to take away
+  expect((await (await post(clear)).json()).changed).toBe(0)
+  expect((await post(clear, 'pimpinan')).status).toBe(403)
+  expect((await cancel()).status).toBe(204)
+})
+
+test('once a student has been through a closed gelombang, the Status alumni stays', async () => {
+  const round = await makeRound({ closed: true })
+  const wisuda = await lulus('24FBS1001', 'Ayu')
+  const skipped = await lulus('24FBS1002', 'Budi')
+  const fresh = await lulus('24FBS1003', 'Citra')
+  await db.insert(graduationResults).values([
+    { roundId: round.id, studentProfileId: wisuda.profileId, outcome: 'sudah_diwisuda' },
+    { roundId: round.id, studentProfileId: skipped.profileId, outcome: 'tidak_ikut', reason: 'Kerja' },
+  ])
+  const ids = [wisuda.profileId, skipped.profileId, fresh.profileId]
+  await post({ target: { ids }, alumniStatus: 'alumni', workplace: null, since: '2027-01-05' })
+  const res = await post({ target: { ids }, alumniStatus: null, workplace: null, since: null })
+  expect(res.status).toBe(409)
+  const err = (await res.json()).error
+  expect(err.code).toBe('ALUMNI_LOCKED')
+  expect(err.details).toEqual({ nims: ['24FBS1001', '24FBS1002'] })
+  // Nobody changed, not even the one who could have
+  for (const id of ids) expect((await one(id)).alumni).not.toBeNull()
+  // They can still move between Alumni, Landbase and Onboard
+  expect((await (await post({ target: { ids }, alumniStatus: 'on_board', workplace: 'Kapal A', since: '2027-02-01' })).json()).changed).toBe(3)
 })

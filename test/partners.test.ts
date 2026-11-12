@@ -83,12 +83,12 @@ test('Staf Akademik and dosen get the partner names for the Tempat OJT picker, a
     const page = await (await call(app, 'GET', '/api/partners/options?pageSize=100', { cookie: await cookieFor(app, role) })).json()
     expect(page).toEqual({ items: [{ id: resto.id, name: 'Bebek Tepi Sawah', type: 'restaurant' }, { id: hotel.id, name: 'Hotel Mulia Bali', type: 'hotel' }], page: 1, pageSize: 100, total: 2 })
   }
-  for (const role of ['staf_keuangan', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/partners/options', { cookie: await cookieFor(app, role) })).status).toBe(403)
+  for (const role of ['pimpinan', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/partners/options', { cookie: await cookieFor(app, role) })).status).toBe(403)
 })
 
 test('partners are for Staf Akademik only', async () => {
   const p = await add(await cookieFor(app))
-  for (const role of ['staf_keuangan', 'pimpinan', 'dosen'] as const) {
+  for (const role of ['admin_sistem', 'pimpinan', 'dosen'] as const) {
     const cookie = await cookieFor(app, role)
     expect((await call(app, 'GET', '/api/partners', { cookie })).status).toBe(403)
     expect((await call(app, 'POST', '/api/partners', { cookie, json: mulia })).status).toBe(403)

@@ -74,13 +74,13 @@ test('staff fill in the date and location later; a closed round can no longer be
   expect((await patch('00000000-0000-4000-8000-000000000000', { location: 'X' })).status).toBe(404)
 })
 
-test.each(['staf_keuangan', 'admin_sistem', 'mahasiswa'] as const)('%s cannot see rounds', async (role) => {
+test.each(['pimpinan', 'admin_sistem', 'mahasiswa'] as const)('%s cannot see rounds', async (role) => {
   expect((await call(app, 'GET', '/api/graduation-rounds', { cookie: await cookieFor(app, role) })).status).toBe(403)
 })
 
 test('moving the deadline later brings in students who uploaded after the old one', async () => {
   const round = await makeRound({ paymentDeadline: '2027-03-31' })
-  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
   const staff = await createUser({ roles: ['staf_akademik'] })
   const actor = { id: staff.id, ip: null }
   const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2027-04-02T02:00:00Z'))

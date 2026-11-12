@@ -36,7 +36,9 @@ export const GENDER_LABELS: Record<Gender, string> = { l: 'Laki-laki', p: 'Perem
 export const studentProfiles = pgTable('student_profiles', {
   id: uuid().primaryKey().defaultRandom(),
   userId: uuid().notNull().references(() => users.id),
-  nim: text().notNull().unique(),
+  // One NIM, one person: profiles of the same user may share it (lanjut program keeps the NIM), another user's may not.
+  // Kept by the exclusion constraint student_profiles_nim_one_person, written by hand in migration 0023 (Drizzle has no exclusion constraints).
+  nim: text().notNull(),
   // KTP number, typed in by Staf Akademik. Not unique: someone who comes back for another program gets a new profile.
   nik: text(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
@@ -52,6 +54,8 @@ export const studentProfiles = pgTable('student_profiles', {
   // Unused since 2026-11-12, replaced by study_status and alumni_status; this release never reads or writes it, a trigger mirrors the new columns into it
   legacyStatus: legacyStudentStatusEnum('status').notNull().default('in_house'),
   statusSince: date({ mode: 'string' }),
+  // Why the student is on Cuti or Keluar; only read while the status is one of those two
+  statusReason: text(),
   alumniStatus: alumniStatusEnum(),
   alumniSince: date({ mode: 'string' }),
   workplace: text(),
@@ -82,6 +86,7 @@ export const studentProfiles = pgTable('student_profiles', {
   check('student_profiles_paid_within_total', sql`${t.paidAmount} <= ${t.totalFee}`),
   check('student_profiles_paid_needs_total', sql`(${t.totalFee} is null) = (${t.paidAmount} is null)`),
   check('student_profiles_ojt_place_trimmed', sql`${t.ojtPlace} = btrim(${t.ojtPlace}) and ${t.ojtPlace} <> ''`),
+  check('student_profiles_status_reason_trimmed', sql`${t.statusReason} = btrim(${t.statusReason}) and ${t.statusReason} <> ''`),
   check('student_profiles_alumni_needs_lulus', sql`${t.alumniStatus} is null or ${t.status} = 'lulus'`),
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),
   check('student_profiles_workplace_fits', sql`${t.workplace} is null or (${t.alumniStatus} is not null and ${t.alumniStatus} in ('landbase', 'on_board') and ${t.workplace} = btrim(${t.workplace}) and ${t.workplace} <> '')`),

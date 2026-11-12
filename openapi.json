@@ -146,7 +146,6 @@
               "enum": [
                 "admin_sistem",
                 "staf_akademik",
-                "staf_keuangan",
                 "pimpinan",
                 "dosen",
                 "mahasiswa",
@@ -907,7 +906,6 @@
               "enum": [
                 "admin_sistem",
                 "staf_akademik",
-                "staf_keuangan",
                 "pimpinan",
                 "dosen"
               ]
@@ -2099,6 +2097,12 @@
               "null"
             ]
           },
+          "statusReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "totalFee": {
             "type": [
               "integer",
@@ -2349,6 +2353,7 @@
           "jurusan",
           "status",
           "statusSince",
+          "statusReason",
           "totalFee",
           "paidAmount",
           "outstandingBalance",
@@ -2414,7 +2419,7 @@
           "changing"
         ]
       },
-      "BulkStatusBody": {
+      "BulkStatusPreviewBody": {
         "type": "object",
         "properties": {
           "target": {
@@ -2604,6 +2609,27 @@
           "skipped"
         ]
       },
+      "BulkStatusBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BulkStatusPreviewBody"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "since": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          }
+        ]
+      },
       "AlumniStatusResult": {
         "type": "object",
         "properties": {
@@ -2672,11 +2698,15 @@
             ]
           },
           "alumniStatus": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "alumni",
               "landbase",
-              "on_board"
+              "on_board",
+              null
             ]
           },
           "workplace": {
@@ -2688,7 +2718,10 @@
             "maxLength": 200
           },
           "since": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date"
           }
         },
@@ -2756,6 +2789,48 @@
         },
         "required": [
           "target"
+        ]
+      },
+      "ContinueStudentBody": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "d1",
+              "d2",
+              "d3"
+            ]
+          },
+          "jurusanId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "intakeYear": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 2100
+          },
+          "angkatan": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 999
+          },
+          "cohortId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "level",
+          "jurusanId",
+          "intakeYear"
         ]
       },
       "TermPage": {
@@ -2832,7 +2907,6 @@
               "enum": [
                 "admin_sistem",
                 "staf_akademik",
-                "staf_keuangan",
                 "pimpinan",
                 "dosen",
                 "mahasiswa",
@@ -5535,7 +5609,6 @@
                 "enum": [
                   "admin_sistem",
                   "staf_akademik",
-                  "staf_keuangan",
                   "pimpinan",
                   "dosen"
                 ]
@@ -5704,7 +5777,6 @@
                       "enum": [
                         "admin_sistem",
                         "staf_akademik",
-                        "staf_keuangan",
                         "pimpinan",
                         "dosen"
                       ]
@@ -5807,7 +5879,6 @@
                 "enum": [
                   "admin_sistem",
                   "staf_akademik",
-                  "staf_keuangan",
                   "pimpinan",
                   "dosen"
                 ]
@@ -6475,18 +6546,10 @@
                   "studentProfileId": {
                     "type": "string",
                     "format": "uuid"
-                  },
-                  "backTo": {
-                    "type": "string",
-                    "enum": [
-                      "in_house",
-                      "training"
-                    ]
                   }
                 },
                 "required": [
-                  "studentProfileId",
-                  "backTo"
+                  "studentProfileId"
                 ]
               }
             }
@@ -6494,7 +6557,7 @@
         },
         "responses": {
           "204": {
-            "description": "Mahasiswa kembali ke In house atau Training, data wisudanya dihapus dan laporannya dibuang dari Drive"
+            "description": "Mahasiswa kembali ke Training, data wisudanya dihapus dan laporannya dibuang dari Drive"
           },
           "401": {
             "description": "Belum masuk",
@@ -6528,6 +6591,92 @@
           },
           "409": {
             "description": "Lulus tidak bisa dibatalkan, atau mahasiswa sudah punya data lain yang aktif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-candidates/cancel-removal": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "studentProfileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "studentProfileId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Keluar wisuda dibatalkan: mahasiswa kembali Bisa wisuda, di gelombang yang terbuka atau menunggu gelombang berikutnya"
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Data wisuda mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mahasiswa ini tidak berstatus Keluar wisuda",
             "content": {
               "application/json": {
                 "schema": {
@@ -6625,7 +6774,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa ini sudah diwisuda, atau statusnya bukan In house atau Training",
+            "description": "Mahasiswa ini sudah diwisuda, statusnya bukan Training (NOT_STUDYING), atau biaya kuliahnya belum lunas (TUITION_UNPAID)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8752,6 +8901,15 @@
                       "keluar"
                     ]
                   },
+                  "statusSince": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "statusReason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
                   "totalFee": {
                     "type": [
                       "integer",
@@ -8827,7 +8985,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9148,7 +9306,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BulkStatusBody"
+                "$ref": "#/components/schemas/BulkStatusPreviewBody"
               }
             }
           }
@@ -9228,6 +9386,16 @@
               }
             }
           },
+          "400": {
+            "description": "Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -9259,7 +9427,7 @@
             }
           },
           "422": {
-            "description": "Data tidak valid",
+            "description": "Data tidak valid, atau alasan kosong untuk Cuti dan Keluar",
             "content": {
               "application/json": {
                 "schema": {
@@ -9293,7 +9461,7 @@
         },
         "responses": {
           "200": {
-            "description": "Status alumni diatur; mahasiswa yang belum Lulus dilewati dan disebut di skipped",
+            "description": "Status alumni diatur, atau dihapus dengan alumniStatus null; mahasiswa yang belum Lulus dilewati dan disebut di skipped",
             "content": {
               "application/json": {
                 "schema": {
@@ -9314,6 +9482,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup (ALUMNI_LOCKED); details.nims berisi NIM-nya dan tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -9504,6 +9682,15 @@
                       "keluar"
                     ]
                   },
+                  "statusSince": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "statusReason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
                   "totalFee": {
                     "type": [
                       "integer",
@@ -9571,7 +9758,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9611,7 +9798,7 @@
             }
           },
           "409": {
-            "description": "NIM atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)",
+            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9696,8 +9883,8 @@
         }
       }
     },
-    "/api/students/{id}/payment": {
-      "patch": {
+    "/api/students/{id}/continue": {
+      "post": {
         "tags": [
           "students"
         ],
@@ -9722,32 +9909,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "totalFee": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0,
-                    "maximum": 1000000000000
-                  },
-                  "paidAmount": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0,
-                    "maximum": 1000000000000
-                  }
-                }
+                "$ref": "#/components/schemas/ContinueStudentBody"
               }
             }
           }
         },
         "responses": {
-          "200": {
-            "description": "Total bayar dan sudah dibayar diperbarui",
+          "201": {
+            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini; data program yang sudah Lulus tidak berubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -9757,7 +9926,7 @@
             }
           },
           "400": {
-            "description": "Sudah dibayar lebih dari total bayar",
+            "description": "Program dan jurusan sama dengan yang sudah diselesaikan, atau kelas tidak sesuai jurusan, program dan tahun masuk",
             "content": {
               "application/json": {
                 "schema": {
@@ -9787,7 +9956,17 @@
             }
           },
           "404": {
-            "description": "Mahasiswa tidak ditemukan",
+            "description": "Mahasiswa, jurusan atau kelas tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mahasiswa belum Lulus (NOT_LULUS), atau sudah punya data lain yang berstatus In house, Training atau Cuti",
             "content": {
               "application/json": {
                 "schema": {
@@ -10334,7 +10513,6 @@
               "enum": [
                 "admin_sistem",
                 "staf_akademik",
-                "staf_keuangan",
                 "pimpinan",
                 "dosen",
                 "mahasiswa",
@@ -10433,7 +10611,6 @@
                       "enum": [
                         "admin_sistem",
                         "staf_akademik",
-                        "staf_keuangan",
                         "pimpinan",
                         "dosen",
                         "mahasiswa",
@@ -10672,7 +10849,6 @@
                       "enum": [
                         "admin_sistem",
                         "staf_akademik",
-                        "staf_keuangan",
                         "pimpinan",
                         "dosen",
                         "mahasiswa",

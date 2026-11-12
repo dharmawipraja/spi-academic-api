@@ -147,7 +147,11 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
     { row: 6, column: 'Tempat OJT', message: 'Mitra Hotel Tidak Ada tidak ditemukan' },
     { row: 7, column: 'Tempat OJT', message: 'Ada lebih dari satu mitra bernama warung kembar; pilih tempat OJT lewat formulir mahasiswa' },
   ])
-  expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), row('26FBS1002', '', '')])).json()).toEqual({ imported: 2 })
+  // Training starts with a place and a pembimbing; the other statuses may have neither
+  const half = await run([row('26FBS1001', 'Hotel Mulia Bali', ''), row('26FBS1002', '', 'I Made Sudarma'), row('26FBS1003', '', '')])
+  expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Training perlu tempat OJT dan dosen pembimbing' })))
+  const inHouse = ['26FBS1002', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', '', '', '']
+  expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toEqual({ imported: 2 })
   const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
   expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
 })

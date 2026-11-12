@@ -8,7 +8,7 @@ import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
@@ -25,6 +25,8 @@ const send = (cookie: string, studentProfileId: string, file: File = pdf()) => {
   body.set('file', file)
   return Promise.resolve(app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }))
 }
+// Only a Training student can be given a laporan, so these tests make one unless they say otherwise
+const makeStudent = (o: Parameters<typeof makeAnyStudent>[0]) => makeAnyStudent({ status: 'training', ...o })
 const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
 
 test('uploading a laporan makes the student a candidate in the open round', async () => {
@@ -76,7 +78,7 @@ test('uploading again replaces the laporan', async () => {
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.laporan_uploaded')).orderBy(auditLogs.id)
   expect(logs).toHaveLength(2)
-  expect(logs[0].before).toEqual({ studentStatus: 'in_house' })
+  expect(logs[0].before).toEqual({ studentStatus: 'training' })
   expect(logs[1].before).toMatchObject({ driveId: 'drive-1' })
   expect(logs[1].after).toMatchObject({ driveId: 'drive-2' })
 })
@@ -200,8 +202,8 @@ test('uploading the laporan makes the student Lulus that WITA day; replacing it 
   expect((await profile(s.profileId)).statusSince).toBe('2027-04-01')
 })
 
-test('only an In house or Training student can become Lulus', async () => {
-  for (const status of ['cuti', 'keluar'] as const) {
+test('only a Training student can become Lulus: every program has a magang', async () => {
+  for (const status of ['in_house', 'cuti', 'keluar'] as const) {
     const s = await makeStudent({ nim: `24FBS9${status.length}`, jurusan: 'FBS', level: 'd1', status })
     const res = await send(await cookieFor(app), s.profileId)
     expect(res.status).toBe(409)
@@ -222,14 +224,15 @@ test('a student set to Cuti during the upload is refused and the file is trashed
   expect(await db.select().from(graduationCandidates)).toEqual([])
 })
 
-const cancel = async (studentProfileId: string, backTo = 'training') =>
-  call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId, backTo } })
+const cancel = async (studentProfileId: string) =>
+  call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId } })
 
-test('Batalkan lulus takes the student back, removes the wisuda record and trashes the laporan', async () => {
+test('Batalkan lulus takes the student back to Training, removes the wisuda record and trashes the laporan', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
   await send(await cookieFor(app), s.profileId)
-  expect((await cancel(s.profileId, 'in_house')).status).toBe(204)
-  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: witaDate(new Date()) })
+  await db.update(studentProfiles).set({ statusSince: '2020-01-01' }).where(eq(studentProfiles.id, s.profileId))
+  expect((await cancel(s.profileId)).status).toBe(204)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: witaDate(new Date()) })
   expect(await db.select().from(graduationCandidates)).toEqual([])
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.lulus_cancelled'))).toHaveLength(1)
@@ -239,8 +242,8 @@ test('Batalkan lulus still answers 204 when Drive cannot be had to trash the lap
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
   await send(await cookieFor(app), s.profileId)
   fakeDrive.notSetUp = true
-  expect((await cancel(s.profileId, 'in_house')).status).toBe(204)
-  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house' })
+  expect((await cancel(s.profileId)).status).toBe(204)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training' })
   expect(await db.select().from(graduationCandidates)).toEqual([])
 })
 
@@ -258,7 +261,7 @@ test('Batalkan lulus is refused once the fee is ticked, the student is past Bisa
     expect((await profile(id)).status).toBe('lulus')
   }
   // Not Lulus at all, and Lulus without a wisuda record
-  const inHouse = await makeStudent({ nim: '24FBS1005', jurusan: 'FBS', level: 'd1' })
+  const inHouse = await makeStudent({ nim: '24FBS1005', jurusan: 'FBS', level: 'd1', status: 'in_house' })
   const bare = await makeStudent({ nim: '24FBS1006', jurusan: 'FBS', level: 'd1', status: 'lulus' })
   for (const [id, status] of [[inHouse.profileId, 'in_house'], [bare.profileId, 'lulus']]) {
     const res = await cancel(id)
@@ -279,4 +282,31 @@ test('Batalkan lulus is refused when the person already studies under another NI
   expect(await db.select().from(graduationCandidates)).toHaveLength(1)
   expect(fakeDrive.trashed).toEqual([])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.lulus_cancelled'))).toEqual([])
+})
+
+test('a student who still owes biaya kuliah, or whose Total bayar is belum diisi, cannot become Lulus', async () => {
+  const owes = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000, outstandingBalance: 500_000 })
+  const blank = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', totalFee: null })
+  for (const s of [owes, blank]) {
+    const res = await send(await cookieFor(app), s.profileId)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('TUITION_UNPAID')
+    expect((await profile(s.profileId)).status).toBe('training')
+  }
+  expect(fakeDrive.uploads).toEqual([])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  // Paid in full, the same student graduates
+  await db.update(studentProfiles).set({ paidAmount: 20_000_000 }).where(eq(studentProfiles.id, owes.profileId))
+  expect((await send(await cookieFor(app), owes.profileId)).status).toBe(201)
+  expect((await profile(owes.profileId)).status).toBe('lulus')
+})
+
+test('a payment taken back during the upload is refused and the file is trashed', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000 })
+  fakeDrive.onUpload = async () => { await ownerDb.update(studentProfiles).set({ paidAmount: 19_000_000 }).where(eq(studentProfiles.id, s.profileId)) }
+  const res = await send(await cookieFor(app), s.profileId)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('TUITION_UNPAID')
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+  expect((await profile(s.profileId)).status).toBe('training')
 })

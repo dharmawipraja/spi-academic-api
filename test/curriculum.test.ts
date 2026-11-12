@@ -52,8 +52,8 @@ test('the curriculum import adds courses to packages, all or nothing', async () 
   expect(await (await upload(app, '/api/curriculum-packages/import', { cookie, file: good })).json()).toEqual({ imported: 2 })
 })
 
-test('Keuangan can read packages but not change them', async () => {
-  const cookie = await cookieFor(app, 'staf_keuangan')
+test('Pimpinan can read packages but not change them', async () => {
+  const cookie = await cookieFor(app, 'pimpinan')
   expect((await call(app, 'GET', '/api/curriculum-packages', { cookie })).status).toBe(200)
   expect((await call(app, 'PUT', `/api/curriculum-packages/${await jurusanId('FBS')}/d1/1`, { cookie, json: { courseIds: [] } })).status).toBe(403)
 })

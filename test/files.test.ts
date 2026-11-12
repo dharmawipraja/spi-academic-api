@@ -7,7 +7,7 @@ const app = createApp()
 
 const PDF = new TextEncoder().encode('%PDF-1.7\n1 0 obj\n')
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10])
-registerFilePolicy('test_finance', (user) => user.roles.includes('staf_keuangan'))
+registerFilePolicy('test_finance', (user) => user.roles.includes('pimpinan'))
 
 test('a real PDF is stored and its owner can download it', async () => {
   const u = await createUser()
@@ -42,9 +42,9 @@ test('other users get 404 unless the purpose policy allows them', async () => {
   const owner = await createUser()
   const rec = await saveUpload({ file: new File([PDF], 'bukti.pdf'), ownerId: owner.id, purpose: 'test_finance' })
   const stranger = await loginAs(app, await createUser({ roles: ['mahasiswa'] }))
-  const keuangan = await loginAs(app, await createUser({ roles: ['staf_keuangan'] }))
+  const pimpinan = await loginAs(app, await createUser({ roles: ['pimpinan'] }))
   expect((await call(app, 'GET', `/api/files/${rec.id}`, { cookie: stranger })).status).toBe(404)
-  expect((await call(app, 'GET', `/api/files/${rec.id}`, { cookie: keuangan })).status).toBe(200)
+  expect((await call(app, 'GET', `/api/files/${rec.id}`, { cookie: pimpinan })).status).toBe(200)
   expect((await call(app, 'GET', `/api/files/${rec.id}`)).status).toBe(401)
 })
 

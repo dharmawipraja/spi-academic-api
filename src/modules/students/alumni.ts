@@ -1,20 +1,25 @@
 import { inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { graduationResults } from '../graduation/schema.ts'
 import { BulkTarget, targets } from './bulk.ts'
 import { alumniStatusEnum, studentProfiles } from './schema.ts'
 import { mapPgError } from './service.ts'
 
 export const AlumniStatusBody = z.object({
   target: BulkTarget,
-  alumniStatus: z.enum(alumniStatusEnum.enumValues),
-  // Where the graduate works: required for Landbase and Onboard, null for Alumni
+  // null takes the Status alumni away again, for one set by a wrong click; refused once the student's gelombang has closed
+  alumniStatus: z.enum(alumniStatusEnum.enumValues).nullable(),
+  // Where the graduate works: required for Landbase and Onboard, null otherwise
   workplace: z.string().trim().min(1).max(200).nullable(),
-  since: z.iso.date(),
+  // The day it began; null only when the status is taken away
+  since: z.iso.date().nullable(),
 })
-  .refine((b) => (b.alumniStatus === 'alumni') === (b.workplace === null), { message: 'Tempat kerja diisi untuk Landbase dan Onboard, dan kosong untuk Alumni', path: ['workplace'] })
+  .refine((b) => (b.alumniStatus === 'landbase' || b.alumniStatus === 'on_board') === (b.workplace !== null), { message: 'Tempat kerja diisi untuk Landbase dan Onboard, dan kosong untuk Alumni', path: ['workplace'] })
+  .refine((b) => (b.alumniStatus === null) === (b.since === null), { message: 'Tanggal wajib diisi', path: ['since'] })
   .openapi('AlumniStatusBody')
 export type AlumniStatusBody = z.infer<typeof AlumniStatusBody>
 
@@ -33,6 +38,12 @@ export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): P
       const skipped = rows.filter((r) => r.status !== 'lulus').map((r) => ({ nim: r.nim, name: r.name })).sort((a, b) => a.nim.localeCompare(b.nim))
       const changing = rows.filter((r) => r.status === 'lulus' && (r.alumniStatus !== next.alumniStatus || r.workplace !== next.workplace || r.alumniSince !== next.alumniSince))
       if (!changing.length) return { changed: 0, skipped }
+      // Closing a gelombang makes its students Alumni for good: taking that away would leave a graduate with no Status alumni
+      if (next.alumniStatus === null) {
+        const closed = new Set((await tx.select({ id: graduationResults.studentProfileId }).from(graduationResults).where(inArray(graduationResults.studentProfileId, changing.map((r) => r.id)))).map((r) => r.id))
+        const nims = changing.filter((r) => closed.has(r.id)).map((r) => r.nim).sort()
+        if (nims.length) throw new AppError(409, 'ALUMNI_LOCKED', 'Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup', { nims })
+      }
 
       await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
       for (const r of changing) {

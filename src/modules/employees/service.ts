@@ -48,7 +48,6 @@ const mapPgError = (err: unknown): unknown => {
 export const ROLE_LABELS: Record<EmployeeRole, string> = {
   admin_sistem: 'Admin Sistem',
   staf_akademik: 'Staf Akademik',
-  staf_keuangan: 'Staf Keuangan',
   pimpinan: 'Pimpinan',
   dosen: 'Dosen',
 }

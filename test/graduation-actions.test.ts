@@ -17,7 +17,7 @@ const candidate = async (opts: { roundId: string | null; name?: string; totalFee
   const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, status: 'lulus', totalFee: opts.totalFee === undefined ? 20_000_000 : opts.totalFee, outstandingBalance: opts.owes ?? 0 })
   return makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, status: opts.status, reason: opts.reason })
 }
-const act = async (json: object, role: 'staf_akademik' | 'staf_keuangan' = 'staf_akademik') =>
+const act = async (json: object, role: 'staf_akademik' | 'pimpinan' = 'staf_akademik') =>
   call(app, 'POST', '/api/graduation-candidates/actions', { cookie: await cookieFor(app, role), json })
 const row = async (id: string) => (await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, id)))[0]
 
@@ -128,7 +128,36 @@ test('Keluarkan dari wisuda takes the student out, and a new laporan brings them
 test('only Staf Akademik may act', async () => {
   const round = await makeRound(OPEN)
   const c = await candidate({ roundId: round.id })
-  expect((await act({ action: 'tandai_bayar', ids: [c.id] }, 'staf_keuangan')).status).toBe(403)
-  const cookie = await cookieFor(app, 'staf_keuangan')
+  expect((await act({ action: 'tandai_bayar', ids: [c.id] }, 'pimpinan')).status).toBe(403)
+  const cookie = await cookieFor(app, 'pimpinan')
   expect((await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie, json: { reason: 'X' } })).status).toBe(403)
+})
+
+const restore = async (studentProfileId: string, role: 'staf_akademik' | 'pimpinan' = 'staf_akademik') =>
+  call(app, 'POST', '/api/graduation-candidates/cancel-removal', { cookie: await cookieFor(app, role), json: { studentProfileId } })
+
+test('Batalkan keluar wisuda puts the student back in the open round as Bisa wisuda, fee tick kept', async () => {
+  // Past its deadline: someone taken out by a wrong click still belongs to this round
+  const round = await makeRound({ paymentDeadline: '2020-01-31' })
+  const c = await candidate({ roundId: round.id, feePaid: true })
+  await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
+  expect((await restore(c.studentProfileId, 'pimpinan')).status).toBe(403)
+  expect((await restore(c.studentProfileId)).status).toBe(204)
+  expect(await row(c.id)).toMatchObject({ status: 'calon', roundId: round.id, reason: null, feePaidAt: expect.any(Date) })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.removal_cancelled'))
+  expect([log.entityId, log.before, log.after]).toEqual([c.id, { status: 'dikeluarkan', reason: 'Salah klik' }, { status: 'calon', roundId: round.id }])
+  // Only a Keluar wisuda student has something to undo
+  const again = await restore(c.studentProfileId)
+  expect([again.status, (await again.json()).error.code]).toEqual([409, 'NOT_REMOVED'])
+  const bare = await makeStudent({ nim: '24FBS9001', jurusan: 'FBS', level: 'd1' })
+  expect((await restore(bare.profileId)).status).toBe(404)
+})
+
+test('with no open round, Batalkan keluar wisuda leaves the student waiting for the next one', async () => {
+  const c = await candidate({ roundId: null })
+  await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
+  expect((await restore(c.studentProfileId)).status).toBe(204)
+  expect(await row(c.id)).toMatchObject({ status: 'calon', roundId: null, reason: null })
+  const waiting = await (await call(app, 'GET', '/api/graduation-candidates/waiting', { cookie: await cookieFor(app) })).json()
+  expect(waiting.map((w: { id: string }) => w.id)).toEqual([c.id])
 })

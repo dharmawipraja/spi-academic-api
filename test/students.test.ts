@@ -3,10 +3,10 @@ import { desc, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { users } from '../src/modules/auth/schema.ts'
+import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, jurusanId, makeCohort, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
 
@@ -66,34 +66,29 @@ test('Total bayar can be left empty: belum diisi, never lunas', async () => {
     .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_paid_needs_total' } })
 })
 
-test('Staf Keuangan sees the students and changes only the two amounts', async () => {
-  const cookie = await cookieFor(app, 'staf_keuangan')
-  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu', totalFee: 20000000, outstandingBalance: 4500000 })
-  expect((await db.select().from(studentProfiles))[0]).toMatchObject({ totalFee: 20000000, paidAmount: 15500000 })
-  const list = await call(app, 'GET', '/api/students', { cookie })
-  expect(list.status).toBe(200)
-  expect((await list.json()).items).toHaveLength(1)
-
-  const paid = await call(app, 'PATCH', `/api/students/${s.profileId}/payment`, { cookie, json: { totalFee: 18000000, paidAmount: 18000000, name: 'Diganti' } })
-  expect(paid.status).toBe(200)
-  expect(await paid.json()).toMatchObject({ name: 'Ayu', totalFee: 18000000, paidAmount: 18000000, outstandingBalance: 0, balanceUpdatedBy: { name: expect.any(String) } })
-  const over = await call(app, 'PATCH', `/api/students/${s.profileId}/payment`, { cookie, json: { paidAmount: 18000001 } })
-  expect((await over.json()).error.code).toBe('PAID_OVER_TOTAL')
-
-  expect((await patch(cookie, s.profileId, { totalFee: 1 })).status).toBe(403)
-  expect((await call(app, 'GET', '/api/students/export', { cookie })).status).toBe(403)
-  expect((await call(app, 'GET', '/api/students/import-template', { cookie })).status).toBe(403)
-  expect((await call(app, 'POST', '/api/students/bulk-status/preview', { cookie, json: { target: { ids: [s.profileId] }, status: 'keluar' } })).status).toBe(403)
+test('only Staf Akademik sees the students and changes their amounts', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20000000 })
+  for (const role of ['admin_sistem', 'pimpinan', 'dosen'] as const) {
+    const cookie = await cookieFor(app, role)
+    expect((await call(app, 'GET', '/api/students', { cookie })).status).toBe(403)
+    expect((await call(app, 'GET', `/api/students/${s.profileId}`, { cookie })).status).toBe(403)
+    expect((await patch(cookie, s.profileId, { paidAmount: 100 })).status).toBe(403)
+    expect((await call(app, 'GET', '/api/students/export', { cookie })).status).toBe(403)
+  }
+  expect(await (await patch(await cookieFor(app), s.profileId, { paidAmount: 100 })).json()).toMatchObject({ paidAmount: 100, outstandingBalance: 19999900 })
 })
 
-test('Staf Akademik may change the amounts through the payment route too; others may not', async () => {
-  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20000000 })
-  const pay = async (role: 'staf_akademik' | 'admin_sistem' | 'pimpinan') =>
-    (await call(app, 'PATCH', `/api/students/${s.profileId}/payment`, { cookie: await cookieFor(app, role), json: { paidAmount: 100 } })).status
-  expect(await pay('staf_akademik')).toBe(200)
-  expect(await pay('admin_sistem')).toBe(403)
-  expect(await pay('pimpinan')).toBe(403)
-  expect((await call(app, 'GET', '/api/students', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
+test('an account that still holds the old Staf Keuangan role has no access', async () => {
+  const u = await createUser()
+  await db.insert(userRoles).values({ userId: u.id, role: 'staf_keuangan' })
+  const cookie = await loginAs(app, u)
+  expect((await (await call(app, 'GET', '/api/auth/me', { cookie })).json()).roles).toEqual([])
+  for (const path of ['/api/students', '/api/jurusan']) expect((await call(app, 'GET', path, { cookie })).status).toBe(403)
+  // Admin Sistem sees the account without the old role, and can no longer hand it out
+  const admin = await cookieFor(app, 'admin_sistem')
+  const listed = (await (await call(app, 'GET', '/api/users?pageSize=100', { cookie: admin })).json()).items.find((x: { id: string }) => x.id === u.id)
+  expect(listed.roles).toEqual([])
+  expect((await call(app, 'POST', '/api/employees', { cookie: admin, json: { name: 'X', email: 'x@spi.test', roles: ['staf_keuangan'] } })).status).toBe(422)
 })
 
 test('NIM is required and never generated', async () => {
@@ -169,7 +164,7 @@ test('a user can be in house, training or on leave under one NIM only', async ()
   const cookie = await cookieFor(app)
   const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   const older = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'keluar' })
-  const res = await patch(cookie, older.profileId, { status: 'training' })
+  const res = await patch(cookie, older.profileId, { status: 'in_house' })
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
 })
@@ -180,7 +175,7 @@ test('a user has at most one current profile, enforced by the database', async (
   await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'keluar' })
 })
 
-test.each(['staf_keuangan', 'admin_sistem'] as const)('%s cannot create or edit', async (role) => {
+test.each(['pimpinan', 'admin_sistem'] as const)('%s cannot create or edit', async (role) => {
   const cookie = await cookieFor(app, role)
   expect((await post(cookie)).status).toBe(403)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -221,10 +216,6 @@ test('Staf Akademik fills in NIK and angkatan, changes them and clears them', as
     expect((await patch(cookie, s.id, bad)).status).toBe(422)
     expect((await post(cookie, { nim: '26FBS1002', ...bad })).status).toBe(422)
   }
-  // Staf Keuangan's route drops everything but the two amounts
-  const keuangan = await cookieFor(app, 'staf_keuangan')
-  await call(app, 'PATCH', `/api/students/${s.id}/payment`, { cookie: keuangan, json: { nik: '5171014501070001', angkatan: 30, totalFee: 100 } })
-  expect(await (await patch(cookie, s.id, {})).json()).toMatchObject({ nik: null, angkatan: null, totalFee: 100 })
 })
 
 test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', async () => {
@@ -275,7 +266,7 @@ test('a status carries the day it began: today for a new student, the day of eac
   await db.update(studentProfiles).set({ statusSince: '2026-02-02' }).where(eq(studentProfiles.id, id))
   expect((await (await patch(cookie, id, { name: 'Ayu L' })).json()).statusSince).toBe('2026-02-02') // other edits keep it
   expect((await (await patch(cookie, id, { status: 'in_house' })).json()).statusSince).toBe('2026-02-02') // the same status keeps it
-  expect((await (await patch(cookie, id, { status: 'cuti' })).json()).statusSince).toBe(today)
+  expect((await (await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })).json()).statusSince).toBe(today)
   expect((await (await call(app, 'GET', `/api/students/${id}`, { cookie })).json()).status).toBe('cuti')
 })
 
@@ -288,4 +279,84 @@ test('Lulus is never set or changed by hand', async () => {
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('STATUS_LOCKED')
   expect((await patch(cookie, s.profileId, { name: 'Nama Baru' })).status).toBe(200) // everything else still edits
+})
+
+test('Cuti and Keluar need a reason, kept with the status and dropped when the student comes back', async () => {
+  const cookie = await cookieFor(app)
+  const { id } = await (await post(cookie)).json()
+  for (const status of ['cuti', 'keluar']) {
+    const res = await patch(cookie, id, { status })
+    expect([res.status, (await res.json()).error.code]).toEqual([400, 'STATUS_REASON_REQUIRED'])
+  }
+  expect((await patch(cookie, id, { status: 'cuti', statusReason: '  ' })).status).toBe(422)
+  expect(await (await patch(cookie, id, { status: 'cuti', statusReason: ' Sakit lama ' })).json()).toMatchObject({ status: 'cuti', statusReason: 'Sakit lama' })
+  // Cuti to Keluar is a new status, so it needs its own reason
+  expect((await (await patch(cookie, id, { status: 'keluar' })).json()).error.code).toBe('STATUS_REASON_REQUIRED')
+  expect(await (await patch(cookie, id, { status: 'keluar', statusReason: 'Pindah kampus' })).json()).toMatchObject({ status: 'keluar', statusReason: 'Pindah kampus' })
+  // The reason alone can be corrected, and other edits keep it
+  expect((await (await patch(cookie, id, { statusReason: 'Pindah ke luar kota' })).json()).statusReason).toBe('Pindah ke luar kota')
+  expect((await (await patch(cookie, id, { name: 'Ayu L' })).json()).statusReason).toBe('Pindah ke luar kota')
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).offset(1).limit(1)
+  expect([log.before, log.after]).toEqual([{ statusReason: 'Pindah kampus' }, { statusReason: 'Pindah ke luar kota' }])
+  // Back In house the reason goes, even if one is sent
+  expect(await (await patch(cookie, id, { status: 'in_house', statusReason: 'Kembali' })).json()).toMatchObject({ status: 'in_house', statusReason: null })
+  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0].statusReason).toBeNull()
+
+  // A new student entered as Keluar needs the reason too
+  expect((await (await post(cookie, { nim: '26FBS1002', status: 'keluar' })).json()).error.code).toBe('STATUS_REASON_REQUIRED')
+  expect(await (await post(cookie, { nim: '26FBS1002', status: 'keluar', statusReason: 'Tidak daftar ulang', statusSince: '2026-08-01' })).json()).toMatchObject({ status: 'keluar', statusReason: 'Tidak daftar ulang', statusSince: '2026-08-01' })
+})
+
+test('the day a status began can be given with the change and corrected later, but not for Lulus', async () => {
+  const cookie = await cookieFor(app)
+  const { id } = await (await post(cookie)).json()
+  expect((await (await patch(cookie, id, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-01' })).json()).statusSince).toBe('2026-10-01')
+  expect((await (await patch(cookie, id, { statusSince: '2026-09-15' })).json()).statusSince).toBe('2026-09-15')
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).limit(1)
+  expect([log.before, log.after]).toEqual([{ statusSince: '2026-10-01' }, { statusSince: '2026-09-15' }])
+  for (const statusSince of ['15-09-2026', '2026-02-30', null]) expect((await patch(cookie, id, { statusSince })).status).toBe(422)
+
+  const lulus = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-06-01' })
+  const res = await patch(cookie, lulus.profileId, { statusSince: '2026-05-01' })
+  expect([res.status, (await res.json()).error.code]).toEqual([409, 'STATUS_LOCKED'])
+})
+
+test('Training needs a tempat OJT and a pembimbing, on a new student and on a status change', async () => {
+  const cookie = await cookieFor(app)
+  const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (const over of [{}, { ojtPartnerId: placement.ojtPartnerId }, { supervisorId: placement.supervisorId }]) {
+    const res = await post(cookie, { status: 'training', ...over })
+    expect([res.status, (await res.json()).error.code]).toEqual([400, 'PLACEMENT_REQUIRED'])
+  }
+  expect((await post(cookie, { status: 'training', ...placement })).status).toBe(201)
+
+  const { id } = await (await post(cookie, { nim: '26FBS1002' })).json()
+  expect((await (await patch(cookie, id, { status: 'training' })).json()).error.code).toBe('PLACEMENT_REQUIRED')
+  expect((await (await patch(cookie, id, { status: 'training', ojtPartnerId: placement.ojtPartnerId })).json()).error.code).toBe('PLACEMENT_REQUIRED')
+  expect(await (await patch(cookie, id, { status: 'training', ...placement })).json()).toMatchObject({ status: 'training' })
+  // Coming back from Cuti with both still in place needs nothing more
+  await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })
+  expect((await (await patch(cookie, id, { status: 'training' })).json()).status).toBe('training')
+})
+
+test('a student who is Keluar cannot sign in, by email or NIM, until they are back', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  const login = (identifier: string) => call(app, 'POST', '/api/auth/login', { json: { identifier, password: s.password } })
+  const session = await loginAs(app, s)
+  await patch(cookie, s.profileId, { status: 'keluar', statusReason: 'Mengundurkan diri' })
+  // The session they held ends, and a new one is refused like a wrong password
+  expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
+  for (const identifier of [s.email, '26FBS1001']) {
+    const res = await login(identifier)
+    expect([res.status, (await res.json()).error.code]).toEqual([401, 'INVALID_CREDENTIALS'])
+  }
+  await patch(cookie, s.profileId, { status: 'in_house' })
+  expect((await login('26FBS1001')).status).toBe(200)
+})
+
+test('someone who finished one program and left another can still sign in', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: s.userId, status: 'keluar' })
+  expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: '24FBS1001', password: s.password } })).status).toBe(200)
 })

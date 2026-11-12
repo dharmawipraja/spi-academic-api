@@ -20,7 +20,7 @@ const routes: [string, string, object?][] = [
   ['POST', '/api/graduation-candidates/cancel-lulus', {}],
 ]
 
-test.each(['staf_keuangan', 'admin_sistem', 'pimpinan', 'mahasiswa', 'dosen'] as const)('%s is refused on every wisuda staff route', async (role) => {
+test.each(['admin_sistem', 'pimpinan', 'mahasiswa', 'dosen'] as const)('%s is refused on every wisuda staff route', async (role) => {
   const cookie = await cookieFor(app, role)
   for (const [method, path, json] of routes) {
     expect([method, path, (await call(app, method, path, { cookie, json })).status]).toEqual([method, path, 403])

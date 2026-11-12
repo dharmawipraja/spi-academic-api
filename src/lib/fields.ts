@@ -58,6 +58,9 @@ export const GenderCell = z
     return g
   })
 
+// Why a status was given: Cuti, Keluar, Tidak ikut, Keluar wisuda
+export const Reason = z.string().trim().min(1, 'Alasan wajib diisi').max(300)
+
 const MANUAL_LABELS = MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k])
 const STATUS_BY_LABEL = new Map(MANUAL_STATUSES.map((k) => [STUDENT_STATUS_LABELS[k].toLowerCase(), k as StudentStatus]))
 export const StatusCell = z

@@ -7,7 +7,7 @@ import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow, requireAuth } from '../auth/middleware.ts'
-import { ActionResult, CandidateAction, Reason, applyAction, removeCandidate } from './actions.ts'
+import { ActionResult, CandidateAction, Reason, applyAction, removeCandidate, restoreCandidate } from './actions.ts'
 import { CancelLulusBody, Candidate, cancelLulus, exportCandidates, listCandidates, listWaiting, uploadLaporan } from './candidates.ts'
 import { ClosePreview, CloseResult, closeRound, previewClose } from './close.ts'
 import { MyGraduation, myGraduation } from './me.ts'
@@ -108,7 +108,7 @@ const uploadRoute = createRoute({
     201: { content: json(Candidate), description: 'Laporan diunggah; mahasiswa masuk gelombang yang terbuka, atau menunggu gelombang berikutnya' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Mahasiswa ini sudah diwisuda, atau statusnya bukan In house atau Training'),
+    409: errors('Mahasiswa ini sudah diwisuda, statusnya bukan Training (NOT_STUDYING), atau biaya kuliahnya belum lunas (TUITION_UNPAID)'),
     413: errors('File lebih dari 10 MB'),
     415: errors('Laporan harus berupa PDF'),
     422: errors('Data tidak valid'),
@@ -152,10 +152,24 @@ const cancelLulusRoute = createRoute({
   path: '/cancel-lulus',
   request: { body: { content: json(CancelLulusBody), required: true } },
   responses: {
-    204: { description: 'Mahasiswa kembali ke In house atau Training, data wisudanya dihapus dan laporannya dibuang dari Drive' },
+    204: { description: 'Mahasiswa kembali ke Training, data wisudanya dihapus dan laporannya dibuang dari Drive' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
     409: errors('Lulus tidak bisa dibatalkan, atau mahasiswa sudah punya data lain yang aktif'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+const cancelRemovalRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/cancel-removal',
+  request: { body: { content: json(z.object({ studentProfileId: z.uuid() })), required: true } },
+  responses: {
+    204: { description: 'Keluar wisuda dibatalkan: mahasiswa kembali Bisa wisuda, di gelombang yang terbuka atau menunggu gelombang berikutnya' },
+    ...authErrors,
+    404: errors('Data wisuda mahasiswa tidak ditemukan'),
+    409: errors('Mahasiswa ini tidak berstatus Keluar wisuda'),
     422: errors('Data tidak valid'),
   },
 })
@@ -181,6 +195,10 @@ export const graduationCandidateRoutes = createRouter()
   })
   .openapi(cancelLulusRoute, async (c) => {
     await cancelLulus(c.req.valid('json'), actorOf(c))
+    return c.body(null, 204)
+  })
+  .openapi(cancelRemovalRoute, async (c) => {
+    await restoreCandidate(c.req.valid('json').studentProfileId, actorOf(c))
     return c.body(null, 204)
   })
   .openapi(uploadRoute, async (c) => {

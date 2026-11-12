@@ -7,7 +7,9 @@ export const normalizeEmail = (email: string): string => email.trim().toLowerCas
 
 // An identifier with '@' is an email; anything else is a NIM, matched on profiles of any status
 export async function findUserForLogin(identifier: string) {
-  const cols = { id: users.id, passwordHash: users.passwordHash, isActive: users.isActive }
+  // A student whose every profile is Keluar can't sign in, the same as a deactivated account
+  const left = sql`coalesce((select bool_and(${studentProfiles.status} = 'keluar') from ${studentProfiles} where ${studentProfiles.userId} = ${users.id}), false)`
+  const cols = { id: users.id, passwordHash: users.passwordHash, isActive: sql<boolean>`${users.isActive} and not ${left}` }
   if (identifier.includes('@')) {
     const [user] = await db.select(cols).from(users).where(eq(users.email, normalizeEmail(identifier)))
     return user ?? null

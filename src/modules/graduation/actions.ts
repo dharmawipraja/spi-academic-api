@@ -2,17 +2,18 @@ import { eq, inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import { Reason } from '../../lib/fields.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import type { AuditAction } from '../audit/service.ts'
 import { alreadyGraduated, selectCandidates } from './candidates.ts'
 import type { CandidateRow } from './candidates.ts'
-import { currentRound } from './rounds.ts'
+import { currentRound, lockRounds } from './rounds.ts'
 import { graduationCandidates } from './schema.ts'
 import { tuitionLunas } from './status.ts'
 
 const Ids = z.array(z.uuid()).min(1).max(500).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
-export const Reason = z.string().trim().min(1, 'Alasan wajib diisi').max(300)
+export { Reason }
 
 export const CandidateAction = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'batalkan_wisuda', 'batalkan_tidak_ikut']), ids: Ids }),
@@ -105,5 +106,21 @@ export async function removeCandidate(id: string, reason: string, actor: Actor):
     if (c.status === 'sudah_diwisuda') throw alreadyGraduated()
     await tx.update(graduationCandidates).set({ status: 'dikeluarkan', roundId: null, reason, updatedAt: new Date() }).where(eq(graduationCandidates.id, id))
     await recordAudit({ actorId: actor.id, action: 'graduation.removed', entityType: 'graduation_candidate', entityId: id, before: { status: c.status, roundId: c.roundId }, after: { status: 'dikeluarkan', reason }, ip: actor.ip }, tx)
+  })
+}
+
+/**
+ * Batalkan keluar wisuda, for a student taken out by a wrong click: back to Bisa wisuda with the fee tick they had,
+ * in the open round when there is one (even past its deadline, since they were a candidate before) and waiting otherwise.
+ */
+export async function restoreCandidate(studentProfileId: string, actor: Actor): Promise<void> {
+  await db.transaction(async (tx) => {
+    await lockRounds(tx)
+    const [c] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, studentProfileId)).for('update')
+    if (!c) throw new AppError(404, 'CANDIDATE_NOT_FOUND', 'Data wisuda mahasiswa tidak ditemukan')
+    if (c.status !== 'dikeluarkan') throw new AppError(409, 'NOT_REMOVED', 'Mahasiswa ini tidak berstatus Keluar wisuda')
+    const roundId = (await currentRound(tx))?.id ?? null
+    await tx.update(graduationCandidates).set({ status: 'calon', roundId, reason: null, updatedAt: new Date() }).where(eq(graduationCandidates.id, c.id))
+    await recordAudit({ actorId: actor.id, action: 'graduation.removal_cancelled', entityType: 'graduation_candidate', entityId: c.id, before: { status: 'dikeluarkan', reason: c.reason }, after: { status: 'calon', roundId }, ip: actor.ip }, tx)
   })
 }

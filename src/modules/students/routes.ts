@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Angkatan, Email, Name, Nik, Nim, Phone } from '../../lib/fields.ts'
+import { Angkatan, Email, Name, Nik, Nim, Phone, Reason } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
@@ -10,23 +10,23 @@ import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import {
-  BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
+  BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
 } from './bulk.ts'
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
-import { STUDENT_COLUMNS, StudentSummary, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
+import { STUDENT_COLUMNS, StudentSummary, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
 const Status = z.enum(MANUAL_STATUSES)
 
 const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
 
-// Staf Keuangan sees the list to keep the amounts up to date; everything else on students is Staf Akademik's
+// Students are Staf Akademik's work, the two amounts (Total bayar, Sudah dibayar) included
 const listRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik', 'staf_keuangan'),
+  middleware: allow('staf_akademik'),
   method: 'get',
   path: '/',
   request: {
@@ -51,7 +51,7 @@ const bulkPreviewRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'post',
   path: '/bulk-status/preview',
-  request: { body: { content: json(BulkStatusBody), required: true } },
+  request: { body: { content: json(BulkStatusPreviewBody), required: true } },
   responses: { 200: { content: json(BulkStatusPreview), description: 'Berapa mahasiswa yang akan berubah, per status sekarang' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
@@ -64,8 +64,9 @@ const bulkApplyRoute = createRoute({
   responses: {
     200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
     ...authErrors,
+    400: errors('Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
-    422: errors('Data tidak valid'),
+    422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
   },
 })
 
@@ -77,8 +78,9 @@ const alumniStatusRoute = createRoute({
   path: '/alumni-status',
   request: { body: { content: json(AlumniStatusBody), required: true } },
   responses: {
-    200: { content: json(AlumniStatusResult), description: 'Status alumni diatur; mahasiswa yang belum Lulus dilewati dan disebut di skipped' },
+    200: { content: json(AlumniStatusResult), description: 'Status alumni diatur, atau dihapus dengan alumniStatus null; mahasiswa yang belum Lulus dilewati dan disebut di skipped' },
     ...authErrors,
+    409: errors('Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup (ALUMNI_LOCKED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid'),
   },
 })
@@ -129,6 +131,10 @@ const Fields = {
   level: z.enum(LEVELS),
   jurusanId: z.uuid(),
   status: Status,
+  // The WITA day the status began; a status change without it begins today
+  statusSince: z.iso.date(),
+  // Required when the status becomes Cuti or Keluar; not kept for the other statuses
+  statusReason: Reason,
   // null: belum diisi
   totalFee: z.number().int().min(0).max(1_000_000_000_000).nullable(),
   paidAmount: z.number().int().min(0).max(1_000_000_000_000).nullable(),
@@ -151,6 +157,8 @@ const createStudentRoute = createRoute({
         nik: Fields.nik.optional(),
         angkatan: Fields.angkatan.optional(),
         status: Status.optional(),
+        statusSince: Fields.statusSince.optional(),
+        statusReason: Fields.statusReason.optional(),
         totalFee: Fields.totalFee.optional(),
         paidAmount: Fields.paidAmount.optional(),
         email: Fields.email.optional(),
@@ -164,7 +172,7 @@ const createStudentRoute = createRoute({
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)'),
     ...authErrors,
     404: errors('Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('NIM atau email sudah digunakan'),
@@ -174,7 +182,7 @@ const createStudentRoute = createRoute({
 
 const getRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik', 'staf_keuangan'),
+  middleware: allow('staf_akademik'),
   method: 'get',
   path: '/{id}',
   request: { params: IdParam },
@@ -196,29 +204,33 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
-    409: errors('NIM atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)'),
+    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)'),
     422: errors('Data tidak valid'),
   },
 })
 
-// Only the two amounts: anything else in the body is dropped, so Staf Keuangan can't change other data
-const paymentRoute = createRoute({
+// Lanjut program: the same person and NIM, a new record for the next program
+const continueRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik', 'staf_keuangan'),
-  method: 'patch',
-  path: '/{id}/payment',
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/{id}/continue',
   request: {
     params: IdParam,
-    body: { content: json(z.object({ totalFee: Fields.totalFee, paidAmount: Fields.paidAmount }).partial()), required: true },
+    body: {
+      content: json(z.object({ level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan.optional(), cohortId: Fields.cohortId.optional() }).openapi('ContinueStudentBody')),
+      required: true,
+    },
   },
   responses: {
-    200: { content: json(StudentSummary), description: 'Total bayar dan sudah dibayar diperbarui' },
-    400: errors('Sudah dibayar lebih dari total bayar'),
+    201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini; data program yang sudah Lulus tidak berubah' },
+    400: errors('Program dan jurusan sama dengan yang sudah diselesaikan, atau kelas tidak sesuai jurusan, program dan tahun masuk'),
     ...authErrors,
-    404: errors('Mahasiswa tidak ditemukan'),
+    404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
+    409: errors('Mahasiswa belum Lulus (NOT_LULUS), atau sudah punya data lain yang berstatus In house, Training atau Cuti'),
     422: errors('Data tidak valid'),
   },
 })
@@ -235,7 +247,7 @@ export const studentRoutes = createRouter()
   })
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
-  .openapi(paymentRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
+  .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))
   .route('/', importRoutes({
     tag: 'students',
     middleware: allow('staf_akademik'),

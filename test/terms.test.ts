@@ -42,7 +42,7 @@ test('two simultaneous activations leave exactly one active term and no 500', as
 })
 
 test('only Staf Akademik manages terms', async () => {
-  const cookie = await cookieFor(app, 'staf_keuangan')
+  const cookie = await cookieFor(app, 'pimpinan')
   const [t] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil' }).returning()
   expect((await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2027, kind: 'ganjil' } })).status).toBe(403)
   expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(403)

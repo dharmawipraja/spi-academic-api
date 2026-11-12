@@ -16,6 +16,7 @@ import { LEVELS } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
+import { revokeUserSessions } from '../auth/sessions.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
@@ -42,6 +43,8 @@ export const StudentSummary = z.object({
   status: z.enum(studentStatusEnum.enumValues),
   // The WITA day (YYYY-MM-DD) the current status began; null when unknown (imported rows)
   statusSince: z.string().nullable(),
+  // Why the student is on Cuti or Keluar; null for the other statuses, and for a Cuti or Keluar recorded before reasons were kept
+  statusReason: z.string().nullable(),
   // All three are null while Total bayar is belum diisi
   totalFee: z.number().int().nullable(),
   paidAmount: z.number().int().nullable(),
@@ -86,6 +89,14 @@ const notALecturer = () => new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini buk
 const PAID_OVER_TOTAL = 'Sudah dibayar tidak boleh lebih dari Total bayar'
 const paidOverTotal = () => new AppError(400, 'PAID_OVER_TOTAL', PAID_OVER_TOTAL)
 const TOTAL_FEE_MISSING = 'Isi Total bayar dulu'
+const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', 'Alasan wajib diisi untuk status Cuti dan Keluar')
+export const PLACEMENT_REQUIRED = 'Status Training perlu tempat OJT dan dosen pembimbing'
+export const placementRequired = (details?: unknown) => new AppError(400, 'PLACEMENT_REQUIRED', `${PLACEMENT_REQUIRED}. Isi keduanya, atau pakai Mulai magang di halaman Magang.`, details)
+const notLulus = () => new AppError(409, 'NOT_LULUS', 'Lanjut program hanya untuk mahasiswa yang sudah Lulus')
+const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Pilih program atau jurusan yang berbeda dari yang sudah diselesaikan')
+
+// Cuti and Keluar carry a reason; no other status does
+export const isAway = (status: StudentStatus): boolean => status === 'cuti' || status === 'keluar'
 
 // Total bayar null is belum diisi, so nothing can be paid yet: clearing the total clears Sudah dibayar, and a paid amount
 // sent without a total is refused. A total without a paid amount starts at 0 paid.
@@ -109,8 +120,9 @@ export async function assertLecturer(tx: DbOrTx, id: string): Promise<void> {
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
+  // 23P01: the exclusion constraint that keeps one NIM with one person
+  if (code === '23P01' && constraint === 'student_profiles_nim_one_person') return nimTaken()
   if (code !== '23505') return err
-  if (constraint === 'student_profiles_nim_unique') return nimTaken()
   if (constraint === 'users_email_unique') return emailTaken()
   if (constraint === 'student_profiles_one_current' || constraint === 'student_profiles_one_studying') return anotherActive()
   return err
@@ -135,6 +147,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
       status: studentProfiles.status,
       statusSince: studentProfiles.statusSince,
+      statusReason: studentProfiles.statusReason,
       totalFee: studentProfiles.totalFee,
       paidAmount: studentProfiles.paidAmount,
       outstandingBalance: studentProfiles.outstandingBalance,
@@ -178,6 +191,7 @@ export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
 const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
+  statusReason: isAway(r.status) ? r.statusReason : null,
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
   graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
     ? {
@@ -232,6 +246,8 @@ type StudentFields = {
   level: Level
   jurusanId: string
   status: StudentStatus
+  statusSince: string | null
+  statusReason: string | null
   totalFee: number | null
   paidAmount: number | null
   email: string | null
@@ -248,7 +264,7 @@ const matchesCohort = (c: { jurusanId: string; level: Level; intakeYear: number 
 
 // The account, its profile and, with a kelas, an open membership, inside the caller's transaction; returns the profile ID.
 // The password is random and never shown: staff hand out accounts later, so no one knows it.
-async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: string; statusSince: string | null }, actor: Actor): Promise<string> {
+async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: string }, actor: Actor): Promise<string> {
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [profile] = await tx
     .insert(studentProfiles)
@@ -263,6 +279,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       level: s.level,
       status: s.status,
       statusSince: s.statusSince,
+      statusReason: s.statusReason,
       totalFee: s.totalFee,
       paidAmount: s.paidAmount,
       balanceUpdatedAt: new Date(),
@@ -285,6 +302,8 @@ export type StudentInput = {
   level: Level
   jurusanId: string
   status?: StudentStatus
+  statusSince?: string
+  statusReason?: string
   totalFee?: number | null
   paidAmount?: number | null
   email?: string | null
@@ -294,13 +313,28 @@ export type StudentInput = {
   supervisorId?: string | null
 }
 
+// Shared locks: the jurusan and the kelas can't be deleted before the student is in
+async function lockProgram(tx: DbOrTx, s: { jurusanId: string; level: Level; intakeYear: number; cohortId: string | null }): Promise<void> {
+  const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, s.jurusanId)).for('share')
+  if (!j) throw jurusanNotFound()
+  if (!s.cohortId) return
+  const [cohort] = await tx.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(eq(cohorts.id, s.cohortId)).for('share')
+  if (!cohort) throw cohortNotFound()
+  if (!matchesCohort(cohort, s)) throw cohortMismatch()
+}
+
 export async function createStudent(input: StudentInput, actor: Actor): Promise<StudentSummary> {
+  const status = input.status ?? 'in_house'
+  if (isAway(status) && !input.statusReason) throw statusReasonRequired()
+  if (status === 'training' && !(input.ojtPartnerId && input.supervisorId)) throw placementRequired()
   const fields: StudentFields = {
     ...input,
     nim: input.nim.trim().toUpperCase(),
     nik: input.nik ?? null,
     angkatan: input.angkatan ?? null,
-    status: input.status ?? 'in_house',
+    status,
+    statusSince: input.statusSince ?? witaDate(new Date()),
+    statusReason: isAway(status) ? input.statusReason! : null,
     ...settlePayment(input.totalFee ?? null, input.paidAmount ?? null, input.paidAmount != null),
     email: input.email ? normalizeEmail(input.email) : null,
     phone: input.phone ?? null,
@@ -310,21 +344,45 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   }
   try {
     return await db.transaction(async (tx) => {
-      // Shared locks: the jurusan and the kelas can't be deleted before the student is in
-      const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, fields.jurusanId)).for('share')
-      if (!j) throw jurusanNotFound()
-      if (fields.cohortId) {
-        const [cohort] = await tx.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(eq(cohorts.id, fields.cohortId)).for('share')
-        if (!cohort) throw cohortNotFound()
-        if (!matchesCohort(cohort, fields)) throw cohortMismatch()
-      }
+      await lockProgram(tx, fields)
       if (fields.ojtPartnerId) await assertPartner(tx, fields.ojtPartnerId)
       if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
       const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nim, fields.nim))
       if (taken) throw nimTaken()
-      const id = await insertStudent(tx, { ...fields, statusSince: witaDate(new Date()), passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      const id = await insertStudent(tx, { ...fields, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
       return (await load(id, tx))!
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; angkatan?: number | null; cohortId?: string | null }
+
+/**
+ * Lanjut program: a Lulus student starts another program. The person keeps the account and the NIM; the new program
+ * is a new profile, In house from today, with its own payment, wisuda and alumni records. The finished one stays as it is.
+ */
+export async function continueStudent(id: string, input: ContinueInput, actor: Actor): Promise<StudentSummary> {
+  const next = { level: input.level, jurusanId: input.jurusanId, intakeYear: input.intakeYear, angkatan: input.angkatan ?? null, cohortId: input.cohortId ?? null }
+  try {
+    return await db.transaction(async (tx) => {
+      const [from] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('update')
+      if (!from) throw notFound()
+      if (from.status !== 'lulus') throw notLulus()
+      if (next.level === from.level && next.jurusanId === from.jurusanId) throw sameProgram()
+      await lockProgram(tx, next)
+      const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.userId, from.userId), inArray(studentProfiles.status, [...CURRENT_STATUSES])))
+      if (other) throw anotherActive()
+      const { cohortId, ...program } = next
+      const [profile] = await tx
+        .insert(studentProfiles)
+        .values({ userId: from.userId, nim: from.nim, nik: from.nik, gender: from.gender, ...program, status: 'in_house', statusSince: witaDate(new Date()) })
+        .returning({ id: studentProfiles.id })
+      if (cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
+      await recordAudit({ actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id, before: { profileId: from.id, level: from.level, jurusanId: from.jurusanId }, after: { nim: from.nim, ...next }, ip: actor.ip }, tx)
+      return (await load(profile.id, tx))!
     })
   } catch (err) {
     throw mapPgError(err)
@@ -355,6 +413,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         level: profile.level,
         jurusanId: profile.jurusanId,
         status: profile.status,
+        statusSince: profile.statusSince,
+        statusReason: profile.statusReason,
         totalFee: profile.totalFee,
         paidAmount: profile.paidAmount,
         email: user.email,
@@ -368,9 +428,14 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         const paid = wanted.paidAmount !== undefined ? wanted.paidAmount : current.paidAmount
         Object.assign(wanted, settlePayment(total, paid, wanted.paidAmount != null))
       }
+      // A change into Cuti or Keluar needs its reason; any other status drops the reason. A new status begins today unless a day is given.
+      const status = wanted.status ?? current.status
+      if (!isAway(status)) wanted.statusReason = null
+      else if (status !== current.status && !wanted.statusReason) throw statusReasonRequired()
+      if (status !== current.status) wanted.statusSince ??= witaDate(new Date())
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
-      if (keys.includes('status') && profile.status === 'lulus') throw statusLocked()
+      if (profile.status === 'lulus' && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked()
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
 
       if (keys.includes('email') && next.email) {
@@ -378,7 +443,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         if (taken) throw emailTaken()
       }
       if (keys.includes('nim')) {
-        const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.nim, next.nim), ne(studentProfiles.id, id)))
+        // The person's other profiles may hold the same NIM (lanjut program)
+        const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.nim, next.nim), ne(studentProfiles.userId, profile.userId)))
         if (taken) throw nimTaken()
       }
       if (keys.includes('jurusanId')) {
@@ -394,6 +460,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       }
       if (keys.includes('ojtPartnerId') && next.ojtPartnerId) await assertPartner(tx, next.ojtPartnerId)
       if (keys.includes('supervisorId') && next.supervisorId) await assertLecturer(tx, next.supervisorId)
+      if (keys.includes('status') && next.status === 'training' && !(next.ojtPartnerId && next.supervisorId)) throw placementRequired()
       if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
         const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.userId, profile.userId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
         if (other) throw anotherActive()
@@ -406,8 +473,10 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const profileKeys = keys.filter((k) => k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k))
       if (profileKeys.length) {
         const stamp = keys.some((k) => k === 'totalFee' || k === 'paidAmount') ? { balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id } : {}
-        await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), ...stamp, ...(keys.includes('status') ? { statusSince: witaDate(new Date()) } : {}), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
+        await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), ...stamp, updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       }
+      // A student who has left can't sign in (auth/identifier.ts), so the sessions they still hold end here
+      if (keys.includes('status') && next.status === 'keluar') await revokeUserSessions(profile.userId, {}, tx)
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
@@ -430,7 +499,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Boleh kosong. Nomor angkatan, contoh 26.' },
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', options: ['FBP', 'FBS', 'HK'] },
-  { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]) },
+  { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]), note: 'Training perlu Tempat OJT dan Dosen pembimbing.' },
   { key: 'totalFee', header: 'Total bayar', example: '20000000', note: 'Angka rupiah tanpa titik: seluruh biaya mahasiswa ini, setelah diskon' },
   { key: 'paidAmount', header: 'Sudah dibayar', example: '15500000', note: 'Angka rupiah tanpa titik, tidak boleh lebih dari Total bayar. Sisa bayar dihitung sendiri: sama dengan Total bayar berarti Lunas.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
@@ -539,13 +608,18 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
       }
       supervisorId = ids[0]
     }
-    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
+    if (data.status === 'training' && !(ojtPartnerId && supervisorId)) {
+      extra.push({ row, column: header('status'), message: PLACEMENT_REQUIRED })
+      continue
+    }
+    // The sheet has no day or reason for the status: both stay empty
+    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), statusSince: null, statusReason: null, jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
 
   try {
     await db.transaction(async (tx) => {
-      for (const t of targets) await insertStudent(tx, { ...t, statusSince: null, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
     })
   } catch (err) {

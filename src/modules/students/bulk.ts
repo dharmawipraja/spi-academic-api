@@ -2,18 +2,20 @@ import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { Reason } from '../../lib/fields.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
+import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, assertLecturer, mapPgError } from './service.ts'
+import { anotherActive, assertLecturer, isAway, mapPgError, placementRequired } from './service.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
@@ -21,7 +23,17 @@ const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size
 export const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
 export type BulkTarget = z.infer<typeof BulkTarget>
 
-export const BulkStatusBody = z.object({ target: BulkTarget, status: Status }).openapi('BulkStatusBody')
+// The preview only counts, so it takes neither the reason nor the day
+export const BulkStatusPreviewBody = z.object({ target: BulkTarget, status: Status }).openapi('BulkStatusPreviewBody')
+
+export const BulkStatusBody = BulkStatusPreviewBody.extend({
+  // Why, for Cuti and Keluar; not kept for the other statuses
+  reason: Reason.optional(),
+  // The WITA day the status began; today when left out
+  since: z.iso.date().optional(),
+})
+  .refine((b) => !isAway(b.status) || !!b.reason, { message: 'Alasan wajib diisi untuk status Cuti dan Keluar', path: ['reason'] })
+  .openapi('BulkStatusBody')
 export type BulkStatusBody = z.infer<typeof BulkStatusBody>
 
 export const BulkStatusPreview = z.object({
@@ -61,7 +73,7 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
   return lock ? q.for('no key update', { of: studentProfiles }) : q
 }
 
-export async function previewBulkStatus(body: BulkStatusBody): Promise<z.infer<typeof BulkStatusPreview>> {
+export async function previewBulkStatus(body: z.infer<typeof BulkStatusPreviewBody>): Promise<z.infer<typeof BulkStatusPreview>> {
   const rows = await targets(body.target, db, false)
   return {
     total: rows.length,
@@ -100,9 +112,18 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
       if (nims.length) throw anotherActive({ nims })
     }
 
-    await tx.update(studentProfiles).set({ status: body.status, statusSince: witaDate(new Date()), updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
+    // Magang starts with a place and a pembimbing: Mulai magang sets them, this only takes students who have both
+    if (body.status === 'training') {
+      const nims = changing.filter((r) => !r.ojtPartnerId || !r.supervisorId).map((r) => r.nim).sort()
+      if (nims.length) throw placementRequired({ nims })
+    }
+
+    const next = { status: body.status, statusSince: body.since ?? witaDate(new Date()), statusReason: isAway(body.status) ? body.reason! : null }
+    await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
+    // A student who has left can't sign in, so the sessions they still hold end here
+    if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)
     for (const r of changing) {
-      await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id, before: { status: r.status }, after: { status: body.status }, ip: actor.ip }, tx)
+      await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id, before: { status: r.status }, after: next, ip: actor.ip }, tx)
     }
     return { changed: changing.length, skipped }
   })

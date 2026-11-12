@@ -35,7 +35,7 @@ test('Staf Akademik can look up and download employees; only Admin Sistem change
   expect((await upload(app, '/api/employees/import', { cookie, file: await sheetFile([['Nama', 'Email', 'No HP', 'NIP', 'Jabatan', 'Peran']]) })).status).toBe(403)
 })
 
-test.each(['pimpinan', 'staf_keuangan', 'dosen'] as const)('%s cannot list or download employees', async (role) => {
+test.each(['pimpinan', 'dosen'] as const)('%s cannot list or download employees', async (role) => {
   const cookie = await cookieFor(app, role)
   expect((await call(app, 'GET', '/api/employees', { cookie })).status).toBe(403)
   expect((await call(app, 'GET', '/api/employees/export', { cookie })).status).toBe(403)
@@ -54,7 +54,7 @@ test('employee filters combine, each counted with the others applied, and the do
 
   const all = await list()
   expect(all.total).toBe(4)
-  expect(counts(all.facets.role)).toEqual({ admin_sistem: 1, staf_akademik: 1, staf_keuangan: 0, pimpinan: 0, dosen: 3 })
+  expect(counts(all.facets.role)).toEqual({ admin_sistem: 1, staf_akademik: 1, pimpinan: 0, dosen: 3 })
   expect(counts(all.facets.status)).toEqual({ aktif: 3, nonaktif: 1 })
   const dosen = await list('?role=dosen&role=pimpinan')
   expect(names(dosen)).toEqual(['Ayu Lestari', 'Budi Santoso', 'Ketut Ardana'])
@@ -108,7 +108,7 @@ test('the employee import rejects a repeated or taken NIP and email', async () =
   const head = ['Nama', 'Email', 'No HP', 'NIP', 'Jabatan', 'Peran']
   const file = await sheetFile([head,
     ['A', 'a@spi.test', null, '1', null, 'dosen'],
-    ['B', 'a@spi.test', null, '1', null, 'staf_keuangan'],
+    ['B', 'a@spi.test', null, '1', null, 'staf_akademik'],
     ['C', 'taken@spi.test', null, null, null, 'pimpinan'],
   ])
   expect((await (await upload(app, '/api/employees/import', { cookie, file })).json()).error.details.errors).toEqual([

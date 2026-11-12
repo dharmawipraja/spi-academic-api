@@ -29,7 +29,8 @@ const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan
 const notFound = () => new AppError(404, 'USER_NOT_FOUND', 'Pengguna tidak ditemukan')
 
 // Roles in ROLES order, without duplicates
-const inRolesOrder = (held: Iterable<Role>): Role[] => {
+// Takes what the database holds, which may include a role no longer in ROLES; that one is left out
+const inRolesOrder = (held: Iterable<string>): Role[] => {
   const set = new Set(held)
   return ROLES.filter((r) => set.has(r))
 }

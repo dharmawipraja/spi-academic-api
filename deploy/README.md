@@ -198,6 +198,14 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 
 - Then check by hand any student whose status the older release changed meanwhile. The statement does not copy those edits over.
 
+### The flow fixes release
+
+- Deploy the API first and wait for it to finish, then the web. The new web calls routes the older API doesn't have (Lanjut program, Batalkan keluar wisuda).
+- Migration 0023 creates the `btree_gist` extension, so the database owner must be allowed to create extensions. The `academic` user Coolify makes for the database is a superuser, so there is nothing to set up. If the migrate container fails on `CREATE EXTENSION`, the owner is a different user: run `CREATE EXTENSION btree_gist;` once as a superuser, then redeploy.
+- The rules that change for staff: a laporan is only taken from a Training student whose biaya kuliah is lunas, Training needs a tempat OJT and a dosen pembimbing, Cuti and Keluar need a reason, and a student who is Keluar can no longer log in.
+- The Staf Keuangan role is gone: SPI has no such role in this system. An account that only had it can still log in but sees no menu, so give it another role or deactivate it on the Pengguna page. Staf Akademik enters Total bayar and Sudah dibayar. The role's name stays in the database type, unused, until a later release drops it.
+- No data needs fixing. Students who are already Lulus stay Lulus, and Training students without a tempat OJT or pembimbing stay as they are until someone changes their status.
+
 ## Backups
 
 | What | When | Where | Kept |

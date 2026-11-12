@@ -8,10 +8,10 @@ import { call, cookieFor } from './helpers.ts'
 const app = createApp()
 
 test('the three jurusan are seeded and every staff role can read them', async () => {
-  const res = await call(app, 'GET', '/api/jurusan', { cookie: await cookieFor(app, 'staf_keuangan') })
+  const res = await call(app, 'GET', '/api/jurusan', { cookie: await cookieFor(app, 'pimpinan') })
   expect((await res.json()).items.map((j: { code: string }) => j.code)).toEqual(['FBP', 'FBS', 'HK'])
   expect((await call(app, 'GET', '/api/jurusan', { cookie: await cookieFor(app, 'dosen') })).status).toBe(403)
-  expect((await call(app, 'POST', '/api/jurusan', { cookie: await cookieFor(app, 'staf_keuangan'), json: { code: 'TBG', name: 'X' } })).status).toBe(403)
+  expect((await call(app, 'POST', '/api/jurusan', { cookie: await cookieFor(app, 'pimpinan'), json: { code: 'TBG', name: 'X' } })).status).toBe(403)
 })
 
 test('jurusan codes are stored uppercase, 2 to 5 letters, and unique', async () => {

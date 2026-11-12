@@ -2,7 +2,10 @@ import { sql } from 'drizzle-orm'
 import { boolean, check, index, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { ROLES } from '../../types.ts'
 
-export const roleEnum = pgEnum('role', ROLES)
+// 'staf_keuangan' is unused since 2026-11-12: SPI has no such role in this system, so ROLES no longer lists it and
+// a user_roles row that still holds it gives no access. The value stays in the database type so the release before
+// keeps working; drop it in a later release (ARCHITECTURE.md, Database). Listed here in the type's own order.
+export const roleEnum = pgEnum('role', ['admin_sistem', 'staf_akademik', 'staf_keuangan', 'pimpinan', 'dosen', 'mahasiswa', 'calon_mahasiswa'])
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),

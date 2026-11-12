@@ -1,8 +1,8 @@
-export const ROLES = ['admin_sistem', 'staf_akademik', 'staf_keuangan', 'pimpinan', 'dosen', 'mahasiswa', 'calon_mahasiswa'] as const
+export const ROLES = ['admin_sistem', 'staf_akademik', 'pimpinan', 'dosen', 'mahasiswa', 'calon_mahasiswa'] as const
 
 export type Role = (typeof ROLES)[number]
 
-export const STAFF_ROLES = ['admin_sistem', 'staf_akademik', 'staf_keuangan', 'pimpinan'] as const
+export const STAFF_ROLES = ['admin_sistem', 'staf_akademik', 'pimpinan'] as const
 export const EMPLOYEE_ROLES = [...STAFF_ROLES, 'dosen'] as const
 export type EmployeeRole = (typeof EMPLOYEE_ROLES)[number]
 
