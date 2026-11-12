@@ -1,14 +1,14 @@
 import { and, eq, inArray, like } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
-import { DEMO_EMAIL_DOMAIN, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
+import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
-import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
+import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
@@ -127,4 +127,21 @@ test('reset also clears the wisuda records of demo students', async () => {
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })
   expect(await db.select().from(graduationCandidates)).toEqual([])
   expect(await db.select().from(graduationResults)).toEqual([])
+  // The test's own round is a real one and stays; only the demo round goes
+  expect((await db.select().from(graduationRounds)).map((r) => r.id)).toEqual([round.id])
+})
+
+test('finished demo students are Lulus with a wisuda record and a Status alumni', async () => {
+  await seedDemo(ownerDb, { now: NOW })
+  const rows = await db.select({ p: studentProfiles, c: graduationCandidates }).from(studentProfiles).leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+  expect(new Set(rows.map((r) => r.p.status))).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus']))
+  const lulus = rows.filter((r) => r.p.status === 'lulus')
+  expect(new Set(lulus.map((r) => r.p.alumniStatus))).toEqual(new Set(['alumni', 'landbase', 'on_board']))
+  expect(lulus.every((r) => r.c?.status === 'sudah_diwisuda' && r.p.statusSince && r.p.alumniSince)).toBe(true)
+  expect(lulus.every((r) => (r.p.alumniStatus === 'alumni') === (r.p.workplace === null))).toBe(true)
+  expect(rows.filter((r) => r.p.status !== 'lulus').every((r) => r.c === null && r.p.alumniStatus === null)).toBe(true)
+  const [round] = await db.select().from(graduationRounds)
+  expect(round).toMatchObject({ name: DEMO_ROUND })
+  expect(round.closedAt).not.toBeNull()
+  expect(await db.select().from(graduationResults)).toHaveLength(lulus.length)
 })

@@ -4,15 +4,17 @@ import { newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
-import { graduationCandidates, graduationResults } from '../modules/graduation/schema.ts'
+import { graduationCandidates, graduationResults, graduationRounds } from '../modules/graduation/schema.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles } from '../modules/students/schema.ts'
-import type { Gender, StudentStatus } from '../modules/students/schema.ts'
+import type { AlumniStatus, Gender, StudentStatus } from '../modules/students/schema.ts'
 import { insertAccount } from '../modules/users/service.ts'
+import { witaDate } from '../lib/time.ts'
 import type { Level } from '../types.ts'
 
 export const DEMO_EMAIL_DOMAIN = 'demo.local'
+export const DEMO_ROUND = 'Gelombang Demo'
 
 const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
 // Made-up fees: a whole program's total for the 2022 angkatan, rising each year after
@@ -35,6 +37,8 @@ export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
   { name: 'Warung Bukit Ubud', type: 'restaurant', startDate: '2026-01-05', endDate: '2028-01-04' },
   { name: 'Kedai Laut Canggu', type: 'restaurant', startDate: '2026-06-15', endDate: '2027-06-14' },
 ]
+// Made-up ships for Onboard alumni
+export const DEMO_SHIPS = ['MV Samudra Indah', 'MS Bali Princess', 'MV Pacific Voyager', 'MS Nusantara Star', 'MV Aurora Seas']
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
 // Small seeded PRNG so every run produces the same students
@@ -65,7 +69,6 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
     const lecturerIds = (await tx.select({ id: users.id }).from(users).where(demoLecturerEmail)).map((u) => u.id)
     const profileIds = demo.map((d) => d.profileId)
     const userIds = [...demo.map((d) => d.userId), ...lecturerIds]
-    if (!userIds.length) return { removed: 0 }
     if (profileIds.length) {
       await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
@@ -73,6 +76,9 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
     }
+    // Only after the demo students' records and results that point at it; like the partners, never in production
+    if (opts.nodeEnv !== 'production') await tx.delete(graduationRounds).where(eq(graduationRounds.name, DEMO_ROUND))
+    if (!userIds.length) return { removed: 0 }
     // A demo dosen someone put on a class would otherwise block the delete
     if (lecturerIds.length) await tx.delete(offeringLecturers).where(inArray(offeringLecturers.userId, lecturerIds))
     await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'user'), inArray(auditLogs.entityId, userIds)))
@@ -122,6 +128,16 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(placementRng() * xs.length)]
     // Its own sequence too, for the same reason
     const feeRng = mulberry32(20261107)
+    // And its own for the graduates, so every other value stays as it was
+    const gradRng = mulberry32(20261112)
+    const gradPick = <T>(xs: readonly T[]): T => xs[Math.floor(gradRng() * xs.length)]
+    const [round] = await tx
+      .insert(graduationRounds)
+      .values({
+        name: DEMO_ROUND, paymentDeadline: witaDate(new Date(now - 120 * 86_400_000)), paymentInstructions: 'Contoh: transfer ke rekening demo',
+        ceremonyAt: new Date(now - 60 * 86_400_000), location: 'Aula Kampus (demo)', closedAt: new Date(now - 45 * 86_400_000),
+      })
+      .returning({ id: graduationRounds.id })
 
     for (let year = 2022; year <= 2026; year++) {
       for (const term of ['ganjil', 'genap'] as const) {
@@ -145,10 +161,29 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const totalFee = Math.round(((PROGRAM_FEE[level] + FEE_RISE_PER_YEAR * (year - 2022)) * (1 - discount)) / 50_000) * 50_000
           const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
-          await tx.insert(studentProfiles).values({
+          const lulus = status === 'lulus'
+          const endDate = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
+          endDate.setUTCMonth(endDate.getUTCMonth() + PROGRAM_MONTHS[level])
+          const draw = lulus ? gradRng() * 0.95 : 1 // the old finished-student thresholds
+          const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
+          const [profile] = await tx.insert(studentProfiles).values({
             userId, nim, jurusanId: j.id, level, gender, intakeYear: year, status, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt,
             ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPartnerId: pick(partnerIds) } : {}),
-          })
+            ...(lulus
+              ? {
+                  statusSince: witaDate(endDate), alumniStatus, alumniSince: witaDate(new Date(endDate.getTime() + (30 + Math.floor(gradRng() * 150)) * 86_400_000)),
+                  workplace: alumniStatus === 'on_board' ? gradPick(DEMO_SHIPS) : alumniStatus === 'landbase' ? gradPick(DEMO_PARTNERS).name : null,
+                }
+              : {}),
+          }).returning({ id: studentProfiles.id })
+          if (lulus) {
+            // Not real Drive files: their "Buka di Drive" links lead nowhere
+            await tx.insert(graduationCandidates).values({
+              studentProfileId: profile.id, laporanDriveId: `demo-${nim}`, laporanName: `Laporan ${nim}.pdf`, laporanUploadedAt: new Date(now - 90 * 86_400_000),
+              feePaidAt: new Date(now - 80 * 86_400_000), roundId: round.id, status: 'sudah_diwisuda',
+            })
+            await tx.insert(graduationResults).values({ roundId: round.id, studentProfileId: profile.id, outcome: 'sudah_diwisuda' })
+          }
           created++
         }
       }
