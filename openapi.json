@@ -611,11 +611,9 @@
                       "enum": [
                         "in_house",
                         "training",
-                        "on_board",
-                        "landbase",
-                        "alumni",
                         "cuti",
-                        "keluar"
+                        "keluar",
+                        "lulus"
                       ]
                     }
                   },
@@ -2045,11 +2043,9 @@
             "enum": [
               "in_house",
               "training",
-              "on_board",
-              "landbase",
-              "alumni",
               "cuti",
-              "keluar"
+              "keluar",
+              "lulus"
             ]
           },
           "totalFee": {
@@ -2254,11 +2250,9 @@
                   "enum": [
                     "in_house",
                     "training",
-                    "on_board",
-                    "landbase",
-                    "alumni",
                     "cuti",
-                    "keluar"
+                    "keluar",
+                    "lulus"
                   ]
                 },
                 "count": {
@@ -2323,11 +2317,9 @@
             "enum": [
               "in_house",
               "training",
-              "on_board",
-              "landbase",
-              "alumni",
               "cuti",
-              "keluar"
+              "keluar",
+              "lulus"
             ]
           }
         },
@@ -2375,11 +2367,9 @@
               "enum": [
                 "in_house",
                 "training",
-                "on_board",
-                "landbase",
-                "alumni",
                 "cuti",
-                "keluar"
+                "keluar",
+                "lulus"
               ]
             }
           },
@@ -8050,11 +8040,9 @@
                 "enum": [
                   "in_house",
                   "training",
-                  "on_board",
-                  "landbase",
-                  "alumni",
                   "cuti",
-                  "keluar"
+                  "keluar",
+                  "lulus"
                 ]
               }
             },
@@ -8283,11 +8271,9 @@
                     "enum": [
                       "in_house",
                       "training",
-                      "on_board",
-                      "landbase",
-                      "alumni",
                       "cuti",
-                      "keluar"
+                      "keluar",
+                      "lulus"
                     ]
                   },
                   "totalFee": {
@@ -8495,11 +8481,9 @@
                 "enum": [
                   "in_house",
                   "training",
-                  "on_board",
-                  "landbase",
-                  "alumni",
                   "cuti",
-                  "keluar"
+                  "keluar",
+                  "lulus"
                 ]
               }
             },
@@ -8943,11 +8927,9 @@
                     "enum": [
                       "in_house",
                       "training",
-                      "on_board",
-                      "landbase",
-                      "alumni",
                       "cuti",
-                      "keluar"
+                      "keluar",
+                      "lulus"
                     ]
                   },
                   "totalFee": {

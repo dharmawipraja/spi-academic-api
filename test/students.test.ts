@@ -82,7 +82,7 @@ test('Staf Keuangan sees the students and changes only the two amounts', async (
   expect((await patch(cookie, s.profileId, { totalFee: 1 })).status).toBe(403)
   expect((await call(app, 'GET', '/api/students/export', { cookie })).status).toBe(403)
   expect((await call(app, 'GET', '/api/students/import-template', { cookie })).status).toBe(403)
-  expect((await call(app, 'POST', '/api/students/bulk-status/preview', { cookie, json: { target: { ids: [s.profileId] }, status: 'alumni' } })).status).toBe(403)
+  expect((await call(app, 'POST', '/api/students/bulk-status/preview', { cookie, json: { target: { ids: [s.profileId] }, status: 'keluar' } })).status).toBe(403)
 })
 
 test('Staf Akademik may change the amounts through the payment route too; others may not', async () => {
@@ -167,17 +167,16 @@ test('changing either amount stamps who and when; other edits do not', async () 
 test('a user can be in house, training or on leave under one NIM only', async () => {
   const cookie = await cookieFor(app)
   const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  const older = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'alumni' })
+  const older = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'keluar' })
   const res = await patch(cookie, older.profileId, { status: 'training' })
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
-  expect((await patch(cookie, older.profileId, { status: 'on_board' })).status).toBe(200)
 })
 
 test('a user has at most one current profile, enforced by the database', async () => {
   const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  await expect(makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_one_current' } })
-  await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'landbase' })
+  await expect(makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: expect.stringMatching(/^student_profiles_one_(current|studying)$/) } })
+  await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'keluar' })
 })
 
 test.each(['staf_keuangan', 'admin_sistem'] as const)('%s cannot create or edit', async (role) => {

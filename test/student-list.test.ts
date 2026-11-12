@@ -15,7 +15,7 @@ beforeEach(async () => {
   const s = (o: Parameters<typeof makeStudent>[0]) => makeStudent(o)
   await s({ nim: '26FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2026, status: 'in_house', outstandingBalance: M })
   await s({ nim: '26FBS1002', name: 'Budi Santoso', jurusan: 'FBS', level: 'd1', gender: 'l', intakeYear: 2026, status: 'training' })
-  await s({ nim: '25FBS2001', name: 'Ayu Dewi', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025, status: 'alumni', outstandingBalance: M })
+  await s({ nim: '25FBS2001', name: 'Ayu Dewi', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025, status: 'keluar', outstandingBalance: M })
   await s({ nim: '25HK2001', name: 'Citra Wulan', jurusan: 'HK', level: 'd2', gender: 'p', intakeYear: 2025, status: 'in_house' })
   await s({ nim: '26HK1001', name: 'Dani Putra', jurusan: 'HK', level: 'd1', gender: 'l', intakeYear: 2026, status: 'in_house', outstandingBalance: M })
   await s({ nim: '26HK1002', name: 'Eka Sari', jurusan: 'HK', level: 'd1', gender: 'p', intakeYear: 2026, status: 'in_house' })
@@ -48,8 +48,7 @@ test('counts for one filter follow every other filter and the search', async () 
 test('zero options still appear and tahun masuk is newest first', async () => {
   const r = await list()
   expect(r.facets.status).toEqual([
-    { value: 'in_house', count: 4 }, { value: 'training', count: 1 }, { value: 'on_board', count: 0 }, { value: 'landbase', count: 0 },
-    { value: 'alumni', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 0 },
+    { value: 'in_house', count: 4 }, { value: 'training', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 1 }, { value: 'lulus', count: 0 },
   ])
   expect(r.facets.intakeYear.map((f: { value: string }) => f.value)).toEqual(['2026', '2025'])
   expect(r.facets.payment).toEqual([{ value: 'lunas', count: 3 }, { value: 'belum', count: 3 }, { value: 'belum_diisi', count: 0 }])
@@ -98,7 +97,7 @@ test('payment and gender filters', async () => {
   expect(belum.items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001', '26FBS1001', '26HK1001'])
   const lunasP = await list('?payment=lunas&gender=p')
   expect(lunasP.items.map((i: { nim: string }) => i.nim)).toEqual(['25HK2001', '26HK1002'])
-  expect((await list('?intakeYear=2025&status=alumni&status=training')).items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001'])
+  expect((await list('?intakeYear=2025&status=keluar&status=training')).items.map((i: { nim: string }) => i.nim)).toEqual(['25FBS2001'])
   expect((await call(app, 'GET', '/api/students?intakeYear=2025-ganjil', { cookie })).status).toBe(422)
 })
 

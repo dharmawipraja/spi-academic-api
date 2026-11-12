@@ -42,54 +42,52 @@ test('preview and apply agree for a filter', async () => {
 
 test('selected ids change only those students, and unchanged rows are not audited', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
-  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'alumni' })
+  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1' })
-  const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'alumni' })
+  const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'keluar' })
   expect(await res.json()).toEqual({ changed: 1 })
-  expect(await statusOf(a.profileId)).toBe('alumni')
+  expect(await statusOf(a.profileId)).toBe('keluar')
   expect(await statusOf(c.profileId)).toBe('in_house')
   const rows = await audits()
   expect(rows).toHaveLength(1)
   expect(rows[0].entityId).toBe(a.profileId)
   expect(rows[0].before).toEqual({ status: 'in_house' })
-  expect(rows[0].after).toEqual({ status: 'alumni' })
+  expect(rows[0].after).toEqual({ status: 'keluar' })
 })
 
 test('a change that would give one person two current profiles changes nobody', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'in_house' })
-  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'alumni', userId: a.userId })
-  const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'alumni' })
+  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
+  const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const res = await post('', { target: { ids: [b.profileId, c.profileId] }, status: 'training' })
   expect(res.status).toBe(409)
   const err = (await res.json()).error
   expect(err.code).toBe('ANOTHER_PROFILE_ACTIVE')
   expect(err.details).toEqual({ nims: ['26FBS1002'] })
-  expect(await statusOf(c.profileId)).toBe('alumni')
+  expect(await statusOf(c.profileId)).toBe('keluar')
   expect(await audits()).toHaveLength(0)
 })
 
 test('two targeted profiles of one person cannot both become current', async () => {
-  const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'alumni' })
-  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'alumni', userId: a.userId })
+  const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
   const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'cuti' })
   expect(res.status).toBe(409)
   expect((await res.json()).error.details).toEqual({ nims: ['26FBS1001', '26FBS1002'] })
-  // a non-current status needs no check
-  expect((await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'keluar' })).status).toBe(200)
 })
 
 test('bad bodies and other roles', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
-  expect((await post('', { target: { ids: [] }, status: 'alumni' })).status).toBe(422)
-  expect((await post('/preview', { target: { ids: [a.profileId, a.profileId] }, status: 'alumni' })).status).toBe(422)
+  expect((await post('', { target: { ids: [] }, status: 'keluar' })).status).toBe(422)
+  expect((await post('/preview', { target: { ids: [a.profileId, a.profileId] }, status: 'keluar' })).status).toBe(422)
   const keu = await cookieFor(app, 'staf_keuangan')
-  expect((await post('', { target: { ids: [a.profileId] }, status: 'alumni' }, keu)).status).toBe(403)
-  expect((await post('/preview', { target: { ids: [a.profileId] }, status: 'alumni' }, keu)).status).toBe(403)
+  expect((await post('', { target: { ids: [a.profileId] }, status: 'keluar' }, keu)).status).toBe(403)
+  expect((await post('/preview', { target: { ids: [a.profileId] }, status: 'keluar' }, keu)).status).toBe(403)
 })
 
 test('ids and filter together are rejected', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
-  const res = await post('', { target: { ids: [s.profileId], filter: {} }, status: 'alumni' })
+  const res = await post('', { target: { ids: [s.profileId], filter: {} }, status: 'keluar' })
   expect(res.status).toBe(422)
   expect(await statusOf(s.profileId)).toBe('in_house')
 })

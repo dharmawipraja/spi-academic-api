@@ -19,6 +19,7 @@ export async function makeRound(over: Partial<RoundInput> & { closed?: boolean }
 // A wisuda candidate written straight to the database; its laporan is a made-up Drive file id
 export async function makeCandidate(opts: { profileId: string; roundId?: string | null; status?: CandidateState; feePaid?: boolean; reason?: string }) {
   const [profile] = await db.select({ userId: studentProfiles.userId }).from(studentProfiles).where(eq(studentProfiles.id, opts.profileId))
+  await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, opts.profileId))
   const [candidate] = await db
     .insert(graduationCandidates)
     .values({

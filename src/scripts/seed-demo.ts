@@ -86,7 +86,7 @@ function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentS
   const r = rng()
   if (left > 4) return r < 0.06 ? 'cuti' : r < 0.1 ? 'keluar' : 'in_house'
   if (left > 0) return r < 0.85 ? 'training' : 'in_house'
-  return r < 0.4 ? 'on_board' : r < 0.65 ? 'landbase' : r < 0.95 ? 'alumni' : 'keluar'
+  return r < 0.95 ? 'lulus' : 'keluar'
 }
 
 export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date } = {}): Promise<{ created: number }> {

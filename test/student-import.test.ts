@@ -15,15 +15,15 @@ const errorsOf = async (res: Response) => (await res.json()).error.details.error
 test('rows typed by hand with odd casing and Excel-style amounts import', async () => {
   const res = await run([
     ['26fbs1001', 'Ayu', 'perempuan', 2026, 26, 'd1', ' FBS ', 'in house', 20000000, 15500000, '', '', ''],
-    ['26FBS1002', 'Budi', 'L', 2026, ' 26 ', 'D1', 'FBS', 'On  Board', 'Rp 20.000.000', 'Rp 15.500.000', '', '', ''],
-    ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Alumni', '', '', '', '', ''],
+    ['26FBS1002', 'Budi', 'L', 2026, ' 26 ', 'D1', 'FBS', 'Keluar', 'Rp 20.000.000', 'Rp 15.500.000', '', '', ''],
+    ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Keluar', '', '', '', '', ''],
   ])
   expect(await res.json()).toEqual({ imported: 3 })
   const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
   expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([
     ['26FBS1001', 'p', 26, 'in_house', 20000000, 15500000, 4500000],
-    ['26FBS1002', 'l', 26, 'on_board', 20000000, 15500000, 4500000],
-    ['26HK1001', 'l', null, 'alumni', null, null, null],
+    ['26FBS1002', 'l', 26, 'keluar', 20000000, 15500000, 4500000],
+    ['26HK1001', 'l', null, 'keluar', null, null, null],
   ])
   expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
 })
@@ -39,7 +39,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     bad({ Angkatan: 'dua enam', NIK: '517101450107' }),
     bad({ Program: 'D4' }),
     bad({ Jurusan: 'ABC' }),
-    bad({ 'Status pendidikan': 'Lulus' }),
+    bad({ 'Status pendidikan': 'Alumni' }),
     bad({ 'Sudah dibayar': '4.500.000,50' }),
     bad({ 'Sudah dibayar': '-200' }),
     bad({ 'Sudah dibayar': 'abc' }),
@@ -58,7 +58,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 3, column: 'Angkatan', message: 'Angkatan harus angka 1-999, contoh 25' },
     { row: 4, column: 'Program', message: 'Program harus D1, D2 atau D3' },
     { row: 5, column: 'Jurusan', message: 'Jurusan tidak ditemukan' },
-    { row: 6, column: 'Status pendidikan', message: 'Status harus salah satu: In house, Training, On board, Landbase, Alumni, Cuti, Keluar' },
+    { row: 6, column: 'Status pendidikan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar, Lulus' },
     { row: 7, column: 'Sudah dibayar', message: money },
     { row: 8, column: 'Sudah dibayar', message: money },
     { row: 9, column: 'Sudah dibayar', message: money },

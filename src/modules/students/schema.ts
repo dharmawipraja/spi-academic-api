@@ -1,13 +1,22 @@
 import { sql } from 'drizzle-orm'
-import { bigint, check, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { bigint, check, date, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { termKindEnum } from '../terms/schema.ts'
 
-export const studentStatusEnum = pgEnum('student_status', ['in_house', 'training', 'on_board', 'landbase', 'alumni', 'cuti', 'keluar'])
+// Status perkuliahan. Lulus is never set by hand: it follows from the laporan akhir (graduation/candidates.ts).
+export const studentStatusEnum = pgEnum('study_status', ['in_house', 'training', 'cuti', 'keluar', 'lulus'])
 export type StudentStatus = (typeof studentStatusEnum.enumValues)[number]
+export const MANUAL_STATUSES = ['in_house', 'training', 'cuti', 'keluar'] as const satisfies readonly StudentStatus[]
+// The single list this replaced. Unused since 2026-11-12; kept so the release before keeps working, and dropped
+// with the `status` column in a later release (ARCHITECTURE.md, Database). A trigger keeps that column in step
+// with the new ones; the trigger, its function and student_profiles_one_current go when the column goes.
+export const legacyStudentStatusEnum = pgEnum('student_status', ['in_house', 'training', 'on_board', 'landbase', 'alumni', 'cuti', 'keluar'])
+export const alumniStatusEnum = pgEnum('alumni_status', ['alumni', 'landbase', 'on_board'])
+export type AlumniStatus = (typeof alumniStatusEnum.enumValues)[number]
+export const ALUMNI_STATUS_LABELS: Record<AlumniStatus, string> = { alumni: 'Alumni', landbase: 'Landbase', on_board: 'Onboard' }
 
 export const genderEnum = pgEnum('gender', ['l', 'p'])
 export type Gender = (typeof genderEnum.enumValues)[number]
@@ -18,11 +27,9 @@ export const CURRENT_STATUSES: readonly StudentStatus[] = ['in_house', 'training
 export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
   in_house: 'In house',
   training: 'Training',
-  on_board: 'On board',
-  landbase: 'Landbase',
-  alumni: 'Alumni',
   cuti: 'Cuti',
   keluar: 'Keluar',
+  lulus: 'Lulus',
 }
 export const GENDER_LABELS: Record<Gender, string> = { l: 'Laki-laki', p: 'Perempuan' }
 
@@ -41,7 +48,13 @@ export const studentProfiles = pgTable('student_profiles', {
   // Unused since 2026-11-11: SPI doesn't need the gelombang. Left in place, nullable, so the release before keeps working;
   // drop it in a later release (ARCHITECTURE.md, Database).
   intakeTerm: termKindEnum(),
-  status: studentStatusEnum().notNull().default('in_house'),
+  status: studentStatusEnum('study_status').notNull().default('in_house'),
+  // Unused since 2026-11-12, replaced by study_status and alumni_status; this release never reads or writes it, a trigger mirrors the new columns into it
+  legacyStatus: legacyStudentStatusEnum('status').notNull().default('in_house'),
+  statusSince: date({ mode: 'string' }),
+  alumniStatus: alumniStatusEnum(),
+  alumniSince: date({ mode: 'string' }),
+  workplace: text(),
   // Total bayar and Sudah dibayar, typed in from SPI's finance system. The total differs by angkatan and discount.
   // Null means belum diisi: never typed in, which a typed 0 (a full scholarship) must not be mistaken for.
   totalFee: bigint({ mode: 'number' }),
@@ -69,7 +82,12 @@ export const studentProfiles = pgTable('student_profiles', {
   check('student_profiles_paid_within_total', sql`${t.paidAmount} <= ${t.totalFee}`),
   check('student_profiles_paid_needs_total', sql`(${t.totalFee} is null) = (${t.paidAmount} is null)`),
   check('student_profiles_ojt_place_trimmed', sql`${t.ojtPlace} = btrim(${t.ojtPlace}) and ${t.ojtPlace} <> ''`),
-  uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
+  check('student_profiles_alumni_needs_lulus', sql`${t.alumniStatus} is null or ${t.status} = 'lulus'`),
+  check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),
+  check('student_profiles_workplace_fits', sql`${t.workplace} is null or (${t.alumniStatus} is not null and ${t.alumniStatus} in ('landbase', 'on_board') and ${t.workplace} = btrim(${t.workplace}) and ${t.workplace} <> '')`),
+  // The old index, on the old column, stays for the release before; student_profiles_one_studying replaces it
+  uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.legacyStatus} in ('in_house', 'training', 'cuti')`),
+  uniqueIndex('student_profiles_one_studying').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
 ])
 
 // The row is created when the membership starts, so startedAt doubles as its creation time

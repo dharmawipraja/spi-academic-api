@@ -14,7 +14,7 @@ const OPEN = { paymentDeadline: '2099-03-31' }
 let nim = 1000
 // A student in the round; by default biaya kuliah is lunas (Total bayar 20 juta, nothing left) and the fee isn't ticked
 const candidate = async (opts: { roundId: string | null; name?: string; totalFee?: number | null; owes?: number; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut' | 'sudah_diwisuda'; reason?: string }) => {
-  const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, status: 'on_board', totalFee: opts.totalFee === undefined ? 20_000_000 : opts.totalFee, outstandingBalance: opts.owes ?? 0 })
+  const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, status: 'lulus', totalFee: opts.totalFee === undefined ? 20_000_000 : opts.totalFee, outstandingBalance: opts.owes ?? 0 })
   return makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, status: opts.status, reason: opts.reason })
 }
 const act = async (json: object, role: 'staf_akademik' | 'staf_keuangan' = 'staf_akademik') =>
@@ -103,7 +103,7 @@ test('the fee tick stays and Status pendidikan never changes', async () => {
   await act({ action: 'tidak_ikut', ids: [c.id], reason: 'Tidak ada biaya' })
   expect((await row(c.id)).feePaidAt).not.toBeNull()
   const [profile] = await db.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, c.studentProfileId))
-  expect(profile.status).toBe('on_board')
+  expect(profile.status).toBe('lulus')
 })
 
 test('Keluarkan dari wisuda takes the student out, and a new laporan brings them back', async () => {

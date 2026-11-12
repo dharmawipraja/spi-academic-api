@@ -100,7 +100,7 @@ export const mapPgError = (err: unknown): unknown => {
   if (code !== '23505') return err
   if (constraint === 'student_profiles_nim_unique') return nimTaken()
   if (constraint === 'users_email_unique') return emailTaken()
-  if (constraint === 'student_profiles_one_current') return anotherActive()
+  if (constraint === 'student_profiles_one_current' || constraint === 'student_profiles_one_studying') return anotherActive()
   return err
 }
 

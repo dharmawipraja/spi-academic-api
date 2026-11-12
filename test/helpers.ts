@@ -10,7 +10,7 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
-import type { Gender, StudentStatus } from '../src/modules/students/schema.ts'
+import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import type { AppEnv, Level, Role } from '../src/types.ts'
@@ -122,6 +122,7 @@ export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
   gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
   ojtPartnerId?: string; supervisorId?: string
+  statusSince?: string; alumniStatus?: AlumniStatus; alumniSince?: string; workplace?: string
 }): Promise<{ userId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
@@ -138,6 +139,10 @@ export async function makeStudent(opts: {
       status: opts.status ?? 'in_house',
       ojtPartnerId: opts.ojtPartnerId,
       supervisorId: opts.supervisorId,
+      statusSince: opts.statusSince,
+      alumniStatus: opts.alumniStatus,
+      alumniSince: opts.alumniSince,
+      workplace: opts.workplace,
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })

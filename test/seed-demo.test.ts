@@ -33,7 +33,7 @@ test('the demo set is the same every run and covers every option', async () => {
     .innerJoin(users, eq(users.id, studentProfiles.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
   const seen = (f: (r: (typeof rows)[number]) => string | number) => new Set(rows.map(f))
-  expect(seen((r) => r.p.status)).toEqual(new Set(['in_house', 'training', 'on_board', 'landbase', 'alumni', 'cuti', 'keluar']))
+  expect(seen((r) => r.p.status)).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus']))
   expect(seen((r) => r.p.level)).toEqual(new Set(['d1', 'd2', 'd3']))
   expect(seen((r) => r.code)).toEqual(new Set(['FBP', 'FBS', 'HK']))
   expect(seen((r) => r.p.gender)).toEqual(new Set(['l', 'p']))
