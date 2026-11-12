@@ -119,7 +119,7 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
 
 test('reset also clears the wisuda records of demo students', async () => {
   const { created } = await seedDemo(db)
-  const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
+  const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.status, 'in_house')).limit(1)
   const staff = await createUser({ roles: ['staf_akademik'] })
   const round = await makeRound({ paymentDeadline: '2099-03-31' })
   await uploadLaporan({ studentProfileId: demo.id, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })

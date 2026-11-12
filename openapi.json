@@ -6205,6 +6205,100 @@
         }
       }
     },
+    "/api/graduation-candidates/cancel-lulus": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "studentProfileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "backTo": {
+                    "type": "string",
+                    "enum": [
+                      "in_house",
+                      "training"
+                    ]
+                  }
+                },
+                "required": [
+                  "studentProfileId",
+                  "backTo"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Mahasiswa kembali ke In house atau Training, data wisudanya dihapus dan laporannya dibuang dari Drive"
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Lulus tidak bisa dibatalkan, atau mahasiswa sudah punya data lain yang aktif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/graduation-candidates": {
       "post": {
         "tags": [
@@ -6281,7 +6375,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa ini sudah diwisuda",
+            "description": "Mahasiswa ini sudah diwisuda, atau statusnya bukan In house atau Training",
             "content": {
               "application/json": {
                 "schema": {

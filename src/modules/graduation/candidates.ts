@@ -16,6 +16,7 @@ import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
+import { mapPgError } from '../students/service.ts'
 import { currentRound, lockRounds, waitingCandidates } from './rounds.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
 import { GRADUATION_STATUS_LABELS, GraduationStatus, displayStatus, tuitionLunas } from './status.ts'
@@ -40,6 +41,10 @@ export type Candidate = z.infer<typeof Candidate>
 
 const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
+const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa In house atau Training yang bisa diluluskan')
+const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
+// The one rule for becoming Lulus; a second syarat lulus later changes only this
+const canGraduate = (status: string) => status === 'in_house' || status === 'training'
 export const alreadyGraduated = () => new AppError(409, 'ALREADY_GRADUATED', 'Mahasiswa ini sudah diwisuda')
 
 export const selectCandidates = (tx: DbOrTx = db) =>
@@ -124,7 +129,8 @@ export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(waitingCa
  * Uploading the approved laporan akhir makes a student eligible. The PDF goes to Google Drive, named
  * "NIM - Nama - Laporan akhir.pdf"; only its Drive id and name are kept. A new candidate joins the open round if its
  * payment deadline (a WITA date) hasn't passed, and otherwise waits for the next one. Uploading again replaces the
- * file, and the old one goes to the Drive trash once the new one is saved.
+ * file, and the old one goes to the Drive trash once the new one is saved. A student's first laporan also makes them
+ * Lulus, dated that WITA day; this is the only place a student becomes Lulus.
  */
 export async function uploadLaporan(input: { studentProfileId: string; file: File }, actor: Actor, now = new Date()): Promise<Candidate> {
   if (!actor.id) throw new Error('uploadLaporan needs a signed-in actor')
@@ -139,23 +145,26 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   const drive = getDrive()
   // A first look, outside any transaction: refuse early and name the file, without holding a lock during the upload
   const [profile] = await db
-    .select({ nim: studentProfiles.nim, name: users.name, status: graduationCandidates.status })
+    .select({ nim: studentProfiles.nim, name: users.name, status: graduationCandidates.status, studentStatus: studentProfiles.status })
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(eq(studentProfiles.id, input.studentProfileId))
   if (!profile) throw studentNotFound()
   if (profile.status === 'sudah_diwisuda') throw alreadyGraduated()
+  if (!profile.status && !canGraduate(profile.studentStatus)) throw notStudying()
   const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
   let result: { candidate: Candidate; replaced: string | null }
   try {
     result = await db.transaction(async (tx) => {
       // Two uploads for the same student wait for each other here; 'no key update' still lets other rows point at the profile
-      const [locked] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, input.studentProfileId)).for('no key update')
+      const [locked] = await tx.select({ id: studentProfiles.id, status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, input.studentProfileId)).for('no key update')
       if (!locked) throw studentNotFound()
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
       // Again: the student's round may have closed while the file was on its way to Drive
       if (existing?.status === 'sudah_diwisuda') throw alreadyGraduated()
+      if (!existing && !canGraduate(locked.status)) throw notStudying()
+      let becameLulus = false
 
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanUploadedAt: now, laporanUploadedById: actorId, updatedAt: new Date() }
       let id: string
@@ -174,12 +183,17 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         } else {
           const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id }).returning({ id: graduationCandidates.id })
           id = row.id
+          await tx.update(studentProfiles).set({ status: 'lulus', statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
+          becameLulus = true
         }
       }
       const [row] = await selectCandidates(tx).where(eq(graduationCandidates.id, id))
       const candidate = toCandidate(row)
-      const before = existing ? { driveId: existing.laporanDriveId, name: existing.laporanName, status: displayStatus(existing) } : undefined
-      await recordAudit({ actorId, action: 'graduation.laporan_uploaded', entityType: 'graduation_candidate', entityId: id, before, after: { nim: candidate.nim, driveId: uploaded.id, name: uploaded.name, status: candidate.status }, ip: actor.ip }, tx)
+      const before = existing
+        ? { driveId: existing.laporanDriveId, name: existing.laporanName, status: displayStatus(existing) }
+        : becameLulus ? { studentStatus: locked.status } : undefined
+      const after = { nim: candidate.nim, driveId: uploaded.id, name: uploaded.name, status: candidate.status, ...(becameLulus && { studentStatus: 'lulus' }) }
+      await recordAudit({ actorId, action: 'graduation.laporan_uploaded', entityType: 'graduation_candidate', entityId: id, before, after, ip: actor.ip }, tx)
       return { candidate, replaced: existing?.laporanDriveId ?? null }
     })
   } catch (err) {
@@ -191,4 +205,31 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     await drive.trash(result.replaced).catch((e: unknown) => logger.warn({ err: e, driveId: result.replaced }, 'replaced laporan not trashed'))
   }
   return result.candidate
+}
+
+export const CancelLulusBody = z.object({ studentProfileId: z.uuid(), backTo: z.enum(['in_house', 'training']) })
+
+/** The way back from Lulus for a laporan uploaded for the wrong student: drops the wisuda record and trashes the laporan. */
+export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor: Actor, now = new Date()): Promise<void> {
+  let driveId: string
+  try {
+    driveId = await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ id: studentProfiles.id, status: studentProfiles.status, alumniStatus: studentProfiles.alumniStatus })
+        .from(studentProfiles)
+        .where(eq(studentProfiles.id, input.studentProfileId))
+        .for('no key update')
+      if (!locked) throw studentNotFound()
+      // Lock the record too: fee ticks, wisuda actions and closing a round lock this row, not the profile
+      const [record] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id)).for('update')
+      if (locked.status !== 'lulus' || !record || record.status !== 'calon' || record.feePaidAt || locked.alumniStatus) throw lulusLocked()
+      await tx.delete(graduationCandidates).where(eq(graduationCandidates.id, record.id))
+      await tx.update(studentProfiles).set({ status: input.backTo, statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
+      await recordAudit({ actorId: actor.id, action: 'student.lulus_cancelled', entityType: 'student', entityId: locked.id, before: { status: 'lulus', laporanDriveId: record.laporanDriveId, laporanName: record.laporanName }, after: { status: input.backTo }, ip: actor.ip }, tx)
+      return record.laporanDriveId
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+  await getDrive().trash(driveId).catch((e: unknown) => logger.warn({ err: e, driveId }, 'cancelled laporan not trashed'))
 }

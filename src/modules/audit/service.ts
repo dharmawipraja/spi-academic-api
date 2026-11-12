@@ -47,6 +47,8 @@ export type AuditAction =
   | 'graduation.round_updated'
   | 'graduation.round_closed'
   | 'graduation.laporan_uploaded'
+  | 'student.lulus_cancelled'
+  | 'student.alumni_updated'
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'

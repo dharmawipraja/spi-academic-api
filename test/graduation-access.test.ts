@@ -16,6 +16,7 @@ const routes: [string, string, object?][] = [
   ['POST', '/api/graduation-candidates', {}],
   ['POST', '/api/graduation-candidates/actions', {}],
   ['POST', `/api/graduation-candidates/${id}/remove`, {}],
+  ['POST', '/api/graduation-candidates/cancel-lulus', {}],
 ]
 
 test.each(['staf_keuangan', 'admin_sistem', 'pimpinan', 'mahasiswa', 'dosen'] as const)('%s is refused on every wisuda staff route', async (role) => {

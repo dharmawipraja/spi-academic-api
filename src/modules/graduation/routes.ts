@@ -8,7 +8,7 @@ import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow, requireAuth } from '../auth/middleware.ts'
 import { ActionResult, CandidateAction, Reason, applyAction, removeCandidate } from './actions.ts'
-import { Candidate, exportCandidates, listCandidates, listWaiting, uploadLaporan } from './candidates.ts'
+import { CancelLulusBody, Candidate, cancelLulus, exportCandidates, listCandidates, listWaiting, uploadLaporan } from './candidates.ts'
 import { CloseResult, closeRound } from './close.ts'
 import { MyGraduation, myGraduation } from './me.ts'
 import { RoundInput, RoundList, RoundSummary, createRound, listRounds, updateRound } from './rounds.ts'
@@ -95,7 +95,7 @@ const uploadRoute = createRoute({
     201: { content: json(Candidate), description: 'Laporan diunggah; mahasiswa masuk gelombang yang terbuka, atau menunggu gelombang berikutnya' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Mahasiswa ini sudah diwisuda'),
+    409: errors('Mahasiswa ini sudah diwisuda, atau statusnya bukan In house atau Training'),
     413: errors('File lebih dari 10 MB'),
     415: errors('Laporan harus berupa PDF'),
     422: errors('Data tidak valid'),
@@ -133,6 +133,20 @@ const removeRoute = createRoute({
   },
 })
 
+const cancelLulusRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/cancel-lulus',
+  request: { body: { content: json(CancelLulusBody), required: true } },
+  responses: {
+    204: { description: 'Mahasiswa kembali ke In house atau Training, data wisudanya dihapus dan laporannya dibuang dari Drive' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Lulus tidak bisa dibatalkan, atau mahasiswa sudah punya data lain yang aktif'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 // The student's own wisuda, for the portal card; any signed-in user, who only ever sees their own
 const myGraduationRoute = createRoute({
   tags: ['graduation'],
@@ -150,6 +164,10 @@ export const graduationCandidateRoutes = createRouter()
   .openapi(actionRoute, async (c) => c.json(await applyAction(c.req.valid('json'), actorOf(c)), 200))
   .openapi(removeRoute, async (c) => {
     await removeCandidate(c.req.valid('param').id, c.req.valid('json').reason, actorOf(c))
+    return c.body(null, 204)
+  })
+  .openapi(cancelLulusRoute, async (c) => {
+    await cancelLulus(c.req.valid('json'), actorOf(c))
     return c.body(null, 204)
   })
   .openapi(uploadRoute, async (c) => {
