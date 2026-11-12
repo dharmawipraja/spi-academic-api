@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
@@ -145,4 +146,17 @@ test('only Staf Akademik places students, and only a dosen has supervised studen
   expect((await call(app, 'GET', '/api/me/supervised-students', { cookie: staf })).status).toBe(403)
   expect((await call(app, 'POST', '/api/me/supervised-students/bulk-placement', { cookie: staf, json: { ids: [a.profileId], ojtPartnerId } })).status).toBe(403)
   expect((await call(app, 'GET', '/api/me/supervised-students', { cookie: await cookieFor(app, 'mahasiswa') })).status).toBe(403)
+})
+
+test('starting magang dates the Training status that day', async () => {
+  const dosen = await makeDosen()
+  const [a, b] = [await makePartner('Hotel A'), await makePartner('Hotel B')]
+  const s = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'in_house', statusSince: '2026-02-02' })
+  const since = async () => (await db.select({ v: studentProfiles.statusSince }).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0].v
+  await staffPlace({ target: { ids: [s.profileId] }, ojtPartnerId: a.id, supervisorId: dosen.id, startTraining: true })
+  expect(await statusOf(s.profileId)).toBe('training')
+  expect(await since()).toBe(witaDate(new Date()))
+  await db.update(studentProfiles).set({ statusSince: '2026-03-03' }).where(eq(studentProfiles.id, s.profileId))
+  await staffPlace({ target: { ids: [s.profileId] }, ojtPartnerId: b.id })
+  expect(await since()).toBe('2026-03-03')
 })

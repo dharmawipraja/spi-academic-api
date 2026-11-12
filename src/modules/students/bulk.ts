@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { witaDate } from '../../lib/time.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -9,36 +10,44 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
-import { CURRENT_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import { anotherActive, assertLecturer, mapPgError } from './service.ts'
 
-const Status = z.enum(studentStatusEnum.enumValues)
+const Status = z.enum(MANUAL_STATUSES)
 
 const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
 const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
-type BulkTarget = z.infer<typeof BulkTarget>
+export type BulkTarget = z.infer<typeof BulkTarget>
 
 export const BulkStatusBody = z.object({ target: BulkTarget, status: Status }).openapi('BulkStatusBody')
 export type BulkStatusBody = z.infer<typeof BulkStatusBody>
 
 export const BulkStatusPreview = z.object({
   total: z.number().int(),
-  byStatus: z.array(z.object({ status: Status, count: z.number().int() })),
+  byStatus: z.array(z.object({ status: z.enum(studentStatusEnum.enumValues), count: z.number().int() })),
   changing: z.number().int(),
 }).openapi('BulkStatusPreview')
 
-export const BulkStatusResult = z.object({ changed: z.number().int() }).openapi('BulkStatusResult')
+export const BulkStatusResult = z.object({
+  changed: z.number().int(),
+  skipped: z.array(z.object({ nim: z.string(), name: z.string() })),
+}).openapi('BulkStatusResult')
+export type BulkStatusResult = z.infer<typeof BulkStatusResult>
 
 // Ids that match nothing (or fall outside `scope`) are skipped, like rows a filter no longer matches
-async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, scope?: SQL) {
+export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, scope?: SQL) {
   const where = and('ids' in target ? inArray(studentProfiles.id, target.ids) : studentWhere(target.filter), scope)
   const q = tx
     .select({
       id: studentProfiles.id,
       userId: studentProfiles.userId,
       nim: studentProfiles.nim,
+      name: users.name,
       status: studentProfiles.status,
+      alumniStatus: studentProfiles.alumniStatus,
+      alumniSince: studentProfiles.alumniSince,
+      workplace: studentProfiles.workplace,
       ojtPartnerId: studentProfiles.ojtPartnerId,
       supervisorId: studentProfiles.supervisorId,
     })
@@ -57,11 +66,11 @@ export async function previewBulkStatus(body: BulkStatusBody): Promise<z.infer<t
     byStatus: studentStatusEnum.enumValues
       .map((status) => ({ status, count: rows.filter((r) => r.status === status).length }))
       .filter((s) => s.count > 0),
-    changing: rows.filter((r) => r.status !== body.status).length,
+    changing: rows.filter((r) => r.status !== 'lulus' && r.status !== body.status).length,
   }
 }
 
-export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promise<{ changed: number }> {
+export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promise<BulkStatusResult> {
   try {
     return await applyInTransaction(body, actor)
   } catch (err) {
@@ -69,11 +78,13 @@ export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promi
   }
 }
 
-async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<{ changed: number }> {
+async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<BulkStatusResult> {
   return db.transaction(async (tx) => {
     const rows = await targets(body.target, tx, true)
-    const changing = rows.filter((r) => r.status !== body.status)
-    if (!changing.length) return { changed: 0 }
+    // A Lulus status is set by the laporan upload and never by hand
+    const skipped = rows.filter((r) => r.status === 'lulus').map((r) => ({ nim: r.nim, name: r.name }))
+    const changing = rows.filter((r) => r.status !== 'lulus' && r.status !== body.status)
+    if (!changing.length) return { changed: 0, skipped }
 
     if ((CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)) {
       const perUser = new Map<string, number>()
@@ -87,11 +98,11 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<{
       if (nims.length) throw anotherActive({ nims })
     }
 
-    await tx.update(studentProfiles).set({ status: body.status, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
+    await tx.update(studentProfiles).set({ status: body.status, statusSince: witaDate(new Date()), updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
     for (const r of changing) {
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id, before: { status: r.status }, after: { status: body.status }, ip: actor.ip }, tx)
     }
-    return { changed: changing.length }
+    return { changed: changing.length, skipped }
   })
 }
 
@@ -144,7 +155,7 @@ export async function applyBulkPlacement(
     const changing = rows.filter((r) => keys.some((k) => r[k] !== next[k]))
     if (!changing.length) return { changed: 0 }
 
-    await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
+    await tx.update(studentProfiles).set({ ...next, ...(next.status ? { statusSince: witaDate(new Date()) } : {}), updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
     for (const r of changing) {
       const changed = keys.filter((k) => r[k] !== next[k])
       await recordAudit({

@@ -8,7 +8,7 @@ import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartne
 const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK']
 const run = async (rows: (string | number)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
@@ -26,12 +26,13 @@ test('rows typed by hand with odd casing and Excel-style amounts import', async 
     ['26HK1001', 'l', null, 'keluar', null, null, null],
   ])
   expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
+  expect(rows.every((r) => r.statusSince === null)).toBe(true)
 })
 
 test('bad cells are listed by row and column and nothing is written', async () => {
   let n = 0
   const bad = (over: Partial<Record<string, string | number>>) => {
-    const ok: Record<string, string | number> = { NIM: `26FBS10${++n}`, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status pendidikan': 'In house', 'Total bayar': 0, 'Sudah dibayar': 0, Email: '', 'No HP': '', Kelas: '', 'Tempat OJT': '', 'Dosen pembimbing': '', NIK: '' }
+    const ok: Record<string, string | number> = { NIM: `26FBS10${++n}`, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'Total bayar': 0, 'Sudah dibayar': 0, Email: '', 'No HP': '', Kelas: '', 'Tempat OJT': '', 'Dosen pembimbing': '', NIK: '' }
     return header.map((h) => ({ ...ok, ...over })[h]!)
   }
   const res = await run([
@@ -39,7 +40,8 @@ test('bad cells are listed by row and column and nothing is written', async () =
     bad({ Angkatan: 'dua enam', NIK: '517101450107' }),
     bad({ Program: 'D4' }),
     bad({ Jurusan: 'ABC' }),
-    bad({ 'Status pendidikan': 'Alumni' }),
+    bad({ 'Status perkuliahan': 'Alumni' }),
+    bad({ 'Status perkuliahan': 'Lulus' }),
     bad({ 'Sudah dibayar': '4.500.000,50' }),
     bad({ 'Sudah dibayar': '-200' }),
     bad({ 'Sudah dibayar': 'abc' }),
@@ -58,16 +60,17 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 3, column: 'Angkatan', message: 'Angkatan harus angka 1-999, contoh 25' },
     { row: 4, column: 'Program', message: 'Program harus D1, D2 atau D3' },
     { row: 5, column: 'Jurusan', message: 'Jurusan tidak ditemukan' },
-    { row: 6, column: 'Status pendidikan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar, Lulus' },
-    { row: 7, column: 'Sudah dibayar', message: money },
+    { row: 6, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
+    { row: 7, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
     { row: 8, column: 'Sudah dibayar', message: money },
     { row: 9, column: 'Sudah dibayar', message: money },
-    { row: 10, column: 'NIM', message: 'Wajib diisi' },
-    { row: 11, column: 'Sudah dibayar', message: money },
+    { row: 10, column: 'Sudah dibayar', message: money },
+    { row: 11, column: 'NIM', message: 'Wajib diisi' },
     { row: 12, column: 'Sudah dibayar', message: money },
-    { row: 13, column: 'Total bayar', message: money },
-    { row: 14, column: 'Sudah dibayar', message: 'Sudah dibayar tidak boleh lebih dari Total bayar' },
-    { row: 15, column: 'Sudah dibayar', message: 'Isi Total bayar dulu' },
+    { row: 13, column: 'Sudah dibayar', message: money },
+    { row: 14, column: 'Total bayar', message: money },
+    { row: 15, column: 'Sudah dibayar', message: 'Sudah dibayar tidak boleh lebih dari Total bayar' },
+    { row: 16, column: 'Sudah dibayar', message: 'Isi Total bayar dulu' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
 })
@@ -99,7 +102,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has the student columns in order', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status pendidikan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
 })
 
 test('a NIK imports as typed, all 16 digits', async () => {

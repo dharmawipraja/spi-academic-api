@@ -5,6 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, jurusanId, makeCohort, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
@@ -263,4 +264,28 @@ test('only an active dosen can be a pembimbing', async () => {
   }
   const s = await (await post(cookie)).json()
   expect((await (await patch(cookie, s.id, { supervisorId: staff.id })).json()).error.code).toBe('NOT_A_LECTURER')
+})
+
+test('a status carries the day it began: today for a new student, the day of each change after', async () => {
+  const today = witaDate(new Date())
+  const cookie = await cookieFor(app)
+  const created = await (await post(cookie, { nim: '26FBS1001' })).json()
+  expect(created.statusSince).toBe(today)
+  const id = created.id
+  await db.update(studentProfiles).set({ statusSince: '2026-02-02' }).where(eq(studentProfiles.id, id))
+  expect((await (await patch(cookie, id, { name: 'Ayu L' })).json()).statusSince).toBe('2026-02-02') // other edits keep it
+  expect((await (await patch(cookie, id, { status: 'in_house' })).json()).statusSince).toBe('2026-02-02') // the same status keeps it
+  expect((await (await patch(cookie, id, { status: 'cuti' })).json()).statusSince).toBe(today)
+  expect((await (await call(app, 'GET', `/api/students/${id}`, { cookie })).json()).status).toBe('cuti')
+})
+
+test('Lulus is never set or changed by hand', async () => {
+  const cookie = await cookieFor(app)
+  expect((await post(cookie, { nim: '26FBS1001', status: 'lulus' })).status).toBe(422)
+  expect((await post(cookie, { nim: '26FBS1002', status: 'alumni' })).status).toBe(422)
+  const s = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  const res = await patch(cookie, s.profileId, { status: 'training' })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('STATUS_LOCKED')
+  expect((await patch(cookie, s.profileId, { name: 'Nama Baru' })).status).toBe(200) // everything else still edits
 })

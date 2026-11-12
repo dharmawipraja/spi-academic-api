@@ -32,7 +32,7 @@ test('preview and apply agree for a filter', async () => {
 
   const res = await post('', body)
   expect(res.status).toBe(200)
-  expect(await res.json()).toEqual({ changed: 4 })
+  expect(await res.json()).toEqual({ changed: 4, skipped: [] })
   expect(await statusOf(old.profileId)).toBe('in_house')
   const rows = await audits()
   expect(rows).toHaveLength(4)
@@ -45,7 +45,7 @@ test('selected ids change only those students, and unchanged rows are not audite
   const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1' })
   const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'keluar' })
-  expect(await res.json()).toEqual({ changed: 1 })
+  expect(await res.json()).toEqual({ changed: 1, skipped: [] })
   expect(await statusOf(a.profileId)).toBe('keluar')
   expect(await statusOf(c.profileId)).toBe('in_house')
   const rows = await audits()
@@ -90,4 +90,13 @@ test('ids and filter together are rejected', async () => {
   const res = await post('', { target: { ids: [s.profileId], filter: {} }, status: 'keluar' })
   expect(res.status).toBe(422)
   expect(await statusOf(s.profileId)).toBe('in_house')
+})
+
+test('Lulus students are skipped and named', async () => {
+  const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu' })
+  const b = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Budi', status: 'lulus' })
+  const body = { target: { ids: [a.profileId, b.profileId] }, status: 'cuti' }
+  expect((await (await post('/preview', body)).json()).changing).toBe(1)
+  expect(await (await post('', body)).json()).toEqual({ changed: 1, skipped: [{ nim: '25FBS1001', name: 'Budi' }] })
+  expect(await statusOf(b.profileId)).toBe('lulus')
 })

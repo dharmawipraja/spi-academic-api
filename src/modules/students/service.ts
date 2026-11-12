@@ -11,6 +11,7 @@ import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
+import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -24,7 +25,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { CURRENT_STATUSES, GENDER_LABELS, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, GENDER_LABELS, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
@@ -39,6 +40,8 @@ export const StudentSummary = z.object({
   level: z.enum(LEVELS),
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   status: z.enum(studentStatusEnum.enumValues),
+  // The WITA day (YYYY-MM-DD) the current status began; null when unknown (imported rows)
+  statusSince: z.string().nullable(),
   // All three are null while Total bayar is belum diisi
   totalFee: z.number().int().nullable(),
   paidAmount: z.number().int().nullable(),
@@ -63,6 +66,7 @@ export const StudentSummary = z.object({
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
 
+const statusLocked = () => new AppError(409, 'STATUS_LOCKED', 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Gunakan Batalkan lulus bila laporan akhirnya salah unggah.')
 const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
@@ -122,6 +126,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       level: studentProfiles.level,
       jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
       status: studentProfiles.status,
+      statusSince: studentProfiles.statusSince,
       totalFee: studentProfiles.totalFee,
       paidAmount: studentProfiles.paidAmount,
       outstandingBalance: studentProfiles.outstandingBalance,
@@ -174,6 +179,12 @@ export const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, s
   cohort: cohort?.id ? { id: cohort.id, name: cohortName({ jurusanCode: r.jurusan.code, ...cohort }) } : null,
 })
 
+export async function getStudent(id: string): Promise<StudentSummary> {
+  const s = await load(id)
+  if (!s) throw notFound()
+  return s
+}
+
 async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
   return row && view(row)
@@ -205,7 +216,7 @@ const matchesCohort = (c: { jurusanId: string; level: Level; intakeYear: number 
 
 // The account, its profile and, with a kelas, an open membership, inside the caller's transaction; returns the profile ID.
 // The password is random and never shown: staff hand out accounts later, so no one knows it.
-async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: string }, actor: Actor): Promise<string> {
+async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: string; statusSince: string | null }, actor: Actor): Promise<string> {
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [profile] = await tx
     .insert(studentProfiles)
@@ -219,6 +230,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       jurusanId: s.jurusanId,
       level: s.level,
       status: s.status,
+      statusSince: s.statusSince,
       totalFee: s.totalFee,
       paidAmount: s.paidAmount,
       balanceUpdatedAt: new Date(),
@@ -278,7 +290,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
       if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
       const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nim, fields.nim))
       if (taken) throw nimTaken()
-      const id = await insertStudent(tx, { ...fields, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      const id = await insertStudent(tx, { ...fields, statusSince: witaDate(new Date()), passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
@@ -326,6 +338,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       }
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
+      if (keys.includes('status') && profile.status === 'lulus') throw statusLocked()
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
 
       if (keys.includes('email') && next.email) {
@@ -361,7 +374,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const profileKeys = keys.filter((k) => k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k))
       if (profileKeys.length) {
         const stamp = keys.some((k) => k === 'totalFee' || k === 'paidAmount') ? { balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id } : {}
-        await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), ...stamp, updatedAt: new Date() }).where(eq(studentProfiles.id, id))
+        await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), ...stamp, ...(keys.includes('status') ? { statusSince: witaDate(new Date()) } : {}), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       }
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
@@ -385,7 +398,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Boleh kosong. Nomor angkatan, contoh 26.' },
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', options: ['FBP', 'FBS', 'HK'] },
-  { key: 'status', header: 'Status pendidikan', example: 'In house', options: Object.values(STUDENT_STATUS_LABELS) },
+  { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]) },
   { key: 'totalFee', header: 'Total bayar', example: '20000000', note: 'Angka rupiah tanpa titik: seluruh biaya mahasiswa ini, setelah diskon' },
   { key: 'paidAmount', header: 'Sudah dibayar', example: '15500000', note: 'Angka rupiah tanpa titik, tidak boleh lebih dari Total bayar. Sisa bayar dihitung sendiri: sama dengan Total bayar berarti Lunas.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
@@ -500,7 +513,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor): Promise<Im
 
   try {
     await db.transaction(async (tx) => {
-      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      for (const t of targets) await insertStudent(tx, { ...t, statusSince: null, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
     })
   } catch (err) {

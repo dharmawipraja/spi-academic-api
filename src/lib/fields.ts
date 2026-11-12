@@ -1,7 +1,7 @@
 import { z } from '@hono/zod-openapi'
 import { LEVELS } from '../types.ts'
 import type { Level } from '../types.ts'
-import { STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
+import { MANUAL_STATUSES, STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
 export const Name = z.string().trim().min(1).max(200)
@@ -58,12 +58,13 @@ export const GenderCell = z
     return g
   })
 
-const STATUS_BY_LABEL = new Map(Object.entries(STUDENT_STATUS_LABELS).map(([k, label]) => [label.toLowerCase(), k as StudentStatus]))
+const MANUAL_LABELS = MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k])
+const STATUS_BY_LABEL = new Map(MANUAL_STATUSES.map((k) => [STUDENT_STATUS_LABELS[k].toLowerCase(), k as StudentStatus]))
 export const StatusCell = z
   .string()
   .transform((v, ctx): StudentStatus => {
     const st = STATUS_BY_LABEL.get(lower(v))
-    if (!st) ctx.issues.push({ code: 'custom', message: `Status harus salah satu: ${Object.values(STUDENT_STATUS_LABELS).join(', ')}`, input: v })
+    if (!st) ctx.issues.push({ code: 'custom', message: `Status harus salah satu: ${MANUAL_LABELS.join(', ')}`, input: v })
     return st!
   })
 

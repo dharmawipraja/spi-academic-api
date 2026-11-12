@@ -134,7 +134,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'angkatan', header: 'Angkatan', example: '' },
   { key: 'level', header: 'Program', example: '' },
   { key: 'jurusan', header: 'Jurusan', example: '' },
-  { key: 'status', header: 'Status pendidikan', example: '' },
+  { key: 'status', header: 'Status perkuliahan', example: '' },
   { key: 'totalFee', header: 'Total bayar', example: '' },
   { key: 'paidAmount', header: 'Sudah dibayar', example: '' },
   { key: 'balance', header: 'Sisa bayar', example: '' },

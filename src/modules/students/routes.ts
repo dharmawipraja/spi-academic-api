@@ -8,17 +8,17 @@ import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { genderEnum, studentStatusEnum } from './schema.ts'
+import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import {
   BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
 } from './bulk.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
-import { STUDENT_COLUMNS, StudentSummary, createStudent, importStudents, updateStudent } from './service.ts'
+import { STUDENT_COLUMNS, StudentSummary, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
-const Status = z.enum(studentStatusEnum.enumValues)
+const Status = z.enum(MANUAL_STATUSES)
 
 const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
 
@@ -157,6 +157,19 @@ const createStudentRoute = createRoute({
   },
 })
 
+const getRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik', 'staf_keuangan'),
+  method: 'get',
+  path: '/{id}',
+  request: { params: IdParam },
+  responses: {
+    200: { content: json(StudentSummary), description: 'Satu mahasiswa' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+  },
+})
+
 const updateRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -171,7 +184,7 @@ const updateRoute = createRoute({
     400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, atau sudah dibayar lebih dari total bayar'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
-    409: errors('NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti'),
+    409: errors('NIM atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -215,6 +228,8 @@ export const studentRoutes = createRouter()
     returns: 'summary',
     run: importStudents,
   }))
+  // After the fixed paths (export, import-template) so {id} never swallows them
+  .openapi(getRoute, async (c) => c.json(await getStudent(c.req.valid('param').id), 200))
 
 export const studentMeRoutes = createRouter()
   .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))

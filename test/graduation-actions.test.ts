@@ -95,7 +95,7 @@ test('Tidak ikut needs a reason and keeps it; each step can be undone', async ()
   expect(actions).toEqual(['graduation.wisuda_set', 'graduation.tidak_ikut', 'graduation.tidak_ikut_cancelled', 'graduation.wisuda_set', 'graduation.wisuda_cancelled', 'graduation.fee_unpaid'])
 })
 
-test('the fee tick stays and Status pendidikan never changes', async () => {
+test('the fee tick stays and Status perkuliahan never changes', async () => {
   const round = await makeRound(OPEN)
   const c = await candidate({ roundId: round.id })
   await act({ action: 'tandai_bayar', ids: [c.id] })

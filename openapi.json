@@ -2048,6 +2048,12 @@
               "lulus"
             ]
           },
+          "statusSince": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "totalFee": {
             "type": [
               "integer",
@@ -2220,6 +2226,7 @@
           "level",
           "jurusan",
           "status",
+          "statusSince",
           "totalFee",
           "paidAmount",
           "outstandingBalance",
@@ -2318,8 +2325,7 @@
               "in_house",
               "training",
               "cuti",
-              "keluar",
-              "lulus"
+              "keluar"
             ]
           }
         },
@@ -2418,10 +2424,29 @@
         "properties": {
           "changed": {
             "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nim": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "nim",
+                "name"
+              ]
+            }
           }
         },
         "required": [
-          "changed"
+          "changed",
+          "skipped"
         ]
       },
       "BulkPlacementBody": {
@@ -8272,8 +8297,7 @@
                       "in_house",
                       "training",
                       "cuti",
-                      "keluar",
-                      "lulus"
+                      "keluar"
                     ]
                   },
                   "totalFee": {
@@ -8928,8 +8952,7 @@
                       "in_house",
                       "training",
                       "cuti",
-                      "keluar",
-                      "lulus"
+                      "keluar"
                     ]
                   },
                   "totalFee": {
@@ -9039,7 +9062,7 @@
             }
           },
           "409": {
-            "description": "NIM atau email sudah digunakan, atau mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti",
+            "description": "NIM atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9050,6 +9073,69 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu mahasiswa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
