@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor } from './helpers.ts'
 
@@ -32,6 +33,20 @@ test('a term is unique per year and kind, and the active one cannot be deleted',
   expect((await (await call(app, 'DELETE', `/api/terms/${t.id}`, { cookie })).json()).error.code).toBe('TERM_ACTIVE')
 })
 
+test('the active term can be switched off, leaving none active, and then deleted', async () => {
+  const cookie = await cookieFor(app)
+  const t = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()
+  await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })
+  const res = await call(app, 'POST', `/api/terms/${t.id}/deactivate`, { cookie })
+  expect(res.status).toBe(200)
+  expect((await res.json()).isActive).toBe(false)
+  expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(0)
+  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.deactivated'))
+  expect(audit.entityId).toBe(t.id)
+  expect((await call(app, 'DELETE', `/api/terms/${t.id}`, { cookie })).status).toBe(204)
+  expect((await call(app, 'POST', `/api/terms/${t.id}/deactivate`, { cookie })).status).toBe(404)
+})
+
 test('two simultaneous activations leave exactly one active term and no 500', async () => {
   const cookie = await cookieFor(app)
   const [a, b, c] = await Promise.all([2026, 2027, 2028].map(async (academicYear) => (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear, kind: 'ganjil' } })).json()))
@@ -47,4 +62,7 @@ test('only Staf Akademik manages terms', async () => {
   expect((await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2027, kind: 'ganjil' } })).status).toBe(403)
   expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(403)
   expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(0)
+  await db.update(terms).set({ isActive: true }).where(eq(terms.id, t.id))
+  expect((await call(app, 'POST', `/api/terms/${t.id}/deactivate`, { cookie })).status).toBe(403)
+  expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(1)
 })

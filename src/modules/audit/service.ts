@@ -21,6 +21,7 @@ export type AuditAction =
   | 'jurusan.deleted'
   | 'term.created'
   | 'term.activated'
+  | 'term.deactivated'
   | 'term.deleted'
   | 'course.created'
   | 'course.updated'

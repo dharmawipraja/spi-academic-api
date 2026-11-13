@@ -59,6 +59,18 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
   })
 }
 
+// Leaves no active term; KRS and Mengajar already show nothing then, as on a fresh install
+export async function deactivateTerm(id: string, actor: Actor): Promise<Term> {
+  return db.transaction(async (tx) => {
+    const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    if (!target) throw notFound()
+    if (!target.isActive) return termView(target)
+    const [row] = await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    await recordAudit({ actorId: actor.id, action: 'term.deactivated', entityType: 'term', entityId: id, before: { activeTermId: id }, after: { activeTermId: null }, ip: actor.ip }, tx)
+    return termView(row)
+  })
+}
+
 export async function deleteTerm(id: string, actor: Actor): Promise<void> {
   try {
     await db.transaction(async (tx) => {

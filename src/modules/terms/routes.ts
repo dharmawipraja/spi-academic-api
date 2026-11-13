@@ -5,7 +5,7 @@ import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { Term, activateTerm, createTerm, deleteTerm, listTerms } from './service.ts'
+import { Term, activateTerm, createTerm, deactivateTerm, deleteTerm, listTerms } from './service.ts'
 
 const common = { tags: ['terms'], security }
 
@@ -36,6 +36,15 @@ const activateRoute = createRoute({
   responses: { 200: { content: json(Term), description: 'Semester diaktifkan' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
+const deactivateRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/{id}/deactivate',
+  request: { params: IdParam },
+  responses: { 200: { content: json(Term), description: 'Semester dinonaktifkan' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
 const deleteRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -56,6 +65,7 @@ export const termRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listTerms(c.req.valid('query')), 200))
   .openapi(createTermRoute, async (c) => c.json(await createTerm(c.req.valid('json'), actorOf(c)), 201))
   .openapi(activateRoute, async (c) => c.json(await activateTerm(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(deactivateRoute, async (c) => c.json(await deactivateTerm(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(deleteRoute, async (c) => {
     await deleteTerm(c.req.valid('param').id, actorOf(c))
     return c.body(null, 204)
