@@ -92,3 +92,16 @@ test('two identical imports at once never produce a 500', async () => {
   expect(items).toHaveLength(1)
   expect(items[0].courses.map((c: { code: string }) => c.code)).toEqual(['MK01', 'MK02'])
 })
+
+test('a package saved with no courses is gone, so it no longer holds its jurusan', async () => {
+  const cookie = await cookieFor(app)
+  const hk = await jurusanId('HK')
+  const a = await makeCourse('MK01', 3)
+  const put = (courseIds: string[]) => call(app, 'PUT', `/api/curriculum-packages/${hk}/d1/1`, { cookie, json: { courseIds } })
+  expect((await put([a.id])).status).toBe(200)
+  const emptied = await put([])
+  expect(emptied.status).toBe(200)
+  expect((await emptied.json()).courses).toEqual([])
+  expect(await db.select().from(curriculumPackages)).toEqual([])
+  expect((await call(app, 'DELETE', `/api/jurusan/${hk}`, { cookie })).status).toBe(204)
+})

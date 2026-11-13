@@ -88,3 +88,21 @@ test('a download row in the listing leaves out the payment filter, which next to
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
   expect(stored.after).toEqual({ count: 1, filter: { search: '26FBS1001', payment: ['belum'] } })
 })
+
+test('wisuda rows in the listing leave out the reason, the fee tick and the laporan file', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const id = crypto.randomUUID()
+  const wisuda = { actorId: null, entityType: 'graduation_candidate', entityId: id, ip: null }
+  await recordAudit({ ...wisuda, action: 'graduation.laporan_uploaded', before: { studentStatus: 'training' }, after: { nim: '24FBS1001', driveId: 'drive-1', name: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', status: 'calon', feePaid: false, studentStatus: 'lulus' } })
+  await recordAudit({ ...wisuda, action: 'graduation.tidak_ikut', before: { status: 'calon', feePaid: true, reason: null }, after: { status: 'tidak_ikut', feePaid: true, reason: 'Hamil', nim: '24FBS1001' } })
+  await recordAudit({ actorId: null, action: 'student.lulus_cancelled', entityType: 'student', entityId: id, before: { status: 'lulus', laporanDriveId: 'drive-1', laporanName: 'x.pdf' }, after: { status: 'training' }, ip: null })
+  const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
+  // Newest first. What is left is enough to follow the change.
+  expect(page.items.map((i: { before: unknown; after: unknown }) => [i.before, i.after])).toEqual([
+    [{ status: 'lulus' }, { status: 'training' }],
+    [{ status: 'calon' }, { status: 'tidak_ikut', nim: '24FBS1001' }],
+    [{ studentStatus: 'training' }, { nim: '24FBS1001', status: 'calon', studentStatus: 'lulus' }],
+  ])
+  const stored = await db.select().from(auditLogs).where(eq(auditLogs.entityId, id))
+  expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ reason: 'Hamil', feePaid: true })
+})

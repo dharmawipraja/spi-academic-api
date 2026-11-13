@@ -183,6 +183,13 @@
       "when": 1794498089815,
       "tag": "0025_alumni_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1794548574164,
+      "tag": "0026_audit_round_2",
+      "breakpoints": true
     }
   ]
 }

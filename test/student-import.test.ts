@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
@@ -9,7 +9,7 @@ const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out
 const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak']
-const run = async (rows: (string | number)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
+const run = async (rows: (string | number | Date)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
 test('rows typed by hand with odd casing and Excel-style amounts import', async () => {
@@ -171,4 +171,46 @@ test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async (
   // A reason typed for a status that has none is dropped
   expect(await (await run([row('26FBS1001', 'In house', 'Tidak perlu', '2026-08-01')])).json()).toEqual({ imported: 1 })
   expect((await db.select().from(studentProfiles))[0]).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
+})
+
+test('a dry run checks every row and says how many would go in, writing nothing', async () => {
+  const cookie = await cookieFor(app)
+  const row = (nim: string, gender = 'P') => [nim, 'Ayu', gender, 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '']
+  const send = async (rows: (string | number)[][], query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...rows]) })
+  const dry = await send([row('26FBS1001'), row('26FBS1002')], '?dryRun=1')
+  expect(dry.status).toBe(200)
+  expect(await dry.json()).toEqual({ imported: 2 })
+  expect(await db.select().from(studentProfiles)).toEqual([])
+  // The same checks as the real run
+  const bad = await send([row('26FBS1001', 'X')], '?dryRun=1')
+  expect(bad.status).toBe(422)
+  expect(await errorsOf(bad)).toMatchObject([{ row: 2, column: 'Gender' }])
+  // Only dryRun=1 is a dry run; anything else is refused rather than run for real by accident
+  expect((await send([row('26FBS1001')], '?dryRun=true')).status).toBe(422)
+  expect(await db.select().from(studentProfiles)).toEqual([])
+  expect(await (await send([row('26FBS1001'), row('26FBS1002')])).json()).toEqual({ imported: 2 })
+  expect(await db.select().from(studentProfiles)).toHaveLength(2)
+})
+
+test('a Sejak that Excel made a date cell imports; a NIK that Excel made a number is refused', async () => {
+  const row = (nim: string, nik: string | number, sejak: string | Date) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'Keluar', '', '', '', '', '', '', '', nik, 'Pindah', sejak]
+  expect(await (await run([row('26FBS1001', '', new Date('2026-08-01T00:00:00Z'))])).json()).toEqual({ imported: 1 })
+  expect((await db.select().from(studentProfiles))[0].statusSince).toBe('2026-08-01')
+  // Excel keeps 15 digits of a number, so the 16th is already gone by the time the file is saved
+  const res = await run([row('26FBS1002', 5171014501070001, '')])
+  expect(res.status).toBe(422)
+  expect(await errorsOf(res)).toEqual([{ row: 2, column: 'NIK', message: expect.stringContaining('Ubah format kolom menjadi Teks') }])
+})
+
+test('a NIK another student already has, or one that is twice in the file, is a row error', async () => {
+  const old = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1' })
+  await db.update(studentProfiles).set({ nik: '5171014501070001' }).where(eq(studentProfiles.id, old.profileId))
+  const row = (nim: string, nik: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '', '', '', nik]
+  const res = await run([row('26FBS1001', '5171014501070001'), row('26FBS1002', '5171014501070002'), row('26FBS1003', '5171014501070002')])
+  expect(res.status).toBe(422)
+  expect(await errorsOf(res)).toEqual([
+    { row: 2, column: 'NIK', message: 'NIK sudah dipakai mahasiswa lain' },
+    { row: 4, column: 'NIK', message: 'NIK 5171014501070002 muncul lebih dari sekali' },
+  ])
+  expect(await db.select().from(studentProfiles)).toHaveLength(1)
 })

@@ -350,6 +350,9 @@
           },
           "packageCourses": {
             "type": "integer"
+          },
+          "existingClasses": {
+            "type": "integer"
           }
         },
         "required": [
@@ -360,7 +363,8 @@
           "proposedSemester",
           "maxSemester",
           "generated",
-          "packageCourses"
+          "packageCourses",
+          "existingClasses"
         ]
       },
       "GenerateClassesResult": {
@@ -3778,6 +3782,19 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "dryRun",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3799,7 +3816,7 @@
         },
         "responses": {
           "200": {
-            "description": "Jumlah baris yang diimpor",
+            "description": "Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5112,6 +5129,19 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "dryRun",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5133,7 +5163,7 @@
         },
         "responses": {
           "200": {
-            "description": "Jumlah baris yang diimpor",
+            "description": "Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5488,6 +5518,19 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "dryRun",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5509,7 +5552,7 @@
         },
         "responses": {
           "200": {
-            "description": "Jumlah baris yang diimpor",
+            "description": "Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan",
             "content": {
               "application/json": {
                 "schema": {
@@ -6157,6 +6200,19 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "dryRun",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6178,12 +6234,17 @@
         },
         "responses": {
           "200": {
-            "description": "Daftar akun baru berisi kata sandi sementara (.xlsx)",
+            "description": "Daftar akun baru berisi kata sandi sementara (.xlsx); dengan dryRun=1, jumlah baris yang akan diimpor (JSON) dan belum ada yang disimpan",
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSummary"
                 }
               }
             }
@@ -10043,6 +10104,19 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "dryRun",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -10064,7 +10138,7 @@
         },
         "responses": {
           "200": {
-            "description": "Jumlah baris yang diimpor",
+            "description": "Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan",
             "content": {
               "application/json": {
                 "schema": {

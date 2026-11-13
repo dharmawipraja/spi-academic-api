@@ -15,6 +15,9 @@ export type Term = z.infer<typeof Term>
 const notFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
 const exists = () => new AppError(409, 'TERM_EXISTS', 'Semester ini sudah ada')
 
+// Terms in time order: ganjil comes before genap of the same academic year
+export const termRank = (t: { academicYear: number; kind: string }): number => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
+
 export const termView = (r: typeof terms.$inferSelect): Term => ({
   id: r.id,
   academicYear: r.academicYear,

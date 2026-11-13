@@ -195,7 +195,7 @@ const RowSchema = z.object({
   roles: RolesCell,
 })
 
-export async function importEmployees(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+export async function importEmployees(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, EMPLOYEE_COLUMNS, RowSchema)
   const header = (k: string) => EMPLOYEE_COLUMNS.find((c) => c.key === k)!.header
   const extra: ImportError[] = []
@@ -221,6 +221,7 @@ export async function importEmployees(rows: SheetRow[], actor: Actor): Promise<I
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], EMPLOYEE_COLUMNS)
 
   const targets = valid.map((v) => v.data)
+  if (dryRun) return { imported: targets.length }
   // Hashing is slow, so it runs before the transaction opens
   const passwords = await Promise.all(targets.map(() => newTemporaryPassword()))
   const file = await db.transaction(async (tx) => {

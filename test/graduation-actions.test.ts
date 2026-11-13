@@ -161,3 +161,18 @@ test('with no open round, Batalkan keluar wisuda leaves the student waiting for 
   const waiting = await (await call(app, 'GET', '/api/graduation-candidates/waiting', { cookie: await cookieFor(app) })).json()
   expect(waiting.map((w: { id: string }) => w.id)).toEqual([c.id])
 })
+
+test('the audit row of each action says what the record was and what it became', async () => {
+  const round = await makeRound(OPEN)
+  const c = await candidate({ roundId: round.id, name: 'Ayu' })
+  await act({ action: 'tandai_bayar', ids: [c.id] })
+  await act({ action: 'tandai_belum_bayar', ids: [c.id] })
+  await act({ action: 'tidak_ikut', ids: [c.id], reason: 'Sakit' })
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.entityId, c.id)).orderBy(auditLogs.id)
+  const nim = expect.stringMatching(/^24FBS/)
+  expect(logs.map((l) => [l.action, l.before, l.after])).toEqual([
+    ['graduation.fee_paid', { status: 'calon', feePaid: false, reason: null }, { status: 'calon', feePaid: true, reason: null, nim }],
+    ['graduation.fee_unpaid', { status: 'calon', feePaid: true, reason: null }, { status: 'calon', feePaid: false, reason: null, nim }],
+    ['graduation.tidak_ikut', { status: 'calon', feePaid: false, reason: null }, { status: 'tidak_ikut', feePaid: false, reason: 'Sakit', nim }],
+  ])
+})

@@ -209,6 +209,14 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 - A dosen who still supervises Training students can't be deactivated or lose the dosen role. Give those students another pembimbing on the Magang page first.
 - No data needs fixing. Students who are already Lulus stay Lulus, and Training students without a tempat OJT or pembimbing stay as they are until someone changes their status.
 
+### The second audit release
+
+- Deploy the API first and wait for it to finish, then the web. The new web checks an import with `?dryRun=1` first, which the older API ignores: it would import the file on the check itself.
+- Migration 0026 adds a database rule that one NIK belongs to one person. If two students already share a NIK, the migrate container fails and the old API keeps running. Check first with `select nik from student_profiles where nik is not null group by nik having count(distinct user_id) > 1`, and correct those rows.
+- The rules that change for staff: a gelombang can only be closed after its ceremony has taken place, so the Tanggal wisuda must be filled in first. Closing is final, but the name, date and place of a closed gelombang can still be corrected. A student who changes kelas leaves the old kelas's kelas kuliah of the running semester and joins the new one's. Every import shows what it found before anything is saved.
+- The laporan akhir in Google Drive is now named with the program, for example "24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf". Files uploaded before keep their old name.
+- One thing the screens can't correct: Program or Jurusan entered wrongly on a student who is already Lulus. The form locks both, and Batalkan lulus only works before the wisuda fee is ticked. After that it takes a change in the database by the developer, so check both before the laporan is uploaded.
+
 ## Backups
 
 | What | When | Where | Kept |

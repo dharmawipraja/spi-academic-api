@@ -96,6 +96,11 @@ export const AuditLogEntry = z
 export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 
 // `from` and `to` are WITA days (YYYY-MM-DD), `to` inclusive
+const HIDDEN: Record<string, readonly string[]> = {
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'laporanDriveId', 'laporanName'],
+  graduation_candidate: ['reason', 'feePaid', 'feePaidAt', 'feePaidById', 'driveId', 'name'],
+}
+
 export async function listAuditLogs(q: {
   action?: string
   actorId?: string
@@ -123,11 +128,13 @@ export async function listAuditLogs(q: {
     .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
-  // The audit reader (Admin Sistem) has no access to student data, so the student rows leave out the amounts (outstandingBalance is in
-  // rows from before Total bayar), the NIK, the phone number and the reason for a Cuti or Keluar. The stored rows keep everything.
+  // The audit reader (Admin Sistem) has no access to student or wisuda data, so those rows leave out what is private in them:
+  // payments (outstandingBalance is in rows from before Total bayar), the NIK, the phone number, the reasons, the wisuda
+  // fee tick and the laporan file. The stored rows keep everything.
   const hideBalance = (log: { entityType: string | null }, v: unknown) => {
-    if (log.entityType !== 'student' || !v || typeof v !== 'object' || Array.isArray(v)) return v
-    const { totalFee: _total, paidAmount: _paid, outstandingBalance: _balance, nik: _nik, phone: _phone, statusReason: _reason, ...rest } = v as Record<string, unknown>
+    const hidden = HIDDEN[log.entityType ?? '']
+    if (!hidden || !v || typeof v !== 'object' || Array.isArray(v)) return v
+    const rest: Record<string, unknown> = Object.fromEntries(Object.entries(v).filter(([k]) => !hidden.includes(k)))
     // A download's filter can read "belum lunas" next to one NIM and a count of 1, which is a payment fact about that student
     if (rest.filter && typeof rest.filter === 'object') {
       const { payment: _payment, ...filter } = rest.filter as Record<string, unknown>

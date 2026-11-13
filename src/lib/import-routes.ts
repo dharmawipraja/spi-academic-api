@@ -29,7 +29,8 @@ export function importRoutes(opts: {
   columns: readonly Column[]
   templateFilename: string
   returns: 'summary' | 'accounts'
-  run: (rows: SheetRow[], actor: Actor) => Promise<ImportOutcome>
+  // dryRun: check everything, write nothing, and say how many rows would go in
+  run: (rows: SheetRow[], actor: Actor, dryRun?: boolean) => Promise<ImportOutcome>
 }): OpenAPIHono<AppEnv> {
   const common = { tags: [opts.tag], security }
 
@@ -47,6 +48,8 @@ export function importRoutes(opts: {
     method: 'post',
     path: '/import',
     request: {
+      // dryRun=1: the check staff see before they confirm. An import can't be undone, so nothing is written until they do.
+      query: z.object({ dryRun: z.literal('1').optional() }),
       body: {
         content: { 'multipart/form-data': { schema: z.object({ file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }) }) } },
         required: true,
@@ -54,8 +57,8 @@ export function importRoutes(opts: {
     },
     responses: {
       200: opts.returns === 'summary'
-        ? { content: json(ImportSummary), description: 'Jumlah baris yang diimpor' }
-        : { content: xlsxContent, description: 'Daftar akun baru berisi kata sandi sementara (.xlsx)' },
+        ? { content: json(ImportSummary), description: 'Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan' }
+        : { content: { ...xlsxContent, ...json(ImportSummary) }, description: 'Daftar akun baru berisi kata sandi sementara (.xlsx); dengan dryRun=1, jumlah baris yang akan diimpor (JSON) dan belum ada yang disimpan' },
       ...authErrors,
       413: errors('File terlalu besar'),
       415: errors('Jenis file tidak diizinkan'),
@@ -68,12 +71,13 @@ export function importRoutes(opts: {
     .openapi(templateRoute, async (c) => xlsxResponse(c, await writeTemplate(opts.columns), opts.templateFilename) as never)
     .openapi(importRoute, async (c) => {
       const rows = await readSheet(c.req.valid('form').file, opts.columns)
+      const dryRun = c.req.valid('query').dryRun === '1'
       // Validation runs before the write transaction, so a concurrent change can trip a constraint or deadlock; the transaction already rolled back
-      const outcome = await opts.run(rows, actorOf(c)).catch((err) => {
+      const outcome = await opts.run(rows, actorOf(c), dryRun).catch((err) => {
         const { code } = pgError(err)
         throw code === '23505' || code === '23503' || code === '40P01' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err
       })
-      if (opts.returns === 'summary') return c.json({ imported: outcome.imported }, 200) as never
+      if (opts.returns === 'summary' || dryRun) return c.json({ imported: outcome.imported }, 200) as never
       return xlsxResponse(c, outcome.file!, outcome.filename!) as never
     })
 }

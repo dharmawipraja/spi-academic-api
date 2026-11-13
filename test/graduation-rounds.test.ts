@@ -60,7 +60,7 @@ test('the phase follows the payment deadline in WITA', async () => {
   expect((await phases('2027-03-31T16:00:00Z'))[0][1]).toBe('menunggu_wisuda') // 00:00 WITA the next day
 })
 
-test('staff fill in the date and location later; a closed round can no longer be edited', async () => {
+test('staff fill in the date and location later; a closed round keeps its deadline but its name, time and place can be corrected', async () => {
   const open = await makeRound()
   const res = await patch(open.id, { ceremonyAt: '2027-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' })
   expect(res.status).toBe(200)
@@ -68,9 +68,14 @@ test('staff fill in the date and location later; a closed round can no longer be
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))).toHaveLength(1)
 
   const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
-  const refused = await patch(closed.id, { location: 'Tempat lain' })
-  expect(refused.status).toBe(409)
-  expect((await refused.json()).error.code).toBe('ROUND_CLOSED')
+  const fixed = await patch(closed.id, { name: 'Gelombang II · 2026', ceremonyAt: '2026-06-13T01:00:00.000Z', location: 'Tempat lain' })
+  expect(fixed.status).toBe(200)
+  expect(await fixed.json()).toMatchObject({ name: 'Gelombang II · 2026', ceremonyAt: '2026-06-13T01:00:00.000Z', location: 'Tempat lain' })
+  for (const json of [{ paymentDeadline: '2099-01-01' }, { paymentInstructions: 'Lain' }]) {
+    const refused = await patch(closed.id, json)
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error.code).toBe('ROUND_CLOSED')
+  }
   expect((await patch('00000000-0000-4000-8000-000000000000', { location: 'X' })).status).toBe(404)
 })
 

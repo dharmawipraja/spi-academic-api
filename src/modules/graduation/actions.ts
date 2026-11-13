@@ -70,6 +70,8 @@ function decide(body: CandidateAction, row: CandidateRow, actorId: string | null
  */
 export async function applyAction(body: CandidateAction, actor: Actor): Promise<ActionResult> {
   return db.transaction(async (tx) => {
+    // The rounds lock first, like closing a round: the two then never hold rows the other is waiting for
+    await lockRounds(tx)
     const round = await currentRound(tx)
     const rows = await selectCandidates(tx).where(inArray(graduationCandidates.id, body.ids)).for('update', { of: graduationCandidates })
     const byId = new Map(rows.map((r) => [r.c.id, r]))
@@ -91,7 +93,13 @@ export async function applyAction(body: CandidateAction, actor: Actor): Promise<
       if (!change) continue
       await tx.update(graduationCandidates).set({ ...change, updatedAt: new Date() }).where(eq(graduationCandidates.id, id))
       const before = { status: row.c.status, feePaid: row.c.feePaidAt !== null, reason: row.c.reason }
-      await recordAudit({ actorId: actor.id, action: AUDIT[body.action], entityType: 'graduation_candidate', entityId: id, before, after: { ...before, ...change, nim: row.nim }, ip: actor.ip }, tx)
+      const after = {
+        status: change.status ?? before.status,
+        feePaid: 'feePaidAt' in change ? change.feePaidAt !== null : before.feePaid,
+        reason: 'reason' in change ? change.reason : before.reason,
+        nim: row.nim,
+      }
+      await recordAudit({ actorId: actor.id, action: AUDIT[body.action], entityType: 'graduation_candidate', entityId: id, before, after, ip: actor.ip }, tx)
       result.updated++
     }
     return result

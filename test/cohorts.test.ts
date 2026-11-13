@@ -2,7 +2,9 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
-import { call, cookieFor, jurusanId, makeCohort, sheetFile, upload } from './helpers.ts'
+import { eq } from 'drizzle-orm'
+import { cohortMemberships } from '../src/modules/students/schema.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeStudent, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -48,4 +50,28 @@ test('the cohort import validates every row first', async () => {
   ])
   expect(await db.select().from(cohorts)).toHaveLength(1)
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await sheetFile([head, ['FBS', 'D2', 2026, 'B', 1]]) })).json()).toEqual({ imported: 1 })
+})
+
+test('a kelas everyone has left can be deleted; one that still has a member cannot', async () => {
+  const cookie = await cookieFor(app)
+  const a = await makeCohort({ label: 'A' })
+  const b = await makeCohort({ label: 'B' })
+  const s = await makeStudent({ cohortId: a.id, nim: '26FBS2001' })
+  const del = (id: string) => call(app, 'DELETE', `/api/cohorts/${id}`, { cookie })
+  const held = await del(a.id)
+  expect(held.status).toBe(409)
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
+  // The ended membership no longer holds kelas A
+  expect((await del(a.id)).status).toBe(204)
+  expect((await db.select().from(cohortMemberships).where(eq(cohortMemberships.studentProfileId, s.profileId))).map((m) => m.cohortId)).toEqual([b.id])
+  expect((await del(b.id)).status).toBe(409)
+})
+
+test('a dry run of the kelas import writes nothing', async () => {
+  const cookie = await cookieFor(app)
+  const file = () => sheetFile([['Jurusan', 'Jenjang', 'Angkatan', 'Kelas', 'Semester Berjalan'], ['FBS', 'D2', 2026, 'A', 1]])
+  expect(await (await upload(app, '/api/cohorts/import?dryRun=1', { cookie, file: await file() })).json()).toEqual({ imported: 1 })
+  expect(await db.select().from(cohorts)).toEqual([])
+  expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await file() })).json()).toEqual({ imported: 1 })
+  expect(await db.select().from(cohorts)).toHaveLength(1)
 })

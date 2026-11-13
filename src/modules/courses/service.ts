@@ -133,7 +133,7 @@ const RowSchema = z.object({
   if (WEIGHT_CELLS.reduce((s, k) => s + r[k]!, 0) !== 100) ctx.addIssue({ code: 'custom', path: ['weightUjian'], message: SUM_MESSAGE })
 })
 
-export async function importCourses(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+export async function importCourses(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, COURSE_COLUMNS, RowSchema)
   const header = (key: string) => COURSE_COLUMNS.find((c) => c.key === key)!.header
   const extra: ImportError[] = []
@@ -151,6 +151,7 @@ export async function importCourses(rows: SheetRow[], actor: Actor): Promise<Imp
   for (const v of valid) if (taken.has(v.data.code)) extra.push({ row: v.row, column: header('code'), message: 'Kode mata kuliah sudah digunakan' })
 
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], COURSE_COLUMNS)
+  if (dryRun) return { imported: valid.length }
 
   try {
     await db.transaction(async (tx) => {

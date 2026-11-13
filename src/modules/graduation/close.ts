@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -30,12 +30,13 @@ async function closingPlan(tx: Tx | typeof db, id: string) {
     .from(graduationCandidates)
     .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
     .where(eq(graduationCandidates.roundId, id))
+  // Every Keluar wisuda student is counted for the screen; only those with no Status alumni yet change
   const out = await tx
-    .select({ profileId: graduationCandidates.studentProfileId })
+    .select({ profileId: graduationCandidates.studentProfileId, alumniStatus: studentProfiles.alumniStatus })
     .from(graduationCandidates)
     .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
-    .where(and(eq(graduationCandidates.status, 'dikeluarkan'), isNull(studentProfiles.alumniStatus)))
-  const becomeIds = [...inRound.filter((r) => !r.alumniStatus).map((r) => r.profileId), ...out.map((r) => r.profileId)]
+    .where(eq(graduationCandidates.status, 'dikeluarkan'))
+  const becomeIds = [...inRound, ...out].filter((r) => !r.alumniStatus).map((r) => r.profileId)
   const counts: z.infer<typeof ClosePreview> = {
     wisuda: inRound.filter((r) => r.state === 'wisuda').length,
     tidakIkut: inRound.filter((r) => r.state === 'tidak_ikut').length,
@@ -66,6 +67,10 @@ export async function closeRound(id: string, actor: Actor, now = new Date()): Pr
     const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
     if (!round) throw new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
     if (round.closedAt) throw new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup')
+    // Closing is final: Wisuda become Sudah diwisuda for good. Before the ceremony a student may still not turn up.
+    if (!round.ceremonyAt || round.ceremonyAt.getTime() > now.getTime()) {
+      throw new AppError(409, 'CEREMONY_NOT_PASSED', round.ceremonyAt ? 'Gelombang baru bisa ditutup setelah upacara wisuda berlangsung' : 'Isi dulu tanggal upacara wisuda. Gelombang baru bisa ditutup setelah upacaranya berlangsung.')
+    }
     const rows = await selectCandidates(tx).where(eq(graduationCandidates.roundId, id)).orderBy(graduationCandidates.createdAt).for('update', { of: graduationCandidates })
     // With the NIM, since names repeat
     const label = (r: (typeof rows)[number]) => `${r.name} (${r.nim})`
@@ -88,6 +93,8 @@ export async function closeRound(id: string, actor: Actor, now = new Date()): Pr
     // Their reason lives on in the round's results; as waiting candidates they carry none
     if (skippers.length) await tx.update(graduationCandidates).set({ status: 'calon', roundId: null, reason: null, updatedAt: now }).where(inArray(graduationCandidates.id, skippers.map((r) => r.c.id)))
     await tx.update(graduationRounds).set({ closedAt: now, updatedAt: now }).where(eq(graduationRounds.id, id))
+    // Profiles are locked in id order, like every bulk change, so this can't cross one of them
+    if (becomeIds.length) await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(inArray(studentProfiles.id, becomeIds)).orderBy(asc(studentProfiles.id)).for('no key update')
     // The WHERE re-checks the Status alumni, so one staff set a moment ago is never overwritten
     const alumniSince = witaDate(now)
     const placed = becomeIds.length

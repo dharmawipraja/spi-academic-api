@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -11,6 +11,7 @@ import { LEVEL_SEMESTERS } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { cohortMemberships } from '../students/schema.ts'
 import { cohorts } from './schema.ts'
 
 export const Cohort = z.object({
@@ -121,6 +122,8 @@ export async function deleteCohort(id: string, actor: Actor): Promise<void> {
     await db.transaction(async (tx) => {
       const before = await load(id, tx)
       if (!before) throw notFound()
+      // Memberships that have ended no longer hold the kelas: the audit log keeps who moved where. One still open does.
+      await tx.delete(cohortMemberships).where(and(eq(cohortMemberships.cohortId, id), isNotNull(cohortMemberships.endedAt)))
       await tx.delete(cohorts).where(eq(cohorts.id, id))
       await recordAudit({ actorId: actor.id, action: 'cohort.deleted', entityType: 'cohort', entityId: id, before, ip: actor.ip }, tx)
     })
@@ -146,7 +149,7 @@ const RowSchema = z.object({
   currentSemester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
 })
 
-export async function importCohorts(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, COHORT_COLUMNS, RowSchema)
   const header = (key: string) => COHORT_COLUMNS.find((c) => c.key === key)!.header
   const extra: ImportError[] = []
@@ -174,6 +177,7 @@ export async function importCohorts(rows: SheetRow[], actor: Actor): Promise<Imp
     }
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], COHORT_COLUMNS)
+  if (dryRun) return { imported: targets.length }
 
   try {
     await db.transaction(async (tx) => {

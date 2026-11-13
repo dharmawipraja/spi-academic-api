@@ -12,7 +12,8 @@ import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
-const OPEN = { paymentDeadline: '2099-03-31' }
+// Closing needs a ceremony that has passed
+const OPEN = { paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' }
 let nim = 1000
 const candidate = async (opts: { roundId: string; name: string; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut'; reason?: string; owes?: number; alumni?: { alumniStatus: AlumniStatus; workplace?: string; alumniSince?: string } }) => {
   const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0, ...(opts.alumni && { status: 'lulus' as const, ...opts.alumni }) })
@@ -30,6 +31,19 @@ test('a round closes only when everyone is Wisuda or Tidak ikut', async () => {
   // With the NIM, since names repeat
   expect((await res.json()).error).toMatchObject({ code: 'ROUND_NOT_READY', details: { pending: [expect.stringMatching(/^Ayu \(24FBS\d{4}\)$/)], unpaidTuition: [] } })
   expect((await db.select().from(graduationRounds))[0].closedAt).toBeNull()
+})
+
+test('a round cannot be closed before its ceremony, or without a ceremony date', async () => {
+  const undated = await makeRound({ paymentDeadline: '2099-03-31' })
+  await candidate({ roundId: undated.id, name: 'Ayu', status: 'wisuda', feePaid: true })
+  const res = await close(undated.id)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('CEREMONY_NOT_PASSED')
+  await db.update(graduationRounds).set({ ceremonyAt: new Date('2027-06-12T01:00:00Z') }).where(eq(graduationRounds.id, undated.id))
+  const actor = { id: null, ip: null }
+  await expect(closeRound(undated.id, actor, new Date('2027-06-12T00:59:00Z'))).rejects.toMatchObject({ code: 'CEREMONY_NOT_PASSED' })
+  expect((await row((await db.select().from(graduationCandidates))[0].id)).status).toBe('wisuda')
+  expect(await closeRound(undated.id, actor, new Date('2027-06-12T01:00:00Z'))).toMatchObject({ graduated: 1 })
 })
 
 test('a Wisuda student who owes biaya kuliah again blocks closing', async () => {
@@ -119,8 +133,12 @@ test('closing makes everyone Alumni that day, except those staff already placed;
   const hadi = await makeStudent({ nim: '24FBS2001', jurusan: 'FBS', level: 'd1', name: 'Hadi', status: 'lulus' })
   await makeCandidate({ profileId: hadi.profileId, status: 'dikeluarkan', reason: 'Tidak akan ikut' })
 
+  // Keluar wisuda counts everyone taken out, also Indra who already has a Status alumni and so does not change
+  const indra = await makeStudent({ nim: '24FBS2002', jurusan: 'FBS', level: 'd1', name: 'Indra', status: 'lulus', alumniStatus: 'on_board', workplace: 'MSC Cruises', alumniSince: '2027-02-01' })
+  await makeCandidate({ profileId: indra.profileId, status: 'dikeluarkan', reason: 'Sudah berlayar' })
+
   const preview = await call(app, 'GET', `/api/graduation-rounds/${round.id}/close-preview`, { cookie: await cookieFor(app) })
-  expect(await preview.json()).toEqual({ wisuda: 2, tidakIkut: 1, keluarWisuda: 1, becomeAlumni: 3, keepAlumni: 1 })
+  expect(await preview.json()).toEqual({ wisuda: 2, tidakIkut: 1, keluarWisuda: 2, becomeAlumni: 3, keepAlumni: 1 })
 
   expect(await (await close(round.id)).json()).toEqual({ graduated: 2, carried: 1, alumni: 3 })
   const today = witaDate(new Date())

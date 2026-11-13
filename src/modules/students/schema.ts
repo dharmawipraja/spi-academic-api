@@ -39,7 +39,8 @@ export const studentProfiles = pgTable('student_profiles', {
   // One NIM, one person: profiles of the same user may share it (lanjut program keeps the NIM), another user's may not.
   // Kept by the exclusion constraint student_profiles_nim_one_person, written by hand in migration 0023 (Drizzle has no exclusion constraints).
   nim: text().notNull(),
-  // KTP number, typed in by Staf Akademik. Not unique: someone who comes back for another program gets a new profile.
+  // KTP number, typed in by Staf Akademik. One NIK, one person: profiles of the same user may share it (another program),
+  // another user's may not. Kept by the exclusion constraint student_profiles_nik_one_person, written by hand in migration 0026.
   nik: text(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
   level: levelEnum().notNull(),

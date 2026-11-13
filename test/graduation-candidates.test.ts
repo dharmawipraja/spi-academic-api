@@ -3,12 +3,13 @@ import { eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
 import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
@@ -27,6 +28,8 @@ const send = (cookie: string, studentProfileId: string, file: File = pdf()) => {
 }
 // Only a Training student can be given a laporan, so these tests make one unless they say otherwise
 const makeStudent = (o: Parameters<typeof makeAnyStudent>[0]) => makeAnyStudent({ status: 'training', ...o })
+// Batalkan lulus sends a graduate back to Training, which needs a tempat OJT and an active pembimbing
+const placement = async () => ({ ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
 const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
 
 test('uploading a laporan makes the student a candidate in the open round', async () => {
@@ -38,8 +41,8 @@ test('uploading a laporan makes the student a candidate in the open round', asyn
   expect(c).toMatchObject({ nim: '24FBS1001', name: 'Ayu', jurusanCode: 'FBS', level: 'd1', status: 'belum_bayar', feePaidAt: null, reason: null, tuition: { totalFee: 20_000_000, outstandingBalance: 0, lunas: true } })
 
   // The file goes to Google Drive, named so staff recognise it there; the server keeps only what finds it
-  expect(c.laporan).toEqual({ driveId: 'drive-1', name: '24FBS1001 - Ayu - Laporan akhir.pdf', url: 'https://drive.google.com/file/d/drive-1/view', uploadedAt: expect.any(String) })
-  expect(fakeDrive.uploads.map((u) => [u.name, u.bytes.length])).toEqual([['24FBS1001 - Ayu - Laporan akhir.pdf', PDF.length]])
+  expect(c.laporan).toEqual({ driveId: 'drive-1', name: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', url: 'https://drive.google.com/file/d/drive-1/view', uploadedAt: expect.any(String) })
+  expect(fakeDrive.uploads.map((u) => [u.name, u.bytes.length])).toEqual([['24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', PDF.length]])
   expect(await db.select().from(files)).toEqual([])
 
   const list = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
@@ -96,20 +99,6 @@ test('when Drive fails or is not set up, nothing is saved', async () => {
   expect(await db.select().from(graduationCandidates)).toEqual([])
 })
 
-test('a laporan already in Drive is trashed again when the student graduates during the upload', async () => {
-  const closed = await makeRound({ name: 'Gelombang 1 · 2026', closed: true })
-  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  // The upload happens outside the transaction, so the round can close while the file is on its way
-  fakeDrive.onUpload = async () => {
-    await makeCandidate({ profileId: s.profileId, roundId: closed.id, status: 'sudah_diwisuda' })
-  }
-  const res = await send(await cookieFor(app), s.profileId)
-  expect(res.status).toBe(409)
-  expect(fakeDrive.trashed).toEqual(['drive-1'])
-  const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, s.profileId))
-  expect(row.laporanDriveId).not.toBe('drive-1')
-})
-
 test('when two uploads for one student overlap, the later save wins and the earlier file is trashed', async () => {
   await makeRound(OPEN)
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -123,16 +112,16 @@ test('when two uploads for one student overlap, the later save wins and the earl
   expect(row.laporanDriveId).toBe('drive-1')
 })
 
-test('a graduated student cannot be given a laporan again', async () => {
+test("a graduate's laporan can be replaced: only the file changes", async () => {
   const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   const done = await makeCandidate({ profileId: s.profileId, roundId: closed.id, status: 'sudah_diwisuda' })
   const res = await send(await cookieFor(app), s.profileId)
-  expect(res.status).toBe(409)
-  expect((await res.json()).error.code).toBe('ALREADY_GRADUATED')
+  expect(res.status).toBe(201)
   const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, done.id))
-  expect(row.laporanDriveId).toBe(done.laporanDriveId)
-  expect(fakeDrive.uploads).toEqual([])
+  expect(row).toMatchObject({ laporanDriveId: 'drive-1', status: 'sudah_diwisuda', roundId: closed.id })
+  expect(fakeDrive.trashed).toEqual([done.laporanDriveId])
+  expect((await profile(s.profileId)).status).toBe('lulus')
 })
 
 test('only a real PDF up to 10 MB is accepted', async () => {
@@ -228,18 +217,19 @@ const cancel = async (studentProfileId: string) =>
   call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId } })
 
 test('Batalkan lulus takes the student back to Training, removes the wisuda record and trashes the laporan', async () => {
-  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...(await placement()) })
   await send(await cookieFor(app), s.profileId)
-  await db.update(studentProfiles).set({ statusSince: '2020-01-01' }).where(eq(studentProfiles.id, s.profileId))
+  expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: witaDate(new Date()) })
   expect((await cancel(s.profileId)).status).toBe(204)
-  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: witaDate(new Date()) })
+  // With the day Training began, as it was before the laporan
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-02-01' })
   expect(await db.select().from(graduationCandidates)).toEqual([])
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.lulus_cancelled'))).toHaveLength(1)
 })
 
 test('Batalkan lulus still answers 204 when Drive cannot be had to trash the laporan', async () => {
-  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ...(await placement()) })
   await send(await cookieFor(app), s.profileId)
   fakeDrive.notSetUp = true
   expect((await cancel(s.profileId)).status).toBe(204)
@@ -271,8 +261,34 @@ test('Batalkan lulus is refused once the fee is ticked, the student is past Bisa
   }
 })
 
+test('Batalkan lulus needs a tempat OJT and a pembimbing who is still an active dosen', async () => {
+  const bare = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: bare.profileId })
+  const res = await cancel(bare.profileId)
+  expect(res.status).toBe(400)
+  expect((await res.json()).error.code).toBe('PLACEMENT_REQUIRED')
+
+  const place = await placement()
+  const s = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', ...place })
+  await makeCandidate({ profileId: s.profileId })
+  await db.update(users).set({ isActive: false }).where(eq(users.id, place.supervisorId))
+  const gone = await cancel(s.profileId)
+  expect(gone.status).toBe(400)
+  expect((await gone.json()).error).toMatchObject({ code: 'NOT_A_LECTURER', message: expect.stringContaining('Ganti pembimbingnya') })
+  expect((await profile(s.profileId)).status).toBe('lulus')
+  expect(await db.select().from(graduationCandidates)).toHaveLength(2)
+  expect(fakeDrive.trashed).toEqual([])
+
+  // Staff give the graduate another pembimbing in the form, and the cancel goes through
+  const next = await makeDosen({ name: 'Bu Sari' })
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { supervisorId: next.id } })).status).toBe(200)
+  expect((await cancel(s.profileId)).status).toBe(204)
+  // A record that never kept the Training day goes back dated today
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: witaDate(new Date()), supervisorId: next.id })
+})
+
 test('Batalkan lulus is refused when the person already studies under another NIM', async () => {
-  const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', ...(await placement()) })
   await makeCandidate({ profileId: d1.profileId })
   await makeStudent({ nim: '26FBS2001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
   const res = await cancel(d1.profileId)

@@ -15,7 +15,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../curriculum/sche
 import { jurusan } from '../jurusan/schema.ts'
 import { cohortMemberships, studentProfiles, studentStatusEnum } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { Term, termView } from '../terms/service.ts'
+import { Term, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
@@ -33,6 +33,9 @@ export const ClassPlanRow = z.object({
   maxSemester: z.number().int(),
   generated: z.boolean(),
   packageCourses: z.number().int(),
+  // Classes the kelas already has this term. Fewer than packageCourses on a generated kelas means a run would make the
+  // rest again, a class staff deleted included
+  existingClasses: z.number().int(),
 }).openapi('ClassPlanRow')
 
 export const ClassPlan = z.object({ term: Term, items: z.array(ClassPlanRow) }).openapi('ClassPlan')
@@ -59,7 +62,6 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     .where(and(isNull(cohortMemberships.endedAt), inArray(studentProfiles.status, STUDYING_STATUSES)))
     .groupBy(cohortMemberships.cohortId)
   // ganjil comes before genap within a year
-  const rank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
   const history = await db
     .select({ cohortId: classOfferings.cohortId, semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
     .from(classOfferings)
@@ -67,10 +69,12 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     .where(lte(terms.academicYear, term.academicYear))
   // Stored semester of the cohort's offerings in this term, and in the latest earlier term
   const here = new Map<string, number>()
+  const made = new Map<string, number>()
   const before = new Map<string, { rank: number; semester: number }>()
   for (const h of history) {
+    if (h.termId === termId) made.set(h.cohortId, (made.get(h.cohortId) ?? 0) + 1)
     if (h.termId === termId) here.set(h.cohortId, h.semester)
-    else if (rank(h) < rank(term) && rank(h) > (before.get(h.cohortId)?.rank ?? -1)) before.set(h.cohortId, { rank: rank(h), semester: h.semester })
+    else if (termRank(h) < termRank(term) && termRank(h) > (before.get(h.cohortId)?.rank ?? -1)) before.set(h.cohortId, { rank: termRank(h), semester: h.semester })
   }
   const students = new Map(studying.map((r) => [r.cohortId, r.n]))
 
@@ -102,6 +106,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         maxSemester: LEVEL_SEMESTERS[r.level],
         generated: stored !== undefined,
         packageCourses: sizes.get(pkgKey(r.jurusanId, r.level, proposedSemester)) ?? 0,
+        existingClasses: made.get(r.id) ?? 0,
       }
     }),
   }
@@ -122,6 +127,9 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       .for('update', { of: cohorts })
     const byId = new Map(locked.map((c) => [c.id, c]))
     if (byId.size !== new Set(ids).size) throw cohortNotFound()
+    // A term that is already over is history: a run there may make missing classes, but takes nobody new into old ones
+    const [active] = await tx.select().from(terms).where(eq(terms.isActive, true))
+    const pastTerm = !!active && termRank(thisTerm) < termRank(active)
 
     const items: GenerateClassesResult['items'] = []
     for (const { cohortId, semester } of input.cohorts) {
@@ -141,26 +149,28 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .from(classOfferings)
         .innerJoin(terms, eq(terms.id, classOfferings.termId))
         .where(eq(classOfferings.cohortId, cohortId))
-      const rank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
       const storedHere = history.find((h) => h.termId === input.termId)?.semester
       if (storedHere !== undefined && semester !== storedHere) {
         skip(`Kelas kuliah semester ini sudah dibuat untuk semester ${storedHere}. Hapus dulu untuk mengganti semester.`)
         continue
       }
-      const termRank = rank(thisTerm)
+      const thisRank = termRank(thisTerm)
 
       const created = await tx
         .insert(classOfferings)
         .values(pkgCourses.map((p) => ({ termId: input.termId, cohortId, courseId: p.courseId, semester })))
         .onConflictDoNothing()
         .returning({ id: classOfferings.id })
-      // Every member goes into the offerings made in this run. The cohort's older offerings only take members who have none
-      // of them yet, the ones who joined since: a re-run must not put back a student staff took out of one class by hand.
+      // Every member goes into the offerings made in this run. The cohort's older offerings only take members who hold none
+      // of them yet (new in the kelas, or back from Cuti): a re-run must not put back a student staff took out of one class
+      // by hand. A student who changes kelas is moved between the classes at that moment, so needs nothing here. In a past
+      // term the older offerings take nobody.
       // The insert-select relies on the enrollments column list and defaults; revisit it when the table changes.
       // The first notExists skips students already holding the course in this term (any kelas), which also keeps re-runs idempotent.
       const held = alias(classOfferings, 'held')
       const ofKelas = alias(classOfferings, 'of_kelas')
-      const enrolled = await tx
+      const madeNow = created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined
+      const enrolled = pastTerm && !madeNow ? [] : await tx
         .insert(enrollments)
         .select(
           tx
@@ -176,8 +186,8 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
                   .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
               ),
               or(
-                created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined,
-                notExists(
+                madeNow,
+                pastTerm ? undefined : notExists(
                   tx.select({ one: sql`1` }).from(enrollments)
                     .innerJoin(ofKelas, eq(ofKelas.id, enrollments.offeringId))
                     .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(ofKelas.termId, input.termId), eq(ofKelas.cohortId, cohortId))),
@@ -188,7 +198,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .onConflictDoNothing()
         .returning({ id: enrollments.id })
       // A past term must not move the cohort backwards
-      if (semester !== c.currentSemester && !history.some((h) => rank(h) > termRank)) await tx.update(cohorts).set({ currentSemester: semester, updatedAt: new Date() }).where(eq(cohorts.id, cohortId))
+      if (semester !== c.currentSemester && !history.some((h) => termRank(h) > thisRank)) await tx.update(cohorts).set({ currentSemester: semester, updatedAt: new Date() }).where(eq(cohorts.id, cohortId))
       items.push({ ...result, offeringsCreated: created.length, enrollmentsCreated: enrolled.length, skipped: null })
     }
     await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items }, ip: actor.ip }, tx)

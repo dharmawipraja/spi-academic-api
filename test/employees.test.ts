@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, createUser, readXlsx, sheetFile, upload } from './helpers.ts'
+import { db } from '../src/db/client.ts'
+import { users } from '../src/modules/auth/schema.ts'
+import { call, cookieFor, createUser, loginAs, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -116,4 +118,17 @@ test('the employee import rejects a repeated or taken NIP and email', async () =
     { row: 3, column: 'NIP', message: 'NIP 1 muncul lebih dari sekali' },
     { row: 4, column: 'Email', message: 'Email sudah digunakan' },
   ])
+})
+
+test('a dry run of the employee import answers with the count, makes no account and hands out no password file', async () => {
+  const cookie = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const file = () => sheetFile([['Nama', 'Email', 'No HP', 'NIP', 'Jabatan', 'Peran'], ['Budi', 'budi@spi.test', null, null, 'Dosen Tetap', 'Dosen']])
+  const before = (await db.select().from(users)).length
+  const dry = await upload(app, '/api/employees/import?dryRun=1', { cookie, file: await file() })
+  expect(dry.headers.get('content-type')).toContain('application/json')
+  expect(await dry.json()).toEqual({ imported: 1 })
+  expect(await db.select().from(users)).toHaveLength(before)
+  const real = await upload(app, '/api/employees/import', { cookie, file: await file() })
+  expect(real.headers.get('content-type')).toContain('spreadsheetml')
+  expect(await db.select().from(users)).toHaveLength(before + 1)
 })

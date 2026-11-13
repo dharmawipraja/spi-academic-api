@@ -118,7 +118,10 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     if (body.status === 'training') {
       const nims = changing.filter((r) => !r.ojtPartnerId || !r.supervisorId).map((r) => r.nim).sort()
       if (nims.length) throw placementRequired({ nims })
-      const active = new Set((await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, changing.map((r) => r.supervisorId!)), isDosen))).map((u) => u.id))
+      // Share-locked in id order, for the same reason as assertLecturer: a deactivation waits for this, or this sees it
+      const supervisors = [...new Set(changing.map((r) => r.supervisorId!))]
+      await tx.select({ id: users.id }).from(users).where(inArray(users.id, supervisors)).orderBy(asc(users.id)).for('share')
+      const active = new Set((await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, supervisors), isDosen))).map((u) => u.id))
       const gone = changing.filter((r) => !active.has(r.supervisorId!)).map((r) => r.nim).sort()
       if (gone.length) throw new AppError(400, 'NOT_A_LECTURER', 'Dosen pembimbing mahasiswa ini sudah tidak aktif. Ganti pembimbingnya dulu.', { nims: gone })
     }

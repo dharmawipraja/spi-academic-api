@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, jurusanId, makeDosen, makePartner, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 const SEEDS = Number(process.env.WALK_SEEDS ?? 3)
@@ -48,6 +48,19 @@ const RULES: Record<string, () => Promise<Row[]>> = {
   'one person with two profiles in In house, Training or Cuti': () => q(sql`
     select user_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by user_id having count(*) > 1`),
   'one NIM held by two people': () => q(sql`select nim from student_profiles group by nim having count(distinct user_id) > 1`),
+  'Training under a pembimbing who is not an active dosen': () => q(sql`
+    select p.nim from student_profiles p where p.study_status = 'training' and not exists (
+      select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)`),
+  'a class of the term under way, or a later one, held in a kelas the student is not in': () => q(sql`
+    select p.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
+    where t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
+    and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)`),
+  'two classes of one course in one term for one student': () => q(sql`
+    select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1`),
+  'a student in two kelas at once, or in a kelas of another program': () => q(sql`
+    select p.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id where m.ended_at is null
+    and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year
+      or exists (select 1 from cohort_memberships o where o.student_profile_id = m.student_profile_id and o.ended_at is null and o.id <> m.id))`),
   'a student changed without an audit row': () => q(sql`
     select p.nim from student_profiles p where p.updated_at > p.created_at
     and not exists (select 1 from audit_logs a where a.entity_id = p.id::text and a.entity_type = 'student')
@@ -57,15 +70,32 @@ const RULES: Record<string, () => Promise<Row[]>> = {
 test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () => {
   const tally = new Map<string, number>()
   const reached = new Set<string>()
+  const fbs = await jurusanId('FBS')
+  const hk = await jurusanId('HK')
+  const LEVELS = ['d1', 'd2', 'd3'] as const
+  // One semester under way, one already over and one made ahead; every program has a paket for semester 1
+  const termNow = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const termPast = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const termNext = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const courseIds = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
+  for (const jurusan of ['FBS', 'HK']) for (const level of LEVELS) await makePackage({ jurusan, level, semester: 1, courseIds })
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const PAST = '2020-06-01T02:00:00.000Z'
+  const FUTURE = '2099-06-12T01:00:00.000Z'
   for (let seed = 1; seed <= SEEDS; seed++) {
     const r = rng(seed)
     const int = (n: number) => Math.floor(r() * n)
     const pick = <T>(xs: T[]): T | undefined => xs[int(xs.length)]
     const some = <T>(xs: T[]): T[] => xs.filter(() => r() < 0.3).slice(0, 5)
     const cookie = await cookieFor(app)
-    const fbs = await jurusanId('FBS')
-    const hk = await jurusanId('HK')
-    const dosen = await makeDosen({ name: `Dosen ${seed}` })
+    const dosen1 = await makeDosen({ name: `Dosen ${seed}` })
+    // The second pembimbing is switched off and on during the walk
+    const dosen2 = await makeDosen({ name: `Dosen ${seed} B` })
+    const kelas: { id: string; jurusanId: string; level: string }[] = []
+    for (const [jurusan, jurusanId] of [['FBS', fbs], ['HK', hk]] as const) for (const level of LEVELS) for (const half of ['A', 'B']) {
+      kelas.push({ id: (await makeCohort({ jurusan, level, intakeYear: 2026, label: `${seed.toString(36).toUpperCase().padStart(2, '0')}${half}` })).id, jurusanId, level })
+    }
+    const kelasOf = (jurusanId: string, level: string) => kelas.filter((k) => k.jurusanId === jurusanId && k.level === level)
     const partner = await makePartner(`Hotel ${seed}`)
     const post = (path: string, json?: unknown) => call(app, 'POST', path, { cookie, json })
     const patch = (path: string, json: unknown) => call(app, 'PATCH', path, { cookie, json })
@@ -76,16 +106,25 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     const reason = () => (r() < 0.9 ? 'Alasan uji' : '')
 
     const actions: [number, string, () => Promise<Response | undefined>][] = [
-      [10, 'create', async () => post('/api/students', {
-        nim: `W${seed}X${++n}`, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', intakeYear: 2026, level: pick(['d1', 'd2', 'd3']), jurusanId: pick([fbs, hk]),
+      [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; return post('/api/students', {
+        nim: `W${seed}X${++n}`, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', intakeYear: 2026, level, jurusanId: jur,
+        ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}),
         ...(r() < 0.6 ? { totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 } : {}),
-        ...(r() < 0.15 ? { status: pick(['training', 'cuti', 'keluar']), statusReason: reason() || undefined, ...(r() < 0.5 ? { ojtPartnerId: partner.id, supervisorId: dosen.id } : {}) } : {}),
-      })],
+        ...(r() < 0.15 ? { status: pick(['training', 'cuti', 'keluar']), statusReason: reason() || undefined, ...(r() < 0.5 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) } : {}),
+      }) }],
+      // Mostly a kelas of the student's own program; now and then no kelas, or one that does not fit
+      [7, 'kelas-move', async () => { const s = pick(await students()); if (!s) return
+        const to = r() < 0.15 ? null : r() < 0.1 ? pick(kelas)!.id : pick(kelasOf(s.jurusan_id, s.level))!.id
+        return patch(`/api/students/${s.id}`, { cohortId: to }) }],
+      [5, 'buat-kelas-kuliah', async () => post('/api/class-offerings/generate', {
+        termId: pick([termNow, termNow, termNext, termPast])!.id,
+        cohorts: [...new Set([pick(kelas)!.id, pick(kelas)!.id, pick(kelas)!.id])].map((cohortId) => ({ cohortId, semester: 1 })) })],
+      [3, 'dosen-off-on', async () => call(app, 'PATCH', `/api/users/${dosen2.id}`, { cookie: admin, json: { isActive: r() < 0.5 } })],
       [8, 'status', async () => { const s = pick(await students()); if (!s) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!
-        return patch(`/api/students/${s.id}`, { status: st, ...(r() < 0.8 ? { statusReason: reason() || undefined } : {}), ...(r() < 0.3 ? { statusSince: '2026-01-15' } : {}), ...(r() < 0.4 ? { ojtPartnerId: partner.id, supervisorId: dosen.id } : {}) }) }],
+        return patch(`/api/students/${s.id}`, { status: st, ...(r() < 0.8 ? { statusReason: reason() || undefined } : {}), ...(r() < 0.3 ? { statusSince: '2026-01-15' } : {}), ...(r() < 0.4 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
       [3, 'date-or-reason-only', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { statusSince: '2025-12-01' } : { statusReason: 'Alasan baru' }) }],
       [10, 'mulai-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
-        return post('/api/students/bulk-placement', { target: { ids }, ojtPartnerId: partner.id, supervisorId: dosen.id, startTraining: true }) }],
+        return post('/api/students/bulk-placement', { target: { ids }, ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id, startTraining: true }) }],
       [3, 'clear-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: null }) }],
       [10, 'payment', async () => { const s = pick(await students()); if (!s) return
         return patch(`/api/students/${s.id}`, pick([{ totalFee: 1000, paidAmount: 1000 }, { totalFee: 1000, paidAmount: 250 }, { totalFee: null }, { totalFee: 0 }])!) }],
@@ -93,8 +132,9 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'laporan.pdf'))
         return app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
       [3, 'cancel-lulus', async () => { const s = pick(await students()); if (!s) return; return post('/api/graduation-candidates/cancel-lulus', { studentProfileId: s.id }) }],
-      [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, paymentDeadline: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: null, location: null })],
+      [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, paymentDeadline: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: pick([null, PAST, FUTURE]), location: null })],
       [2, 'move-deadline', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { paymentDeadline: r() < 0.5 ? '2099-06-30' : '2020-06-30' }) }],
+      [2, 'set-ceremony', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: pick([null, PAST, FUTURE]) }) }],
       [16, 'wisuda-action', async () => { const ids = some(await cands()).map((c) => c.id); if (!ids.length) return
         const action = pick(['tandai_bayar', 'tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'tetapkan_wisuda', 'batalkan_wisuda', 'tidak_ikut', 'batalkan_tidak_ikut'])!
         return post('/api/graduation-candidates/actions', { action, ids, ...(action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) }) }],
@@ -107,6 +147,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         if (ids.length) { await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids }); await post('/api/graduation-candidates/actions', { action: 'tetapkan_wisuda', ids }) }
         ids = await calon()
         if (ids.length) await post('/api/graduation-candidates/actions', { action: 'tidak_ikut', ids, reason: 'Belum lunas' })
+        // A round closes only after its ceremony, so most of the time the date is in the past by now
+        if (r() < 0.8) await patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: PAST })
         return post(`/api/graduation-rounds/${o.id}/close`) }],
       [6, 'close-round', async () => { const o = await openRound(); if (!o) return; return post(`/api/graduation-rounds/${o.id}/close`) }],
       [5, 'alumni', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
@@ -135,6 +177,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     for (const s of await q(sql`select p.study_status || coalesce('/' || c.status::text, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p left join graduation_candidates c on c.student_profile_id = p.id`)) reached.add(s.k)
     if ((await q(sql`select 1 from student_profiles group by user_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
+    if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
+    if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
   }
   if (process.env.WALK_SEEDS) console.log('responses:', [...tally].sort().map(([k, v]) => `${k}=${v}`).join('  '), '\nstates reached:', [...reached].sort().join('  '))
   expect(tally.size).toBeGreaterThan(20)

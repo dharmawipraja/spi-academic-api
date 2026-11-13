@@ -34,7 +34,7 @@ type Round = typeof graduationRounds.$inferSelect
 
 const notFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
 const stillOpen = () => new AppError(409, 'ROUND_STILL_OPEN', 'Masih ada gelombang yang belum ditutup')
-const closedRound = () => new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup')
+const closedRound = () => new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup: hanya nama, waktu dan tempat upacaranya yang masih bisa diubah')
 const nameTaken = () => new AppError(409, 'ROUND_NAME_TAKEN', 'Nama gelombang sudah dipakai')
 
 const mapPgError = (err: unknown): unknown => {
@@ -132,12 +132,13 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       await lockRounds(tx)
       const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
       if (!round) throw notFound()
-      if (round.closedAt) throw closedRound()
       const current: RoundInput = { name: round.name, paymentDeadline: round.paymentDeadline, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
       // The ceremony time compares as a moment, so the same time written with another offset isn't an edit
       const same = (k: keyof RoundInput) =>
         k === 'ceremonyAt' ? (patch.ceremonyAt ? new Date(patch.ceremonyAt).getTime() : null) === (current.ceremonyAt ? new Date(current.ceremonyAt).getTime() : null) : patch[k] === current[k]
       const keys = (Object.keys(patch) as (keyof RoundInput)[]).filter((k) => patch[k] !== undefined && !same(k))
+      // A closed round keeps its students and its deadline; its name and the ceremony's time and place can still be corrected
+      if (round.closedAt && keys.some((k) => k === 'paymentDeadline' || k === 'paymentInstructions')) throw closedRound()
       if (keys.length) {
         const next = { ...current, ...patch }
         await tx

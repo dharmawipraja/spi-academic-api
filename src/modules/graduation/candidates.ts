@@ -16,7 +16,7 @@ import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
-import { mapPgError } from '../students/service.ts'
+import { assertLecturer, mapPgError } from '../students/service.ts'
 import { currentRound, lockRounds, waitingCandidates } from './rounds.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
 import { GRADUATION_STATUS_LABELS, GraduationStatus, displayStatus, tuitionLunas } from './status.ts'
@@ -132,7 +132,7 @@ export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(waitingCa
 
 /**
  * Uploading the approved laporan akhir makes a student eligible. The PDF goes to Google Drive, named
- * "NIM - Nama - Laporan akhir.pdf"; only its Drive id and name are kept. A new candidate joins the open round if its
+ * "NIM - Nama - D1 FBS - Laporan akhir.pdf"; only its Drive id and name are kept. A new candidate joins the open round if its
  * payment deadline (a WITA date) hasn't passed, and otherwise waits for the next one. Uploading again replaces the
  * file, and the old one goes to the Drive trash once the new one is saved. A student's first laporan also makes them
  * Lulus, dated that WITA day; this is the only place a student becomes Lulus.
@@ -150,16 +150,17 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   const drive = getDrive()
   // A first look, outside any transaction: refuse early and name the file, without holding a lock during the upload
   const [profile] = await db
-    .select({ nim: studentProfiles.nim, name: users.name, candidate: graduationCandidates.status, status: studentProfiles.status, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
+    .select({ nim: studentProfiles.nim, name: users.name, level: studentProfiles.level, jurusanCode: jurusan.code, candidate: graduationCandidates.status, status: studentProfiles.status, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
     .from(studentProfiles)
     .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(eq(studentProfiles.id, input.studentProfileId))
   if (!profile) throw studentNotFound()
-  if (profile.candidate === 'sudah_diwisuda') throw alreadyGraduated()
   // Already Lulus with no wisuda record: a graduate from before these records existed. The laporan gives them one.
   if (!profile.candidate && profile.status !== 'lulus') assertMayGraduate(profile)
-  const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
+  // The program is in the name: someone who continued to another program has two laporan under one NIM
+  const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - ${profile.level.toUpperCase()} ${profile.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
   let result: { candidate: Candidate; replaced: string | null }
   try {
     result = await db.transaction(async (tx) => {
@@ -167,14 +168,13 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       await lockRounds(tx)
       // Two uploads for the same student wait for each other here; 'no key update' still lets other rows point at the profile
       const [locked] = await tx
-        .select({ id: studentProfiles.id, status: studentProfiles.status, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
+        .select({ id: studentProfiles.id, status: studentProfiles.status, statusSince: studentProfiles.statusSince, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
         .from(studentProfiles)
         .where(eq(studentProfiles.id, input.studentProfileId))
         .for('no key update')
       if (!locked) throw studentNotFound()
+      // A graduate's laporan can be replaced too (the wrong PDF, or a file lost in Drive): only the file changes
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
-      // Again: the student's round may have closed while the file was on its way to Drive
-      if (existing?.status === 'sudah_diwisuda') throw alreadyGraduated()
       if (!existing && locked.status !== 'lulus') assertMayGraduate(locked)
       let becameLulus = false
 
@@ -192,7 +192,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
           await tx.update(graduationCandidates).set(placed).where(eq(graduationCandidates.id, existing.id))
           id = existing.id
         } else {
-          const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id }).returning({ id: graduationCandidates.id })
+          const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id, trainingSince: locked.status === 'training' ? locked.statusSince : null }).returning({ id: graduationCandidates.id })
           id = row.id
           if (locked.status !== 'lulus') {
             await tx.update(studentProfiles).set({ status: 'lulus', statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
@@ -202,10 +202,11 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       }
       const [row] = await selectCandidates(tx).where(eq(graduationCandidates.id, id))
       const candidate = toCandidate(row)
+      // Status and fee tick apart, as the wisuda actions record them: the audit reader's view leaves the fee out
       const before = existing
-        ? { driveId: existing.laporanDriveId, name: existing.laporanName, status: displayStatus(existing) }
+        ? { driveId: existing.laporanDriveId, name: existing.laporanName, status: existing.status, feePaid: existing.feePaidAt !== null }
         : becameLulus ? { studentStatus: locked.status } : undefined
-      const after = { nim: candidate.nim, driveId: uploaded.id, name: uploaded.name, status: candidate.status, ...(becameLulus && { studentStatus: 'lulus' }) }
+      const after = { nim: candidate.nim, driveId: uploaded.id, name: uploaded.name, status: row.c.status, feePaid: row.c.feePaidAt !== null, ...(becameLulus && { studentStatus: 'lulus' }) }
       await recordAudit({ actorId, action: 'graduation.laporan_uploaded', entityType: 'graduation_candidate', entityId: id, before, after, ip: actor.ip }, tx)
       return { candidate, replaced: existing?.laporanDriveId ?? null }
     })
@@ -215,7 +216,8 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     throw err
   }
   if (result.replaced) {
-    await drive.trash(result.replaced).catch((e: unknown) => logger.warn({ err: e, driveId: result.replaced }, 'replaced laporan not trashed'))
+    // An error, not a warning: the dialog promised the old file goes to the trash, and nobody else will notice it stayed
+    await drive.trash(result.replaced).catch((e: unknown) => logger.error({ err: e, driveId: result.replaced }, 'replaced laporan not trashed'))
   }
   return result.candidate
 }
@@ -230,7 +232,7 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
       // The rounds lock first, in the same order as closing a round
       await lockRounds(tx)
       const [locked] = await tx
-        .select({ id: studentProfiles.id, status: studentProfiles.status, alumniStatus: studentProfiles.alumniStatus })
+        .select({ id: studentProfiles.id, status: studentProfiles.status, alumniStatus: studentProfiles.alumniStatus, ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId })
         .from(studentProfiles)
         .where(eq(studentProfiles.id, input.studentProfileId))
         .for('no key update')
@@ -238,8 +240,12 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
       // Lock the record too: fee ticks, wisuda actions and closing a round lock this row, not the profile
       const [record] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id)).for('update')
       if (locked.status !== 'lulus' || !record || record.status !== 'calon' || record.feePaidAt || locked.alumniStatus) throw lulusLocked()
+      // Back to Training on the same terms as any other way in: a tempat OJT, and a pembimbing who is still an active dosen
+      if (!locked.ojtPartnerId || !locked.supervisorId) throw new AppError(400, 'PLACEMENT_REQUIRED', 'Mahasiswa ini belum punya tempat OJT dan dosen pembimbing. Isi keduanya dulu di data mahasiswa.')
+      await assertLecturer(tx, locked.supervisorId, 'Dosen pembimbing mahasiswa ini sudah tidak aktif. Ganti pembimbingnya dulu di data mahasiswa.')
       await tx.delete(graduationCandidates).where(eq(graduationCandidates.id, record.id))
-      await tx.update(studentProfiles).set({ status: 'training', statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
+      // With the day Training began, as it was before the laporan; today only for a record that never kept it
+      await tx.update(studentProfiles).set({ status: 'training', statusSince: record.trainingSince ?? witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
       await recordAudit({ actorId: actor.id, action: 'student.lulus_cancelled', entityType: 'student', entityId: locked.id, before: { status: 'lulus', laporanDriveId: record.laporanDriveId, laporanName: record.laporanName }, after: { status: 'training' }, ip: actor.ip }, tx)
       return record.laporanDriveId
     })
@@ -250,6 +256,6 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
   try {
     await getDrive().trash(driveId)
   } catch (e) {
-    logger.warn({ err: e, driveId }, 'cancelled laporan not trashed')
+    logger.error({ err: e, driveId }, 'cancelled laporan not trashed')
   }
 }

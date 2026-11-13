@@ -41,6 +41,8 @@ export const graduationCandidates = pgTable('graduation_candidates', {
   roundId: uuid().references(() => graduationRounds.id, { onDelete: 'restrict' }),
   status: candidateStateEnum().notNull().default('calon'),
   reason: text(),
+  // The day the student's Training began, kept because becoming Lulus overwrites it: Batalkan lulus puts it back
+  trainingSince: date({ mode: 'string' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

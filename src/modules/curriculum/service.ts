@@ -97,7 +97,10 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     await recordAudit({ actorId: actor.id, action: 'curriculum_package.updated', entityType: 'curriculum_package', entityId: pkg.id, before: { courses: before }, after: { courses: after }, ip: actor.ip }, tx)
 
     const [row] = await tx.select(packageColumns).from(curriculumPackages).innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId)).where(eq(curriculumPackages.id, pkg.id))
-    return (await withCourses([row], tx))[0]
+    const saved = (await withCourses([row], tx))[0]
+    // An emptied package is no package: its row would keep the jurusan from ever being deleted
+    if (!input.courseIds.length) await tx.delete(curriculumPackages).where(eq(curriculumPackages.id, pkg.id))
+    return saved
   })
 }
 
@@ -116,7 +119,7 @@ const RowSchema = z.object({
   courseCode: z.string().trim().toUpperCase().min(1),
 })
 
-export async function importPackages(rows: SheetRow[], actor: Actor): Promise<ImportOutcome> {
+export async function importPackages(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, CURRICULUM_COLUMNS, RowSchema)
   const header = (key: string) => CURRICULUM_COLUMNS.find((c) => c.key === key)!.header
   const extra: ImportError[] = []
@@ -147,6 +150,7 @@ export async function importPackages(rows: SheetRow[], actor: Actor): Promise<Im
     targets.push({ jurusanId, level: d.level, semester: d.semester, courseId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], CURRICULUM_COLUMNS)
+  if (dryRun) return { imported: targets.length }
 
   await db.transaction(async (tx) => {
     const packageKey = (t: { jurusanId: string; level: string; semester: number }) => `${t.jurusanId}|${t.level}|${t.semester}`

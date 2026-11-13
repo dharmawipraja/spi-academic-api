@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { verifyPassword } from '../src/lib/passwords.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { sessions } from '../src/modules/auth/schema.ts'
+import { sessions, users } from '../src/modules/auth/schema.ts'
 import { call, createUser, loginAs } from './helpers.ts'
 
 // wrap verifyPassword so calls can be counted
@@ -130,4 +130,19 @@ test('an unknown email is still recorded as the email', async () => {
 test('five failures with the same non-email identifier lock the sixth', async () => {
   for (let i = 0; i < 5; i++) await call(app, 'POST', '/api/auth/login', { json: { identifier: 'rahasia-banget-123', password: 'x' } })
   expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: 'rahasia-banget-123', password: 'x' } })).status).toBe(429)
+})
+
+test('an account switched off while its password is being checked gets the usual 401 and keeps no session', async () => {
+  const u = await createUser()
+  const real = vi.mocked(verifyPassword).getMockImplementation()!
+  // Admin Sistem deactivates the account (or staff set the student to Keluar) after the login found it active
+  vi.mocked(verifyPassword).mockImplementationOnce(async (hash, password) => {
+    await db.update(users).set({ isActive: false }).where(eq(users.id, u.id))
+    return real(hash, password)
+  })
+  const res = await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: u.password } })
+  expect(res.status).toBe(401)
+  expect((await res.json()).error.code).toBe('INVALID_CREDENTIALS')
+  expect(res.headers.get('set-cookie')).toBeNull()
+  expect(await db.select().from(sessions).where(eq(sessions.userId, u.id))).toEqual([])
 })

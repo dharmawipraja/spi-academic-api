@@ -16,6 +16,10 @@ export const MAX_IMPORT_ROWS = 2000
 const MAX_SHEET_ROWS = 10_000
 
 export const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
+// A CSV of 2,000 rows is a few hundred KB; a 10 MB one of bare delimiters would become millions of empty cells
+const MAX_CSV_CHARS = 2_000_000
+// No imported column holds more; one huge cell repeated down a sheet would otherwise be copied row by row
+const MAX_CELL_CHARS = 2000
 
 // Sorted by row, then by column order (no column first); without `columns`, rows keep their input order
 export function importFailed(errors: ImportError[], columns: readonly Column[] = []): AppError {
@@ -30,13 +34,16 @@ const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // A small .xlsx is a zip that can inflate to gigabytes. Count the real inflated bytes with the same zip reader exceljs
 // uses (JSZip), so the guard and the loader cannot read one file two ways. Declared sizes are not trusted.
+// Then take the dropdown and merge ranges out of every sheet: exceljs builds an object for each cell such a range
+// covers, so "apply to the whole column" in a 12 KB file costs over 100 MB and freezes the process while it runs.
+// The import reads cell values only, so nothing it needs is lost.
 type JSZipStream = {
   on(ev: string, fn: (arg: never) => void): JSZipStream
   pause(): JSZipStream
   resume(): JSZipStream
 }
 
-async function assertUnzippedSize(buf: Buffer): Promise<void> {
+async function safeWorkbook(buf: Buffer): Promise<Buffer> {
   const zip = await JSZip.loadAsync(buf)
   let total = 0
   for (const entry of Object.values(zip.files)) {
@@ -57,18 +64,32 @@ async function assertUnzippedSize(buf: Buffer): Promise<void> {
         .resume()
     })
   }
+  for (const [path, entry] of Object.entries(zip.files)) {
+    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path)) continue
+    const xml = await entry.async('string')
+    zip.file(path, xml.replace(/<dataValidations[\s>][\s\S]*?<\/dataValidations>|<mergeCells[\s>][\s\S]*?<\/mergeCells>/g, ''))
+  }
+  return zip.generateAsync({ type: 'nodebuffer' })
 }
+
+const severalSheets = () => fileError('File punya lebih dari satu sheet yang berisi data. Sisakan satu sheet saja, atau beri nama "Data" pada sheet yang mau diimpor.')
 
 async function loadSheet(file: File): Promise<ExcelJS.Worksheet | undefined> {
   const wb = new ExcelJS.Workbook()
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
-    const buf = Buffer.from(await file.arrayBuffer())
-    await assertUnzippedSize(buf)
+    const buf = await safeWorkbook(Buffer.from(await file.arrayBuffer()))
     await wb.xlsx.load(buf as unknown as ExcelJS.Buffer)
-    return wb.worksheets[0]
+    // The template's own sheet is "Data". Otherwise only one sheet may hold rows: a workbook with a tab per kelas would
+    // import its first tab and report success for the rest
+    const data = wb.worksheets.find((s) => norm(s.name) === 'data')
+    if (data) return data
+    const filled = wb.worksheets.filter((s) => s.actualRowCount > 0)
+    if (filled.length > 1) throw severalSheets()
+    return filled[0] ?? wb.worksheets[0]
   }
   const text = (await file.text()).replace(/^﻿/, '')
+  if (text.length > MAX_CSV_CHARS) throw fileError('File terlalu besar untuk diimpor')
   // exceljs makes a row for every line, blank or not; count them with fast-csv's own row delimiters first
   const breaks = /\r\n|\n|\r/g
   let lines = 0
@@ -96,26 +117,55 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
   if (!ws || ws.rowCount > 1_048_576) throw fileError('File tidak dapat dibaca')
 
   const headerCells = new Map<string, number>()
+  const twice = new Set<string>()
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => {
     const key = norm(cell.text)
-    if (!headerCells.has(key)) headerCells.set(key, col)
+    if (headerCells.has(key)) twice.add(key)
+    else headerCells.set(key, col)
   })
   const missing = columns.filter((c) => !headerCells.has(norm(c.header)))
   if (missing.length) throw importFailed(missing.map((c) => ({ row: 1, message: `Kolom "${c.header}" tidak ada` })))
+  // Two columns with one header: which one staff meant can't be known
+  const repeated = columns.filter((c) => twice.has(norm(c.header)))
+  if (repeated.length) throw importFailed(repeated.map((c) => ({ row: 1, message: `Kolom "${c.header}" ada dua kali` })))
 
   const rows: SheetRow[] = []
+  const unreadable: ImportError[] = []
   let seen = 0
   // Only rows stored in the file; walking to rowCount would create every missing row in between
   ws.eachRow({ includeEmpty: false }, (row, r) => {
     if (r === 1) return
     if (++seen > MAX_SHEET_ROWS) throw tooManyRows()
-    const values = Object.fromEntries(columns.map((c) => [c.key, row.getCell(headerCells.get(norm(c.header))!).text.trim()]))
+    const values = Object.fromEntries(columns.map((c) => {
+      const read = cellText(row.getCell(headerCells.get(norm(c.header))!), c)
+      if (typeof read === 'string') return [c.key, read]
+      unreadable.push({ row: r, column: c.header, message: read.error })
+      return [c.key, '']
+    }))
     if (Object.values(values).every((v) => v === '')) return
     rows.push({ row: r, values })
     if (rows.length > MAX_IMPORT_ROWS) throw tooManyRows()
   })
+  if (unreadable.length) throw importFailed(unreadable, columns)
   if (!rows.length) throw fileError('File tidak berisi data')
   return rows
+}
+
+// One cell as the text staff see on screen. Excel may hold a date, a number or a formula where they typed text.
+function cellText(cell: ExcelJS.Cell, column: Column): string | { error: string } {
+  let v: unknown = cell.value
+  if (cell.type === ExcelJS.ValueType.Formula) {
+    v = (cell.value as ExcelJS.CellFormulaValue).result
+    // A failed formula (#N/A) arrives as an object and would be stored as "[object Object]"
+    if (v !== null && typeof v === 'object' && !(v instanceof Date)) return { error: 'Sel berisi rumus yang hasilnya galat. Ketik nilainya langsung.' }
+    if (!(v instanceof Date)) return v === undefined || v === null ? '' : String(v).trim()
+  }
+  // A real date cell: exceljs gives it at UTC midnight
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10)
+  // Excel keeps 15 digits of a number, so a 16-digit NIK typed into a number cell has already lost its last digit
+  if (typeof v === 'number' && column.text && String(v).length >= 16) return { error: 'Sel ini berisi angka, jadi Excel sudah membuang digit terakhirnya. Ubah format kolom menjadi Teks, lalu ketik ulang.' }
+  const text = cell.text.trim()
+  return text.length > MAX_CELL_CHARS ? { error: `Isi sel terlalu panjang (lebih dari ${MAX_CELL_CHARS} karakter)` } : text
 }
 
 export function parseRows<T>(

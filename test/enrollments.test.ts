@@ -1,11 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
-import { enrollments } from '../src/modules/offerings/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
 
@@ -176,4 +176,65 @@ test('running Buat kelas kuliah again takes in a new member but does not put bac
   const third = await (await gen(cookie, term.id, a.id)).json()
   expect(third.items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
   expect(await inClass(m1)).toEqual([joined.profileId])
+  // The new member, taken out of a class by hand later, stays out as well
+  const [mine] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m2), eq(enrollments.studentProfileId, joined.profileId)))
+  expect((await call(app, 'DELETE', `/api/class-offerings/${m2}/enrollments/${mine.id}`, { cookie })).status).toBe(204)
+  expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
+  expect(await inClass(m2)).toEqual([sA.profileId])
+})
+
+// How many classes the student holds, per term and kelas
+const heldBy = async (studentProfileId: string) => {
+  const rows = await db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, studentProfileId))
+  return (termId: string, cohortId: string) => rows.filter((r) => r.termId === termId && r.cohortId === cohortId).length
+}
+const move = (cookie: string, studentProfileId: string, cohortId: string | null) => call(app, 'PATCH', `/api/students/${studentProfileId}`, { cookie, json: { cohortId } })
+
+test('a student who changes kelas leaves the old kelas classes and joins the new ones, in this term and in one made ahead', async () => {
+  const { term, a, sA, cookie } = await setup()
+  const c = await makeCohort({ intakeYear: 2026, label: 'B' })
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const past = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  await gen(cookie, term.id, c.id)
+  for (const t of [next, past]) for (const k of [a, c]) await gen(cookie, t.id, k.id)
+
+  expect((await move(cookie, sA.profileId, c.id)).status).toBe(200)
+  const n = await heldBy(sA.profileId)
+  expect([n(term.id, a.id), n(term.id, c.id)]).toEqual([0, 2])
+  expect([n(next.id, a.id), n(next.id, c.id)]).toEqual([0, 2])
+  // The term that is over is history
+  expect([n(past.id, a.id), n(past.id, c.id)]).toEqual([2, 0])
+  const [log] = await audits('student.updated')
+  expect(log.after).toMatchObject({ cohortId: c.id, classesLeft: 4, classesJoined: 4 })
+  // Buat kelas kuliah run again has nothing left to do for either kelas
+  for (const k of [a, c]) expect((await (await gen(cookie, term.id, k.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
+
+  // Taken out of every kelas, the student holds no class of this term or the next
+  expect((await move(cookie, sA.profileId, null)).status).toBe(200)
+  const after = await heldBy(sA.profileId)
+  expect([after(term.id, c.id), after(next.id, c.id), after(past.id, a.id)]).toEqual([0, 0, 2])
+})
+
+test('a kelas change keeps a class the student already retakes with the new kelas, and puts nobody on Cuti into classes', async () => {
+  const { term, a, sA, cookie, m1, offeringOf } = await setup()
+  const c = await makeCohort({ intakeYear: 2026, label: 'B' })
+  await gen(cookie, term.id, c.id)
+  // MK101 by hand with kelas B: out of A's class, into B's
+  const [own] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m1), eq(enrollments.studentProfileId, sA.profileId)))
+  await call(app, 'DELETE', `/api/class-offerings/${m1}/enrollments/${own.id}`, { cookie })
+  expect((await enroll(cookie, await offeringOf('MK101', c.id), sA.profileId)).status).toBe(201)
+  expect((await move(cookie, sA.profileId, c.id)).status).toBe(200)
+  const n = await heldBy(sA.profileId)
+  expect([n(term.id, a.id), n(term.id, c.id)]).toEqual([0, 2])
+  expect((await audits('student.updated'))[0].after).toMatchObject({ classesLeft: 1, classesJoined: 1 })
+
+  const cuti = await makeStudent({ cohortId: a.id, nim: '26FBS2005' })
+  await gen(cookie, term.id, a.id)
+  await db.update(studentProfiles).set({ status: 'cuti', statusReason: 'Sakit' }).where(eq(studentProfiles.id, cuti.profileId))
+  expect((await move(cookie, cuti.profileId, c.id)).status).toBe(200)
+  const held = await heldBy(cuti.profileId)
+  expect([held(term.id, a.id), held(term.id, c.id)]).toEqual([0, 0])
+  // Back In house, the next run of Buat kelas kuliah takes them into the new kelas
+  await db.update(studentProfiles).set({ status: 'in_house', statusReason: null }).where(eq(studentProfiles.id, cuti.profileId))
+  expect((await (await gen(cookie, term.id, c.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 2 })
 })

@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { graduationResults } from '../src/modules/graduation/schema.ts'
 import type { Role } from '../src/types.ts'
-import { call, cookieFor, makeStudent } from './helpers.ts'
+import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -66,7 +66,7 @@ test('the workplace goes with Landbase and Onboard, and only Staf Akademik may s
 })
 
 test('a Status alumni set by a wrong click can be taken away again, which frees Batalkan lulus', async () => {
-  const s = await makeStudent({ nim: '24FBS1001', name: 'Ayu', jurusan: 'FBS', level: 'd1', status: 'training' })
+  const s = await makeStudent({ nim: '24FBS1001', name: 'Ayu', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner('Hotel B')).id, supervisorId: (await makeDosen()).id })
   await makeCandidate({ profileId: s.profileId })
   const target = { ids: [s.profileId] }
   await post({ target, alumniStatus: 'landbase', workplace: 'Hotel A', since: '2027-01-05' })

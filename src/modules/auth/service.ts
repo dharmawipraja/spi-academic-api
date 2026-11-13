@@ -101,7 +101,13 @@ async function checkLogin(input: { identifier: string; password: string }, meta:
   if (outcome.kind === 'failed') throw new AppError(401, 'INVALID_CREDENTIALS', 'Email/NIM atau kata sandi salah')
   const session = outcome.session
   const found = await getSessionUser(session.token)
-  return { user: found!.user satisfies Me, token: session.token, expiresAt: session.expiresAt }
+  // The account was switched off, or the student set to Keluar, while the password was being checked: the session that
+  // was just made is useless, and the answer is the same as for any refused login
+  if (!found) {
+    await revokeUserSessions(user!.id)
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Email/NIM atau kata sandi salah')
+  }
+  return { user: found.user satisfies Me, token: session.token, expiresAt: session.expiresAt }
 }
 
 export async function changePassword(

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
@@ -351,6 +351,9 @@ test('a student who is Keluar cannot sign in, by email or NIM, until they are ba
     const res = await login(identifier)
     expect([res.status, (await res.json()).error.code]).toEqual([401, 'INVALID_CREDENTIALS'])
   }
+  // Each is kept as a failed attempt: it counts toward the limit, and the audit log never shows it as a login
+  const attempts = await db.select({ action: auditLogs.action }).from(auditLogs).where(and(eq(auditLogs.entityId, s.userId), inArray(auditLogs.action, ['auth.login', 'auth.login_failed']))).orderBy(auditLogs.id)
+  expect(attempts.map((a) => a.action)).toEqual(['auth.login', 'auth.login_failed', 'auth.login_failed'])
   await patch(cookie, s.profileId, { status: 'in_house' })
   expect((await login('26FBS1001')).status).toBe(200)
 })
@@ -414,4 +417,42 @@ test('someone who left as a student but works here now can still sign in', async
   await db.insert(userRoles).values({ userId: s.userId, role: 'staf_akademik' })
   const cookie = await loginAs(app, s)
   expect((await call(app, 'GET', '/api/students', { cookie })).status).toBe(200)
+})
+
+test('one NIK is one person: the same NIK under another student is refused', async () => {
+  const cookie = await cookieFor(app)
+  const nik = '5171014501070001'
+  const first = await (await post(cookie, { nik })).json()
+  const again = await post(cookie, { nim: '26FBS1002', nik })
+  expect(again.status).toBe(409)
+  expect((await again.json()).error.code).toBe('NIK_TAKEN')
+  const other = await (await post(cookie, { nim: '26FBS1003' })).json()
+  const edit = await patch(cookie, other.id, { nik })
+  expect(edit.status).toBe(409)
+  expect((await edit.json()).error.code).toBe('NIK_TAKEN')
+  // Saving a record with its own NIK is no clash
+  expect((await patch(cookie, first.id, { nik, name: 'Ayu L' })).status).toBe(200)
+
+  // The database holds the rule too, for two saves at the same instant
+  await expect(db.update(studentProfiles).set({ nik }).where(eq(studentProfiles.id, other.id))).rejects.toThrow()
+  const both = await Promise.all([post(cookie, { nim: '26FBS1004', nik: '5171014501070009' }), post(cookie, { nim: '26FBS1005', nik: '5171014501070009' })])
+  expect(both.map((r) => r.status).sort()).toEqual([201, 409])
+  // The same person's record for a second program carries the same NIK
+  await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, first.id))
+  const d2 = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', userId: first.userId })
+  await db.update(studentProfiles).set({ nik }).where(eq(studentProfiles.id, d2.profileId))
+})
+
+test('editing Program or Jurusan cannot give a person a second record of a program they already have', async () => {
+  const cookie = await cookieFor(app)
+  const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  const d2 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  const res = await patch(cookie, d2.profileId, { level: 'd1' })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error.code).toBe('SAME_PROGRAM')
+  // Another jurusan is another program
+  expect((await patch(cookie, d2.profileId, { level: 'd1', jurusanId: await jurusanId('HK') })).status).toBe(200)
+  // A program the person left (Keluar) may be taken again
+  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Pindah' }).where(eq(studentProfiles.id, d1.profileId))
+  expect((await patch(cookie, d2.profileId, { jurusanId: await jurusanId('FBS') })).status).toBe(200)
 })

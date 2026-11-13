@@ -1,5 +1,6 @@
 import { crc32, deflateRawSync } from 'node:zlib'
 import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
@@ -157,4 +158,69 @@ test.each([
   }],
 ])('the unzip guard is not fooled by %s', async (_, make) => {
   await expect(readSheet(new File([make()], 'bomb.xlsx'), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID' })
+})
+
+// Extra XML after the cells of the first sheet, the way Excel itself writes it
+const withSheetXml = async (rows: ExcelJS.CellValue[][], extra: string) => {
+  const zip = await JSZip.loadAsync(await (await sheetFile(rows)).arrayBuffer())
+  const path = 'xl/worksheets/sheet1.xml'
+  zip.file(path, (await zip.file(path)!.async('string')).replace('</sheetData>', `</sheetData>${extra}`))
+  return new File([await zip.generateAsync({ type: 'arraybuffer' })], 'data.xlsx')
+}
+const book = async (sheets: Record<string, ExcelJS.CellValue[][]>) => {
+  const wb = new ExcelJS.Workbook()
+  for (const [name, rows] of Object.entries(sheets)) {
+    const ws = wb.addWorksheet(name)
+    rows.forEach((r) => ws.addRow(r))
+  }
+  return new File([await wb.xlsx.writeBuffer()], 'data.xlsx')
+}
+const HEAD = ['Kode', 'Nama', 'No HP']
+
+test('a dropdown or merged cells on whole columns are read past, not built cell by cell', async () => {
+  // "Apply to the whole column" is one short range in the file; expanded, it is a million cells per column
+  const dropdowns = ['A', 'B', 'C'].map((c) => `<dataValidation type="list" allowBlank="1" sqref="${c}2:${c}1048576"><formula1>"a,b"</formula1></dataValidation>`).join('')
+  const file = await withSheetXml([HEAD, ['MK01', 'Budi', '0812']], `<mergeCells count="1"><mergeCell ref="E2:F1048576"/></mergeCells><dataValidations count="3">${dropdowns}</dataValidations>`)
+  const started = performance.now()
+  expect(await readSheet(file, COLS)).toEqual([{ row: 2, values: { code: 'MK01', name: 'Budi', phone: '0812' } }])
+  expect(performance.now() - started).toBeLessThan(500)
+})
+
+test('a date cell reads as its day and a formula as its result', async () => {
+  const file = await sheetFile([HEAD, [new Date('2026-08-01T00:00:00Z'), { formula: 'UPPER("budi")', result: 'BUDI' }, { formula: 'TODAY()', result: new Date('2027-01-05T00:00:00Z') }]])
+  expect(await readSheet(file, COLS)).toEqual([{ row: 2, values: { code: '2026-08-01', name: 'BUDI', phone: '2027-01-05' } }])
+})
+
+test('a failed formula, a long number in a text column and an over-long cell are refused by cell', async () => {
+  const file = await sheetFile([
+    HEAD,
+    ['MK01', { formula: 'VLOOKUP(1,A:A,1,0)', result: { error: '#N/A' } }, 5171014501070001],
+    ['MK02', 'x'.repeat(2001), ''],
+  ])
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [
+    { row: 2, column: 'Nama', message: expect.stringContaining('rumus') },
+    { row: 2, column: 'No HP', message: expect.stringContaining('Ubah format kolom menjadi Teks') },
+    { row: 3, column: 'Nama', message: expect.stringContaining('terlalu panjang') },
+  ] } })
+})
+
+test('with several tabs the one named Data is read; without it only one tab may hold rows', async () => {
+  // The template itself: Data, with Petunjuk and Contoh beside it
+  const template = await book({ Petunjuk: [['Cara mengisi']], Data: [HEAD, ['MK01', 'Budi', '']], Contoh: [HEAD, ['MK99', 'Contoh', '']] })
+  expect((await readSheet(template, COLS)).map((r) => r.values.code)).toEqual(['MK01'])
+  const blankFirst = await book({ Sheet1: [], 'Kelas A': [HEAD, ['MK02', 'Sari', '']] })
+  expect((await readSheet(blankFirst, COLS)).map((r) => r.values.code)).toEqual(['MK02'])
+  // A tab per kelas would import the first and report success for all
+  const perKelas = await book({ 'Kelas A': [HEAD, ['MK01', 'Budi', '']], 'Kelas B': [HEAD, ['MK02', 'Sari', '']] })
+  await expect(readSheet(perKelas, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: expect.stringContaining('lebih dari satu sheet') }] } })
+})
+
+test('a wanted header that appears twice is refused, since which column was meant cannot be known', async () => {
+  const file = await sheetFile([[...HEAD, 'nama', 'Catatan', 'Catatan'], ['MK01', 'Budi', '', 'Sari', 'a', 'b']])
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 1, message: 'Kolom "Nama" ada dua kali' }] } })
+})
+
+test('a CSV past 2 million characters is refused before it is parsed', async () => {
+  const file = new File([`Kode,Nama,No HP\n${','.repeat(2_000_001)}`], 'data.csv')
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File terlalu besar untuk diimpor' }] } })
 })

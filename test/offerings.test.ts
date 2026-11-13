@@ -28,7 +28,7 @@ test('the plan proposes the current semester before a cohort has any classes', a
   const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
   expect((await res.json()).items).toEqual([{
     cohort: { id: cohort.id, name: 'FBS D2 2026 A' }, level: 'd2', activeStudents: 1,
-    currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2,
+    currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
   }])
 })
 
@@ -230,4 +230,25 @@ test('the lecturer picker lists active dosen only, for staf_akademik', async () 
   const res = await call(app, 'GET', '/api/lecturers?search=an', { cookie })
   expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String) }])
   expect((await call(app, 'GET', '/api/lecturers', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
+})
+
+test('the plan counts the classes a kelas already has, so a deleted one shows before a run makes it again', async () => {
+  const { term, cookie, o1 } = await generated()
+  const plan = async () => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()).items[0]
+  expect(await plan()).toMatchObject({ generated: true, packageCourses: 2, existingClasses: 2 })
+  expect((await call(app, 'DELETE', `/api/class-offerings/${o1}`, { cookie })).status).toBe(204)
+  expect(await plan()).toMatchObject({ generated: true, packageCourses: 2, existingClasses: 1 })
+})
+
+test('a run on a term that is over takes nobody new into its old classes', async () => {
+  const { cohort, term, s1, cookie, o1 } = await generated()
+  await makeTerm({ academicYear: 2027, kind: 'genap', isActive: true })
+  const late = await makeStudent({ cohortId: cohort.id, nim: '26FBS2009' })
+  const run = async () => (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])).json()).items[0]
+  expect(await run()).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: null })
+  expect((await db.select().from(enrollments)).map((e) => e.studentProfileId)).toEqual([s1.profileId, s1.profileId])
+  // Only a class that has to be made again there gets today's members
+  await call(app, 'DELETE', `/api/class-offerings/${o1}`, { cookie })
+  expect(await run()).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
+  expect((await db.select().from(enrollments)).filter((e) => e.studentProfileId === late.profileId)).toHaveLength(1)
 })
