@@ -224,3 +224,44 @@ test('a CSV past 2 million characters is refused before it is parsed', async () 
   const file = new File([`Kode,Nama,No HP\n${','.repeat(2_000_001)}`], 'data.csv')
   await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File terlalu besar untuk diimpor' }] } })
 })
+
+// A file made by hand to get past the cleaning above: exceljs loads any entry whose name contains
+// "xl/worksheets/sheetN.xml", after dropping a leading slash
+const WHOLE_COLUMN = '<dataValidations count="3">' + ['A', 'B', 'C'].map((c) => `<dataValidation type="list" allowBlank="1" sqref="${c}2:${c}1048576"><formula1>"a,b"</formula1></dataValidation>`).join('') + '</dataValidations>'
+const crafted = async (change: (zip: JSZip, sheetXml: string) => void) => {
+  const zip = await JSZip.loadAsync(await (await sheetFile([HEAD, ['MK01', 'Budi', '0812']])).arrayBuffer())
+  change(zip, await zip.file('xl/worksheets/sheet1.xml')!.async('string'))
+  return new File([await zip.generateAsync({ type: 'arraybuffer' })], 'data.xlsx')
+}
+const within = async (ms: number, file: File) => {
+  const started = performance.now()
+  const outcome = await readSheet(file, COLS).then((rows) => rows.map((r) => r.values.code), (e: { details: { errors: { message: string }[] } }) => e.details.errors[0].message)
+  expect(performance.now() - started).toBeLessThan(ms)
+  return outcome
+}
+
+test.each([
+  ['a leading slash', '/xl/worksheets/sheet1.xml', true],
+  ['a folder in front', 'x/xl/worksheets/sheet1.xml', true],
+  ['a second sheet entry under another name', 'xl/worksheets/sheet9.xml.bak', false],
+])('a sheet entry named with %s is cleaned like any other', async (_, name, moved) => {
+  const file = await crafted((zip, xml) => {
+    zip.file(name, xml.replace('</sheetData>', `</sheetData>${WHOLE_COLUMN}`))
+    if (moved) zip.remove('xl/worksheets/sheet1.xml')
+  })
+  // The entry is still in the file as named, so this is what exceljs gets to see
+  expect(Object.keys((await JSZip.loadAsync(await file.arrayBuffer())).files)).toContain(name)
+  await within(500, file)
+})
+
+test('a closing tag with a space and a column range of two billion are cut out too', async () => {
+  const spaced = await crafted((zip, xml) => zip.file('xl/worksheets/sheet1.xml', xml.replace('</sheetData>', `</sheetData>${WHOLE_COLUMN.replace('</dataValidations>', '</dataValidations >')}`)))
+  expect(await within(500, spaced)).toEqual(['MK01'])
+  const columns = await crafted((zip, xml) => zip.file('xl/worksheets/sheet1.xml', xml.replace('<sheetData>', '<cols><col min="1" max="2000000000" width="9" customWidth="1"/></cols><sheetData>')))
+  expect(await within(500, columns)).toEqual(['MK01'])
+})
+
+test('a range block that is never closed is refused, not loaded', async () => {
+  const file = await crafted((zip, xml) => zip.file('xl/worksheets/sheet1.xml', xml.replace('</sheetData>', `</sheetData>${WHOLE_COLUMN.replace('</dataValidations>', '')}`)))
+  expect(await within(500, file)).toBe('File tidak dapat dibaca')
+})

@@ -34,8 +34,8 @@ const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // A small .xlsx is a zip that can inflate to gigabytes. Count the real inflated bytes with the same zip reader exceljs
 // uses (JSZip), so the guard and the loader cannot read one file two ways. Declared sizes are not trusted.
-// Then take the dropdown and merge ranges out of every sheet: exceljs builds an object for each cell such a range
-// covers, so "apply to the whole column" in a 12 KB file costs over 100 MB and freezes the process while it runs.
+// Then take the dropdown, merge and column ranges out of every sheet: exceljs builds an object for each cell such a
+// range covers, so "apply to the whole column" in a 12 KB file costs over 100 MB and freezes the process while it runs.
 // The import reads cell values only, so nothing it needs is lost.
 type JSZipStream = {
   on(ev: string, fn: (arg: never) => void): JSZipStream
@@ -65,12 +65,23 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     })
   }
   for (const [path, entry] of Object.entries(zip.files)) {
-    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path)) continue
-    const xml = await entry.async('string')
-    zip.file(path, xml.replace(/<dataValidations[\s>][\s\S]*?<\/dataValidations>|<mergeCells[\s>][\s\S]*?<\/mergeCells>/g, ''))
+    if (entry.dir || !WORKSHEET_ENTRY.test(path)) continue
+    const xml = (await entry.async('string')).replace(RANGE_BLOCKS, '')
+    // A block the pattern could not cut out whole (never closed, say) is not something Excel saved
+    if (RANGE_LEFT.test(xml)) throw new Error('range-block-left')
+    zip.file(path, xml)
   }
   return zip.generateAsync({ type: 'nodebuffer' })
 }
+
+// The test exceljs itself uses for a worksheet entry (lib/xlsx/xlsx.js, exceljs 4.4.0): anywhere in the name, so
+// "/xl/worksheets/sheet1.xml" or "x/xl/worksheets/sheet1.xml" is a sheet to it. A stricter test here would leave such an
+// entry uncleaned and exceljs would still load it. Check this again when exceljs is upgraded.
+const WORKSHEET_ENTRY = /xl\/worksheets\/sheet\d+[.]xml/
+// What exceljs turns into one object per cell or per column: dropdowns, merged cells, and column settings (a crafted
+// <col max="2000000000"> makes two billion columns)
+const RANGE_BLOCKS = /<(dataValidations|mergeCells|cols)[\s>][\s\S]*?<\/\1\s*>/g
+const RANGE_LEFT = /<(dataValidations|mergeCells|cols)[\s>]/
 
 const severalSheets = () => fileError('File punya lebih dari satu sheet yang berisi data. Sisakan satu sheet saja, atau beri nama "Data" pada sheet yang mau diimpor.')
 
