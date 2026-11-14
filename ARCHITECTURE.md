@@ -205,7 +205,7 @@ src/
 | Dev | `docker compose up -d` runs Postgres with two databases: `academic_dev` for the app and `academic_test`, which only the tests use. Production's database is `academic_prod`, in its own Postgres on the VPS. The API and web run on the host with `pnpm dev`. |
 | Production | Coolify on one Hostinger VPS: a PostgreSQL resource, the API stack (`compose.coolify.yml`: `backup`, `migrate`, `api`) and the web image (`academic-web/Dockerfile`). Only Coolify's proxy is public; the API and the database have no domain or published port. |
 
-There is no staging server. `pnpm check` in both repos is the gate before pushing `main`.
+There is no staging server. `pnpm check` in both repos is the gate before pushing `main`, and GitHub Actions runs it again on every push (section 8.6).
 
 ### 8.2 Environment variables
 
@@ -266,7 +266,8 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
 - The VPS comes from Hostinger with Coolify installed. SSH takes keys only (root too, with a key, because Coolify manages the server as root over SSH). Hostinger's firewall, which sits outside the server so Docker can't publish past it, lets in only 22, 80 and 443 once Coolify's dashboard has its own domain. Setup steps are in `deploy/README.md`.
 - A push to `main` deploys that repo: Coolify builds the API stack or the web image and swaps it in. The web resource keeps its last 5 images for Coolify's Rollback; the API rolls back with `git revert` and a push. Neither touches the database.
-- There's no CI yet. `pnpm check` runs on the laptop before pushing; CI would run the same.
+- GitHub Actions (`.github/workflows/ci.yml` in each repo) runs `pnpm check` and builds the production image on every push and pull request; the API's job gets a Postgres 18 service for the tests. Once each repo has the Coolify secrets (deploy/README.md, CI and deploys), it also starts the deploy, only after the checks pass.
+- Coolify has no rolling updates for Docker Compose, so the API is down for a few seconds on every deploy, and stays down if its backup or migrate step fails. The web resource (Dockerfile) swaps containers only once the new one passes its health check.
 - Seed the first admin from the API container's terminal in Coolify: `node src/scripts/seed-admin.ts --email ... --name ...`.
 
 ## 9. Testing rules

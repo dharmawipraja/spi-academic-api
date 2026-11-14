@@ -14,7 +14,9 @@ Each API deploy runs three containers in order:
 
 1. `backup` dumps the database to `pre-deploy-<stamp>.dump` in the stack's `predeploy-backups` volume and keeps 14 days of them.
 2. `migrate` applies migrations as the database owner and sets up `academic_app`.
-3. `api` starts the new API. If step 1 or 2 fails, the old API keeps running and the deploy is marked as failed.
+3. `api` starts the new API.
+
+Coolify has no rolling updates for Docker Compose: it runs `docker compose up`, which stops the old API as the deploy begins. The site's `/api` answers 502 while the three steps run, a few seconds on a normal deploy. If step 1 or 2 fails, the API stays down until it's fixed (see [When an API deploy fails](#when-an-api-deploy-fails)). Checked on 2026-11-14 with a local copy of this stack.
 
 Postgres has two login roles:
 
@@ -166,8 +168,8 @@ A free Gmail account sends up to about 500 emails a day, far more than new emplo
 
 ## Releasing
 
-1. Run `pnpm check` in each repo you changed. For the API that's the typecheck, the tests and `pnpm audit --prod --audit-level high`; for the web it's the tests, the build and the same audit. Nothing else runs these: there's no CI, and Coolify only builds.
-2. Push `main`. Coolify deploys that repo's resource.
+1. Run `pnpm check` in each repo you changed. For the API that's the typecheck, the tests and `pnpm audit --prod --audit-level high`; for the web it's the tests, the build and the same audit.
+2. Push `main`. GitHub Actions runs the same checks (see [CI and deploys](#ci-and-deploys)), and the repo's resource is deployed.
 
 Keep in mind:
 
@@ -176,6 +178,29 @@ Keep in mind:
 - `https://<domain>/api/health` shows the deployed commit.
 - Coolify only passes changed environment variables to the containers on the next deploy, so redeploy after changing one.
 - To change `academic_app`'s password, change it in `DATABASE_URL` and redeploy the API. `migrate` sets the new one.
+
+### CI and deploys
+
+Each repo has `.github/workflows/ci.yml`. On every push and pull request it runs `pnpm check` (the API's tests get their own Postgres 18), the web's lint, and a build of the production image. Its result shows next to the commit on GitHub.
+
+Until the two secrets below are set, Coolify deploys every push to `main` by itself, at the same time as the checks run, so a red check doesn't stop the deploy. To deploy only what passed, do steps 1 and 2 once, then steps 3 to 5 for each resource (API and web):
+
+1. Coolify → Settings → Advanced → **API and MCP**: set **API access** to Enabled and save. It's off on a self-hosted Coolify.
+2. Coolify → Keys & Tokens → API Tokens → **New token**. Under Permissions, tick **Deploy** and untick **read**, so the token can do nothing else. One token can serve both resources. It's a password: keep it out of chats and repos.
+3. In the resource's **Webhooks** tab, copy the **Deploy webhook URL**. It looks like `https://coolify.<domain>/api/v1/deploy?uuid=...&force=false`.
+4. In GitHub, in the resource's repo → Settings → Secrets and variables → Actions, add `COOLIFY_TOKEN` (the token) and `COOLIFY_WEBHOOK` (the URL).
+5. In the resource's Advanced settings in Coolify, turn off **Auto Deploy**. Otherwise every push deploys twice. Then push a small change and check that the deploy starts once, after the checks.
+
+From then on, the `deploy` job calls the webhook only after the checks pass. A push that fails them leaves production as it is. To deploy by hand anyway, press Deploy on the resource in Coolify.
+
+The web's workflow can run on the laptop with [act](https://github.com/nektos/act): `act push -W .github/workflows/ci.yml -j check -P ubuntu-latest=catthehacker/ubuntu:act-latest --network bridge`. Leave out `--network bridge` and, on a Mac, the install fails on network errors. The API's job doesn't run this way on a Mac: its tests need Postgres on `localhost:5432`.
+
+### When an API deploy fails
+
+The deployment's log in Coolify names the step that failed.
+
+- **`backup` failed:** usually `DATABASE_OWNER_URL` is wrong or the server's disk is full. Fix that, then press Redeploy.
+- **`migrate` failed:** usually data that a new database rule refuses. Each release below lists a query that finds such rows before deploying. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release and push: the older code's migrations are already applied, so its deploy goes through.
 
 ## Rolling back
 
@@ -204,7 +229,7 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 - Migration 0023 creates the `btree_gist` extension, so the database owner must be allowed to create extensions. The `academic` user Coolify makes for the database is a superuser, so there is nothing to set up. If the migrate container fails on `CREATE EXTENSION`, the owner is a different user: run `CREATE EXTENSION btree_gist;` once as a superuser, then redeploy.
 - The rules that change for staff: a laporan is only taken from a Training student whose biaya kuliah is lunas, Training needs a tempat OJT and a dosen pembimbing, Cuti and Keluar need a reason, and a student who is Keluar can no longer log in.
 - The Staf Keuangan role is gone: SPI has no such role in this system. An account that only had it can still log in but sees no menu, so give it another role or deactivate it on the Pengguna page. Staf Akademik enters Total bayar and Sudah dibayar. The role's name stays in the database type, unused, until a later release drops it.
-- Migration 0024 adds a database check that a Wisuda student always has the wisuda fee ticked. If an existing row breaks it, the migrate container fails and the old API keeps running. Check first with `select count(*) from graduation_candidates where status in ('wisuda','sudah_diwisuda') and fee_paid_at is null`, and tick the fee on those rows.
+- Migration 0024 adds a database check that a Wisuda student always has the wisuda fee ticked. If an existing row breaks it, the migrate container fails and the API stays down until they're corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first with `select count(*) from graduation_candidates where status in ('wisuda','sudah_diwisuda') and fee_paid_at is null`, and tick the fee on those rows.
 - The student import template has two new columns, Alasan and Sejak. A sheet made from the old template is refused with "Kolom ... tidak ada", so staff download the template again.
 - A dosen who still supervises Training students can't be deactivated or lose the dosen role. Give those students another pembimbing on the Magang page first.
 - No data needs fixing. Students who are already Lulus stay Lulus, and Training students without a tempat OJT or pembimbing stay as they are until someone changes their status.
@@ -212,7 +237,7 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 ### The second audit release
 
 - Deploy the API first and wait for it to finish, then the web. The new web checks an import with `?dryRun=1` first, which the older API ignores: it would import the file on the check itself.
-- Migration 0026 adds a database rule that one NIK belongs to one person. If two students already share a NIK, the migrate container fails and the old API keeps running. Check first with `select nik from student_profiles where nik is not null group by nik having count(distinct user_id) > 1`, and correct those rows.
+- Migration 0026 adds a database rule that one NIK belongs to one person. If two students already share a NIK, the migrate container fails and the API stays down until they're corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first with `select nik from student_profiles where nik is not null group by nik having count(distinct user_id) > 1`, and correct those rows.
 - The rules that change for staff: a gelombang can only be closed after its ceremony has taken place, so the Tanggal wisuda must be filled in first. Closing is final, but the name, date and place of a closed gelombang can still be corrected. A student who changes kelas leaves the old kelas's kelas kuliah of the running semester and joins the new one's. Every import shows what it found before anything is saved.
 - The laporan akhir in Google Drive is now named with the program, for example "24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf". Files uploaded before keep their old name.
 - One thing the screens can't correct: Program or Jurusan entered wrongly on a student who is already Lulus. The form locks both, and Batalkan lulus only works before the wisuda fee is ticked. After that it takes a change in the database by the developer, so check both before the laporan is uploaded.
@@ -220,7 +245,7 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 ### The third audit release
 
 - Deploy the API first and wait for it to finish, then the web. The new web shows the number of students a later payment deadline takes in, which the older API doesn't send.
-- Migration 0027 adds a database rule that a person has one record per program (jurusan and level), unless they left it (Keluar). If a person already has two such records, the migrate container fails and the old API keeps running. Check first with `select user_id, jurusan_id, level from student_profiles where study_status <> 'keluar' group by 1, 2, 3 having count(*) > 1`, and correct those rows.
+- Migration 0027 adds a database rule that a person has one record per program (jurusan and level), unless they left it (Keluar). If a person already has two such records, the migrate container fails and the API stays down until they're corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first with `select user_id, jurusan_id, level from student_profiles where study_status <> 'keluar' group by 1, 2, 3 having count(*) > 1`, and correct those rows.
 - The rules that change for staff: Buat kelas kuliah needs an active semester, and so does moving a student who already has kelas kuliah to another kelas. Between semesters, activate the new semester first, then make its classes and move students. A semester can now be switched off (Nonaktifkan) on the Semester page.
 - Admin Sistem no longer sees NIMs on wisuda rows of the audit log, the status filter and search of a Wisuda download, or the Wisuda filter of a Mahasiswa download.
 - The Kelas and Kurikulum import templates say Program and Tahun masuk instead of Jenjang and Angkatan, as the Mahasiswa screens do. A sheet made from an old template is refused with "Kolom ... tidak ada", so staff download the template again.
@@ -315,7 +340,7 @@ The restored database still points at the laporan akhir in Drive. One replaced a
 
 ### Last test
 
-Not yet done on Coolify. The restore was last tested on 2026-11-07 with the old setup (rsync and Caddy on a plain VPS), and it has changed since. Before go-live:
+Not yet done on Coolify. The restore was last tested on 2026-11-07 with the old setup (rsync and Caddy on a plain VPS), and it has changed since. On 2026-11-14 the pre-deploy dump command above was run on a local copy of this stack (a PostgreSQL 18 container and `compose.coolify.yml`): it put the database back as it was at the dump, and the API redeployed on it. Restoring a nightly backup through Coolify is still untested. Before go-live:
 
 1. Make a second PostgreSQL resource and import the newest nightly backup into it. Compare row counts with the live database.
 2. Restore a pre-deploy dump into it with the command above, pointed at the second resource's internal URL.

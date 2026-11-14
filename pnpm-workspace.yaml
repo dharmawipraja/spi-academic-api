@@ -1,0 +1,4 @@
+# esbuild (under vitest and drizzle-kit, dev only) runs an install script; pnpm 12 stops a fresh install that would
+# skip it, so CI and a new clone need this approval (pnpm approve-builds esbuild)
+allowBuilds:
+  esbuild: true
