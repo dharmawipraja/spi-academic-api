@@ -1,0 +1,71 @@
+// Who may use each operation that changes something, written from the designs and the owner's decisions, not read
+// from the code. test/permissions.test.ts runs every operation as every role and fails on an operation missing here.
+// Sources: D5 = spi-campus-system-design.md §5 (roles); M = the owner's Magang decision of 2026-11-08 (a dosen changes
+// only the Tempat OJT of their own Training students); P1 = the owner on 2026-11-12 (phase 1 is Staf Akademik only, no
+// Staf Keuangan, student logins later).
+import type { Role } from '../src/types.ts'
+
+export type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
+
+const STAF: Role[] = ['staf_akademik']
+const ADMIN: Role[] = ['admin_sistem']
+
+export const PERMISSIONS: Permission[] = [
+  { op: 'POST /api/auth/login', label: 'Masuk', roles: 'anyone', source: 'D5' },
+  { op: 'POST /api/auth/logout', label: 'Keluar dari aplikasi', roles: 'signed-in', source: 'D5' },
+  { op: 'POST /api/auth/change-password', label: 'Ganti kata sandi sendiri', roles: 'signed-in', source: 'D5' },
+
+  { op: 'POST /api/users', label: 'Tambah pengguna', roles: ADMIN, source: 'D5' },
+  { op: 'PATCH /api/users/{id}', label: 'Ubah atau nonaktifkan pengguna', roles: ADMIN, source: 'D5' },
+  { op: 'PUT /api/users/{id}/roles', label: 'Atur peran pengguna', roles: ADMIN, source: 'D5' },
+  { op: 'POST /api/users/{id}/reset-password', label: 'Reset kata sandi', roles: ADMIN, source: 'D5' },
+  { op: 'POST /api/employees', label: 'Tambah pegawai', roles: ADMIN, source: 'D5' },
+  { op: 'PATCH /api/employees/{userId}', label: 'Ubah pegawai', roles: ADMIN, source: 'D5' },
+  { op: 'POST /api/employees/import', label: 'Impor pegawai', roles: ADMIN, source: 'D5' },
+
+  { op: 'POST /api/jurusan', label: 'Tambah jurusan', roles: STAF, source: 'D5' },
+  { op: 'PATCH /api/jurusan/{id}', label: 'Ubah jurusan', roles: STAF, source: 'D5' },
+  { op: 'DELETE /api/jurusan/{id}', label: 'Hapus jurusan', roles: STAF, source: 'D5' },
+  { op: 'POST /api/courses', label: 'Tambah mata kuliah', roles: STAF, source: 'D5' },
+  { op: 'PATCH /api/courses/{id}', label: 'Ubah mata kuliah', roles: STAF, source: 'D5' },
+  { op: 'DELETE /api/courses/{id}', label: 'Hapus mata kuliah', roles: STAF, source: 'D5' },
+  { op: 'POST /api/courses/import', label: 'Impor mata kuliah', roles: STAF, source: 'D5' },
+  { op: 'PUT /api/curriculum-packages/{jurusanId}/{level}/{semester}', label: 'Atur paket kurikulum', roles: STAF, source: 'D5' },
+  { op: 'POST /api/curriculum-packages/import', label: 'Impor kurikulum', roles: STAF, source: 'D5' },
+  { op: 'POST /api/cohorts', label: 'Tambah kelas', roles: STAF, source: 'D5' },
+  { op: 'PATCH /api/cohorts/{id}', label: 'Ubah kelas', roles: STAF, source: 'D5' },
+  { op: 'DELETE /api/cohorts/{id}', label: 'Hapus kelas', roles: STAF, source: 'D5' },
+  { op: 'POST /api/cohorts/import', label: 'Impor kelas', roles: STAF, source: 'D5' },
+  { op: 'POST /api/terms', label: 'Tambah semester', roles: STAF, source: 'D5' },
+  { op: 'POST /api/terms/{id}/activate', label: 'Aktifkan semester', roles: STAF, source: 'D5' },
+  { op: 'POST /api/terms/{id}/deactivate', label: 'Nonaktifkan semester', roles: STAF, source: 'D5' },
+  { op: 'DELETE /api/terms/{id}', label: 'Hapus semester', roles: STAF, source: 'D5' },
+  { op: 'POST /api/class-offerings/generate', label: 'Buat kelas kuliah', roles: STAF, source: 'D5' },
+  { op: 'DELETE /api/class-offerings/{id}', label: 'Hapus kelas kuliah', roles: STAF, source: 'D5' },
+  { op: 'PUT /api/class-offerings/{id}/lecturers', label: 'Atur dosen kelas kuliah', roles: STAF, source: 'D5' },
+  { op: 'PUT /api/class-offerings/{id}/slots', label: 'Atur jadwal kelas kuliah', roles: STAF, source: 'D5' },
+  { op: 'POST /api/class-offerings/{id}/enrollments', label: 'Tambah mahasiswa ke kelas kuliah', roles: STAF, source: 'D5 (changing a student\'s KRS)' },
+  { op: 'DELETE /api/class-offerings/{id}/enrollments/{enrollmentId}', label: 'Keluarkan mahasiswa dari kelas kuliah', roles: STAF, source: 'D5 (changing a student\'s KRS)' },
+  { op: 'POST /api/partners', label: 'Tambah mitra', roles: STAF, source: 'D5 (master data)' },
+  { op: 'PATCH /api/partners/{id}', label: 'Ubah mitra', roles: STAF, source: 'D5 (master data)' },
+  { op: 'POST /api/partners/{id}/mou', label: 'Unggah MoU mitra', roles: STAF, source: 'D5 (master data)' },
+
+  { op: 'POST /api/students', label: 'Tambah mahasiswa', roles: STAF, source: 'D5, P1' },
+  { op: 'PATCH /api/students/{id}', label: 'Ubah data atau status mahasiswa', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/import', label: 'Impor mahasiswa', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/bulk-status/preview', label: 'Pratinjau ubah status massal', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/bulk-status', label: 'Ubah status perkuliahan massal', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/bulk-placement', label: 'Atur tempat OJT dan pembimbing, mulai magang', roles: STAF, source: 'M' },
+  { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/me/supervised-students/bulk-placement', label: 'Dosen mengubah tempat OJT mahasiswa bimbingannya', roles: ['dosen'], source: 'M' },
+
+  { op: 'POST /api/graduation-candidates', label: 'Unggah laporan akhir (menjadi Lulus)', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-candidates/cancel-lulus', label: 'Batalkan lulus', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-candidates/actions', label: 'Tindakan wisuda (bayar, wisuda, tidak ikut)', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-candidates/{id}/remove', label: 'Keluarkan dari wisuda', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-candidates/cancel-removal', label: 'Batalkan keluar wisuda', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-rounds', label: 'Buka gelombang wisuda', roles: STAF, source: 'D5, P1' },
+  { op: 'PATCH /api/graduation-rounds/{id}', label: 'Ubah gelombang wisuda', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-rounds/{id}/close', label: 'Tutup gelombang wisuda', roles: STAF, source: 'D5, P1' },
+]
