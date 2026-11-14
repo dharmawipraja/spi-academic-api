@@ -173,13 +173,13 @@ test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async (
   expect((await db.select().from(studentProfiles))[0]).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
 })
 
-test('a dry run checks every row and says how many would go in, writing nothing', async () => {
+test('a dry run checks every row and says who would go in, writing nothing', async () => {
   const cookie = await cookieFor(app)
   const row = (nim: string, gender = 'P') => [nim, 'Ayu', gender, 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '']
   const send = async (rows: (string | number)[][], query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...rows]) })
   const dry = await send([row('26FBS1001'), row('26FBS1002')], '?dryRun=1')
   expect(dry.status).toBe(200)
-  expect(await dry.json()).toEqual({ imported: 2 })
+  expect(await dry.json()).toEqual({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu'] })
   expect(await db.select().from(studentProfiles)).toEqual([])
   // The same checks as the real run
   const bad = await send([row('26FBS1001', 'X')], '?dryRun=1')

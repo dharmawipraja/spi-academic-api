@@ -252,6 +252,12 @@
         "properties": {
           "imported": {
             "type": "integer"
+          },
+          "preview": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -2807,6 +2813,10 @@
           },
           "startTraining": {
             "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
           }
         },
         "required": [

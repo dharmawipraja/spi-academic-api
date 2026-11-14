@@ -83,3 +83,22 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
     expect(await count(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.cohort_id = ${a.id}`)).toBe(0)
   }
 }, TIMEOUT)
+
+// Buat kelas kuliah reads the active semester while another staff member activates a different one. The run must see
+// one of the two, never "no active semester" in between.
+test(`Buat kelas kuliah during Aktifkan semester never answers "Belum ada semester aktif" (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const now = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const later = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
+  for (let i = 0; i < N; i++) {
+    const [gen, act] = await Promise.all([
+      call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: later.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } }),
+      call(app, 'POST', `/api/terms/${i % 2 ? now.id : next.id}/activate`, { cookie: two }),
+    ])
+    expect([gen.status, act.status], await gen.clone().text()).toEqual([200, 200])
+  }
+}, TIMEOUT)

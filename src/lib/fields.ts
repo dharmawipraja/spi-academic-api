@@ -1,10 +1,21 @@
 import { z } from '@hono/zod-openapi'
 import { LEVELS } from '../types.ts'
+import { witaDate } from './time.ts'
 import type { Level } from '../types.ts'
 import { MANUAL_STATUSES, STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
 export const Name = z.string().trim().min(1).max(200)
+
+// The WITA day a status began: today or earlier. A later day would change the status today anyway, so it's refused
+// (the owner on 2026-11-14, over scheduling the change)
+// A status (or Status alumni) begins on the day staff record it or earlier (the owner, 2026-11-14); a year before 2000 is a
+// typo such as 0202, and year 0 is one Postgres can't store
+export const StatusSince = z.iso
+  .date('Tanggal ditulis TTTT-BB-HH, contoh 2026-08-01')
+  // Only on a well-formed date, so text such as 01/08/2026 gets the format message alone
+  .refine((d) => d >= '2000-01-01', { error: 'Tanggal Sejak paling awal 1 Januari 2000; periksa tahunnya', when: (p) => !p.issues.length })
+  .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal Sejak tidak boleh melewati hari ini', when: (p) => !p.issues.length })
 
 // A list filter in a query string: one key arrives as a string, a repeated key as an array
 export const many = <T extends z.ZodType>(item: T) => z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional())

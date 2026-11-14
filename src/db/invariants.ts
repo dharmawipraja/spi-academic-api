@@ -29,6 +29,11 @@ export const RULES: Rule[] = [
   { name: 'a reason kept on a status that is not Cuti or Keluar', broken: sql`
     select nim, study_status from student_profiles where status_reason is not null and study_status not in ('cuti', 'keluar')` },
   { name: 'Lulus with no day', broken: sql`select nim from student_profiles where study_status = 'lulus' and status_since is null` },
+  // A status or alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000
+  // floor catches a typo such as 0202; the old release took both, so this also finds what it left behind
+  { name: 'a Sejak (status or alumni) after today or before 2000', broken: sql`
+    select nim from student_profiles where status_since > (now() at time zone 'Asia/Makassar')::date or status_since < '2000-01-01'
+      or alumni_since > (now() at time zone 'Asia/Makassar')::date or alumni_since < '2000-01-01'` },
   { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
     select user_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by user_id having count(*) > 1` },
   { name: 'one NIM held by two people', broken: sql`select nim from student_profiles group by nim having count(distinct user_id) > 1` },
@@ -38,7 +43,13 @@ export const RULES: Rule[] = [
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
     select p.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
     where t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
-    and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)` },
+    and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)
+    -- Staff may add a student by hand to another kelas's class (a retake): only a hand-add writes enrollment.created, and
+    -- it counts as such only when the student was not in that kelas at the time. A class held as a member and kept after
+    -- leaving, by hand or by Buat kelas kuliah, is the break this rule is for.
+    and not exists (select 1 from audit_logs a where a.action = 'enrollment.created' and a.entity_type = 'enrollment' and a.entity_id = e.id::text
+      and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id
+        and m.started_at <= a.created_at and (m.ended_at is null or m.ended_at > a.created_at)))` },
   { name: 'two classes of one course in one term for one student', broken: sql`
     select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1` },
   { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
@@ -53,10 +64,10 @@ export const RULES: Rule[] = [
 
 export type RuleResult = { name: string; status: 'pass' | 'broken' | 'skipped'; count: number; sample: Record<string, unknown>[] }
 
-export async function checkData(db: DbOrTx): Promise<RuleResult[]> {
+export async function checkData(db: DbOrTx, rules: Rule[] = RULES): Promise<RuleResult[]> {
   const [active] = [...(await db.execute(sql`select 1 from terms where is_active`))]
   const results: RuleResult[] = []
-  for (const rule of RULES) {
+  for (const rule of rules) {
     if (rule.needsActiveTerm && !active) {
       results.push({ name: rule.name, status: 'skipped', count: 0, sample: [] })
       continue

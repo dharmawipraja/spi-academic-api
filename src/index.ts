@@ -6,7 +6,7 @@ import { driveConfigured, getDrive } from './lib/google-drive.ts'
 import { logger } from './lib/logger.ts'
 import { deleteExpiredSessions } from './modules/auth/sessions.ts'
 
-const server = serve({ fetch: createApp().fetch, port: env.PORT }, (info) => logger.info({ port: info.port }, 'API listening'))
+const server = serve({ fetch: createApp().fetch, port: env.PORT, hostname: env.LISTEN_HOST }, (info) => logger.info({ port: info.port }, 'API listening'))
 
 // docker stop sends SIGTERM; finish in-flight requests before exiting
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

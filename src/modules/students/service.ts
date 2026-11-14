@@ -6,7 +6,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { driveFileUrl } from '../../lib/google-drive.ts'
-import { AngkatanCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, RupiahCellOrBlank, StatusCell, YearCell } from '../../lib/fields.ts'
+import { AngkatanCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, RupiahCellOrBlank, StatusCell, StatusSince, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -27,7 +27,7 @@ import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { terms } from '../terms/schema.ts'
-import { noActiveTerm, termRank } from '../terms/service.ts'
+import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -515,7 +515,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         const both = [current.cohortId, next.cohortId].filter((c): c is string => !!c).sort()
         await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, both)).orderBy(asc(cohorts.id)).for('share')
         // Classes follow the kelas from the active term on; with none active nobody knows which are still to come
-        const [active] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.isActive, true)).for('share')
+        const active = await lockActiveTerm(tx)
         if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
           throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ikut pindah. Aktifkan semester dulu di halaman Semester, lalu pindahkan kelasnya.')
         }
@@ -575,7 +575,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', note: 'Kode jurusan seperti di halaman Jurusan, contoh FBS.' },
   { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]), note: 'Training perlu Tempat OJT dan Dosen pembimbing.' },
   { key: 'statusReason', header: 'Alasan', example: '', note: 'Wajib untuk status Cuti dan Keluar; kosongkan untuk status lain.' },
-  { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01.' },
+  { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01; tidak boleh melewati hari ini.' },
   { key: 'totalFee', header: 'Total bayar', example: '20000000', note: 'Angka rupiah tanpa titik: seluruh biaya mahasiswa ini, setelah diskon' },
   { key: 'paidAmount', header: 'Sudah dibayar', example: '15500000', note: 'Angka rupiah tanpa titik, tidak boleh lebih dari Total bayar. Sisa bayar dihitung sendiri: sama dengan Total bayar berarti Lunas.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
@@ -596,7 +596,7 @@ const RowSchema = z.object({
   jurusan: z.string().trim().toUpperCase().min(1),
   status: StatusCell,
   statusReason: Reason.optional(),
-  statusSince: z.iso.date('Tanggal ditulis TTTT-BB-HH, contoh 2026-08-01').optional(),
+  statusSince: StatusSince.optional(),
   totalFee: RupiahCellOrBlank,
   paidAmount: RupiahCellOrBlank,
   email: Email.transform(normalizeEmail).optional(),
@@ -705,7 +705,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
-  if (dryRun) return { imported: targets.length }
+  if (dryRun) return { imported: targets.length, preview: targets.map((t) => `${t.nim} · ${t.name}`) }
 
   try {
     await db.transaction(async (tx) => {

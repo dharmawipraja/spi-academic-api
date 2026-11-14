@@ -80,7 +80,7 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 > **Tugas 2.** Ayu Lestari, I Made Wirawan dan Ni Luh Putu Sari mulai magang di Hotel Segara Nusa Dua, dibimbing Ibu Made Sari. Catat.
 
-> **Tugas 3.** Kadek Dewi Anggreni cuti satu semester mulai 1 Desember 2026 karena sakit. Komang Adi Saputra mengundurkan diri dari SPI. Catat keduanya.
+> **Tugas 3.** Kadek Dewi Anggreni cuti satu semester mulai 1 November 2026 karena sakit. Komang Adi Saputra mengundurkan diri dari SPI. Catat keduanya.
 
 > **Tugas 4.** Rizky Ramadhan sudah menyerahkan laporan akhir yang disetujui (file `laporan-akhir-contoh.pdf` di desktop). Catat bahwa dia lulus.
 
@@ -104,7 +104,7 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 |---|---|---|
 | 1 | 26FBS1009 is in the list, Sisa bayar Rp 15.000.000 | Typing the amount with dots or "Rp"; whether the kelas list makes sense |
 | 2 | All three are Training at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its In house tab, or change status one by one in the student form? |
-| 3 | Kadek Dewi is Cuti from 1 Dec 2026 with a reason; Komang is Keluar with a reason | Do they find "Sejak"? Do they know Keluar needs a reason? |
+| 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find "Sejak"? Do they know Keluar needs a reason? |
 | 4 | Rizky is Lulus and Bisa wisuda | Where do they look: the student's record, or the Wisuda page? |
 | 5 | Rizky is back in Training, the wisuda record is gone | Do they find Batalkan lulus? Do they understand what it does? |
 | 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next (find where the payment is entered)? |

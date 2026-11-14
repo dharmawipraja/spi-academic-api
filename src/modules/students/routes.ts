@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Angkatan, Email, Name, Nik, Nim, Phone, Reason } from '../../lib/fields.ts'
+import { Angkatan, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
@@ -132,7 +132,7 @@ const Fields = {
   jurusanId: z.uuid(),
   status: Status,
   // The WITA day the status began; a status change without it begins today
-  statusSince: z.iso.date(),
+  statusSince: StatusSince,
   // Required when the status becomes Cuti or Keluar; not kept for the other statuses
   statusReason: Reason,
   // null: belum diisi

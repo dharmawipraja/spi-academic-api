@@ -15,11 +15,11 @@ export type State =
   | 'kelas_with_classes' | 'kelas_with_classes_no_term' | 'kelas_no_classes' | 'kelas_no_classes_no_term'
 
 export type Action =
-  | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk' }
+  | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean }
   | { do: 'mulai_magang' } | { do: 'upload' } | { do: 'batalkan_lulus' }
   | { do: 'wisuda'; action: 'tandai_bayar' | 'tetapkan_wisuda' | 'batalkan_wisuda' | 'tidak_ikut' | 'batalkan_tidak_ikut' }
   | { do: 'keluarkan' } | { do: 'batal_keluar_wisuda' } | { do: 'tutup' }
-  | { do: 'alumni'; to: 'landbase' | null } | { do: 'lanjut_program' } | { do: 'ubah_program' }
+  | { do: 'alumni'; to: 'landbase' | null; tomorrow?: boolean } | { do: 'lanjut_program' } | { do: 'ubah_program' }
   | { do: 'ojt_by_dosen'; whose: 'own' | 'other' }
   | { do: 'pindah_kelas' } | { do: 'buat_kelas_kuliah' }
 
@@ -42,6 +42,7 @@ export const ROWS: Row[] = [
   { situasi: 'In house, tempat OJT dan pembimbing sudah diisi', aksi: 'Ubah status ke Training', oleh: STAF, hasil: 'Menjadi Training', source: 'TS§3.1, O12', state: 'in_house_placed', action: { do: 'status', to: 'training' }, allowed: true, to: { study: 'training' } },
   { situasi: 'In house', aksi: 'Ubah status ke Cuti tanpa alasan', oleh: STAF, hasil: 'Ditolak: Cuti perlu alasan', source: 'O12', state: 'in_house', action: { do: 'status', to: 'cuti' }, allowed: false, answer: 'STATUS_REASON_REQUIRED' },
   { situasi: 'In house', aksi: 'Ubah status ke Cuti dengan alasan', oleh: STAF, hasil: 'Menjadi Cuti, alasannya disimpan', source: 'TS§3.1, O12', state: 'in_house', action: { do: 'status', to: 'cuti', reason: true }, allowed: true, to: { study: 'cuti', reason: 'Alasan uji' } },
+  { situasi: 'In house', aksi: 'Ubah status ke Cuti dengan alasan, Sejak besok', oleh: STAF, hasil: 'Ditolak: Sejak tidak boleh melewati hari ini; status dicatat pada harinya', source: 'the owner on 2026-11-14', state: 'in_house', action: { do: 'status', to: 'cuti', reason: true, tomorrow: true }, allowed: false, answer: 'VALIDATION_ERROR' },
   { situasi: 'In house', aksi: 'Ubah status ke Keluar tanpa alasan', oleh: STAF, hasil: 'Ditolak: Keluar perlu alasan', source: 'O12', state: 'in_house', action: { do: 'status', to: 'keluar' }, allowed: false, answer: 'STATUS_REASON_REQUIRED' },
   { situasi: 'Training', aksi: 'Ubah status ke Keluar dengan alasan', oleh: STAF, hasil: 'Menjadi Keluar (tidak bisa masuk aplikasi lagi)', source: 'TS§3.1, O12', state: 'training', action: { do: 'status', to: 'keluar', reason: true }, allowed: true, to: { study: 'keluar', reason: 'Alasan uji' } },
   { situasi: 'Cuti', aksi: 'Ubah status ke In house', oleh: STAF, hasil: 'Kembali In house, alasan cuti dihapus', source: 'TS§3.1', state: 'cuti', action: { do: 'status', to: 'in_house' }, allowed: true, to: { study: 'in_house', reason: null } },
@@ -94,6 +95,7 @@ export const ROWS: Row[] = [
 
   // Status alumni
   { situasi: 'Lulus, Bisa wisuda', aksi: 'Ubah status alumni ke Landbase dengan tempat kerja', oleh: STAF, hasil: 'Menjadi Landbase (boleh sebelum wisuda)', source: 'TS§6', state: 'lulus_bisa', action: { do: 'alumni', to: 'landbase' }, allowed: true, to: { alumni: 'landbase' } },
+  { situasi: 'Lulus, Bisa wisuda', aksi: 'Ubah status alumni ke Landbase dengan tempat kerja, Sejak besok', oleh: STAF, hasil: 'Ditolak: Sejak tidak boleh melewati hari ini; status alumni dicatat pada harinya', source: 'the owner on 2026-11-14', state: 'lulus_bisa', action: { do: 'alumni', to: 'landbase', tomorrow: true }, allowed: false, answer: 'VALIDATION_ERROR' },
   { situasi: 'In house', aksi: 'Ubah status alumni ke Landbase', oleh: STAF, hasil: 'Dilewati: status alumni hanya untuk mahasiswa Lulus', source: 'TS§2, TS§6', state: 'in_house', action: { do: 'alumni', to: 'landbase' }, allowed: false, answer: 'skipped' },
   { situasi: 'Lulus, gelombangnya sudah ditutup', aksi: 'Hapus status alumni', oleh: STAF, hasil: 'Ditolak: lulusan gelombang yang ditutup tetap punya status alumni', source: 'TS§6 (alumni at closing); the refusal itself is from the flow fixes, not a design line: to confirm', state: 'lulus_closed_round', action: { do: 'alumni', to: null }, allowed: false, answer: 'ALUMNI_LOCKED:nims' },
 

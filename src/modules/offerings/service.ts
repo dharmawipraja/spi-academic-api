@@ -15,7 +15,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../curriculum/sche
 import { jurusan } from '../jurusan/schema.ts'
 import { cohortMemberships, studentProfiles, studentStatusEnum } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { Term, noActiveTerm, termRank, termView } from '../terms/service.ts'
+import { Term, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
@@ -118,7 +118,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     if (!thisTerm) throw termNotFound()
     // A term that is already over is history: a run there may make missing classes, but takes nobody new into old ones.
     // Only the active term says which are over, so a run waits for one; the share lock holds it until this run ends.
-    const [active] = await tx.select().from(terms).where(eq(terms.isActive, true)).for('share')
+    const active = await lockActiveTerm(tx)
     if (!active) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu buat kelas kuliah.')
     const pastTerm = termRank(thisTerm) < termRank(active)
     // Id order, so two overlapping runs lock in the same order and cannot deadlock

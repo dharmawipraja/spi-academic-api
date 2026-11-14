@@ -22,6 +22,11 @@ export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
 const NAME = 'academic_latihan'
 const named = (url: string, db: string) => Object.assign(new URL(url), { pathname: `/${db}` }).toString()
 
+// The reset empties every table, so it must never reach a database other than the practice one
+export function assertPracticeDatabase(name: string): void {
+  if (!name.endsWith('_latihan')) throw new Error(`Only a *_latihan database is reset, not ${name}`)
+}
+
 function urls() {
   if (!env.DATABASE_OWNER_URL) throw new Error('DATABASE_OWNER_URL is not set')
   return { owner: named(env.DATABASE_OWNER_URL, NAME), app: named(env.DATABASE_URL, NAME), maintenance: named(env.DATABASE_OWNER_URL, 'postgres') }
@@ -37,7 +42,7 @@ async function reset() {
   const db = drizzle(client, { schema, casing: 'snake_case' })
   try {
     const [{ name }] = await client`select current_database() as name`
-    if (!String(name).endsWith('_latihan')) throw new Error(`Only a *_latihan database is reset, not ${name}`)
+    assertPracticeDatabase(String(name))
     await migrate(db, { migrationsFolder: './drizzle' })
     await setupAppRole(db, u.app)
     const tables = await client`select tablename from pg_tables where schemaname = 'public'`
@@ -177,7 +182,8 @@ function api() {
     stdio: 'inherit',
     env: {
       ...process.env,
-      DATABASE_URL: u.app, DATABASE_OWNER_URL: '', PORT: '3100', APP_ORIGIN: 'http://localhost:5174', COOKIE_SECURE: 'false',
+      // This laptop only: the practice passwords are in the repo, and the sessions may run on campus Wi-Fi
+      DATABASE_URL: u.app, DATABASE_OWNER_URL: '', PORT: '3100', LISTEN_HOST: '127.0.0.1', APP_ORIGIN: 'http://localhost:5174', COOKIE_SECURE: 'false',
       GMAIL_REFRESH_TOKEN: '', SENTRY_DSN: '', UPLOAD_DIR: './.tmp/uploads-latihan',
       GOOGLE_DRIVE_FOLDER: 'Akademik/Latihan-Laporan', GOOGLE_DRIVE_MOU_FOLDER: 'Akademik/Latihan-MoU',
     },

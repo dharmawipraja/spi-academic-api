@@ -3,7 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { Reason } from '../../lib/fields.ts'
+import { Reason, StatusSince } from '../../lib/fields.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import type { Actor } from '../../types.ts'
@@ -31,7 +31,7 @@ export const BulkStatusBody = BulkStatusPreviewBody.extend({
   // Why, for Cuti and Keluar; not kept for the other statuses
   reason: Reason.optional(),
   // The WITA day the status began; today when left out
-  since: z.iso.date().optional(),
+  since: StatusSince.optional(),
 })
   .refine((b) => !isAway(b.status) || !!b.reason, { message: 'Alasan wajib diisi untuk status Cuti dan Keluar', path: ['reason'] })
   .openapi('BulkStatusBody')
@@ -59,6 +59,7 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
       nim: studentProfiles.nim,
       name: users.name,
       status: studentProfiles.status,
+      statusSince: studentProfiles.statusSince,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
@@ -123,7 +124,8 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
       const held = await tx
         .select({ userId: studentProfiles.userId, jurusanId: studentProfiles.jurusanId, level: studentProfiles.level })
         .from(studentProfiles)
-        .where(and(inArray(studentProfiles.userId, back.map((r) => r.userId)), ne(studentProfiles.status, 'keluar'), notInArray(studentProfiles.id, rows.map((r) => r.id))))
+        // Only the rows that change are left out: a Lulus or unchanged row in the selection still holds its program
+        .where(and(inArray(studentProfiles.userId, back.map((r) => r.userId)), ne(studentProfiles.status, 'keluar'), notInArray(studentProfiles.id, changing.map((r) => r.id))))
       const nims = back.filter((r) => held.some((h) => h.userId === r.userId && h.jurusanId === r.jurusanId && h.level === r.level)).map((r) => r.nim).sort()
       if (nims.length) throw sameProgram({ nims })
     }
@@ -161,6 +163,8 @@ export const BulkPlacementBody = z.object({
   ojtPartnerId: OjtPartnerId.optional(),
   supervisorId: z.uuid().nullable().optional(),
   startTraining: z.boolean().optional(),
+  // The day magang started, for startTraining; today when left out
+  since: StatusSince.optional(),
 })
   .refine((b) => b.ojtPartnerId !== undefined || b.supervisorId !== undefined, 'Isi tempat OJT atau dosen pembimbing')
   .refine((b) => !b.startTraining || (!!b.ojtPartnerId && !!b.supervisorId), 'Mulai magang perlu tempat OJT dan dosen pembimbing')
@@ -179,7 +183,7 @@ type Placement = { status?: StudentStatus; ojtPartnerId?: string | null; supervi
  */
 export async function applyBulkPlacement(
   target: BulkTarget,
-  input: Omit<Placement, 'status'> & { startTraining?: boolean },
+  input: Omit<Placement, 'status'> & { startTraining?: boolean; since?: string },
   actor: Actor,
   supervisorOf?: string,
 ): Promise<{ changed: number }> {
@@ -204,12 +208,15 @@ export async function applyBulkPlacement(
     const changing = rows.filter((r) => keys.some((k) => r[k] !== next[k]))
     if (!changing.length) return { changed: 0 }
 
-    await tx.update(studentProfiles).set({ ...next, ...(next.status ? { statusSince: witaDate(new Date()) } : {}), updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
+    const since = next.status ? { statusSince: input.since ?? witaDate(new Date()) } : undefined
+    await tx.update(studentProfiles).set({ ...next, ...since, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
     for (const r of changing) {
       const changed = keys.filter((k) => r[k] !== next[k])
+      // The day magang started is kept with the status: it becomes the Training date Batalkan lulus puts back
       await recordAudit({
         actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id,
-        before: Object.fromEntries(changed.map((k) => [k, r[k]])), after: Object.fromEntries(changed.map((k) => [k, next[k]])), ip: actor.ip,
+        before: { ...Object.fromEntries(changed.map((k) => [k, r[k]])), ...(since ? { statusSince: r.statusSince } : {}) },
+        after: { ...Object.fromEntries(changed.map((k) => [k, next[k]])), ...since }, ip: actor.ip,
       }, tx)
     }
     return { changed: changing.length }

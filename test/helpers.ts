@@ -142,7 +142,7 @@ export async function makeStudent(opts: {
       statusSince: opts.statusSince,
       alumniStatus: opts.alumniStatus,
       // A Status alumni always has a day, and Landbase and Onboard a workplace (database checks)
-      alumniSince: opts.alumniSince ?? (opts.alumniStatus ? '2027-01-01' : undefined),
+      alumniSince: opts.alumniSince ?? (opts.alumniStatus ? '2026-01-01' : undefined),
       workplace: opts.workplace ?? (opts.alumniStatus === 'landbase' || opts.alumniStatus === 'on_board' ? 'Hotel A' : undefined),
     })
     .returning({ id: studentProfiles.id })

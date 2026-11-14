@@ -10,6 +10,8 @@ const schema = z.object({
   APP_ORIGIN: z.string().refine((v) => URL.canParse(v) && new URL(v).origin === v, 'must be a bare origin like https://siakad.example.id'),
   UPLOAD_DIR: z.string().min(1).default('./uploads'),
   PORT: z.coerce.number().int().positive().default(3000),
+  // Unset listens on every interface, which the container needs; dev and the practice copy set 127.0.0.1
+  LISTEN_HOST: z.string().optional().transform((v) => v || undefined),
   COOKIE_SECURE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),

@@ -1,6 +1,7 @@
 import { count, desc, eq } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import type { Actor } from '../../types.ts'
@@ -17,6 +18,15 @@ export type Term = z.infer<typeof Term>
 
 const notFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
 const exists = () => new AppError(409, 'TERM_EXISTS', 'Semester ini sudah ada')
+
+// The active semester, share-locked until the transaction ends, so it stays active while a run depends on it. A read
+// that waited on an Aktifkan finds the old row no longer active and can't see the new one yet (Postgres re-checks the
+// locked row only), so one more read, with a fresh snapshot, sees the semester that was just activated.
+export async function lockActiveTerm(tx: DbOrTx): Promise<typeof terms.$inferSelect | undefined> {
+  const read = () => tx.select().from(terms).where(eq(terms.isActive, true)).for('share')
+  const [active] = await read()
+  return active ?? (await read())[0]
+}
 
 // Terms in time order: ganjil comes before genap of the same academic year
 export const termRank = (t: { academicYear: number; kind: string }): number => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)

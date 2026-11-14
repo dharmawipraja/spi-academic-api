@@ -4,6 +4,7 @@
 import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
@@ -75,7 +76,7 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'lulus_paid_tuition_unpaid' || state === 'round_ready_tuition_unpaid') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { paidAmount: 500 } }), 'koreksi bayar')
   if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut') await act('tidak_ikut', { reason: 'Kerja' })
   if (state === 'lulus_keluar_wisuda') await ok(call(app, 'POST', `/api/graduation-candidates/${ctx.candidateId}/remove`, { cookie: staf, json: { reason: 'Salah unggah' } }), 'keluarkan')
-  if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2027-01-05' } }), 'alumni')
+  if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
   if (state === 'lulus_closed_round') await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
   return ctx
 }
@@ -85,9 +86,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
   switch (a.do) {
     case 'status': {
       const reason = a.reason ? 'Alasan uji' : undefined
+      const since = a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : undefined
       return a.via === 'bulk'
-        ? post('/api/students/bulk-status', { target: { ids: [c.profileId] }, status: a.to, reason })
-        : call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { status: a.to, statusReason: reason } })
+        ? post('/api/students/bulk-status', { target: { ids: [c.profileId] }, status: a.to, reason, since })
+        : call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { status: a.to, statusReason: reason, statusSince: since } })
     }
     case 'mulai_magang': return post('/api/students/bulk-placement', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, supervisorId: (await q(sql`select id from users where name = 'Dosen Pembimbing'`))[0].id, startTraining: true })
     case 'upload': return upload(c.staf, c.profileId)
@@ -96,7 +98,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'keluarkan': return post(`/api/graduation-candidates/${c.candidateId}/remove`, { reason: 'Salah unggah' })
     case 'batal_keluar_wisuda': return post('/api/graduation-candidates/cancel-removal', { studentProfileId: c.profileId })
     case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`)
-    case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: '2027-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
+    case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : '2026-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
     case 'lanjut_program': return post(`/api/students/${c.profileId}/continue`, { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027 })
     case 'ubah_program': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { level: 'd2' } })
     case 'ojt_by_dosen': return post('/api/me/supervised-students/bulk-placement', { ids: [c.profileId], ojtPartnerId: c.partnerB }, a.whose === 'own' ? c.dosenOwn : c.dosenOther)

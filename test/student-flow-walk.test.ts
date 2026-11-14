@@ -78,6 +78,10 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [5, 'buat-kelas-kuliah', async () => post('/api/class-offerings/generate', {
         termId: pick([termNow, termNow, termNext, termPast])!.id,
         cohorts: [...new Set([pick(kelas)!.id, pick(kelas)!.id, pick(kelas)!.id])].map((cohortId) => ({ cohortId, semester: 1 })) })],
+      // Staff add a student to a class by hand, now and then one of another kelas (a retake); the class rule allows that
+      [4, 'hand-add', async () => { const s = pick(await students()); const k = pick(kelas); if (!s || !k) return
+        const o = pick(await q(sql`select id from class_offerings where cohort_id = ${k.id}`)); if (!o) return
+        return post(`/api/class-offerings/${o.id}/enrollments`, { studentProfileId: s.id }) }],
       [3, 'dosen-off-on', async () => call(app, 'PATCH', `/api/users/${dosen2.id}`, { cookie: admin, json: { isActive: r() < 0.5 } })],
       [8, 'status', async () => { const s = pick(await students()); if (!s) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!
         return patch(`/api/students/${s.id}`, { status: st, ...(r() < 0.8 ? { statusReason: reason() || undefined } : {}), ...(r() < 0.3 ? { statusSince: '2026-01-15' } : {}), ...(r() < 0.4 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
@@ -112,7 +116,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [6, 'close-round', async () => { const o = await openRound(); if (!o) return; return post(`/api/graduation-rounds/${o.id}/close`) }],
       [5, 'alumni', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         const st = pick(['alumni', 'landbase', 'on_board', null])
-        return post('/api/students/alumni-status', { target: { ids }, alumniStatus: st, workplace: st === 'landbase' || st === 'on_board' ? 'Hotel X' : null, since: st ? '2027-01-05' : null }) }],
+        return post('/api/students/alumni-status', { target: { ids }, alumniStatus: st, workplace: st === 'landbase' || st === 'on_board' ? 'Hotel X' : null, since: st ? '2026-01-05' : null }) }],
       [5, 'lanjut-program', async () => { const s = pick((await students()).filter((x) => r() < 0.3 || x.status === 'lulus')); if (!s) return
         return post(`/api/students/${s.id}/continue`, { level: pick(['d1', 'd2', 'd3']), jurusanId: pick([fbs, hk]), intakeYear: 2027 }) }],
       // Between semesters staff switch the old one off before the next is active; kelas moves and Buat kelas kuliah wait

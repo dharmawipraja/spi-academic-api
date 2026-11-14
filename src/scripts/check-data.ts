@@ -3,15 +3,15 @@
 import * as Sentry from '@sentry/node'
 import { sql } from 'drizzle-orm'
 import type { db as Db } from '../db/client.ts'
-import { checkData } from '../db/invariants.ts'
-import type { RuleResult } from '../db/invariants.ts'
+import { RULES, checkData } from '../db/invariants.ts'
+import type { Rule, RuleResult } from '../db/invariants.ts'
 
 // A broken rule is reported by name and count only (no student data leaves the server) and fails the run, so Coolify's
 // "Scheduled task failure" fires too
-export async function runCheck(db: typeof Db, report: (message: string) => void): Promise<{ exitCode: number; results: RuleResult[] }> {
+export async function runCheck(db: typeof Db, report: (message: string) => void, rules: Rule[] = RULES): Promise<{ exitCode: number; results: RuleResult[] }> {
   const results = await db.transaction(async (tx) => {
     await tx.execute(sql`set transaction read only`)
-    return checkData(tx)
+    return checkData(tx, rules)
   })
   const broken = results.filter((r) => r.status === 'broken')
   if (broken.length) report(`Nightly data check: ${broken.length} rule(s) broken: ${broken.map((r) => `${r.name} (${r.count})`).join('; ')}`)

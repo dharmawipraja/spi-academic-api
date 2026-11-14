@@ -226,6 +226,13 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 - The Kelas and Kurikulum import templates say Program and Tahun masuk instead of Jenjang and Angkatan, as the Mahasiswa screens do. A sheet made from an old template is refused with "Kolom ... tidak ada", so staff download the template again.
 - No data needs fixing.
 
+### The walkthrough release
+
+- Deploy the API first, then the web.
+- A Sejak date after today, or before 2000, is now refused everywhere: the form, Ubah status massal, Mulai magang, the import and Status alumni. Staff record a status on the day it starts. Mulai magang now takes the day magang started.
+- Older releases accepted such dates. Before deploying, list them read-only: `select nim, status_since, alumni_since from student_profiles where greatest(status_since, alumni_since) > (now() at time zone 'Asia/Makassar')::date or least(status_since, alumni_since) < '2000-01-01'`. After the deploy, correct each one on the student's record: Ubah status perkuliahan, or Ubah status alumni. The nightly data check reports them until then.
+- The nightly data check no longer reports a kelas kuliah added by hand from another kelas (a retake). Wait for this release before setting up its scheduled task.
+
 ## Backups
 
 | What | When | Where | Kept |
@@ -265,7 +272,7 @@ Set it up once, in Coolify:
 
 1. The API resource → **Scheduled Tasks** → **+ Add**.
 2. **Name** `Pemeriksaan data`. **Command** `node --import ./src/instrument.ts src/scripts/check-data.ts`. **Container** `api`. **Frequency** `0 19 * * *`, which is 03:00 WITA if the server's timezone is the default UTC (Coolify reads the frequency in the server's timezone). Leave **Run in a shell** on and the timeout at 300 seconds.
-3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it.
+3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it. On data from before the flow fixes release, the first run may report Training students without a tempat OJT or pembimbing; give them both on their record, or change their status.
 4. Coolify → Notifications → each channel you use → **Notification events**: turn on **Scheduled task failure**.
 
 A broken rule means data the screens should never have produced. Read the run's output for the rows, find how they got that way in the audit log, and fix the cause before the data. Coolify sends at most one failure notification a day while failures continue. After 10 failed runs in a row it also disables the task, so the check stops: once the cause is fixed, check that the task is still on.

@@ -97,8 +97,9 @@ test('starting magang places In house students and makes them Training, in one a
   expect(await statusOf(onLeave.profileId)).toBe('cuti')
   expect(await placementOf(onLeave.profileId)).toEqual({ ojtPartnerId: null, supervisorId: null })
   const [row] = await audits()
-  expect(row.before).toEqual({ status: 'in_house', ojtPartnerId: null, supervisorId: null })
-  expect(row.after).toEqual({ status: 'training', ojtPartnerId: hotelA.id, supervisorId: dosen.id })
+  // The day magang started goes with the status (today when none is given)
+  expect(row.before).toEqual({ status: 'in_house', ojtPartnerId: null, supervisorId: null, statusSince: null })
+  expect(row.after).toEqual({ status: 'training', ojtPartnerId: hotelA.id, supervisorId: dosen.id, statusSince: witaDate(new Date()) })
 })
 
 test('starting magang needs both a tempat OJT and a pembimbing', async () => {

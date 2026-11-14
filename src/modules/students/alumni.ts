@@ -2,6 +2,7 @@ import { inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import { StatusSince } from '../../lib/fields.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { lockRounds } from '../graduation/rounds.ts'
@@ -17,7 +18,7 @@ export const AlumniStatusBody = z.object({
   // Where the graduate works: required for Landbase and Onboard, null otherwise
   workplace: z.string().trim().min(1).max(200).nullable(),
   // The day it began; null only when the status is taken away
-  since: z.iso.date().nullable(),
+  since: StatusSince.nullable(),
 })
   .refine((b) => (b.alumniStatus === 'landbase' || b.alumniStatus === 'on_board') === (b.workplace !== null), { message: 'Tempat kerja diisi untuk Landbase dan Onboard, dan kosong untuk Alumni', path: ['workplace'] })
   .refine((b) => (b.alumniStatus === null) === (b.since === null), { message: 'Tanggal wajib diisi', path: ['since'] })

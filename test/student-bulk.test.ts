@@ -174,3 +174,13 @@ test('Training in bulk needs a pembimbing who is still an active dosen', async (
   expect((await res.json()).error).toMatchObject({ code: 'NOT_A_LECTURER', details: { nims: ['26FBS1001'] } })
   expect(await statusOf(s.profileId)).toBe('cuti')
 })
+
+// The Lulus record is in the selection but skipped, so it is still the person's record of that program
+test('a Keluar record brought back next to its own Lulus record in the same selection is refused by name', async () => {
+  const cookie = await cookieFor(app)
+  const lulus = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-06-01' })
+  const keluar = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar', statusSince: '2026-01-10', userId: lulus.userId })
+  const res = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [lulus.profileId, keluar.profileId] }, status: 'in_house' } })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error).toMatchObject({ code: 'SAME_PROGRAM', details: { nims: ['25FBS1002'] } })
+})

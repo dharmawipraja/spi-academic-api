@@ -217,6 +217,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `APP_ORIGIN` | api | none | The only Origin allowed on state-changing requests |
 | `UPLOAD_DIR` | api | `./uploads` | Where uploads are written (`/data/uploads` in production) |
 | `PORT` | api | `3000` | API port |
+| `LISTEN_HOST` | api | unset | The address the API listens on. Unset means every interface, which the container needs. `pnpm dev` and the practice copy set `127.0.0.1`, so other machines on the same Wi-Fi can't reach them |
 | `COOKIE_SECURE` | api | `true` | `false` only for local http dev |
 | `SESSION_TTL_DAYS` | api | `7` | Session lifetime, extended while in use |
 | `LOG_LEVEL` | api | `info` | Pino level |
