@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
+import { checkData } from '../src/db/invariants.ts'
 
 const app = createApp()
 const SEEDS = Number(process.env.WALK_SEEDS ?? 3)
@@ -23,50 +24,7 @@ const rng = (seed: number) => () => {
 type Row = Record<string, any>
 const q = async (s: ReturnType<typeof sql>): Promise<Row[]> => [...(await ownerDb.execute(s))] as Row[]
 
-// Each returns the rows that break a rule; all must stay empty
-const RULES: Record<string, () => Promise<Row[]>> = {
-  'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus': () => q(sql`
-    select p.nim, p.study_status, c.status from student_profiles p full join graduation_candidates c on c.student_profile_id = p.id
-    where (p.study_status = 'lulus') <> (c.id is not null)`),
-  'a candidate still calon, wisuda or tidak_ikut inside a closed round': () => q(sql`
-    select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
-    where r.closed_at is not null and c.status <> 'sudah_diwisuda'`),
-  'sudah_diwisuda outside a closed round': () => q(sql`
-    select c.id from graduation_candidates c left join graduation_rounds r on r.id = c.round_id
-    where c.status = 'sudah_diwisuda' and (r.id is null or r.closed_at is null)`),
-  'Wisuda or Sudah diwisuda without the wisuda fee ticked': () => q(sql`
-    select id, status from graduation_candidates where status in ('wisuda', 'sudah_diwisuda') and fee_paid_at is null`),
-  'a student who went through a closed round but has no Status alumni': () => q(sql`
-    select distinct p.nim from graduation_results g join student_profiles p on p.id = g.student_profile_id where p.alumni_status is null`),
-  'a round result that disagrees with the candidate (diwisuda in the results, something else now)': () => q(sql`
-    select p.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
-    join student_profiles p on p.id = c.student_profile_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'`),
-  'Training without a tempat OJT or a pembimbing': () => q(sql`
-    select nim from student_profiles where study_status = 'training' and (ojt_partner_id is null or supervisor_id is null)`),
-  'a reason kept on a status that is not Cuti or Keluar': () => q(sql`
-    select nim, study_status from student_profiles where status_reason is not null and study_status not in ('cuti', 'keluar')`),
-  'Lulus with no day': () => q(sql`select nim from student_profiles where study_status = 'lulus' and status_since is null`),
-  'one person with two profiles in In house, Training or Cuti': () => q(sql`
-    select user_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by user_id having count(*) > 1`),
-  'one NIM held by two people': () => q(sql`select nim from student_profiles group by nim having count(distinct user_id) > 1`),
-  'Training under a pembimbing who is not an active dosen': () => q(sql`
-    select p.nim from student_profiles p where p.study_status = 'training' and not exists (
-      select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)`),
-  'a class of the term under way, or a later one, held in a kelas the student is not in': () => q(sql`
-    select p.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
-    where t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
-    and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)`),
-  'two classes of one course in one term for one student': () => q(sql`
-    select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1`),
-  'a student in two kelas at once, or in a kelas of another program': () => q(sql`
-    select p.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id where m.ended_at is null
-    and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year
-      or exists (select 1 from cohort_memberships o where o.student_profile_id = m.student_profile_id and o.ended_at is null and o.id <> m.id))`),
-  'a student changed without an audit row': () => q(sql`
-    select p.nim from student_profiles p where p.updated_at > p.created_at
-    and not exists (select 1 from audit_logs a where a.entity_id = p.id::text and a.entity_type = 'student')
-    and not exists (select 1 from graduation_candidates c join audit_logs a on a.entity_id = c.id::text where c.student_profile_id = p.id)`),
-}
+// The rules themselves are in src/db/invariants.ts, shared with the nightly check on production
 
 test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () => {
   const tally = new Map<string, number>()
@@ -183,9 +141,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       const where = `seed ${seed} step ${step} ${name} -> ${res.status}`
       tally.set(`${name} ${res.status}`, (tally.get(`${name} ${res.status}`) ?? 0) + 1)
       if (res.status >= 500 && res.status !== 503) throw new Error(`${where}: ${await res.text()}`)
-      for (const [rule, broken] of Object.entries(RULES)) {
-        const rows = await broken()
-        if (rows.length) throw new Error(`${where} broke the rule: ${rule}\n${JSON.stringify(rows.slice(0, 3))}`)
+      for (const r of await checkData(ownerDb)) {
+        if (r.status === 'broken') throw new Error(`${where} broke the rule: ${r.name}\n${JSON.stringify(r.sample)}`)
       }
     }
     for (const s of await q(sql`select p.study_status || coalesce('/' || c.status::text, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p left join graduation_candidates c on c.student_profile_id = p.id`)) reached.add(s.k)

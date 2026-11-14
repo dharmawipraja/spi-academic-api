@@ -1,0 +1,37 @@
+// The nightly data check (deploy/README.md, Nightly data check): the mahasiswa flow's rules, read-only on the live
+// database. In the API container: node --import ./src/instrument.ts src/scripts/check-data.ts
+import * as Sentry from '@sentry/node'
+import { sql } from 'drizzle-orm'
+import type { db as Db } from '../db/client.ts'
+import { checkData } from '../db/invariants.ts'
+import type { RuleResult } from '../db/invariants.ts'
+
+// A broken rule is reported by name and count only (no student data leaves the server) and fails the run, so Coolify's
+// "Scheduled task failure" fires too
+export async function runCheck(db: typeof Db, report: (message: string) => void): Promise<{ exitCode: number; results: RuleResult[] }> {
+  const results = await db.transaction(async (tx) => {
+    await tx.execute(sql`set transaction read only`)
+    return checkData(tx)
+  })
+  const broken = results.filter((r) => r.status === 'broken')
+  if (broken.length) report(`Nightly data check: ${broken.length} rule(s) broken: ${broken.map((r) => `${r.name} (${r.count})`).join('; ')}`)
+  return { exitCode: broken.length ? 1 : 0, results }
+}
+
+if (import.meta.main) {
+  const { db } = await import('../db/client.ts')
+  let exitCode = 1
+  try {
+    const run = await runCheck(db, (message) => Sentry.captureMessage(message, 'error'))
+    // The run's own log, for whoever looks into it: up to three offending rows per broken rule
+    for (const r of run.results) console.log(JSON.stringify({ rule: r.name, status: r.status, count: r.count, ...(r.sample.length ? { sample: r.sample } : {}) }))
+    exitCode = run.exitCode
+  } catch (err) {
+    console.error(err)
+    Sentry.captureException(err)
+  } finally {
+    await Sentry.flush(5000)
+    await db.$client.end()
+  }
+  process.exit(exitCode)
+}

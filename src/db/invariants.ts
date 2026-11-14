@@ -1,0 +1,68 @@
+import { sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import type { DbOrTx } from './client.ts'
+
+// The mahasiswa flow's rules, each a query for the rows that break it: zero rows is a pass. The random walk test checks
+// them after every step, and src/scripts/check-data.ts runs them every night on production. A rule that only holds
+// while a semester is active is reported as skipped without one, never as a pass.
+export type Rule = { name: string; needsActiveTerm?: boolean; broken: SQL }
+
+export const RULES: Rule[] = [
+  { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
+    select p.nim, p.study_status, c.status from student_profiles p full join graduation_candidates c on c.student_profile_id = p.id
+    where (p.study_status = 'lulus') <> (c.id is not null)` },
+  { name: 'a candidate still calon, wisuda or tidak_ikut inside a closed round', broken: sql`
+    select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
+    where r.closed_at is not null and c.status <> 'sudah_diwisuda'` },
+  { name: 'sudah_diwisuda outside a closed round', broken: sql`
+    select c.id from graduation_candidates c left join graduation_rounds r on r.id = c.round_id
+    where c.status = 'sudah_diwisuda' and (r.id is null or r.closed_at is null)` },
+  { name: 'Wisuda or Sudah diwisuda without the wisuda fee ticked', broken: sql`
+    select id, status from graduation_candidates where status in ('wisuda', 'sudah_diwisuda') and fee_paid_at is null` },
+  { name: 'a student who went through a closed round but has no Status alumni', broken: sql`
+    select distinct p.nim from graduation_results g join student_profiles p on p.id = g.student_profile_id where p.alumni_status is null` },
+  { name: 'a round result that disagrees with the candidate (diwisuda in the results, something else now)', broken: sql`
+    select p.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
+    join student_profiles p on p.id = c.student_profile_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
+  { name: 'Training without a tempat OJT or a pembimbing', broken: sql`
+    select nim from student_profiles where study_status = 'training' and (ojt_partner_id is null or supervisor_id is null)` },
+  { name: 'a reason kept on a status that is not Cuti or Keluar', broken: sql`
+    select nim, study_status from student_profiles where status_reason is not null and study_status not in ('cuti', 'keluar')` },
+  { name: 'Lulus with no day', broken: sql`select nim from student_profiles where study_status = 'lulus' and status_since is null` },
+  { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
+    select user_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by user_id having count(*) > 1` },
+  { name: 'one NIM held by two people', broken: sql`select nim from student_profiles group by nim having count(distinct user_id) > 1` },
+  { name: 'Training under a pembimbing who is not an active dosen', broken: sql`
+    select p.nim from student_profiles p where p.study_status = 'training' and not exists (
+      select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)` },
+  { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
+    select p.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
+    where t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
+    and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)` },
+  { name: 'two classes of one course in one term for one student', broken: sql`
+    select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1` },
+  { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
+    select p.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id where m.ended_at is null
+    and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year
+      or exists (select 1 from cohort_memberships o where o.student_profile_id = m.student_profile_id and o.ended_at is null and o.id <> m.id))` },
+  { name: 'a student changed without an audit row', broken: sql`
+    select p.nim from student_profiles p where p.updated_at > p.created_at
+    and not exists (select 1 from audit_logs a where a.entity_id = p.id::text and a.entity_type = 'student')
+    and not exists (select 1 from graduation_candidates c join audit_logs a on a.entity_id = c.id::text where c.student_profile_id = p.id)` },
+]
+
+export type RuleResult = { name: string; status: 'pass' | 'broken' | 'skipped'; count: number; sample: Record<string, unknown>[] }
+
+export async function checkData(db: DbOrTx): Promise<RuleResult[]> {
+  const [active] = [...(await db.execute(sql`select 1 from terms where is_active`))]
+  const results: RuleResult[] = []
+  for (const rule of RULES) {
+    if (rule.needsActiveTerm && !active) {
+      results.push({ name: rule.name, status: 'skipped', count: 0, sample: [] })
+      continue
+    }
+    const rows = [...(await db.execute(rule.broken))] as Record<string, unknown>[]
+    results.push({ name: rule.name, status: rows.length ? 'broken' : 'pass', count: rows.length, sample: rows.slice(0, 3) })
+  }
+  return results
+}

@@ -246,6 +246,7 @@ Two things aren't in any backup:
 - UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
 - Coolify notifications: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
 - Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` on the web resource.
+- The nightly data check (below): a scheduled task that reports broken flow rules to Sentry and fails in Coolify.
 - Logs: each resource's Logs tab in Coolify. For the API, that tab only goes back to the last deploy. The API also writes its log to daily files in the stack's `logs` volume, and those survive deploys. `info.<date>.<n>.log` has every line, and `error.<date>.<n>.log` has only the errors. Dates are UTC days. A file also rolls over at 20 MB, and the newest 14 of each kind are kept. To read them, open Coolify → Servers → Terminal:
 
   ```sh
@@ -255,6 +256,20 @@ Two things aren't in any backup:
   ```
 
   The files hold user IDs, so they're left out of the backups on purpose. Don't add a backup schedule to this volume.
+
+### Nightly data check
+
+`src/scripts/check-data.ts` runs the mahasiswa flow's rules (`src/db/invariants.ts`, the same ones the random walk test checks after every step) read-only against the live database. A broken rule, for example a Training student with no pembimbing, goes to Sentry by rule name and count only (no student data), and the run fails. Each run's output in Coolify lists every rule as pass, broken or skipped, with up to three offending rows per broken rule. The rule about kelas kuliah is skipped while no semester is active.
+
+Set it up once, in Coolify:
+
+1. The API resource → **Scheduled Tasks** → **+ Add**.
+2. **Name** `Pemeriksaan data`. **Command** `node --import ./src/instrument.ts src/scripts/check-data.ts`. **Container** `api`. **Frequency** `0 19 * * *`, which is 03:00 WITA if the server's timezone is the default UTC (Coolify reads the frequency in the server's timezone). Leave **Run in a shell** on and the timeout at 300 seconds.
+3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it.
+4. Coolify → Notifications → each channel you use → **Notification events**: turn on **Scheduled task failure**.
+
+A broken rule means data the screens should never have produced. Read the run's output for the rows, find how they got that way in the audit log, and fix the cause before the data. Coolify sends at most one failure notification a day while failures continue. After 10 failed runs in a row it also disables the task, so the check stops: once the cause is fixed, check that the task is still on.
+
 
 ## Restore
 
