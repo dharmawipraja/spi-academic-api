@@ -1,0 +1,45 @@
+// Writes docs/usability/aturan-alur-mahasiswa.md from the two tables the tests run, so the document Staf Akademik
+// signs off can't drift from what is tested. Run from academic-api after changing a table:
+//   node test/render-rule-tables.ts
+import { writeFileSync } from 'node:fs'
+import { PERMISSIONS } from './permission-table.ts'
+import { ROWS } from './transition-table.ts'
+import type { Action } from './transition-table.ts'
+
+const SECTION: Record<Action['do'], string> = {
+  status: 'Status perkuliahan', mulai_magang: 'Magang', ojt_by_dosen: 'Magang', upload: 'Lulus (syarat lulus: laporan akhir)', batalkan_lulus: 'Batalkan lulus',
+  wisuda: 'Status wisuda', keluarkan: 'Status wisuda', batal_keluar_wisuda: 'Status wisuda', tutup: 'Tutup gelombang', alumni: 'Status alumni',
+  lanjut_program: 'Program', ubah_program: 'Program',
+}
+const ROLE: Record<string, string> = { admin_sistem: 'Admin Sistem', staf_akademik: 'Staf Akademik', dosen: 'Dosen', pimpinan: 'Pimpinan', mahasiswa: 'Mahasiswa', calon_mahasiswa: 'Calon mahasiswa' }
+const cell = (s: string) => s.replace(/\|/g, '/')
+
+const lines = [
+  '# Aturan alur mahasiswa: untuk diperiksa Staf Akademik',
+  '',
+  'Setiap baris adalah satu keadaan mahasiswa, satu tindakan, dan hasil yang seharusnya terjadi di aplikasi. Semua baris sudah diuji otomatis dan aplikasi berperilaku persis seperti tertulis. Yang perlu diperiksa: apakah hasil itu memang benar menurut cara kerja SPI.',
+  '',
+  'Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang benar di Catatan. Baris bertanda ⚠ belum punya dasar keputusan tertulis, jadi mohon perhatian khusus.',
+  '',
+]
+let section = ''
+ROWS.forEach((r, i) => {
+  if (SECTION[r.action.do] !== section) {
+    section = SECTION[r.action.do]
+    lines.push('', `## ${section}`, '', '| No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |', '|---|---|---|---|---|---|---|')
+  }
+  const flag = /to confirm/.test(r.source) ? '⚠ ' : ''
+  lines.push(`| ${i + 1} | ${cell(r.situasi)} | ${cell(r.aksi)} | ${r.oleh} | ${flag}${cell(r.hasil)} | | |`)
+})
+
+lines.push('', '## Siapa boleh melakukan apa', '', 'Pengguna dengan peran lain mendapat penolakan. Pimpinan dan calon mahasiswa belum punya tugas di rilis 1, dan mahasiswa belum masuk aplikasi.', '')
+const groups = new Map<string, string[]>()
+for (const p of PERMISSIONS) {
+  const who = p.roles === 'anyone' ? 'Siapa saja' : p.roles === 'signed-in' ? 'Semua pengguna yang sudah masuk' : p.roles.map((r) => ROLE[r]).join(', ')
+  groups.set(who, [...(groups.get(who) ?? []), p.label])
+}
+for (const [who, labels] of groups) lines.push(`**${who}:** ${labels.join(' · ')}`, '')
+
+lines.push('---', '', 'Dasar keputusan tiap baris tercatat di `academic-api/test/transition-table.ts` dan `test/permission-table.ts`. Setelah ada perubahan, buat ulang dokumen ini dengan `node test/render-rule-tables.ts`.', '')
+writeFileSync('docs/usability/aturan-alur-mahasiswa.md', lines.join('\n'))
+console.log(`${ROWS.length} baris alur, ${PERMISSIONS.length} tindakan`)
