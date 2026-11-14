@@ -33,12 +33,6 @@ const ANGKATAN = 'Angkatan harus angka 1-999, contoh 25'
 export const Angkatan = z.number(ANGKATAN).int(ANGKATAN).min(1, ANGKATAN).max(999, ANGKATAN)
 export const AngkatanCell = z.coerce.number(ANGKATAN).pipe(Angkatan)
 
-export const LevelCell = z
-  .string()
-  .transform((v) => v.trim().toLowerCase())
-  .pipe(z.enum(LEVELS, 'Jenjang harus D1, D2 atau D3'))
-  .transform((v): Level => v)
-
 export const YearCell = z.coerce.number('Tahun tidak valid').int('Tahun tidak valid').min(2000, 'Tahun tidak valid').max(2100, 'Tahun tidak valid')
 
 export const ProgramCell = z

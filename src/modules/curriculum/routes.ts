@@ -31,7 +31,7 @@ const saveRoute = createRoute({
   responses: {
     200: { content: json(CurriculumPackage), description: 'Paket kurikulum disimpan' },
     ...authErrors,
-    400: errors('Semester melebihi jumlah semester jenjang'),
+    400: errors('Semester melebihi jumlah semester program'),
     404: errors('Jurusan atau mata kuliah tidak ditemukan'),
     422: errors('Data tidak valid'),
   },

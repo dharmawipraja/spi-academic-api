@@ -15,7 +15,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../curriculum/sche
 import { jurusan } from '../jurusan/schema.ts'
 import { cohortMemberships, studentProfiles, studentStatusEnum } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { Term, termRank, termView } from '../terms/service.ts'
+import { Term, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
@@ -116,6 +116,11 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
   return db.transaction(async (tx) => {
     const [thisTerm] = await tx.select().from(terms).where(eq(terms.id, input.termId)).for('share')
     if (!thisTerm) throw termNotFound()
+    // A term that is already over is history: a run there may make missing classes, but takes nobody new into old ones.
+    // Only the active term says which are over, so a run waits for one; the share lock holds it until this run ends.
+    const [active] = await tx.select().from(terms).where(eq(terms.isActive, true)).for('share')
+    if (!active) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu buat kelas kuliah.')
+    const pastTerm = termRank(thisTerm) < termRank(active)
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
@@ -127,9 +132,6 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       .for('update', { of: cohorts })
     const byId = new Map(locked.map((c) => [c.id, c]))
     if (byId.size !== new Set(ids).size) throw cohortNotFound()
-    // A term that is already over is history: a run there may make missing classes, but takes nobody new into old ones
-    const [active] = await tx.select().from(terms).where(eq(terms.isActive, true))
-    const pastTerm = !!active && termRank(thisTerm) < termRank(active)
 
     const items: GenerateClassesResult['items'] = []
     for (const { cohortId, semester } of input.cohorts) {
@@ -137,7 +139,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const result = { cohort: { id: c.id, name: cohortName(c) }, semester, offeringsCreated: 0, enrollmentsCreated: 0 }
       const skip = (skipped: string) => items.push({ ...result, skipped })
 
-      if (semester > LEVEL_SEMESTERS[c.level as Level]) { skip('Semester melebihi jumlah semester jenjang'); continue }
+      if (semester > LEVEL_SEMESTERS[c.level as Level]) { skip('Semester melebihi jumlah semester program'); continue }
       const pkgCourses = await tx
         .select({ courseId: curriculumPackageCourses.courseId })
         .from(curriculumPackages)

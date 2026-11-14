@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { LevelCell, YearCell } from '../../lib/fields.ts'
+import { ProgramCell, YearCell } from '../../lib/fields.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
@@ -28,7 +28,7 @@ export type Cohort = z.infer<typeof Cohort>
 const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const exists = () => new AppError(409, 'COHORT_EXISTS', 'Kelas ini sudah ada')
 const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau kelas kuliah')
-const OUT_OF_RANGE = 'Semester melebihi jumlah semester jenjang'
+const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
 export const cohortName = (c: { jurusanCode: string; level: Level; intakeYear: number; label: string }) =>
@@ -134,8 +134,8 @@ export async function deleteCohort(id: string, actor: Actor): Promise<void> {
 
 export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
-  { key: 'level', header: 'Jenjang', example: 'D2' },
-  { key: 'intakeYear', header: 'Angkatan', example: '2026' },
+  { key: 'level', header: 'Program', example: 'D2' },
+  { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
   { key: 'label', header: 'Kelas', example: 'A', text: true },
   { key: 'currentSemester', header: 'Semester Berjalan', example: '1' },
 ]
@@ -143,7 +143,7 @@ export const COHORT_COLUMNS: readonly Column[] = [
 const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
 const RowSchema = z.object({
   jurusan: z.string().trim().toUpperCase().min(1),
-  level: LevelCell,
+  level: ProgramCell,
   intakeYear: YearCell,
   label: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,3}$/, 'Kelas harus 1 sampai 3 huruf atau angka'),
   currentSemester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),

@@ -3,11 +3,13 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 const N = Number(process.env.RACE_N ?? 4)
+// Each round builds its own students, so a long run (RACE_N=30) needs more than vitest's 5 s
+const TIMEOUT = 10_000 + N * 2_000
 const count = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))].length
 const underInactiveDosen = sql`select p.nim from student_profiles p where p.study_status = 'training' and not exists (
   select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)`
@@ -35,7 +37,7 @@ test(`magang never starts under a dosen who is switched off or loses the role at
     expect(one.map((r) => r.status).filter((c) => c === 200)).toHaveLength(1)
   }
   expect(await count(underInactiveDosen)).toBe(0)
-})
+}, TIMEOUT)
 
 test(`Tutup gelombang and a wisuda action on the same students never deadlock (x${N})`, async () => {
   const one = await cookieFor(app)
@@ -57,4 +59,27 @@ test(`Tutup gelombang and a wisuda action on the same students never deadlock (x
     expect(await count(sql`select 1 from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.id = ${round.id} and c.status <> 'sudah_diwisuda'`)).toBe(0)
   }
   expect(await count(sql`select 1 from graduation_results g join student_profiles p on p.id = g.student_profile_id where p.alumni_status is null`)).toBe(0)
-})
+}, TIMEOUT)
+
+test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the student only in the new kelas's classes (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const courseIds = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
+  await makePackage({ semester: 1, courseIds })
+  for (let i = 0; i < N; i++) {
+    // A kelas label is at most 3 characters: base 36 keeps it there up to 1,296 rounds
+    const tag = i.toString(36).toUpperCase().padStart(2, '0')
+    const a = await makeCohort({ intakeYear: 2026, label: `A${tag}` })
+    const b = await makeCohort({ intakeYear: 2026, label: `B${tag}` })
+    await call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: b.id, semester: 1 }] } })
+    const s = await makeStudent({ cohortId: a.id, nim: `26FBS7${String(i).padStart(4, '0')}` })
+    // Kelas A has no classes yet: the run makes them while the student is leaving A
+    const [gen, move] = await Promise.all([
+      call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: a.id, semester: 1 }] } }),
+      call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: two, json: { cohortId: b.id } }),
+    ])
+    expect([gen.status, move.status], `${await gen.clone().text()} ${await move.clone().text()}`).toEqual([200, 200])
+    expect(await count(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.cohort_id = ${a.id}`)).toBe(0)
+  }
+}, TIMEOUT)

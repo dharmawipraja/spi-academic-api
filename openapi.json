@@ -1323,6 +1323,24 @@
           "location"
         ]
       },
+      "RoundUpdated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RoundSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "joined": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "joined"
+            ]
+          }
+        ]
+      },
       "RoundCloseResult": {
         "type": "object",
         "properties": {
@@ -2957,6 +2975,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -3119,6 +3138,16 @@
                   "required": [
                     "user"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -3315,6 +3344,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -3356,10 +3386,9 @@
           },
           {
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 2100
             },
             "required": false,
             "name": "intakeYear",
@@ -3474,7 +3503,7 @@
             }
           },
           "400": {
-            "description": "Semester melebihi jumlah semester jenjang",
+            "description": "Semester melebihi jumlah semester program",
             "content": {
               "application/json": {
                 "schema": {
@@ -3589,7 +3618,7 @@
             }
           },
           "400": {
-            "description": "Semester melebihi jumlah semester jenjang",
+            "description": "Semester melebihi jumlah semester program",
             "content": {
               "application/json": {
                 "schema": {
@@ -3825,6 +3854,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -4025,6 +4064,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -4047,6 +4096,16 @@
           },
           "404": {
             "description": "Semester atau kelas tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Belum ada semester aktif (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4083,6 +4142,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -4466,6 +4526,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -4715,6 +4785,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -4840,6 +4911,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -4941,6 +5022,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Course"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -5172,6 +5263,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -5250,6 +5351,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -5411,7 +5513,7 @@
             }
           },
           "400": {
-            "description": "Semester melebihi jumlah semester jenjang",
+            "description": "Semester melebihi jumlah semester program",
             "content": {
               "application/json": {
                 "schema": {
@@ -5557,6 +5659,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -5707,6 +5819,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -5847,6 +5960,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EmployeeCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6092,6 +6215,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -6245,6 +6378,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6456,6 +6599,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -6533,6 +6686,16 @@
         "responses": {
           "204": {
             "description": "Mahasiswa dikeluarkan dari wisuda"
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "description": "Belum masuk",
@@ -6620,6 +6783,16 @@
           "204": {
             "description": "Mahasiswa kembali ke Training, data wisudanya dihapus dan laporannya dibuang dari Drive"
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -6705,6 +6878,16 @@
         "responses": {
           "204": {
             "description": "Keluar wisuda dibatalkan: mahasiswa kembali Bisa wisuda, di gelombang yang terbuka atau menunggu gelombang berikutnya"
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "description": "Belum masuk",
@@ -6800,6 +6983,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GraduationCandidate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6970,6 +7163,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -7077,11 +7280,21 @@
         },
         "responses": {
           "200": {
-            "description": "Gelombang diperbarui",
+            "description": "Gelombang diperbarui; joined: berapa mahasiswa yang menunggu masuk gelombang ini karena batas bayarnya dimundurkan",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundSummary"
+                  "$ref": "#/components/schemas/RoundUpdated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -7203,6 +7416,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -7278,6 +7501,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -7346,6 +7579,16 @@
           },
           "409": {
             "description": "Gelombang sudah ditutup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -7436,6 +7679,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -7455,6 +7708,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -7561,6 +7815,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -7653,6 +7917,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Jurusan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -7801,6 +8075,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -8078,6 +8353,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -8136,6 +8421,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -8313,6 +8599,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -8539,6 +8826,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Partner"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -8828,6 +9125,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -9383,6 +9681,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -9448,7 +9756,7 @@
             }
           },
           "400": {
-            "description": "Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah",
+            "description": "Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED), atau data Keluar yang kembali ke program yang sudah dimiliki orang itu (SAME_PROGRAM); details.nims berisi NIM-nya dan tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -9527,6 +9835,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AlumniStatusResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -9859,7 +10177,7 @@
             }
           },
           "409": {
-            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)",
+            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus (STATUS_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9933,6 +10251,16 @@
           },
           "404": {
             "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -10147,6 +10475,16 @@
               }
             }
           },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -10225,6 +10563,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -10330,6 +10669,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Term"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -10630,6 +10979,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
+              "maximum": 1000000,
               "default": 1
             },
             "required": false,
@@ -10797,6 +11147,16 @@
                     "user",
                     "temporaryPassword"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

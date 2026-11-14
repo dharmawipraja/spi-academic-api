@@ -26,6 +26,12 @@ export function createApp(): OpenAPIHono<AppEnv> {
   const app = createRouter().basePath('/api')
   app.use(requestId())
   app.use(accessLog)
+  // TRACE and the like are never used; 405 says so (404 would read as a missing page to a scanner)
+  app.use(async (c, next) => {
+    // A 405 must say what is allowed (RFC 9110); the methods the API uses anywhere is a fair answer for every path
+    if (!USED_METHODS.has(c.req.method)) return c.json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Metode tidak didukung' } }, 405, { Allow: [...USED_METHODS].join(', ') })
+    await next()
+  })
   app.use(originCheck)
   // API responses carry personal data and temporary passwords; routes that need caching set their own header
   app.use(async (c, next) => {
@@ -58,12 +64,41 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.route('/terms', termRoutes)
   app.route('/users', userRoutes)
 
-  app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Tidak ditemukan' } }, 404))
+  // A path the API serves, asked with a method it doesn't serve there, is a 405 that names the ones it does
+  let known: { methods: string[]; pattern: RegExp }[] | undefined
+  const routesByPath = () => {
+    const byPath = new Map<string, Set<string>>()
+    for (const r of app.routes) if (r.method !== 'ALL') byPath.set(r.path, (byPath.get(r.path) ?? new Set()).add(r.method))
+    return [...byPath].map(([path, methods]) => ({ methods: [...methods], pattern: new RegExp(`^${path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/:[^/]+/g, '[^/]+')}$`) }))
+  }
+  app.notFound((c) => {
+    known ??= routesByPath()
+    const hits = known.filter((r) => r.pattern.test(c.req.path))
+    // A static path (/students/import) wins over a parameter one (/students/:id), as in the router
+    const exact = hits.filter((r) => !r.pattern.source.includes('[^/]+'))
+    const allowed = [...new Set((exact.length ? exact : hits).flatMap((r) => r.methods))]
+    if (allowed.length) return c.json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Metode tidak didukung' } }, 405, { Allow: allowed.join(', ') })
+    return c.json({ error: { code: 'NOT_FOUND', message: 'Tidak ditemukan' } }, 404)
+  })
   app.onError(handleError)
   return app
 }
 
+const USED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+
+type Operation = { parameters?: unknown[]; requestBody?: unknown; responses: Record<string, unknown> }
+const errorResponse = (description: string) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } })
+
 export function buildOpenApiDocument(app: OpenAPIHono<AppEnv> = createApp()) {
   app.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', { type: 'apiKey', in: 'cookie', name: 'sid' })
-  return app.getOpenAPI31Document({ openapi: '3.1.0', info: { title: 'SPI Academic API', version: '1.0.0' } })
+  const doc = app.getOpenAPI31Document({ openapi: '3.1.0', info: { title: 'SPI Academic API', version: '1.0.0' } })
+  // Two answers every route can give, added here so no route has to remember them: a body that isn't readable JSON
+  // (400, from the validator) and input that fails its schema (422, from handleError)
+  for (const ops of Object.values(doc.paths ?? {})) {
+    for (const op of Object.values(ops as unknown as Record<string, Operation>)) {
+      if (op.requestBody) op.responses['400'] ??= errorResponse('Isi permintaan tidak bisa dibaca (BAD_REQUEST)')
+      if (op.parameters?.length || op.requestBody) op.responses['422'] ??= errorResponse('Data tidak valid')
+    }
+  }
+  return doc
 }

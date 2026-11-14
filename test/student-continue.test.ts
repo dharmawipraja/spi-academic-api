@@ -88,3 +88,21 @@ test('Lanjut program looks at every record of the person, not only the one click
   expect(await db.select().from(studentProfiles).where(eq(studentProfiles.userId, d1.userId))).toHaveLength(4)
   expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, hk.profileId)))[0].status).toBe('keluar')
 })
+
+test('one record per program for a person, unless they left it, also when a Keluar record comes back', async () => {
+  const d1 = await graduate()
+  const cookie = await cookieFor(app)
+  const p2 = (await (await lanjut(d1.profileId)).json()).id as string
+  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Pindah' }).where(eq(studentProfiles.id, p2))
+  // Lanjut program into D2 FBS again is allowed: the first D2 FBS record was left
+  const p3 = (await (await lanjut(d1.profileId)).json()).id as string
+  await db.update(studentProfiles).set({ status: 'lulus', statusSince: '2028-01-01' }).where(eq(studentProfiles.id, p3))
+  // Bringing the left one back would give the person two D2 FBS records, by the form or in bulk
+  const form = await call(app, 'PATCH', `/api/students/${p2}`, { cookie, json: { status: 'in_house' } })
+  expect([form.status, (await form.json()).error.code]).toEqual([400, 'SAME_PROGRAM'])
+  const bulk = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [p2] }, status: 'in_house' } })
+  // The bulk dialog names who, as for its other refusals
+  expect([bulk.status, (await bulk.json()).error]).toEqual([400, expect.objectContaining({ code: 'SAME_PROGRAM', details: { nims: ['25FBS1001'] } })])
+  // The database holds the rule too
+  await expect(db.update(studentProfiles).set({ status: 'in_house', statusReason: null }).where(eq(studentProfiles.id, p2))).rejects.toMatchObject({ cause: { code: '23505', constraint_name: 'student_profiles_one_per_program' } })
+})

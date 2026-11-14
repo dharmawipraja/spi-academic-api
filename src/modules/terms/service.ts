@@ -7,6 +7,9 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { terms } from './schema.ts'
 
+// Which semesters are over is read from the active one, so what depends on it waits while none is active
+export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TERM', message)
+
 export const Term = z
   .object({ id: z.string(), academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), name: z.string(), isActive: z.boolean() })
   .openapi('Term')

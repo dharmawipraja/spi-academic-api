@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { LevelCell } from '../../lib/fields.ts'
+import { ProgramCell } from '../../lib/fields.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
@@ -24,7 +24,7 @@ export const CurriculumPackage = z.object({
 }).openapi('CurriculumPackage')
 export type CurriculumPackage = z.infer<typeof CurriculumPackage>
 
-const OUT_OF_RANGE = 'Semester melebihi jumlah semester jenjang'
+const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
 type PackageRow = { id: string; level: Level; semester: number; jurusan: { id: string; code: string; name: string } }
@@ -106,7 +106,7 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
 
 export const CURRICULUM_COLUMNS: readonly Column[] = [
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
-  { key: 'level', header: 'Jenjang', example: 'D1' },
+  { key: 'level', header: 'Program', example: 'D1' },
   { key: 'semester', header: 'Semester', example: '1' },
   { key: 'courseCode', header: 'Kode Mata Kuliah', example: 'MK01', text: true },
 ]
@@ -114,7 +114,7 @@ export const CURRICULUM_COLUMNS: readonly Column[] = [
 const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
 const RowSchema = z.object({
   jurusan: z.string().trim().toUpperCase().min(1),
-  level: LevelCell,
+  level: ProgramCell,
   semester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
   courseCode: z.string().trim().toUpperCase().min(1),
 })

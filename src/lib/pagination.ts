@@ -1,7 +1,8 @@
 import { z } from '@hono/zod-openapi'
 
 export const PaginationQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  // Bounded so the offset can never overflow the database's integer
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 })
 

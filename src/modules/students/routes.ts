@@ -64,7 +64,7 @@ const bulkApplyRoute = createRoute({
   responses: {
     200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
     ...authErrors,
-    400: errors('Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    400: errors('Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED), atau data Keluar yang kembali ke program yang sudah dimiliki orang itu (SAME_PROGRAM); details.nims berisi NIM-nya dan tidak ada yang diubah'),
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
   },
@@ -207,7 +207,7 @@ const updateRoute = createRoute({
     400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
-    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, atau statusnya sudah Lulus (STATUS_LOCKED)'),
+    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus (STATUS_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
     422: errors('Data tidak valid'),
   },
 })

@@ -11,7 +11,7 @@ import { ActionResult, CandidateAction, Reason, applyAction, removeCandidate, re
 import { CancelLulusBody, Candidate, cancelLulus, exportCandidates, listCandidates, listWaiting, uploadLaporan } from './candidates.ts'
 import { ClosePreview, CloseResult, closeRound, previewClose } from './close.ts'
 import { MyGraduation, myGraduation } from './me.ts'
-import { RoundInput, RoundList, RoundSummary, createRound, listRounds, updateRound } from './rounds.ts'
+import { RoundInput, RoundList, RoundSummary, RoundUpdated, createRound, listRounds, updateRound } from './rounds.ts'
 import { GraduationStatus } from './status.ts'
 
 // Wisuda is Staf Akademik's work
@@ -43,7 +43,7 @@ const updateRoundRoute = createRoute({
   path: '/{id}',
   request: { params: IdParam, body: { content: json(RoundInput.partial()), required: true } },
   responses: {
-    200: { content: json(RoundSummary), description: 'Gelombang diperbarui' },
+    200: { content: json(RoundUpdated), description: 'Gelombang diperbarui; joined: berapa mahasiswa yang menunggu masuk gelombang ini karena batas bayarnya dimundurkan' },
     ...authErrors,
     404: errors('Gelombang tidak ditemukan'),
     409: errors('Gelombang sudah ditutup, atau nama gelombang sudah dipakai'),

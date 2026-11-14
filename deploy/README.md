@@ -217,6 +217,15 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 - The laporan akhir in Google Drive is now named with the program, for example "24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf". Files uploaded before keep their old name.
 - One thing the screens can't correct: Program or Jurusan entered wrongly on a student who is already Lulus. The form locks both, and Batalkan lulus only works before the wisuda fee is ticked. After that it takes a change in the database by the developer, so check both before the laporan is uploaded.
 
+### The third audit release
+
+- Deploy the API first and wait for it to finish, then the web. The new web shows the number of students a later payment deadline takes in, which the older API doesn't send.
+- Migration 0027 adds a database rule that a person has one record per program (jurusan and level), unless they left it (Keluar). If a person already has two such records, the migrate container fails and the old API keeps running. Check first with `select user_id, jurusan_id, level from student_profiles where study_status <> 'keluar' group by 1, 2, 3 having count(*) > 1`, and correct those rows.
+- The rules that change for staff: Buat kelas kuliah needs an active semester, and so does moving a student who already has kelas kuliah to another kelas. Between semesters, activate the new semester first, then make its classes and move students. A semester can now be switched off (Nonaktifkan) on the Semester page.
+- Admin Sistem no longer sees NIMs on wisuda rows of the audit log, the status filter and search of a Wisuda download, or the Wisuda filter of a Mahasiswa download.
+- The Kelas and Kurikulum import templates say Program and Tahun masuk instead of Jenjang and Angkatan, as the Mahasiswa screens do. A sheet made from an old template is refused with "Kolom ... tidak ada", so staff download the template again.
+- No data needs fixing.
+
 ## Backups
 
 | What | When | Where | Kept |

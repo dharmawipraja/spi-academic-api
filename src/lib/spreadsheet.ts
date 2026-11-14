@@ -34,8 +34,9 @@ const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // A small .xlsx is a zip that can inflate to gigabytes. Count the real inflated bytes with the same zip reader exceljs
 // uses (JSZip), so the guard and the loader cannot read one file two ways. Declared sizes are not trusted.
-// Then take the dropdown, merge and column ranges out of every sheet: exceljs builds an object for each cell such a
-// range covers, so "apply to the whole column" in a 12 KB file costs over 100 MB and freezes the process while it runs.
+// Then take the dropdown, merge and column ranges out of every sheet, and the named ranges out of the workbook: exceljs
+// builds an object for each cell such a range covers, so "apply to the whole column" in a 12 KB file costs over 100 MB
+// and freezes the process while it runs, and one name over A2:Z1048576 costs over 2 GB.
 // The import reads cell values only, so nothing it needs is lost.
 type JSZipStream = {
   on(ev: string, fn: (arg: never) => void): JSZipStream
@@ -65,10 +66,13 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     })
   }
   for (const [path, entry] of Object.entries(zip.files)) {
-    if (entry.dir || !WORKSHEET_ENTRY.test(path)) continue
-    const xml = (await entry.async('string')).replace(RANGE_BLOCKS, '')
+    if (entry.dir) continue
+    const cut = WORKSHEET_ENTRY.test(path) ? { blocks: RANGE_BLOCKS, left: RANGE_LEFT } : WORKBOOK_ENTRY.test(path) ? { blocks: NAME_BLOCKS, left: NAME_LEFT } : null
+    if (!cut) continue
+    const { blocks, left } = cut
+    const xml = (await entry.async('string')).replace(blocks, '')
     // A block the pattern could not cut out whole (never closed, say) is not something Excel saved
-    if (RANGE_LEFT.test(xml)) throw new Error('range-block-left')
+    if (left.test(xml)) throw new Error('range-block-left')
     zip.file(path, xml)
   }
   return zip.generateAsync({ type: 'nodebuffer' })
@@ -82,6 +86,11 @@ const WORKSHEET_ENTRY = /xl\/worksheets\/sheet\d+[.]xml/
 // <col max="2000000000"> makes two billion columns)
 const RANGE_BLOCKS = /<(dataValidations|mergeCells|cols)[\s>][\s\S]*?<\/\1\s*>/g
 const RANGE_LEFT = /<(dataValidations|mergeCells|cols)[\s>]/
+// Named ranges live in the workbook entry, which exceljs takes only as exactly "xl/workbook.xml" after dropping a leading
+// slash; it builds an object for every cell a name covers (a list name made with Ctrl+Shift+Down is a million rows)
+const WORKBOOK_ENTRY = /^\/?xl\/workbook[.]xml$/
+const NAME_BLOCKS = /<definedNames[\s>][\s\S]*?<\/definedNames\s*>|<definedNames\s*\/>/g
+const NAME_LEFT = /<definedNames[\s>/]/
 
 const severalSheets = () => fileError('File punya lebih dari satu sheet yang berisi data. Sisakan satu sheet saja, atau beri nama "Data" pada sheet yang mau diimpor.')
 
@@ -165,17 +174,18 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
 // One cell as the text staff see on screen. Excel may hold a date, a number or a formula where they typed text.
 function cellText(cell: ExcelJS.Cell, column: Column): string | { error: string } {
   let v: unknown = cell.value
-  if (cell.type === ExcelJS.ValueType.Formula) {
+  const formula = cell.type === ExcelJS.ValueType.Formula
+  if (formula) {
     v = (cell.value as ExcelJS.CellFormulaValue).result
     // A failed formula (#N/A) arrives as an object and would be stored as "[object Object]"
     if (v !== null && typeof v === 'object' && !(v instanceof Date)) return { error: 'Sel berisi rumus yang hasilnya galat. Ketik nilainya langsung.' }
-    if (!(v instanceof Date)) return v === undefined || v === null ? '' : String(v).trim()
   }
   // A real date cell: exceljs gives it at UTC midnight
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10)
-  // Excel keeps 15 digits of a number, so a 16-digit NIK typed into a number cell has already lost its last digit
+  // Excel keeps 15 digits of a number, so a 16-digit NIK typed into a number cell, or looked up from one, has already
+  // lost its last digit
   if (typeof v === 'number' && column.text && String(v).length >= 16) return { error: 'Sel ini berisi angka, jadi Excel sudah membuang digit terakhirnya. Ubah format kolom menjadi Teks, lalu ketik ulang.' }
-  const text = cell.text.trim()
+  const text = (formula ? (v === undefined || v === null ? '' : String(v)) : cell.text).trim()
   return text.length > MAX_CELL_CHARS ? { error: `Isi sel terlalu panjang (lebih dari ${MAX_CELL_CHARS} karakter)` } : text
 }
 

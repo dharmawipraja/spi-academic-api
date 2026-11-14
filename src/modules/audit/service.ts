@@ -99,8 +99,13 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 // `from` and `to` are WITA days (YYYY-MM-DD), `to` inclusive
 const HIDDEN: Record<string, readonly string[]> = {
   student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'laporanDriveId', 'laporanName'],
-  graduation_candidate: ['reason', 'feePaid', 'feePaidAt', 'feePaidById', 'driveId', 'name'],
+  // The NIM too: an action named graduation.fee_paid or graduation.wisuda_set next to it would tell who paid
+  graduation_candidate: ['reason', 'feePaid', 'feePaidAt', 'feePaidById', 'driveId', 'name', 'nim'],
+  // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
+  graduation_round: [],
 }
+// Wisuda (the status) means the wisuda fee is paid, so it is a payment fact too
+const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['status', 'search'] }
 
 export async function listAuditLogs(q: {
   action?: string
@@ -136,10 +141,11 @@ export async function listAuditLogs(q: {
     const hidden = HIDDEN[log.entityType ?? '']
     if (!hidden || !v || typeof v !== 'object' || Array.isArray(v)) return v
     const rest: Record<string, unknown> = Object.fromEntries(Object.entries(v).filter(([k]) => !hidden.includes(k)))
-    // A download's filter can read "belum lunas" next to one NIM and a count of 1, which is a payment fact about that student
+    // A download's filter can read "belum lunas" (or "belum bayar" on the Wisuda page) next to one NIM and a count of 1,
+    // which is a payment fact about that student
     if (rest.filter && typeof rest.filter === 'object') {
-      const { payment: _payment, ...filter } = rest.filter as Record<string, unknown>
-      rest.filter = filter
+      const drop = HIDDEN_FILTER[log.entityType ?? ''] ?? []
+      rest.filter = Object.fromEntries(Object.entries(rest.filter).filter(([k]) => !drop.includes(k)))
     }
     return rest
   }

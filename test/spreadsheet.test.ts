@@ -228,9 +228,9 @@ test('a CSV past 2 million characters is refused before it is parsed', async () 
 // A file made by hand to get past the cleaning above: exceljs loads any entry whose name contains
 // "xl/worksheets/sheetN.xml", after dropping a leading slash
 const WHOLE_COLUMN = '<dataValidations count="3">' + ['A', 'B', 'C'].map((c) => `<dataValidation type="list" allowBlank="1" sqref="${c}2:${c}1048576"><formula1>"a,b"</formula1></dataValidation>`).join('') + '</dataValidations>'
-const crafted = async (change: (zip: JSZip, sheetXml: string) => void) => {
+const crafted = async (change: (zip: JSZip, sheetXml: string) => unknown) => {
   const zip = await JSZip.loadAsync(await (await sheetFile([HEAD, ['MK01', 'Budi', '0812']])).arrayBuffer())
-  change(zip, await zip.file('xl/worksheets/sheet1.xml')!.async('string'))
+  await change(zip, await zip.file('xl/worksheets/sheet1.xml')!.async('string'))
   return new File([await zip.generateAsync({ type: 'arraybuffer' })], 'data.xlsx')
 }
 const within = async (ms: number, file: File) => {
@@ -264,4 +264,23 @@ test('a closing tag with a space and a column range of two billion are cut out t
 test('a range block that is never closed is refused, not loaded', async () => {
   const file = await crafted((zip, xml) => zip.file('xl/worksheets/sheet1.xml', xml.replace('</sheetData>', `</sheetData>${WHOLE_COLUMN.replace('</dataValidations>', '')}`)))
   expect(await within(500, file)).toBe('File tidak dapat dibaca')
+})
+
+test.each([['xl/workbook.xml'], ['/xl/workbook.xml']])('a named range over whole columns in %s is read past, not built cell by cell', async (name) => {
+  // A list name made with Ctrl+Shift+Down covers a million rows per column; exceljs builds an object for each cell
+  const file = await crafted(async (zip) => {
+    const xml = await zip.file('xl/workbook.xml')!.async('string')
+    zip.remove('xl/workbook.xml')
+    zip.file(name, xml.replace('</sheets>', '</sheets><definedNames><definedName name="Daftar">Sheet1!$A$2:$Z$1048576</definedName></definedNames>'))
+  })
+  expect(await within(500, file)).toEqual(['MK01'])
+})
+
+test('a formula whose result is a long number is checked like a typed one', async () => {
+  // The lookup's source cell was a number, so Excel already dropped the 16th digit of the NIK
+  const file = await sheetFile([HEAD, ['MK01', 'Budi', { formula: 'VLOOKUP(A2,Ref!A:C,3,0)', result: 5171014501070000 }], ['MK02', { formula: 'REPT("x",2001)', result: 'x'.repeat(2001) }, '']])
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [
+    { row: 2, column: 'No HP', message: expect.stringContaining('Ubah format kolom menjadi Teks') },
+    { row: 3, column: 'Nama', message: expect.stringContaining('terlalu panjang') },
+  ] } })
 })

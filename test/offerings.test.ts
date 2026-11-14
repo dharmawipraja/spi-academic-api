@@ -7,6 +7,7 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
@@ -18,7 +19,7 @@ async function setup() {
   const k1 = await makeCourse('MK101')
   const k2 = await makeCourse('MK102')
   await makePackage({ semester: 1, courseIds: [k1.id, k2.id] })
-  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
   const s1 = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
   return { cohort, k1, k2, term, s1, cookie: await cookieFor(app) }
 }
@@ -82,7 +83,7 @@ test('a cohort without a package, or past its last semester, is skipped and keep
   const { cohort, term, cookie } = await setup()
   const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 3 }])).json()).items
   expect(items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: 'Paket kurikulum semester 3 belum ada' })
-  expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 5 }])).json()).items[0].skipped).toBe('Semester melebihi jumlah semester jenjang')
+  expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 5 }])).json()).items[0].skipped).toBe('Semester melebihi jumlah semester program')
   expect((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester).toBe(1)
 })
 
@@ -118,6 +119,7 @@ test('a semester, kelas or course that classes point at cannot be deleted', asyn
   const { cohort, k2, term, cookie } = await setup()
   await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
   await db.delete(curriculumPackageCourses).where(eq(curriculumPackageCourses.courseId, k2.id))
+  await db.update(terms).set({ isActive: false }) // the active term is refused for its own reason
   for (const path of [`/api/terms/${term.id}`, `/api/cohorts/${cohort.id}`, `/api/courses/${k2.id}`]) {
     expect((await call(app, 'DELETE', path, { cookie })).status).toBe(409)
   }
@@ -242,6 +244,7 @@ test('the plan counts the classes a kelas already has, so a deleted one shows be
 
 test('a run on a term that is over takes nobody new into its old classes', async () => {
   const { cohort, term, s1, cookie, o1 } = await generated()
+  await db.update(terms).set({ isActive: false })
   await makeTerm({ academicYear: 2027, kind: 'genap', isActive: true })
   const late = await makeStudent({ cohortId: cohort.id, nim: '26FBS2009' })
   const run = async () => (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])).json()).items[0]
@@ -251,4 +254,13 @@ test('a run on a term that is over takes nobody new into its old classes', async
   await call(app, 'DELETE', `/api/class-offerings/${o1}`, { cookie })
   expect(await run()).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
   expect((await db.select().from(enrollments)).filter((e) => e.studentProfileId === late.profileId)).toHaveLength(1)
+})
+
+test('Buat kelas kuliah waits for an active semester, so a run never guesses which semester is over', async () => {
+  const { cohort, term, cookie } = await setup()
+  await db.update(terms).set({ isActive: false })
+  const res = await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('NO_ACTIVE_TERM')
+  expect(await db.select().from(classOfferings)).toHaveLength(0)
 })

@@ -18,7 +18,7 @@ const listRoute = createRoute({
   method: 'get',
   path: '/',
   request: {
-    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), level: z.enum(LEVELS).optional(), intakeYear: z.coerce.number().int().optional() }),
+    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), level: z.enum(LEVELS).optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional() }),
   },
   responses: { 200: { content: json(pageSchema(Cohort).openapi('CohortPage')), description: 'Daftar kelas' }, ...authErrors, 422: errors('Data tidak valid') },
 })
@@ -37,7 +37,7 @@ const createCohortRoute = createRoute({
   responses: {
     201: { content: json(Cohort), description: 'Kelas dibuat' },
     ...authErrors,
-    400: errors('Semester melebihi jumlah semester jenjang'),
+    400: errors('Semester melebihi jumlah semester program'),
     404: errors('Jurusan tidak ditemukan'),
     409: errors('Kelas ini sudah ada'),
     422: errors('Data tidak valid'),
@@ -53,7 +53,7 @@ const updateRoute = createRoute({
   responses: {
     200: { content: json(Cohort), description: 'Kelas diperbarui' },
     ...authErrors,
-    400: errors('Semester melebihi jumlah semester jenjang'),
+    400: errors('Semester melebihi jumlah semester program'),
     404: errors('Kelas tidak ditemukan'),
     409: errors('Kelas ini sudah ada'),
     422: errors('Data tidak valid'),

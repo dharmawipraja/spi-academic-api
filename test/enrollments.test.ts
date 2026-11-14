@@ -151,8 +151,8 @@ test('a class counts only students still In house, and the KRS of one who left i
 
 test('someone in a second program sees only that program in the KRS', async () => {
   const { term, b, sA, cookie } = await setup()
-  // The first program is finished but its class rows are still there
-  await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, sA.profileId))
+  // The first record was left (the same program twice is only allowed after Keluar) but its class rows are still there
+  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Pindah' }).where(eq(studentProfiles.id, sA.profileId))
   await makeStudent({ cohortId: b.id, nim: '26FBS2001', userId: sA.userId })
   await gen(cookie, term.id, b.id)
   const krs = await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, sA) })).json()
@@ -237,4 +237,25 @@ test('a kelas change keeps a class the student already retakes with the new kela
   // Back In house, the next run of Buat kelas kuliah takes them into the new kelas
   await db.update(studentProfiles).set({ status: 'in_house', statusReason: null }).where(eq(studentProfiles.id, cuti.profileId))
   expect((await (await gen(cookie, term.id, c.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 2 })
+})
+
+test('with no active semester, a student who holds classes keeps their kelas until one is active', async () => {
+  const { term, a, sA, cookie } = await setup()
+  const c = await makeCohort({ intakeYear: 2026, label: 'B' })
+  await gen(cookie, term.id, c.id)
+  const fresh = await makeStudent({ cohortId: a.id, nim: '26FBS2007' })
+  expect((await call(app, 'POST', `/api/terms/${term.id}/deactivate`, { cookie })).status).toBe(200)
+
+  const res = await move(cookie, sA.profileId, c.id)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('NO_ACTIVE_TERM')
+  const n = await heldBy(sA.profileId)
+  expect([n(term.id, a.id), n(term.id, c.id)]).toEqual([2, 0])
+  // Someone with no classes yet can still change kelas, as when kelas are set up before the first semester
+  expect((await move(cookie, fresh.profileId, c.id)).status).toBe(200)
+
+  await call(app, 'POST', `/api/terms/${term.id}/activate`, { cookie })
+  expect((await move(cookie, sA.profileId, c.id)).status).toBe(200)
+  const after = await heldBy(sA.profileId)
+  expect([after(term.id, a.id), after(term.id, c.id)]).toEqual([0, 2])
 })

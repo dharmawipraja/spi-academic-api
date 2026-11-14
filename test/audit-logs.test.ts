@@ -76,20 +76,21 @@ test('student rows in the listing leave out the amounts, the NIK, the phone and 
   expect(page.items.find((i: { action: string }) => i.action === 'student.updated').after).toMatchObject({ status: 'cuti' })
 })
 
-test('a download row in the listing leaves out the payment filter, which next to a NIM would tell who still owes', async () => {
+test('a download row in the listing leaves out the payment and wisuda filters, which next to a NIM would tell who still owes', async () => {
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
   await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000 } })
-  expect((await call(app, 'GET', '/api/students/export?payment=belum&search=26FBS1001', { cookie: staff })).status).toBe(200)
+  // Wisuda means the wisuda fee is paid, so that filter says as much about payment as the other
+  expect((await call(app, 'GET', '/api/students/export?payment=belum&wisuda=wisuda&search=26FBS1001', { cookie: staff })).status).toBe(200)
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const page = await (await call(app, 'GET', '/api/audit-logs?action=student.exported', { cookie: admin })).json()
   expect(page.items).toHaveLength(1)
-  expect(page.items[0].after).toEqual({ count: 1, filter: { search: '26FBS1001' } })
+  expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001' } })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
-  expect(stored.after).toEqual({ count: 1, filter: { search: '26FBS1001', payment: ['belum'] } })
+  expect(stored.after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'], wisuda: ['wisuda'] } })
 })
 
-test('wisuda rows in the listing leave out the reason, the fee tick and the laporan file', async () => {
+test('wisuda rows in the listing leave out the NIM, the reason, the fee tick and the laporan file', async () => {
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const id = crypto.randomUUID()
   const wisuda = { actorId: null, entityType: 'graduation_candidate', entityId: id, ip: null }
@@ -97,12 +98,22 @@ test('wisuda rows in the listing leave out the reason, the fee tick and the lapo
   await recordAudit({ ...wisuda, action: 'graduation.tidak_ikut', before: { status: 'calon', feePaid: true, reason: null }, after: { status: 'tidak_ikut', feePaid: true, reason: 'Hamil', nim: '24FBS1001' } })
   await recordAudit({ actorId: null, action: 'student.lulus_cancelled', entityType: 'student', entityId: id, before: { status: 'lulus', laporanDriveId: 'drive-1', laporanName: 'x.pdf' }, after: { status: 'training' }, ip: null })
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
-  // Newest first. What is left is enough to follow the change.
+  // Newest first. What is left follows the change without naming whose it is: the action name of a fee tick
+  // (graduation.fee_paid) next to a NIM would tell who paid
   expect(page.items.map((i: { before: unknown; after: unknown }) => [i.before, i.after])).toEqual([
     [{ status: 'lulus' }, { status: 'training' }],
-    [{ status: 'calon' }, { status: 'tidak_ikut', nim: '24FBS1001' }],
-    [{ studentStatus: 'training' }, { nim: '24FBS1001', status: 'calon', studentStatus: 'lulus' }],
+    [{ status: 'calon' }, { status: 'tidak_ikut' }],
+    [{ studentStatus: 'training' }, { status: 'calon', studentStatus: 'lulus' }],
   ])
   const stored = await db.select().from(auditLogs).where(eq(auditLogs.entityId, id))
   expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ reason: 'Hamil', feePaid: true })
+})
+
+test('a Wisuda download row leaves out its status filter and search, which together would tell who has not paid', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const id = crypto.randomUUID()
+  await recordAudit({ actorId: null, action: 'graduation.exported', entityType: 'graduation_round', entityId: id, after: { count: 1, filter: { status: 'belum_bayar', search: '24FBS1001' } }, ip: null })
+  await recordAudit({ actorId: null, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before: { name: 'G1' }, after: { name: 'G2' }, ip: null })
+  const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
+  expect(page.items.map((i: { after: unknown }) => i.after)).toEqual([{ name: 'G2' }, { count: 1, filter: {} }])
 })

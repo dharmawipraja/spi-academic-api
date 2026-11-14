@@ -27,7 +27,7 @@ import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { terms } from '../terms/schema.ts'
-import { termRank } from '../terms/service.ts'
+import { noActiveTerm, termRank } from '../terms/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -103,7 +103,8 @@ export const placementKept = (details?: unknown) => new AppError(400, 'PLACEMENT
 // The magang record stays once it has begun: Batalkan lulus sends a graduate back to Training, which needs both again
 export const keepsPlacement = (status: StudentStatus): boolean => status === 'training' || status === 'lulus'
 const notLulus = () => new AppError(409, 'NOT_LULUS', 'Lanjut program hanya untuk mahasiswa yang sudah Lulus')
-const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data untuk program dan jurusan itu. Pilih program atau jurusan lain.')
+// Also from a Keluar record coming back, so it names the rule, not only a choice of program
+export const sameProgram = (details?: unknown) => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama, yang tidak berstatus Keluar. Satu orang hanya punya satu data per program.', details)
 const programLocked = () => new AppError(409, 'PROGRAM_LOCKED', 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
 
 // Cuti and Keluar carry a reason; no other status does
@@ -141,6 +142,7 @@ export const mapPgError = (err: unknown): unknown => {
   if (code !== '23505') return err
   if (constraint === 'users_email_unique') return emailTaken()
   if (constraint === 'student_profiles_one_current' || constraint === 'student_profiles_one_studying') return anotherActive()
+  if (constraint === 'student_profiles_one_per_program') return sameProgram()
   return err
 }
 
@@ -444,7 +446,9 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
   }
   try {
     return await db.transaction(async (tx) => {
-      const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('update')
+      // No key update: the row's id never changes here, and a plain update lock would also block the key lock that
+      // Buat kelas kuliah's enrolment insert takes on it, a deadlock against the kelas locks below
+      const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       if (!profile) throw notFound()
       const [user] = await tx.select().from(users).where(eq(users.id, profile.userId)).for('update')
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
@@ -484,12 +488,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang on it
       if (profile.status === 'lulus' && keys.some((k) => k === 'level' || k === 'jurusanId')) throw programLocked()
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
-      // The rule Lanjut program keeps, held here too: one record per program for a person, unless they left it
-      if (keys.some((k) => k === 'level' || k === 'jurusanId')) {
-        const [same] = await tx.select({ id: studentProfiles.id }).from(studentProfiles)
-          .where(and(eq(studentProfiles.userId, profile.userId), eq(studentProfiles.level, next.level), eq(studentProfiles.jurusanId, next.jurusanId), ne(studentProfiles.status, 'keluar'), ne(studentProfiles.id, id)))
-        if (same) throw sameProgram()
-      }
+      // One record per program for a person, unless they left it: held by student_profiles_one_per_program, which
+      // mapPgError turns into SAME_PROGRAM (a Program change, or a Keluar record coming back)
 
       if (keys.includes('email') && next.email) {
         const [taken] = await tx.select({ id: users.id }).from(users).where(and(eq(users.email, next.email), ne(users.id, user.id)))
@@ -508,8 +508,19 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, next.jurusanId)).for('share')
         if (!j) throw jurusanNotFound()
       }
-      // The open kelas must still fit after a jurusan, program or tahun masuk change
       const membershipChanged = keys.includes('cohortId')
+      if (membershipChanged) {
+        // Both kelas, in id order as Buat kelas kuliah locks them, so a run for the old kelas can't enrol the student
+        // into it while they leave, and the two can't deadlock
+        const both = [current.cohortId, next.cohortId].filter((c): c is string => !!c).sort()
+        await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, both)).orderBy(asc(cohorts.id)).for('share')
+        // Classes follow the kelas from the active term on; with none active nobody knows which are still to come
+        const [active] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.isActive, true)).for('share')
+        if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
+          throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ikut pindah. Aktifkan semester dulu di halaman Semester, lalu pindahkan kelasnya.')
+        }
+      }
+      // The open kelas must still fit after a jurusan, program or tahun masuk change
       if (next.cohortId && (membershipChanged || keys.some((k) => k === 'jurusanId' || k === 'level' || k === 'intakeYear'))) {
         const [cohort] = await tx.select().from(cohorts).where(eq(cohorts.id, next.cohortId)).for('share')
         if (!cohort) throw cohortNotFound()

@@ -34,7 +34,7 @@ const generateRoute = createRoute({
       required: true,
     },
   },
-  responses: { 200: { content: json(GenerateClassesResult), description: 'Hasil pembuatan kelas kuliah' }, ...authErrors, 404: errors('Semester atau kelas tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(GenerateClassesResult), description: 'Hasil pembuatan kelas kuliah' }, ...authErrors, 404: errors('Semester atau kelas tidak ditemukan'), 409: errors('Belum ada semester aktif (NO_ACTIVE_TERM)'), 422: errors('Data tidak valid') },
 })
 
 const listRoute = createRoute({

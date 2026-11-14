@@ -35,16 +35,16 @@ test('the curriculum import adds courses to packages, all or nothing', async () 
   const cookie = await cookieFor(app)
   await makeCourse('MK01')
   await makeCourse('MK02')
-  const head = ['Jurusan', 'Jenjang', 'Semester', 'Kode Mata Kuliah']
+  const head = ['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah']
   const bad = await sheetFile([head,
     ['FBS', 'D1', 1, 'MK01'], ['XYZ', 'D1', 1, 'MK01'], ['FBS', 'D4', 1, 'MK01'],
     ['fbs', 'd1', 1, 'mk01'], ['FBS', 'D1', 3, 'MK02'], ['FBS', 'D1', 1, 'MK99'],
   ])
   expect((await (await upload(app, '/api/curriculum-packages/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Jurusan', message: 'Jurusan XYZ tidak ditemukan' },
-    { row: 4, column: 'Jenjang', message: 'Jenjang harus D1, D2 atau D3' },
+    { row: 4, column: 'Program', message: 'Program harus D1, D2 atau D3' },
     { row: 5, column: 'Kode Mata Kuliah', message: 'MK01 sudah ada di paket ini' },
-    { row: 6, column: 'Semester', message: 'Semester melebihi jumlah semester jenjang' },
+    { row: 6, column: 'Semester', message: 'Semester melebihi jumlah semester program' },
     { row: 7, column: 'Kode Mata Kuliah', message: 'Mata kuliah MK99 tidak ditemukan' },
   ])
   expect(await db.select().from(curriculumPackages)).toEqual([])
@@ -62,7 +62,7 @@ test('an import puts several courses into one new package', async () => {
   const cookie = await cookieFor(app)
   await makeCourse('MK01', 3)
   await makeCourse('MK02', 2)
-  const file = await sheetFile([['Jurusan', 'Jenjang', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 1, 'MK02']])
+  const file = await sheetFile([['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 1, 'MK02']])
   expect((await upload(app, '/api/curriculum-packages/import', { cookie, file })).status).toBe(200)
   const { items } = await (await call(app, 'GET', '/api/curriculum-packages', { cookie })).json()
   expect(items).toHaveLength(1)
@@ -83,7 +83,7 @@ test('two identical imports at once never produce a 500', async () => {
   const cookie = await cookieFor(app)
   await makeCourse('MK01')
   await makeCourse('MK02')
-  const file = await sheetFile([['Jurusan', 'Jenjang', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 1, 'MK02']])
+  const file = await sheetFile([['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 1, 'MK02']])
   const res = await Promise.all([upload(app, '/api/curriculum-packages/import', { cookie, file }), upload(app, '/api/curriculum-packages/import', { cookie, file })])
   const statuses = res.map((r) => r.status)
   expect(statuses.filter((s) => s === 200)).toHaveLength(1)

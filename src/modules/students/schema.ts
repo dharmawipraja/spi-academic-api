@@ -98,6 +98,8 @@ export const studentProfiles = pgTable('student_profiles', {
   // The old index, on the old column, stays for the release before; student_profiles_one_studying replaces it
   uniqueIndex('student_profiles_one_current').on(t.userId).where(sql`${t.legacyStatus} in ('in_house', 'training', 'cuti')`),
   uniqueIndex('student_profiles_one_studying').on(t.userId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
+  // One record per program (jurusan and level) for a person, unless they left it; Lanjut program and the form check it first
+  uniqueIndex('student_profiles_one_per_program').on(t.userId, t.jurusanId, t.level).where(sql`${t.status} <> 'keluar'`),
 ])
 
 // The row is created when the membership starts, so startedAt doubles as its creation time

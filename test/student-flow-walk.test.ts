@@ -4,7 +4,8 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
+import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 
 const app = createApp()
 const SEEDS = Number(process.env.WALK_SEEDS ?? 3)
@@ -156,6 +157,19 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return post('/api/students/alumni-status', { target: { ids }, alumniStatus: st, workplace: st === 'landbase' || st === 'on_board' ? 'Hotel X' : null, since: st ? '2027-01-05' : null }) }],
       [5, 'lanjut-program', async () => { const s = pick((await students()).filter((x) => r() < 0.3 || x.status === 'lulus')); if (!s) return
         return post(`/api/students/${s.id}/continue`, { level: pick(['d1', 'd2', 'd3']), jurusanId: pick([fbs, hk]), intakeYear: 2027 }) }],
+      // Between semesters staff switch the old one off before the next is active; kelas moves and Buat kelas kuliah wait
+      [3, 'semester-off-on', async () => { const [t] = await q(sql`select is_active from terms where id = ${termNow.id}`)
+        return post(`/api/terms/${termNow.id}/${t.is_active ? 'deactivate' : 'activate'}`) }],
+      [3, 'program-edit', async () => { const s = pick(await students()); if (!s) return
+        return patch(`/api/students/${s.id}`, r() < 0.5 ? { level: pick([...LEVELS]) } : { jurusanId: pick([fbs, hk]) }) }],
+      // A few rows through the Excel import, with the kelas, mitra and dosen of this seed by name
+      [3, 'import', async () => {
+        const rows = Array.from({ length: 1 + int(3) }, () => { const level = pick([...LEVELS])!; const code = pick(['FBS', 'HK'])!; const st = pick(['In house', 'In house', 'Training', 'Cuti', 'Keluar'])!; const i = ++n
+          const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': 2026, Program: level.toUpperCase(), Jurusan: code,
+            'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '', 'Total bayar': r() < 0.6 ? 1000 : '', 'Sudah dibayar': r() < 0.4 ? 1000 : '',
+            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', 'Tempat OJT': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
+          return STUDENT_COLUMNS.map((c) => byHeader[c.header] ?? '') })
+        return upload(app, '/api/students/import', { cookie, file: await sheetFile([STUDENT_COLUMNS.map((c) => c.header), ...rows]) }) }],
       [4, 'bulk-status', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!
         return post('/api/students/bulk-status', { target: { ids }, status: st, ...(r() < 0.8 ? { reason: 'Alasan massal' } : {}) }) }],
     ]
@@ -179,6 +193,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
+    if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')
+    if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
   }
   if (process.env.WALK_SEEDS) console.log('responses:', [...tally].sort().map(([k, v]) => `${k}=${v}`).join('  '), '\nstates reached:', [...reached].sort().join('  '))
   expect(tally.size).toBeGreaterThan(20)

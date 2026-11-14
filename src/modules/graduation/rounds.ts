@@ -126,7 +126,11 @@ export async function createRound(input: RoundInput, actor: Actor): Promise<Roun
   }
 }
 
-export async function updateRound(id: string, patch: Partial<RoundInput>, actor: Actor, now = new Date()): Promise<RoundSummary> {
+// How many waiting students a later deadline took in, so staff are told who changed round
+export const RoundUpdated = RoundSummary.extend({ joined: z.number().int() }).openapi('RoundUpdated')
+export type RoundUpdated = z.infer<typeof RoundUpdated>
+
+export async function updateRound(id: string, patch: Partial<RoundInput>, actor: Actor, now = new Date()): Promise<RoundUpdated> {
   try {
     return await db.transaction(async (tx) => {
       await lockRounds(tx)
@@ -139,6 +143,7 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       const keys = (Object.keys(patch) as (keyof RoundInput)[]).filter((k) => patch[k] !== undefined && !same(k))
       // A closed round keeps its students and its deadline; its name and the ceremony's time and place can still be corrected
       if (round.closedAt && keys.some((k) => k === 'paymentDeadline' || k === 'paymentInstructions')) throw closedRound()
+      let joined = 0
       if (keys.length) {
         const next = { ...current, ...patch }
         await tx
@@ -148,13 +153,13 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
         // While a round is open, everyone waiting uploaded after its old deadline (carry-overs joined when it opened).
         // A later deadline that hasn't passed takes them in, as if they had uploaded on time.
         if (keys.includes('paymentDeadline') && witaDate(now) <= next.paymentDeadline) {
-          await tx.update(graduationCandidates).set({ roundId: id, updatedAt: new Date() }).where(waitingCandidates)
+          joined = (await tx.update(graduationCandidates).set({ roundId: id, updatedAt: new Date() }).where(waitingCandidates).returning({ id: graduationCandidates.id })).length
         }
         const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-        const after = Object.fromEntries(keys.map((k) => [k, next[k]]))
+        const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('paymentDeadline') ? { joined } : {}) }
         await recordAudit({ actorId: actor.id, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before, after, ip: actor.ip }, tx)
       }
-      return (await summaryOf(id, tx))!
+      return { ...(await summaryOf(id, tx))!, joined }
     })
   } catch (err) {
     throw mapPgError(err)
