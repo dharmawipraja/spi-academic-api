@@ -4,7 +4,7 @@
 import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, jurusanId, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
 import type { Action, Row, Snap, State } from './transition-table.ts'
@@ -15,7 +15,7 @@ const PAST = '2026-01-10T02:00:00.000Z'
 const FUTURE = '2099-06-12T01:00:00.000Z'
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 
-type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string }
+type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string; termId?: string; kelasA?: string; kelasB?: string }
 
 async function ok(res: Response | Promise<Response>, step: string): Promise<Response> {
   const r = await res
@@ -39,8 +39,16 @@ async function build(state: State): Promise<Ctx> {
   const placed = { ojtPartnerId: partnerA.id, supervisorId: own.id }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
   const studying = state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
+  // Kelas A and B of the student's program with a paket, in the active semester
+  const kelas = state.startsWith('kelas') ? {
+    term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
+    a: await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' }),
+    b: await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'B' }),
+  } : undefined
+  if (kelas) await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id] })
   const s = await makeStudent({
     ...base,
+    ...(kelas ? { cohortId: kelas.a.id } : {}),
     ...(state === 'in_house_placed' || studying ? placed : {}),
     ...(studying ? { status: 'training' as const } : state === 'cuti' || state === 'keluar' ? { status: state } : {}),
     ...(state === 'training_unpaid' ? { outstandingBalance: 500 } : {}),
@@ -48,6 +56,12 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'cuti' || state === 'keluar') await ownerDb.execute(sql`update student_profiles set status_reason = 'Alasan awal' where id = ${s.profileId}`)
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
   if (state === 'training_round_open') ctx.roundId = (await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: FUTURE })).id
+  if (kelas) {
+    Object.assign(ctx, { termId: kelas.term.id, kelasA: kelas.a.id, kelasB: kelas.b.id })
+    const gen = (cohortId: string) => ok(call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: kelas.term.id, cohorts: [{ cohortId, semester: 1 }] } }), 'buat kelas kuliah')
+    if (state.startsWith('kelas_with_classes')) for (const k of [kelas.a, kelas.b]) await gen(k.id)
+    if (state.endsWith('_no_term')) await ok(call(app, 'POST', `/api/terms/${kelas.term.id}/deactivate`, { cookie: staf }), 'nonaktifkan')
+  }
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx
 
   // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang
@@ -55,8 +69,10 @@ async function build(state: State): Promise<Ctx> {
   ctx.roundId = round.id
   ctx.candidateId = (await (await ok(upload(staf, s.profileId), 'upload')).json()).id
   const act = (action: string, extra: object = {}) => ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action, ids: [ctx.candidateId], ...extra } }), action)
-  if (['lulus_bisa_paid', 'lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round'].includes(state)) await act('tandai_bayar')
-  if (['lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round'].includes(state)) await act('tetapkan_wisuda')
+  if (['lulus_bisa_paid', 'lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_paid_tuition_unpaid', 'round_ready_tuition_unpaid'].includes(state)) await act('tandai_bayar')
+  if (['lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'round_ready_tuition_unpaid'].includes(state)) await act('tetapkan_wisuda')
+  // A correction to the amounts after Lulus leaves biaya kuliah owing again
+  if (state === 'lulus_paid_tuition_unpaid' || state === 'round_ready_tuition_unpaid') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { paidAmount: 500 } }), 'koreksi bayar')
   if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut') await act('tidak_ikut', { reason: 'Kerja' })
   if (state === 'lulus_keluar_wisuda') await ok(call(app, 'POST', `/api/graduation-candidates/${ctx.candidateId}/remove`, { cookie: staf, json: { reason: 'Salah unggah' } }), 'keluarkan')
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2027-01-05' } }), 'alumni')
@@ -84,14 +100,18 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'lanjut_program': return post(`/api/students/${c.profileId}/continue`, { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027 })
     case 'ubah_program': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { level: 'd2' } })
     case 'ojt_by_dosen': return post('/api/me/supervised-students/bulk-placement', { ids: [c.profileId], ojtPartnerId: c.partnerB }, a.whose === 'own' ? c.dosenOwn : c.dosenOther)
+    case 'pindah_kelas': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { cohortId: c.kelasB } })
+    case 'buat_kelas_kuliah': return post('/api/class-offerings/generate', { termId: c.termId, cohorts: [{ cohortId: c.kelasA, semester: 1 }] })
   }
 }
 
 async function snap(c: Ctx): Promise<Snap> {
   const [p] = await q(sql`select p.study_status, p.status_reason, p.alumni_status, m.name as ojt, c.status as wisuda, c.fee_paid_at, c.round_id,
-    (select count(*)::int from student_profiles o where o.user_id = p.user_id) as profiles
+    (select count(*)::int from student_profiles o where o.user_id = p.user_id) as profiles,
+    (select k.label from cohort_memberships m join cohorts k on k.id = m.cohort_id where m.student_profile_id = p.id and m.ended_at is null) as kelas,
+    (select coalesce(string_agg(distinct k.label, ',' order by k.label), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id) as classes
     from student_profiles p left join partners m on m.id = p.ojt_partner_id left join graduation_candidates c on c.student_profile_id = p.id where p.id = ${c.profileId}`)
-  return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number }
+  return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number, kelas: p.kelas as string | null, classes: p.classes as string }
 }
 const audits = async () => (await q(sql`select count(*)::int as n from audit_logs`))[0].n as number
 
@@ -109,5 +129,11 @@ test.each(ROWS.map((r, i) => [`${i + 1}. ${r.situasi} | ${r.aksi} (${r.oleh})`, 
   } else {
     expect(after, `unchanged: ${answer}`).toEqual(before)
     expect(await audits(), `not audited: ${answer}`).toBe(audited)
+    // Refused for the reason the row gives, not for some other one (a 403 or a 422 would also leave nothing changed)
+    // A skip carries its reason, an error its code and which list of NIMs it fills: both say why
+    const body = (await res.json()) as { skipped?: { reason?: string }[]; error?: { code?: string; details?: Record<string, unknown> } }
+    const filled = Object.entries(body.error?.details ?? {}).find(([, v]) => Array.isArray(v) && v.length)?.[0]
+    const why = res.status === 200 ? ['skipped', body.skipped?.[0]?.reason].filter(Boolean).join(':') : [body.error?.code, filled].filter(Boolean).join(':')
+    expect(why, answer).toBe(row.answer)
   }
 })

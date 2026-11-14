@@ -9,7 +9,8 @@ You run the sessions. This kit has the setup, the premortem, the tasks (in Bahas
 | People | 3 Staf Akademik who will use the system, one at a time. You lead, and one person takes notes if you can. |
 | Time | Premortem 60 min with everyone. Then 45–60 min per participant. |
 | Place | This laptop, with the practice copy. Participants use the mouse and keyboard; you sit beside them. |
-| Files | `laporan-akhir-contoh.pdf` (task 4) and `mahasiswa-baru.xlsx` (task 11, only if their Excel fails), both in this folder. Copy them to the desktop. |
+| Files | In this folder: `laporan-akhir-contoh.pdf` (task 4), `template-mahasiswa.xlsx` (the app's own blank template, for the Excel step below) and `mahasiswa-baru.xlsx` (task 11 fallback). Copy them to the desktop. |
+| Excel | This laptop has no Excel. **Before the sessions**, ask one staff member to open `template-mahasiswa.xlsx` in Excel on an SPI computer, fill in the two students below, save it as `mahasiswa-baru-excel.xlsx` and bring it on a USB stick. Task 11 imports that file, so it's the first test of a file saved by Excel. Ni Wayan Sukerti: NIM 26HK1005, perempuan, Housekeeping D1, masuk 2026, kelas A, In house, Total bayar 20000000, Sudah dibayar 10000000. I Gusti Ngurah Rai: NIM 26HK1006, laki-laki, same, Sudah dibayar 20000000. |
 
 ## 1. Setup
 
@@ -32,7 +33,7 @@ cd ../academic-web && pnpm dev:latihan     # terminal 2: the practice web on :51
 - A laporan or MoU uploaded in the session goes to your real Google Drive, but into the practice folders `Akademik/Latihan-Laporan` and `Akademik/Latihan-MoU`. Batalkan lulus moves the file to the Drive trash. Empty those folders after the sessions if you like.
 - The graduates already in the practice data have made-up laporan files, so "Buka di Drive" doesn't open for them. Say so if a participant clicks it.
 
-Every task was done once on 2026-11-14 on a fresh practice copy, through the same API the screens use, and worked as described below. The screens it starts from were checked in the browser.
+Every task was done once on 2026-11-14 on a fresh practice copy, through the API the screens use, and worked as described below. In the browser I only checked that the Magang, Wisuda and Mahasiswa pages show the practice data. The tasks themselves haven't been clicked through on screen, so a screen problem is still possible: that's what the sessions are for.
 
 ## 2. Premortem (60 min, before the sessions)
 
@@ -95,7 +96,7 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 > **Tugas 10.** Putu Rina Wulandari pindah dari kelas B ke kelas A.
 
-> **Tugas 11.** Dua mahasiswa baru Housekeeping, D1, masuk 2026, kelas A, perlu dimasukkan sekaligus lewat Excel: Ni Wayan Sukerti (NIM 26HK1005, perempuan, sudah bayar Rp 10.000.000 dari Rp 20.000.000) dan I Gusti Ngurah Rai (NIM 26HK1006, laki-laki, lunas Rp 20.000.000). Ambil format Excel dari aplikasi, isi di Excel, lalu masukkan.
+> **Tugas 11.** Dua mahasiswa baru Housekeeping ada di file `mahasiswa-baru-excel.xlsx` di desktop, yang sudah diisi di Excel. Masukkan keduanya ke aplikasi sekaligus. Tunjukkan juga dari mana Anda mengambil format Excel kosongnya.
 
 ## 5. What each task should end with (for you, not the participant)
 
@@ -111,7 +112,7 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 | 8 | The gelombang is closed (Selesai); Nanda waits for the next one; all became Alumni | Do they read the summary before confirming? Do they understand closing is final? |
 | 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Status alumni on the record? |
 | 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they read the note that her kelas kuliah move too? |
-| 11 | Both students imported, after the check step | **This is the Excel rehearsal:** the first time a template saved by staff's own Excel goes back in. Note any error, word for word. If their Excel fails, use `mahasiswa-baru.xlsx` and note the failure as severity 4. |
+| 11 | Both students imported, after the check step; they found the template download | **This is the Excel rehearsal:** the first time a file saved by Excel goes back in. Note any error word for word. If the import fails on it, use `mahasiswa-baru.xlsx` to finish the task, note the failure as severity 4, and keep the Excel file for me. |
 
 ## 6. After the sessions
 
