@@ -37,3 +37,9 @@ test('history of an unknown student is 404', async () => {
   const res = await history('00000000-0000-0000-0000-000000000000')
   expect([res.status, (await res.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])
 })
+
+test('only Staf Akademik reads the history', async () => {
+  const s = await makeStudent({ nim: '25FBS1002', name: 'Budi', jurusan: 'FBS', level: 'd1', gender: 'l', intakeYear: 2025 })
+  expect((await call(app, 'GET', `/api/students/${s.profileId}/history`)).status).toBe(401)
+  for (const role of ['dosen', 'pimpinan', 'admin_sistem', 'mahasiswa'] as const) expect((await call(app, 'GET', `/api/students/${s.profileId}/history`, { cookie: await cookieFor(app, role) })).status).toBe(403)
+})
