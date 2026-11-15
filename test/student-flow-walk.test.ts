@@ -63,11 +63,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     const cands = () => q(sql`select c.id, c.status, c.student_profile_id, c.round_id from graduation_candidates c join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
     const openRound = async () => (await q(sql`select id from graduation_rounds where closed_at is null`))[0]
     const reason = () => (r() < 0.9 ? 'Alasan uji' : '')
+    // The required fields, one of them dropped one time in ten
+    const without = (required: Record<string, unknown>) => { if (r() >= 0.1) return required; const { [pick(Object.keys(required))!]: _gone, ...rest } = required; return rest }
 
     const actions: [number, string, () => Promise<Response | undefined>][] = [
+      // Angkatan and No HP are required: now and then one is left out, and the API refuses the student
       [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; return post('/api/students', {
         nim: `W${seed}X${++n}`, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', intakeYear: 2026, level, jurusanId: jur,
-        ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}),
+        ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 26, phone: '081234567890' }),
         ...(r() < 0.6 ? { totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 } : {}),
         ...(r() < 0.15 ? { status: pick(['training', 'cuti', 'keluar']), statusReason: reason() || undefined, ...(r() < 0.5 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) } : {}),
       }) }],
@@ -124,7 +127,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const level = sensible ? pick(higher)! : pick([...LEVELS])!
         const jur = sensible ? s.jurusan_id : pick([fbs, hk])!
         return post(`/api/students/${s.id}/continue`, { level, jurusanId: jur, intakeYear: 2026,
-          ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...(r() < 0.3 ? { totalFee: pick([500, 1000, 3000]) } : {}) }) }],
+          ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 27 }), ...(r() < 0.3 ? { totalFee: pick([500, 1000, 3000]) } : {}) }) }],
       // Batalkan lanjut program: mostly on an In house entry that came through Lanjut program, now and then on any entry
       [4, 'cancel-continue', async () => { const all = await students(); const continued = all.filter((s) => s.previous_profile_id && (s.status === 'in_house' || r() < 0.2))
         const s = pick(continued.length && r() < 0.85 ? continued : all); if (!s) return
@@ -144,7 +147,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const rows = Array.from({ length: 1 + int(3) }, () => { const level = pick([...LEVELS])!; const code = pick(['FBS', 'HK'])!; const st = pick(['In house', 'In house', 'Training', 'Cuti', 'Keluar'])!; const i = ++n
           const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': 2026, Program: level.toUpperCase(), Jurusan: code,
             'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '', 'Total bayar': r() < 0.6 ? 1000 : '', 'Sudah dibayar': r() < 0.4 ? 1000 : '',
-            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', 'Tempat OJT': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
+            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat OJT': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
           return STUDENT_COLUMNS.map((c) => byHeader[c.header] ?? '') })
         return upload(app, '/api/students/import', { cookie, file: await sheetFile([STUDENT_COLUMNS.map((c) => c.header), ...rows]) }) }],
       [4, 'bulk-status', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!

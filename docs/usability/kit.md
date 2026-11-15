@@ -10,7 +10,7 @@ You run the sessions. This kit has the setup, the premortem, the tasks (in Bahas
 | Time | Premortem 60 min with everyone. Then 45–60 min per participant. |
 | Place | This laptop, with the practice copy. Participants use the mouse and keyboard; you sit beside them. |
 | Files | In this folder: `laporan-akhir-contoh.pdf` (task 4), `template-mahasiswa.xlsx` (the app's own blank template, for the Excel step below) and `mahasiswa-baru.xlsx` (task 11 fallback). Copy them to the desktop. |
-| Excel | This laptop has no Excel. **Before the sessions**, ask one staff member to open `template-mahasiswa.xlsx` in Excel on an SPI computer, fill in the two students below, save it as `mahasiswa-baru-excel.xlsx` and bring it on a USB stick. Task 11 imports that file, so it's the first test of a file saved by Excel. Ni Wayan Sukerti: NIM 26HK1005, perempuan, Housekeeping D1, masuk 2026, kelas A, In house, Total bayar 20000000, Sudah dibayar 10000000. I Gusti Ngurah Rai: NIM 26HK1006, laki-laki, same, Sudah dibayar 20000000. |
+| Excel | This laptop has no Excel. **Before the sessions**, ask one staff member to open `template-mahasiswa.xlsx` in Excel on an SPI computer, fill in the two students below, save it as `mahasiswa-baru-excel.xlsx` and bring it on a USB stick. Task 11 imports that file, so it's the first test of a file saved by Excel. Ni Wayan Sukerti: NIM 26HK1005, perempuan, Housekeeping D1, masuk 2026, angkatan 26, kelas A, No HP 081233445501, In house, Total bayar 20000000, Sudah dibayar 10000000. I Gusti Ngurah Rai: NIM 26HK1006, laki-laki, same, No HP 081233445502, Sudah dibayar 20000000. |
 
 ## 1. Setup
 
@@ -76,7 +76,7 @@ Send me everything at 3 and 4 first.
 
 Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the ones before them.
 
-> **Tugas 1.** Ni Kadek Ayu Suryani baru mendaftar: F&B Service, D1, masuk 2026, kelas A, NIM 26FBS1009. Biaya kuliahnya Rp 20.000.000 dan dia sudah membayar Rp 5.000.000. Masukkan datanya.
+> **Tugas 1.** Ni Kadek Ayu Suryani baru mendaftar: F&B Service, D1, masuk 2026, angkatan 26, kelas A, NIM 26FBS1009, No HP 0812 3344 5566. Biaya kuliahnya Rp 20.000.000 dan dia sudah membayar Rp 5.000.000. Masukkan datanya.
 
 > **Tugas 2.** Ayu Lestari, I Made Wirawan dan Ni Luh Putu Sari mulai magang di Hotel Segara Nusa Dua, dibimbing Ibu Made Sari. Catat.
 
@@ -98,13 +98,13 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 > **Tugas 11.** Dua mahasiswa baru Housekeeping ada di file `mahasiswa-baru-excel.xlsx` di desktop, yang sudah diisi di Excel. Masukkan keduanya ke aplikasi sekaligus. Tunjukkan juga dari mana Anda mengambil format Excel kosongnya.
 
-> **Tugas 12.** Gede Surya Pratama (NIM 26FBS1006) tidak jadi lulus D1; dia langsung melanjutkan ke D2 F&B Service, masuk 2026. Catat. Lalu ternyata keputusan itu salah, dan dia tetap di D1. Kembalikan.
+> **Tugas 12.** Gede Surya Pratama (NIM 26FBS1006) tidak jadi lulus D1; dia langsung melanjutkan ke D2 F&B Service, masuk 2026, angkatan 26, kelas A. Catat. Lalu ternyata keputusan itu salah, dan dia tetap di D1. Kembalikan.
 
 ## 5. What each task should end with (for you, not the participant)
 
 | Task | Done when | Watch for |
 |---|---|---|
-| 1 | 26FBS1009 is in the list, Sisa bayar Rp 15.000.000 | Typing the amount with dots or "Rp"; whether the kelas list makes sense |
+| 1 | 26FBS1009 is in the list, in kelas A, Sisa bayar Rp 15.000.000 | Typing the amount with dots or "Rp"; whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan |
 | 2 | All three are Training at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its In house tab, or change status one by one in the student form? |
 | 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find "Sejak"? Do they know Keluar needs a reason? |
 | 4 | Rizky is Lulus and Bisa wisuda | Where do they look: the student's record, or the Wisuda page? |
@@ -115,7 +115,7 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 | 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Status alumni on the record? |
 | 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they read the note that her kelas kuliah move too? |
 | 11 | Both students imported, after the check step; they found the template download | **This is the Excel rehearsal:** the first time a file saved by Excel goes back in. Note any error word for word. If the import fails on it, use `mahasiswa-baru.xlsx` to finish the task, note the failure as severity 4, and keep the Excel file for me. |
-| 12 | Gede has a D2 entry, In house, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Batalkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program (Naik program is not in the status list)? Do they find Batalkan lanjut program on the new entry, and understand that it only works while the new program is untouched? |
+| 12 | Gede has a D2 entry, In house, in kelas FBS D2 2026 A, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Batalkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program (Naik program is not in the status list)? Do they find Batalkan lanjut program on the new entry, and understand that it only works while the new program is untouched? |
 
 ## 6. After the sessions
 

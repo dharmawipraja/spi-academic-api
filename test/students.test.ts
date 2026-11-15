@@ -7,23 +7,27 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import type { Level } from '../src/types.ts'
+import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 
-const base = async (over: object = {}) => ({
-  nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: await jurusanId('FBS'), ...over,
-})
-const post = async (cookie: string, over: object = {}) => call(app, 'POST', '/api/students', { cookie, json: await base(over) })
+// Kelas, Angkatan and No HP are required, so every body carries them; the kelas is the one that fits, unless one is given
+const base = async (over: Record<string, unknown> = {}) => {
+  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890', ...over }
+  return 'cohortId' in over ? b : { ...b, cohortId: await kelasFor(b as { jurusanId: string; level: Level; intakeYear: number }) }
+}
+const post = async (cookie: string, over: Record<string, unknown> = {}) => call(app, 'POST', '/api/students', { cookie, json: await base(over) })
 const patch = (cookie: string, id: string, json: object) => call(app, 'PATCH', `/api/students/${id}`, { cookie, json })
 
 test('staff add a student with every field and no login is handed out', async () => {
   const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: {
-    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, level: 'd1',
-    jurusanId: await jurusanId('FBS'), status: 'in_house', totalFee: 20000000, paidAmount: 15500000 } })
+    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1',
+    jurusanId: await jurusanId('FBS'), status: 'in_house', totalFee: 20000000, paidAmount: 15500000, phone: '0812 3456 7890',
+    cohortId: (await makeCohort({ level: 'd1' })).id } })
   expect(res.status).toBe(201)
   const s = await res.json()
-  expect(s).toMatchObject({ nim: '26FBS1001', nik: null, gender: 'p', intakeYear: 2026, angkatan: null, level: 'd1', status: 'in_house', totalFee: 20000000, paidAmount: 15500000, outstandingBalance: 4500000, cohort: null })
+  expect(s).toMatchObject({ nim: '26FBS1001', nik: null, gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', status: 'in_house', totalFee: 20000000, paidAmount: 15500000, outstandingBalance: 4500000, phone: '081234567890', cohort: { name: 'FBS D1 2026 A' } })
   expect(s.balanceUpdatedBy).toMatchObject({ name: expect.any(String) })
   expect(s).not.toHaveProperty('temporaryPassword')
   const [u] = await db.select().from(users).where(eq(users.id, s.userId))
@@ -90,6 +94,21 @@ test('an account that still holds the old Staf Keuangan role has no access', asy
   const listed = (await (await call(app, 'GET', '/api/users?pageSize=100', { cookie: admin })).json()).items.find((x: { id: string }) => x.id === u.id)
   expect(listed.roles).toEqual([])
   expect((await call(app, 'POST', '/api/employees', { cookie: admin, json: { name: 'X', email: 'x@spi.test', roles: ['staf_keuangan'] } })).status).toBe(422)
+})
+
+test('Angkatan and No HP are required to add a student, and Ubah cannot empty them; Kelas may stay empty', async () => {
+  const cookie = await cookieFor(app)
+  for (const key of ['angkatan', 'phone']) {
+    const { [key]: _gone, ...without }: Record<string, unknown> = await base()
+    expect((await call(app, 'POST', '/api/students', { cookie, json: without })).status, `${key} left out`).toBe(422)
+    expect((await post(cookie, { [key]: null })).status, `${key} null`).toBe(422)
+  }
+  expect(await db.select().from(students)).toHaveLength(0)
+  const s = await (await post(cookie)).json()
+  expect(s).toMatchObject({ angkatan: 26, phone: '081234567890', cohort: { name: 'FBS D1 2026 A' } })
+  for (const key of ['angkatan', 'phone']) expect((await patch(cookie, s.id, { [key]: null })).status, `${key} emptied`).toBe(422)
+  expect((await (await patch(cookie, s.id, { cohortId: null })).json()).cohort).toBeNull()
+  expect((await (await post(cookie, { nim: '26FBS1002', cohortId: undefined })).json()).cohort).toBeNull()
 })
 
 test('NIM is required and never generated', async () => {
@@ -199,7 +218,7 @@ test.each([
   const cookie = await cookieFor(app)
   let res!: Promise<Response>
   await db.transaction(async (tx) => {
-    const [u] = await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', passwordHash: 'x' }).returning({ id: users.id })
+    const [u] = await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', phone: '081234567890', passwordHash: 'x' }).returning({ id: users.id })
     await tx.insert(students).values({ userId: u.id, nim: '26FBS2005', gender: 'l' })
     res = post(cookie, { nim: '26FBS9999', ...json })
     // Commit once the request waits on this transaction, so its pre-check has already passed
@@ -208,13 +227,13 @@ test.each([
   expect((await (await res).json()).error.code).toBe(code)
 })
 
-test('Staf Akademik fills in NIK and angkatan, changes them and clears them', async () => {
+test('Staf Akademik fills in NIK and angkatan, changes them, and clears the NIK', async () => {
   const cookie = await cookieFor(app)
   const s = await (await post(cookie, { nik: ' 5171014501070001 ', angkatan: 25 })).json()
   expect(s).toMatchObject({ nik: '5171014501070001', angkatan: 25, intakeYear: 2026 })
   expect(await (await patch(cookie, s.id, { angkatan: 24 })).json()).toMatchObject({ nik: '5171014501070001', angkatan: 24 })
-  expect(await (await patch(cookie, s.id, { nik: null, angkatan: null })).json()).toMatchObject({ nik: null, angkatan: null })
-  for (const bad of [{ nik: '517101450107' }, { nik: '51710145010700AB' }, { angkatan: 0 }, { angkatan: 2025 }, { angkatan: 24.5 }]) {
+  expect(await (await patch(cookie, s.id, { nik: null })).json()).toMatchObject({ nik: null, angkatan: 24 })
+  for (const bad of [{ nik: '517101450107' }, { nik: '51710145010700AB' }, { angkatan: 0 }, { angkatan: 2025 }, { angkatan: 24.5 }, { angkatan: null }]) {
     expect((await patch(cookie, s.id, bad)).status).toBe(422)
     expect((await post(cookie, { nim: '26FBS1002', ...bad })).status).toBe(422)
   }
@@ -225,6 +244,24 @@ test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', as
   for (const nim of ['26FBS 2001', 'a@b', 'AB', 'A'.repeat(21)]) expect((await post(cookie, { nim })).status).toBe(422)
   expect((await (await post(cookie, { nim: ' 2024.fbs/001 ' })).json()).nim).toBe('2024.FBS/001')
   await expect(makeStudent({ nim: '26FBS 2002', jurusan: 'FBS', level: 'd1' })).rejects.toMatchObject({ cause: { constraint_name: 'students_nim_format' } })
+})
+
+test('the database holds Angkatan and No HP as the form and the API do', async () => {
+  const s = await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1' })
+  await expect(db.update(studentProfiles).set({ angkatan: null as unknown as number }).where(eq(studentProfiles.id, s.profileId)))
+    .rejects.toMatchObject({ cause: { code: '23502', column_name: 'angkatan' } })
+  await expect(db.update(studentProfiles).set({ angkatan: 1000 }).where(eq(studentProfiles.id, s.profileId)))
+    .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_angkatan_range' } })
+  // A No HP is stored as the API normalizes it; a student's can't be emptied, and an account without one can't become a student
+  await expect(db.update(users).set({ phone: '0812 3456 7890' }).where(eq(users.id, s.userId))).rejects.toMatchObject({ cause: { constraint_name: 'users_phone_format' } })
+  await expect(db.update(users).set({ phone: null }).where(eq(users.id, s.userId))).rejects.toMatchObject({ cause: { constraint_name: 'students_phone_required' } })
+  const bare = await createUser({ roles: ['mahasiswa'] })
+  await expect(db.insert(students).values({ userId: bare.id, nim: '26FBS3002', gender: 'l' })).rejects.toMatchObject({ cause: { constraint_name: 'students_phone_required' } })
+  // A staff account may have none
+  const staff = await createUser({ roles: ['staf_akademik'] })
+  await db.update(users).set({ phone: '+6281234567890' }).where(eq(users.id, staff.id))
+  await db.update(users).set({ phone: null }).where(eq(users.id, staff.id))
+  expect((await db.select({ phone: users.phone }).from(users).where(eq(users.id, staff.id)))[0].phone).toBeNull()
 })
 
 test('a student keeps a tempat OJT and an active dosen as pembimbing, and both can be cleared', async () => {
@@ -502,7 +539,7 @@ test('Asal on the edit form', async () => {
   const notLower = await patch(cookie, s.profileId, { cameFromLevel: 'd2' })
   expect([notLower.status, (await notLower.json()).error.code]).toEqual([400, 'CAME_FROM_NOT_LOWER'])
   // An entry that came through Lanjut program has its asal in the entry before it
-  const d3 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: { level: 'd3', jurusanId: await jurusanId('FBS'), intakeYear: 2027 } })).json()
+  const d3 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: { level: 'd3', jurusanId: await jurusanId('FBS'), intakeYear: 2027, angkatan: 27, cohortId: await kelasFor({ jurusanId: await jurusanId('FBS'), level: 'd3', intakeYear: 2027 }) } })).json()
   const continued = await patch(cookie, d3.id, { cameFromLevel: 'd1' })
   expect([continued.status, (await continued.json()).error.code]).toEqual([400, 'CAME_FROM_CONTINUED'])
   expect((await db.select({ cameFromLevel: studentProfiles.cameFromLevel }).from(studentProfiles).where(eq(studentProfiles.id, d3.id)))[0].cameFromLevel).toBeNull()

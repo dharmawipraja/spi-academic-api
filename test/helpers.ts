@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { OpenAPIHono } from '@hono/zod-openapi'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
@@ -105,6 +105,21 @@ export async function makeCohort(opts: { jurusan?: string; level?: Level; intake
   return row
 }
 
+// The kelas of that jurusan, program and tahun masuk with this label, made when missing: a student needs one to be added.
+// An unknown jurusan gets a made-up id, so the API's own 404 for the jurusan still answers first.
+export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear: number }, label = 'A'): Promise<string> {
+  if (!(await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, s.jurusanId))).length) return randomUUID()
+  const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.level, s.level), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.label, label))
+  const [found] = await db.select({ id: cohorts.id }).from(cohorts).where(where)
+  return found?.id ?? (await db.insert(cohorts).values({ ...s, label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id
+}
+
+// A Lanjut program body, with the new program's Angkatan, which the API requires
+export async function lanjutBody(o: { level: Level; jurusan?: string; intakeYear?: number }) {
+  const intakeYear = o.intakeYear ?? 2027
+  return { level: o.level, jurusanId: await jurusanId(o.jurusan ?? 'FBS'), intakeYear, angkatan: intakeYear % 100 }
+}
+
 // outstandingBalance is what's left to pay; without a total, the student owes all of it. totalFee null means belum diisi.
 const paymentOf = (o: { totalFee?: number | null; outstandingBalance?: number }) => {
   const totalFee = o.totalFee === undefined ? (o.outstandingBalance ?? 0) : o.totalFee
@@ -127,6 +142,8 @@ export async function makeStudent(opts: {
   statusSince?: string; alumniStatus?: AlumniStatus; alumniSince?: string; workplace?: string
 }): Promise<{ userId: string; studentId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
+  // Every student has a No HP and an Angkatan, as the API and the database require
+  if (!opts.userId) await db.update(users).set({ phone: '081234567890' }).where(eq(users.id, user.id))
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
   const [student] = (opts.userId ? await db.select({ id: students.id, nim: students.nim }).from(students).where(eq(students.userId, opts.userId)) : [])
   // One NIM per person: a test that passes another would pass for the wrong reason
@@ -142,6 +159,7 @@ export async function makeStudent(opts: {
       jurusanId: cohort?.jurusanId ?? (await jurusanId(opts.jurusan!)),
       level: cohort?.level ?? opts.level!,
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
+      angkatan: (opts.intakeYear ?? cohort?.intakeYear ?? 2026) % 100,
       status: opts.status ?? 'in_house',
       ojtPartnerId: opts.ojtPartnerId,
       supervisorId: opts.supervisorId,

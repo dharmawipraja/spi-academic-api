@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, like, not, or } from 'drizzle-orm'
 import type { DbOrTx } from '../db/client.ts'
 import { newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
+import { cohorts } from '../modules/cohorts/schema.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../modules/graduation/schema.ts'
@@ -92,6 +93,22 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
   })
 }
 
+const KELAS_LABELS = ['A', 'B', 'C']
+const DEMO_YEARS = [2022, 2023, 2024, 2025, 2026]
+
+// Kelas A, B and C of one jurusan, program and tahun masuk, oldest label first. Made only when missing, so a re-seed (or a
+// real kelas of the same name) keeps them. The reset leaves them too, like the jurusan: they carry no demo mark, and
+// staff may have put classes in them.
+async function demoKelas(tx: DbOrTx, jurusanId: string, level: Level, intakeYear: number, now: number): Promise<string[]> {
+  // The semester the kelas is in now, counted from September of its tahun masuk, within the program's length
+  const monthsIn = Math.floor((now - Date.UTC(intakeYear, 8, 1)) / (30.44 * 86_400_000))
+  const currentSemester = Math.min(Math.max(Math.floor(monthsIn / 6) + 1, 1), PROGRAM_MONTHS[level] / 6)
+  await tx.insert(cohorts).values(KELAS_LABELS.map((label) => ({ jurusanId, level, intakeYear, label, currentSemester }))).onConflictDoNothing()
+  const rows = await tx.select({ id: cohorts.id }).from(cohorts)
+    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.level, level), eq(cohorts.intakeYear, intakeYear), inArray(cohorts.label, KELAS_LABELS))).orderBy(cohorts.label)
+  return rows.map((r) => r.id)
+}
+
 function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentStatus {
   const left = PROGRAM_MONTHS[level] - monthsIn
   const r = rng()
@@ -136,6 +153,10 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     // And its own for the graduates, so every other value stays as it was
     const gradRng = mulberry32(20261112)
     const gradPick = <T>(xs: readonly T[]): T => xs[Math.floor(gradRng() * xs.length)]
+    // And its own for the kelas and No HP every student has
+    const kelasRng = mulberry32(20261116)
+    const kelas = new Map<string, string[]>()
+    for (const year of DEMO_YEARS) for (const j of wanted) for (const level of ['d1', 'd2', 'd3'] as const) kelas.set(`${j!.id} ${level} ${year}`, await demoKelas(tx, j!.id, level, year, now))
     const [round] = await tx
       .insert(graduationRounds)
       .values({
@@ -144,7 +165,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
       })
       .returning({ id: graduationRounds.id })
 
-    for (let year = 2022; year <= 2026; year++) {
+    for (const year of DEMO_YEARS) {
       for (const term of ['ganjil', 'genap'] as const) {
         const entry = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
         const monthsIn = Math.floor((now - entry.getTime()) / (30.44 * 86_400_000))
@@ -165,7 +186,9 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const discount = feeRng() < 0.2 ? (feeRng() < 0.5 ? 0.1 : 0.25) : 0
           const totalFee = Math.round(((PROGRAM_FEE[level] + FEE_RISE_PER_YEAR * (year - 2022)) * (1 - discount)) / 50_000) * 50_000
           const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
-          const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
+          const phone = `0812${String(Math.floor(kelasRng() * 1e8)).padStart(8, '0')}`
+          const cohortId = kelas.get(`${j.id} ${level} ${year}`)![Math.floor(kelasRng() * KELAS_LABELS.length)]
+          const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, phone, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           const lulus = status === 'lulus'
           const endDate = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
           endDate.setUTCMonth(endDate.getUTCMonth() + PROGRAM_MONTHS[level])
@@ -173,7 +196,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           const [profile] = await tx.insert(studentProfiles).values({
-            studentId: student.id, jurusanId: j.id, level, intakeYear: year, status,
+            studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000, status,
             ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPartnerId: pick(partnerIds) } : {}),
             ...(lulus
               ? {
@@ -182,6 +205,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
                 }
               : {}),
           }).returning({ id: studentProfiles.id })
+          await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
           if (lulus) {
             // Not real Drive files: their "Buka di Drive" links lead nowhere
             await tx.insert(graduationCandidates).values({
@@ -212,7 +236,11 @@ async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
   if (!inHouse || !chain || !skipper || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')
   const year = Number(witaDate(now).slice(0, 4))
   const actor = { id: null, ip: null }
-  const go = async (from: { id: string; jurusanId: string }, level: Level) => (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year }, actor)).id
+  // Into kelas A of the new program and year, made when the year is past the demo's own
+  const go = async (from: { id: string; jurusanId: string }, level: Level) => {
+    const [cohortId] = await demoKelas(db, from.jurusanId, level, year, now.getTime())
+    return (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year, angkatan: year - 2000, cohortId }, actor)).id
+  }
   await go(inHouse, 'd2') // D1 closes as Naik program, D2 is In house
   await go(graduate, 'd2') // the D1 stays Lulus
   const d2 = await go(chain, 'd2')

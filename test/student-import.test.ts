@@ -9,7 +9,16 @@ const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out
 const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal']
-const run = async (rows: (string | number | Date)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
+type Row = (string | number | Date)[]
+const at = (h: string) => header.indexOf(h)
+// Angkatan and No HP are required: a row that leaves one blank gets a valid value here, so each test spells out only the
+// cells it is about
+const filled = (rows: Row[]): Row[] => rows.map((row) => {
+  const out = [...row]
+  for (const [h, v] of [['Angkatan', 26], ['No HP', '081234567890']] as const) if (out[at(h)] === undefined || out[at(h)] === '') out[at(h)] = v
+  return out.map((v) => v ?? '')
+})
+const run = async (rows: Row[]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...filled(rows)]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
 test('rows typed by hand with odd casing and Excel-style amounts import', async () => {
@@ -23,11 +32,23 @@ test('rows typed by hand with odd casing and Excel-style amounts import', async 
   expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([
     ['26FBS1001', 'p', 26, 'in_house', 20000000, 15500000, 4500000],
     ['26FBS1002', 'l', 26, 'keluar', 20000000, 15500000, 4500000],
-    ['26HK1001', 'l', null, 'cuti', null, null, null],
+    ['26HK1001', 'l', 26, 'cuti', null, null, null],
   ])
   expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
   // The reason and the day come from the sheet; a blank Sejak stays empty
   expect(rows.map((r) => [r.statusReason, r.statusSince])).toEqual([[null, null], ['Pindah kampus', '2026-08-01'], ['Sakit', null]])
+})
+
+test('Angkatan and No HP are required in every row; Kelas may stay empty', async () => {
+  const row = header.map((h) => ({ NIM: '26FBS1001', Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house' })[h as 'NIM'] ?? '')
+  const res = await upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, row]) })
+  expect(res.status).toBe(422)
+  expect(await errorsOf(res)).toEqual([
+    // A number cell says what it wants, as a blank Tahun masuk does
+    { row: 2, column: 'Angkatan', message: 'Angkatan harus angka 1-999, contoh 25' },
+    { row: 2, column: 'No HP', message: 'Wajib diisi' },
+  ])
+  expect(await db.select().from(studentProfiles)).toEqual([])
 })
 
 test('bad cells are listed by row and column and nothing is written', async () => {
@@ -176,7 +197,7 @@ test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async (
 test('a dry run checks every row and says who would go in, writing nothing', async () => {
   const cookie = await cookieFor(app)
   const row = (nim: string, gender = 'P') => [nim, 'Ayu', gender, 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '']
-  const send = async (rows: (string | number)[][], query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...rows]) })
+  const send = async (rows: Row[], query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...filled(rows)]) })
   const dry = await send([row('26FBS1001'), row('26FBS1002')], '?dryRun=1')
   expect(dry.status).toBe(200)
   expect(await dry.json()).toEqual({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu'] })

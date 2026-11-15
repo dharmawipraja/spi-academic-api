@@ -93,9 +93,21 @@ async function seedScenario(db: Db) {
   const kelas = Object.fromEntries(await Promise.all(([['FBS', 'A'], ['FBS', 'B'], ['FBP', 'A'], ['HK', 'A']] as const).map(async ([code, label]) =>
     [`${code}${label}`, (await db.insert(cohorts).values({ jurusanId: j[code], level: 'd1', intakeYear: 2026, label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id])))
 
+  // Every student sits in a kelas: those of other years in kelas A of their year, which has no classes this semester.
+  // Tugas 12 needs a D2 kelas for Gede's Lanjut program.
+  const lama = new Map<string, string>()
+  const kelasLama = async (code: string, year: number, level: 'd1' | 'd2' = 'd1') => {
+    const key = `${code} ${level} ${year}`
+    if (!lama.has(key)) lama.set(key, (await db.insert(cohorts).values({ jurusanId: j[code], level, intakeYear: year, label: 'A', currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id }))[0].id)
+    return lama.get(key)!
+  }
+  await kelasLama('FBS', 2026, 'd2')
+  let phones = 0
+
   type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; status?: 'in_house' | 'training' | 'cuti' | 'lulus'; reason?: string; paid?: number; place?: number; since?: string; alumniSince?: string }
   const student = async (s: S) => {
-    const [u] = await db.insert(users).values({ name: s.name, email: null, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
+    // Made-up numbers, one per student
+    const [u] = await db.insert(users).values({ name: s.name, email: null, phone: `0812000${String(++phones).padStart(5, '0')}`, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
     const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
       studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000,
@@ -104,7 +116,7 @@ async function seedScenario(db: Db) {
       // Set here, not by a later update: a changed row with no audit row would break a rule
       ...(s.alumniSince ? { alumniStatus: 'alumni' as const, alumniSince: s.alumniSince } : {}),
     }).returning({ id: studentProfiles.id })
-    if (s.kelas) await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: kelas[s.kelas] })
+    await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year) })
     return p.id
   }
 

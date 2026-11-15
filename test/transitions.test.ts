@@ -5,10 +5,11 @@ import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
 import type { Action, Row, Snap, State } from './transition-table.ts'
+import type { Level } from '../src/types.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -24,8 +25,8 @@ async function ok(res: Response | Promise<Response>, step: string): Promise<Resp
   return r
 }
 
-const lanjut = async (staf: string, profileId: string, level: string = 'd2', jurusan = 'FBS') =>
-  call(app, 'POST', `/api/students/${profileId}/continue`, { cookie: staf, json: { level, jurusanId: await jurusanId(jurusan), intakeYear: 2027 } })
+const lanjut = async (staf: string, profileId: string, level: Level = 'd2', jurusan = 'FBS') =>
+  call(app, 'POST', `/api/students/${profileId}/continue`, { cookie: staf, json: await lanjutBody({ level, jurusan, intakeYear: 2027 }) })
 
 const upload = (staf: string, profileId: string) => {
   const body = new FormData()

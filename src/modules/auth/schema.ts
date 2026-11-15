@@ -12,13 +12,18 @@ export const users = pgTable('users', {
   name: text().notNull(),
   // Always stored lowercase and trimmed: the services normalize, and users_email_normalized enforces it
   email: text().unique(),
+  // Stored as lib/fields.ts Phone normalizes it (0... or +62...). Staff may leave it empty; a student may not, which a
+  // trigger holds because the rule spans two tables (migration 0031).
   phone: text(),
   passwordHash: text().notNull(),
   mustChangePassword: boolean().notNull().default(true),
   isActive: boolean().notNull().default(true),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-}, (t) => [check('users_email_normalized', sql`${t.email} = lower(btrim(${t.email}))`)])
+}, (t) => [
+  check('users_email_normalized', sql`${t.email} = lower(btrim(${t.email}))`),
+  check('users_phone_format', sql`${t.phone} ~ '^([+]62|0)[0-9]{8,13}$'`),
+])
 
 export const userRoles = pgTable('user_roles', {
   userId: uuid().notNull().references(() => users.id, { onDelete: 'cascade' }),

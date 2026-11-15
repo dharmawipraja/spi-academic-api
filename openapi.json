@@ -2085,10 +2085,7 @@
             "type": "integer"
           },
           "angkatan": {
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "level": {
             "type": "string",
@@ -2918,10 +2915,7 @@
             "maximum": 2100
           },
           "angkatan": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": "integer",
             "minimum": 1,
             "maximum": 999
           },
@@ -2941,7 +2935,8 @@
         "required": [
           "level",
           "jurusanId",
-          "intakeYear"
+          "intakeYear",
+          "angkatan"
         ]
       },
       "StudentHistory": {
@@ -9491,10 +9486,7 @@
                     "maximum": 2100
                   },
                   "angkatan": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
+                    "type": "integer",
                     "minimum": 1,
                     "maximum": 999
                   },
@@ -9564,10 +9556,7 @@
                     "maxLength": 200
                   },
                   "phone": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": "string"
                   },
                   "cohortId": {
                     "type": [
@@ -9596,8 +9585,10 @@
                   "name",
                   "gender",
                   "intakeYear",
+                  "angkatan",
                   "level",
-                  "jurusanId"
+                  "jurusanId",
+                  "phone"
                 ]
               }
             }
@@ -10320,10 +10311,7 @@
                     "maximum": 2100
                   },
                   "angkatan": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
+                    "type": "integer",
                     "minimum": 1,
                     "maximum": 999
                   },
@@ -10393,10 +10381,7 @@
                     "maxLength": 200
                   },
                   "phone": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": "string"
                   },
                   "cohortId": {
                     "type": [

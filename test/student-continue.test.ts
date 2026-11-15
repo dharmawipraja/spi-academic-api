@@ -13,8 +13,9 @@ import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 
+// Angkatan is required, so the body carries it
 const lanjut = async (id: string, over: object = {}, role: Role = 'staf_akademik') =>
-  call(app, 'POST', `/api/students/${id}/continue`, { cookie: await cookieFor(app, role), json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027, ...over } })
+  call(app, 'POST', `/api/students/${id}/continue`, { cookie: await cookieFor(app, role), json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027, angkatan: 27, ...over } })
 const d1 = (over: Partial<Parameters<typeof makeStudent>[0]> = {}) => makeStudent({ nim: '25FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2025, ...over })
 const profile = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
 const openKelas = (id: string) => db.select().from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
@@ -34,7 +35,14 @@ test('before Lulus: D1 closes as Naik program and D2 starts In house', async () 
   expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
   expect([log.entityId, log.before]).toEqual([d2.id, { profileId: s.profileId, level: 'd1', jurusanId: fbs, status: 'in_house', statusSince: '2025-08-01', statusReason: null, cohortId: kelasA.id }])
-  expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, angkatan: null, cohortId: null })
+  expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, angkatan: 27, cohortId: null })
+})
+
+test('Lanjut program needs the new program\'s Angkatan', async () => {
+  const s = await d1()
+  expect((await lanjut(s.profileId, { angkatan: undefined })).status).toBe(422)
+  expect((await lanjut(s.profileId, { angkatan: null })).status).toBe(422)
+  expect((await profile(s.profileId)).status).toBe('in_house')
 })
 
 test('from Cuti keeps what is needed to undo it', async () => {
@@ -226,7 +234,7 @@ test('two Lanjut program at once make one entry', async () => {
   // On a Lulus D1, whose status the first Lanjut leaves as it is, the second request reaches the newest-entry check
   const s = await d1({ status: 'lulus' })
   const cookie = await cookieFor(app)
-  const json = { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027 }
+  const json = { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027, angkatan: 27 }
   const answers = await Promise.all([1, 2].map(() => call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json })))
   expect(answers.map((r) => r.status).sort()).toEqual([201, 409])
   expect((await answers.find((r) => r.status === 409)!.json()).error.code).toBe('NOT_NEWEST_PROGRAM')
@@ -250,7 +258,7 @@ test('a Total bayar raised for the next program does not hold back the finished 
 test('one NIM, one person: another student cannot take it, by the form or in the database', async () => {
   const s = await d1({ status: 'lulus' })
   const cookie = await cookieFor(app)
-  const res = await call(app, 'POST', '/api/students', { cookie, json: { nim: '25fbs1001', name: 'Orang Lain', gender: 'l', intakeYear: 2026, level: 'd1', jurusanId: await jurusanId('FBS') } })
+  const res = await call(app, 'POST', '/api/students', { cookie, json: { nim: '25fbs1001', name: 'Orang Lain', gender: 'l', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } })
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'NIM_TAKEN'])
   await expect(makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2' })).rejects.toMatchObject({ cause: { constraint_name: 'students_nim_unique' } })
 

@@ -128,7 +128,8 @@ const Fields = {
   name: Name,
   gender: z.enum(genderEnum.enumValues),
   intakeYear: z.number().int().min(2000).max(2100),
-  angkatan: Angkatan.nullable(),
+  // Angkatan and No HP are required and never emptied (the owner, 2026-11-15), as in the form and the database
+  angkatan: Angkatan,
   // Asal: the lower program a student entered at a higher program came from; null for a new student
   cameFromLevel: z.enum(LEVELS).nullable(),
   level: z.enum(LEVELS),
@@ -142,7 +143,7 @@ const Fields = {
   totalFee: z.number().int().min(0).max(1_000_000_000_000).nullable(),
   paidAmount: z.number().int().min(0).max(1_000_000_000_000).nullable(),
   email: Email.nullable(),
-  phone: Phone.nullable(),
+  phone: Phone,
   cohortId: z.uuid().nullable(),
   ojtPartnerId: z.uuid().nullable(),
   supervisorId: z.uuid().nullable(),
@@ -158,7 +159,6 @@ const createStudentRoute = createRoute({
       content: json(z.object({
         ...Fields,
         nik: Fields.nik.optional(),
-        angkatan: Fields.angkatan.optional(),
         cameFromLevel: Fields.cameFromLevel.optional(),
         status: Status.optional(),
         statusSince: Fields.statusSince.optional(),
@@ -166,7 +166,6 @@ const createStudentRoute = createRoute({
         totalFee: Fields.totalFee.optional(),
         paidAmount: Fields.paidAmount.optional(),
         email: Fields.email.optional(),
-        phone: Fields.phone.optional(),
         cohortId: Fields.cohortId.optional(),
         ojtPartnerId: Fields.ojtPartnerId.optional(),
         supervisorId: Fields.supervisorId.optional(),
@@ -239,7 +238,7 @@ const continueRoute = createRoute({
     params: IdParam,
     body: {
       content: json(z.object({
-        level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan.optional(), cohortId: Fields.cohortId.optional(),
+        level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan, cohortId: Fields.cohortId.optional(),
         // Total bayar baru for the student's one payment account; left out, it stays as it is. Sudah dibayar carries over.
         totalFee: Fields.totalFee.unwrap().optional(),
       }).openapi('ContinueStudentBody')),

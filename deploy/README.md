@@ -258,6 +258,21 @@ FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_statu
 - Older releases accepted such dates. Before deploying, list them read-only: `select nim, status_since, alumni_since from student_profiles where greatest(status_since, alumni_since) > (now() at time zone 'Asia/Makassar')::date or least(status_since, alumni_since) < '2000-01-01'`. After the deploy, correct each one on the student's record: Ubah status perkuliahan, or Ubah status alumni. The nightly data check reports them until then.
 - The nightly data check no longer reports a kelas kuliah added by hand from another kelas (a retake). Wait for this release before setting up its scheduled task.
 
+### The required Angkatan and No HP release
+
+- Deploy the web first, then the API. The new web already asks for both fields and works with the older API. The older web on the new API would get a save without them refused.
+- Migration 0031 makes the database refuse a student without an Angkatan or a No HP, and a No HP that isn't written as 08... or +62... with 8 to 13 digits after the 0 or +62. If an existing row breaks this, the migrate container fails and the API stays down until it's corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first, read-only. All three numbers must be 0:
+
+```sql
+select (select count(*) from student_profiles where angkatan is null) as tanpa_angkatan,
+  (select count(*) from students s join users u on u.id = s.user_id where u.phone is null) as tanpa_no_hp,
+  (select count(*) from users where phone !~ '^([+]62|0)[0-9]{8,13}$') as no_hp_salah_format;
+```
+
+  Before deploying, fill in what's missing on the student's record (Ubah data). A badly written No HP on a staff account is corrected on the Pegawai page.
+- The rules that change for staff: Tambah mahasiswa, Ubah, the import and Lanjut program need an Angkatan, and all but Lanjut program a No HP. Neither can be emptied later. Kelas can still be left empty. The import template marks both columns Wajib; a sheet made from the old one still has the same columns, but a row missing either is refused.
+- After a rollback the older release still lets staff leave both fields empty, and the database then refuses that save with a general error. Fill in both every time until the release is back.
+
 ## Backups
 
 | What | When | Where | Kept |

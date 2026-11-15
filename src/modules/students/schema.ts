@@ -68,8 +68,9 @@ export const studentProfiles = pgTable('student_profiles', {
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
   level: levelEnum().notNull(),
   intakeYear: integer().notNull(),
-  // SPI's own angkatan number (24, 25), typed in by Staf Akademik; not worked out from the tahun masuk
-  angkatan: integer(),
+  // SPI's own angkatan number (24, 25), typed in by Staf Akademik; not worked out from the tahun masuk. Required since
+  // 2026-11-15, like the No HP (users_phone_format and the students_phone_required trigger, migration 0031).
+  angkatan: integer().notNull(),
   // Unused since 2026-11-11: SPI doesn't need the gelombang. Left in place, nullable, so the release before keeps working;
   // drop it in a later release (ARCHITECTURE.md, Database).
   intakeTerm: termKindEnum(),

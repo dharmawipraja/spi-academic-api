@@ -1,4 +1,4 @@
-import { and, eq, inArray, like } from 'drizzle-orm'
+import { and, eq, inArray, isNull, like } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
@@ -7,7 +7,8 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
@@ -52,6 +53,26 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(rows.filter((r) => !r.p.previousProfileId).every((r) => r.s.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.s.nim.slice(-3)}`)).toBe(true)
 })
 
+test('every demo student has a Kelas of their program, an Angkatan and a No HP, in kelas A, B and C of every program and year', async () => {
+  await seedDemo(ownerDb, { now: NOW })
+  const rows = await db.select({ p: studentProfiles, phone: users.phone, kelas: cohorts })
+    .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+    .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
+    .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+  // A Naik program entry has left its kelas for the next program's
+  for (const r of rows.filter((r) => r.p.status !== 'naik_program')) {
+    expect(r.kelas, r.p.id).toMatchObject({ jurusanId: r.p.jurusanId, level: r.p.level, intakeYear: r.p.intakeYear })
+  }
+  expect(rows.filter((r) => r.p.status === 'naik_program').every((r) => r.kelas === null)).toBe(true)
+  expect(rows.every((r) => r.p.angkatan === r.p.intakeYear - 2000 && /^0812\d{8}$/.test(r.phone ?? ''))).toBe(true)
+  expect(new Set(rows.map((r) => r.kelas?.label).filter(Boolean))).toEqual(new Set(['A', 'B', 'C']))
+  const all = await db.select().from(cohorts)
+  expect(all).toHaveLength(3 * 3 * 5 * 3) // jurusan × program × tahun masuk 2022-2026 × A, B, C
+  expect(all.find((k) => k.intakeYear === 2026 && k.level === 'd3')!.currentSemester).toBe(1)
+  expect(all.find((k) => k.intakeYear === 2025 && k.level === 'd3')!.currentSemester).toBe(3)
+  expect(all.find((k) => k.intakeYear === 2022 && k.level === 'd1')!.currentSemester).toBe(2)
+})
+
 test('the demo set includes upgraders', async () => {
   const { created } = await seedDemo(ownerDb, { now: NOW })
   const rows = await db.select({ p: studentProfiles, nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -87,7 +108,7 @@ test('refuses next to real students and in production', async () => {
 test('reset removes only demo students, class enrollments included', async () => {
   const { created } = await seedDemo(ownerDb, { now: NOW })
   const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
-  const cohort = await makeCohort()
+  const cohort = await makeCohort({ label: 'Z' }) // the demo has A, B and C
   const [offering] = await db
     .insert(classOfferings)
     .values({ termId: (await makeTerm()).id, cohortId: cohort.id, courseId: (await makeCourse('X1')).id, semester: 1 })

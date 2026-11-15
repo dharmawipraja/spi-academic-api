@@ -4,7 +4,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, jurusanId, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
+import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { wisudaStatusOf } from '../src/modules/graduation/status.ts'
 import type { CandidateState } from '../src/modules/graduation/schema.ts'
@@ -113,11 +113,11 @@ test('sorting by a column, ties broken by NIM', async () => {
   expect(await nims('?sort=balance')).toEqual(['25HK2001', '26FBS1002', '26HK1002', '25FBS2001', '26FBS1001', '26HK1001'])
   expect(await nims('?sort=status')).toEqual(['25HK2001', '26FBS1001', '26HK1001', '26HK1002', '26FBS1002', '25FBS2001'])
   expect(await nims('?sort=intakeYear&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '26HK1002', '25FBS2001', '25HK2001'])
-  // Angkatan is empty for most: the filled rows lead in both directions
+  // Angkatan defaults to the tahun masuk's last two digits here
   await db.update(studentProfiles).set({ angkatan: 25 }).where(byNim('26HK1002'))
   await db.update(studentProfiles).set({ angkatan: 24 }).where(byNim('25HK2001'))
-  expect((await nims('?sort=angkatan')).slice(0, 3)).toEqual(['25HK2001', '26HK1002', '25FBS2001'])
-  expect((await nims('?sort=angkatan&dir=desc')).slice(0, 3)).toEqual(['26HK1002', '25HK2001', '25FBS2001'])
+  expect(await nims('?sort=angkatan')).toEqual(['25HK2001', '25FBS2001', '26HK1002', '26FBS1001', '26FBS1002', '26HK1001'])
+  expect(await nims('?sort=angkatan&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '25FBS2001', '26HK1002', '25HK2001'])
   expect(await nims('?sort=name')).toEqual(['25FBS2001', '26FBS1001', '26FBS1002', '25HK2001', '26HK1001', '26HK1002'])
 })
 
@@ -128,9 +128,9 @@ test('the download holds every matching row with labels', async () => {
   const rows = await readXlsx(res)
   expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
   expect(rows.slice(1).map((r) => [...r.slice(0, 10), ...r.slice(16, 20)])).toEqual([
-    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
-    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
-    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', '', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
+    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', '26', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
   ])
 })
 
@@ -255,7 +255,7 @@ test('downloading the student list leaves an audit row with who, how many and wh
 
 // D1 -> D2 through the API; returns the D2 profile id
 const continueToD2 = async (profileId: string, intakeYear = 2027) => {
-  const res = await call(app, 'POST', `/api/students/${profileId}/continue`, { cookie, json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear } })
+  const res = await call(app, 'POST', `/api/students/${profileId}/continue`, { cookie, json: await lanjutBody({ level: 'd2', intakeYear }) })
   expect(res.status).toBe(201)
   return (await res.json()).id as string
 }

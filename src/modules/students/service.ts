@@ -41,7 +41,7 @@ export const StudentSummary = z.object({
   name: z.string(),
   gender: z.enum(genderEnum.enumValues),
   intakeYear: z.number().int(),
-  angkatan: z.number().int().nullable(),
+  angkatan: z.number().int(),
   level: z.enum(LEVELS),
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   status: z.enum(studentStatusEnum.enumValues),
@@ -296,7 +296,7 @@ type StudentFields = {
   name: string
   gender: Gender
   intakeYear: number
-  angkatan: number | null
+  angkatan: number
   cameFromLevel: Level | null
   level: Level
   jurusanId: string
@@ -363,7 +363,7 @@ export type StudentInput = {
   name: string
   gender: Gender
   intakeYear: number
-  angkatan?: number | null
+  angkatan: number
   cameFromLevel?: Level | null
   level: Level
   jurusanId: string
@@ -373,7 +373,7 @@ export type StudentInput = {
   totalFee?: number | null
   paidAmount?: number | null
   email?: string | null
-  phone?: string | null
+  phone: string
   cohortId?: string | null
   ojtPartnerId?: string | null
   supervisorId?: string | null
@@ -397,14 +397,12 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     ...input,
     nim: input.nim.trim().toUpperCase(),
     nik: input.nik ?? null,
-    angkatan: input.angkatan ?? null,
     cameFromLevel: input.cameFromLevel ?? null,
     status,
     statusSince: input.statusSince ?? witaDate(new Date()),
     statusReason: isAway(status) ? input.statusReason! : null,
     ...settlePayment(input.totalFee ?? null, input.paidAmount ?? null, input.paidAmount != null),
     email: input.email ? normalizeEmail(input.email) : null,
-    phone: input.phone ?? null,
     cohortId: input.cohortId ?? null,
     ojtPartnerId: input.ojtPartnerId ?? null,
     supervisorId: input.supervisorId ?? null,
@@ -430,7 +428,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   }
 }
 
-export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; angkatan?: number | null; cohortId?: string | null; totalFee?: number | null }
+export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; angkatan: number; cohortId?: string | null; totalFee?: number | null }
 
 /**
  * Lanjut program: the student starts a higher program in the same jurusan, from their newest entry, In house, Cuti or
@@ -439,7 +437,7 @@ export type ContinueInput = { level: Level; jurusanId: string; intakeYear: numbe
  * active term on, and keeps what it was in the naik_from columns, so the step can be undone.
  */
 export async function continueStudent(id: string, input: ContinueInput, actor: Actor): Promise<StudentSummary> {
-  const next = { level: input.level, jurusanId: input.jurusanId, intakeYear: input.intakeYear, angkatan: input.angkatan ?? null, cohortId: input.cohortId ?? null }
+  const next = { level: input.level, jurusanId: input.jurusanId, intakeYear: input.intakeYear, angkatan: input.angkatan, cohortId: input.cohortId ?? null }
   try {
     return await db.transaction(async (tx) => {
       // No key update, as in updateStudent: a plain update lock would deadlock against Buat kelas kuliah, which waits on
@@ -741,7 +739,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'name', header: 'Nama', example: 'Ayu Lestari' },
   { key: 'gender', header: 'Gender', example: 'Perempuan', options: Object.values(GENDER_LABELS) },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
-  { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Boleh kosong. Nomor angkatan, contoh 26.' },
+  { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Wajib. Nomor angkatan, contoh 26.' },
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', note: 'Kode jurusan seperti di halaman Jurusan, contoh FBS.' },
   { key: 'cameFrom', header: 'Asal', example: 'Baru', options: ASAL_OPTIONS, note: 'Boleh kosong (sama dengan Baru). Lanjut dari D1 atau D2 untuk mahasiswa yang masuk langsung ke program yang lebih tinggi; harus di bawah Program.' },
@@ -751,7 +749,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'totalFee', header: 'Total bayar', example: '20000000', note: 'Angka rupiah tanpa titik: seluruh biaya mahasiswa ini, setelah diskon' },
   { key: 'paidAmount', header: 'Sudah dibayar', example: '15500000', note: 'Angka rupiah tanpa titik, tidak boleh lebih dari Total bayar. Sisa bayar dihitung sendiri: sama dengan Total bayar berarti Lunas.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
-  { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Boleh kosong' },
+  { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Wajib' },
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
   { key: 'ojtPartner', header: 'Tempat OJT', example: '', note: 'Boleh kosong. Nama mitra persis seperti di halaman Mitra; mitranya harus sudah ada.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Boleh kosong. Nama dosen persis seperti di halaman Pegawai; dosennya harus sudah ada dan aktif.' },
@@ -763,7 +761,7 @@ const RowSchema = z.object({
   name: Name,
   gender: GenderCell,
   intakeYear: YearCell,
-  angkatan: AngkatanCell.optional(),
+  angkatan: AngkatanCell,
   level: ProgramCell,
   cameFrom: AsalCell.optional(),
   jurusan: z.string().trim().toUpperCase().min(1),
@@ -773,7 +771,7 @@ const RowSchema = z.object({
   totalFee: RupiahCellOrBlank,
   paidAmount: RupiahCellOrBlank,
   email: Email.transform(normalizeEmail).optional(),
-  phone: Phone.optional(),
+  phone: Phone,
   label: z.string().trim().toUpperCase().min(1).optional(),
   ojtPartner: Name.optional(),
   supervisor: Name.optional(),
@@ -881,7 +879,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     // A blank Sejak stays empty: the sheet often holds old data whose day nobody knows
-    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...settlePayment(data.totalFee, data.paidAmount, false), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
+    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...settlePayment(data.totalFee, data.paidAmount, false), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null, ojtPartnerId, supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
   if (dryRun) return { imported: targets.length, preview: targets.map((t) => `${t.nim} · ${t.name}`) }
