@@ -2022,6 +2022,12 @@
                 "items": {
                   "$ref": "#/components/schemas/FacetCount"
                 }
+              },
+              "origin": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
               }
             },
             "required": [
@@ -2033,7 +2039,8 @@
               "gender",
               "supervisor",
               "wisuda",
-              "alumni"
+              "alumni",
+              "origin"
             ]
           }
         },
@@ -2244,6 +2251,57 @@
           "isActive": {
             "type": "boolean"
           },
+          "origin": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "baru",
+                  "lanjut",
+                  "sebelum_sistem"
+                ]
+              },
+              "fromLevel": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "d1",
+                  "d2",
+                  "d3",
+                  null
+                ]
+              },
+              "fromStatus": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "lulus",
+                  "naik_program",
+                  null
+                ]
+              },
+              "fromProfileId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "fromLevel",
+              "fromStatus",
+              "fromProfileId"
+            ]
+          },
+          "hasLaterProgram": {
+            "type": "boolean"
+          },
           "alumni": {
             "type": [
               "object",
@@ -2395,6 +2453,8 @@
           "ojtPartner",
           "supervisor",
           "isActive",
+          "origin",
+          "hasLaterProgram",
           "alumni",
           "graduation"
         ]
@@ -2606,6 +2666,16 @@
                 "alumni",
                 "landbase",
                 "on_board"
+              ]
+            }
+          },
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "baru",
+                "lanjut"
               ]
             }
           }
@@ -9109,6 +9179,21 @@
           },
           {
             "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "baru",
+                  "lanjut"
+                ]
+              }
+            },
+            "required": false,
+            "name": "origin",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "nim",
@@ -9601,6 +9686,21 @@
             },
             "required": false,
             "name": "alumni",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "baru",
+                  "lanjut"
+                ]
+              }
+            },
+            "required": false,
+            "name": "origin",
             "in": "query"
           },
           {

@@ -1,5 +1,6 @@
 import { and, asc, eq, exists, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
+import { hasLaterEntry } from './filter.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -62,6 +63,15 @@ export const StudentSummary = z.object({
   ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   isActive: z.boolean(),
+  // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
+  origin: z.object({
+    kind: z.enum(['baru', 'lanjut', 'sebelum_sistem']),
+    fromLevel: z.enum(LEVELS).nullable(),
+    fromStatus: z.enum(['lulus', 'naik_program']).nullable(),
+    fromProfileId: z.string().nullable(),
+  }),
+  // The student went on to a later program from this entry
+  hasLaterProgram: z.boolean(),
   // Status alumni, set by hand; null until a Lulus student has one
   alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: z.string().nullable(), workplace: z.string().nullable() }).nullable(),
   // Where the student is in wisuda, and their laporan in Google Drive (the folder's sharing decides who can open it); null before a laporan is uploaded
@@ -166,6 +176,7 @@ export const mapPgError = (err: unknown): unknown => {
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
 const balanceUpdater = alias(users, 'balance_updater')
 export const supervisorUser = alias(users, 'supervisor')
+const previousProfile = alias(studentProfiles, 'previous')
 
 export const selectSummaries = (tx: DbOrTx = db) =>
   tx
@@ -194,6 +205,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ojtPartner: { id: partners.id, name: partners.name },
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
+      cameFromLevel: studentProfiles.cameFromLevel,
+      previous: { id: previousProfile.id, level: previousProfile.level, status: previousProfile.status },
+      hasLaterProgram: hasLaterEntry,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
@@ -213,6 +227,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .leftJoin(previousProfile, eq(previousProfile.id, studentProfiles.previousProfileId))
     .leftJoin(balanceUpdater, eq(balanceUpdater.id, students.balanceUpdatedById))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
@@ -225,8 +240,11 @@ type Skipped = { roundName: string; reason: string | null }
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
+  origin: previous?.id
+    ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
+    : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
   statusReason: isAway(r.status) ? r.statusReason : null,
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
   graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt

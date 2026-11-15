@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, not, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { FacetCount } from '../../lib/pagination.ts'
@@ -13,7 +13,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
 import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../graduation/status.ts'
 import { partners } from '../partners/schema.ts'
-import { NO_SUPERVISOR, PAYMENTS, paymentOf, studentWhere } from './filter.ts'
+import { NO_SUPERVISOR, PAYMENTS, hasLaterEntry, originOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
@@ -22,7 +22,7 @@ export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angka
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -88,7 +88,7 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets'][
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, allJurusan] = await Promise.all([
+  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, allJurusan] = await Promise.all([
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
@@ -98,6 +98,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     supervisorFacet(f),
     facetCounts(f, 'wisuda', wisudaStatusSql),
     facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
+    facetCounts(f, 'origin', originOf),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])
   return {
@@ -111,12 +112,13 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     supervisor,
     wisuda: withZeros(WISUDA_STATUSES, wisuda),
     alumni: withZeros(alumniStatusEnum.enumValues, alumni),
+    origin: withZeros(['baru', 'lanjut'], origin),
   }
 }
 
 export async function listStudents(q: StudentFilter & Sorting & { page: number; pageSize: number }): Promise<StudentPage> {
   const where = studentWhere(q)
-  const [[t], rows, facet] = await Promise.all([
+  const [[t], [{ n: total }], rows, facet] = await Promise.all([
     db
       .select({
         lunas: sql<number>`count(*) filter (where ${students.outstandingBalance} = 0)`.mapWith(Number),
@@ -129,13 +131,20 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       .innerJoin(users, eq(users.id, students.userId))
       .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
       .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
-      // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
-      .where(studentWhere(q, 'payment')),
+      // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked.
+      // Payment is one account per student, so only the newest entry counts: each student once
+      .where(and(studentWhere(q, 'payment'), not(hasLaterEntry))),
+    db
+      .select({ n: sql<number>`count(*)`.mapWith(Number) })
+      .from(studentProfiles)
+      .innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .innerJoin(users, eq(users.id, students.userId))
+      .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+      .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+      .where(where),
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     facets(q),
   ])
-  const shown = (v: (typeof PAYMENTS)[number]) => !q.payment?.length || q.payment.includes(v)
-  const total = (shown('lunas') ? t.lunas : 0) + (shown('belum') ? t.belumLunas : 0) + (shown('belum_diisi') ? t.belumDiisi : 0)
   return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
 }
 
@@ -147,6 +156,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'intakeYear', header: 'Tahun masuk', example: '' },
   { key: 'angkatan', header: 'Angkatan', example: '' },
   { key: 'level', header: 'Program', example: '' },
+  { key: 'origin', header: 'Asal', example: '' },
   { key: 'jurusan', header: 'Jurusan', example: '' },
   { key: 'status', header: 'Status perkuliahan', example: '' },
   { key: 'statusSince', header: 'Sejak', example: '' },
@@ -166,6 +176,11 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
 ]
 
+function originText({ kind, fromLevel, fromStatus }: StudentSummary['origin']) {
+  if (kind === 'baru') return 'Baru'
+  return `Lanjut dari ${fromLevel?.toUpperCase()} (${fromStatus ? STUDENT_STATUS_LABELS[fromStatus] : 'sebelum sistem'})`
+}
+
 export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): Promise<Uint8Array> {
   const rows = await summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
   // The file leaves with NIK, phone and payments in it, so who took it and how much is kept
@@ -179,6 +194,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     intakeYear: s.intakeYear,
     angkatan: s.angkatan ?? '',
     level: s.level.toUpperCase(),
+    origin: originText(s.origin),
     jurusan: s.jurusan.code,
     status: STUDENT_STATUS_LABELS[s.status],
     statusSince: s.statusSince ?? '',

@@ -4,7 +4,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { wisudaStatusOf } from '../src/modules/graduation/status.ts'
 import type { CandidateState } from '../src/modules/graduation/schema.ts'
@@ -126,11 +126,11 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
-  expect(rows.slice(1).map((r) => [...r.slice(0, 9), ...r.slice(15, 19)])).toEqual([
-    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '', 'D2', 'HK', 'In house', '0', '0', '0', ''],
-    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '', 'D1', 'HK', 'In house', '4500000', '0', '4500000', ''],
-    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', '', 'D1', 'HK', 'In house', '0', '0', '0', ''],
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect(rows.slice(1).map((r) => [...r.slice(0, 10), ...r.slice(16, 20)])).toEqual([
+    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
+    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', '', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
   ])
 })
 
@@ -181,7 +181,7 @@ test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last,
   // The list and the download name the partner
   expect((await list('?sort=ojtPartner')).items[0].ojtPartner).toEqual({ id: kuta.id, name: 'Kuta Harbour Hotel' })
   const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?sort=ojtPartner', { cookie }))
-  expect(sheet[1].slice(22, 24)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
+  expect(sheet[1].slice(23, 25)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
 })
 
 test('the Wisuda and Alumni filters combine, each with its counts', async () => {
@@ -251,4 +251,53 @@ test('downloading the student list leaves an audit row with who, how many and wh
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
   expect(log).toMatchObject({ entityType: 'student', after: { count: rows, filter: { level: ['d1'], search: 'Ayu' } } })
   expect(log.actorId).toBeTruthy()
+})
+
+// D1 -> D2 through the API; returns the D2 profile id
+const continueToD2 = async (profileId: string, intakeYear = 2027) => {
+  const res = await call(app, 'POST', `/api/students/${profileId}/continue`, { cookie, json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear } })
+  expect(res.status).toBe(201)
+  return (await res.json()).id as string
+}
+
+test('Naik program rows are hidden unless asked for', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2024 })
+  await continueToD2(s.profileId, 2024)
+  const r = await list('?intakeYear=2024')
+  expect(r.items.map((i: { level: string }) => i.level)).toEqual(['d2'])
+  const only = await list('?intakeYear=2024&status=naik_program')
+  expect(only.items.map((i: { level: string }) => i.level)).toEqual(['d1'])
+  expect(counts(r.facets.status).naik_program).toBe(1)
+})
+
+test('origin facet and summary', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2024 })
+  const d2 = await continueToD2(s.profileId, 2024)
+  const r = await list('?intakeYear=2024&status=naik_program&status=in_house')
+  const by = (level: string) => r.items.find((i: { level: string }) => i.level === level)
+  expect(by('d2').origin).toEqual({ kind: 'lanjut', fromLevel: 'd1', fromStatus: 'naik_program', fromProfileId: s.profileId })
+  expect(by('d1')).toMatchObject({ hasLaterProgram: true, origin: { kind: 'baru' } })
+  expect(by('d2').hasLaterProgram).toBe(false)
+  const fresh = await list('?search=26FBS1001')
+  expect(fresh.items[0].origin).toEqual({ kind: 'baru', fromLevel: null, fromStatus: null, fromProfileId: null })
+  const lanjut = await list('?origin=lanjut&status=naik_program&status=in_house')
+  expect(lanjut.items.map((i: { id: string }) => i.id)).toEqual([d2])
+})
+
+test('totals count a student with two programs once', async () => {
+  const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2024, status: 'lulus', totalFee: 3000, outstandingBalance: 2400 })
+  await continueToD2(a.profileId, 2024)
+  await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', intakeYear: 2024, totalFee: 1000, outstandingBalance: 0 })
+  const r = await list('?intakeYear=2024')
+  expect(r.totals).toMatchObject({ lunas: 1, belumLunas: 1, outstanding: 2400 })
+  expect(counts(r.facets.status).lulus).toBe(1)
+  expect(r.total).toBe(3)
+})
+
+test('export has Asal', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2024, status: 'lulus' })
+  await continueToD2(s.profileId, 2024)
+  const [head, ...rows] = await readXlsx(await call(app, 'GET', '/api/students/export?search=24FBS1001', { cookie }))
+  expect(head).toContain('Asal')
+  expect(rows.map((r) => r[head.indexOf('Asal')]).sort()).toEqual(['Baru', 'Lanjut dari D1 (Lulus)'])
 })

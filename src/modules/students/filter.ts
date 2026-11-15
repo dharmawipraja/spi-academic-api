@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { many } from '../../lib/fields.ts'
@@ -16,6 +16,7 @@ const Payment = z.enum(PAYMENTS)
 const Wisuda = z.enum(WISUDA_STATUSES)
 const Alumni = z.enum(alumniStatusEnum.enumValues)
 const Gender = z.enum(genderEnum.enumValues)
+const Origin = z.enum(['baru', 'lanjut'])
 // A dosen's id, or 'none' for students without a pembimbing
 export const NO_SUPERVISOR = 'none'
 const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
@@ -31,6 +32,7 @@ export const StudentFilter = z.object({
   supervisor: z.array(Supervisor).optional(),
   wisuda: z.array(Wisuda).optional(),
   alumni: z.array(Alumni).optional(),
+  origin: z.array(Origin).optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -46,12 +48,18 @@ export const StudentFilterQuery = z.object({
   supervisor: many(Supervisor),
   wisuda: many(Wisuda),
   alumni: many(Alumni),
+  origin: many(Origin),
 })
 
-export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni'
+export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id) and users (on users.id = students.user_id)
 export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} = 0 then 'lunas' else 'belum' end`
+
+// The student went on to a later program from this entry (Lanjut program)
+export const hasLaterEntry = sql<boolean>`exists (select 1 from student_profiles n where n.previous_profile_id = ${studentProfiles.id})`
+// Lanjut: continued inside the system (previous entry) or came from a program before it
+export const originOf = sql<string>`case when ${studentProfiles.previousProfileId} is not null or ${studentProfiles.cameFromLevel} is not null then 'lanjut' else 'baru' end`
 
 /** Search and facets are ANDed, a facet's options ORed. `except` leaves one facet out, for its own counts. */
 export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefined {
@@ -66,17 +74,21 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const supervisor = pick('supervisor')
   const wisuda = pick('wisuda')
   const alumni = pick('alumni')
+  const origin = pick('origin')
   return and(
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,
     jur ? inArray(jurusan.code, jur) : undefined,
     status ? inArray(studentProfiles.status, status) : undefined,
+    // Naik program rows are history: hidden unless the status filter asks for them
+    !status && except !== 'status' ? ne(studentProfiles.status, 'naik_program') : undefined,
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(students.gender, gender) : undefined,
     supervisor ? supervisedBy(supervisor) : undefined,
     wisuda ? inArray(wisudaStatusSql, wisuda) : undefined,
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
+    origin ? inArray(originOf, origin) : undefined,
   )
 }
 

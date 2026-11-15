@@ -20,6 +20,7 @@ import { assertLecturer, mapPgError } from '../students/service.ts'
 import { currentRound, lockRounds, waitingCandidates } from './rounds.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
 import { GRADUATION_STATUS_LABELS, GraduationStatus, displayStatus, tuitionLunas } from './status.ts'
+import { hasLaterEntry } from '../students/filter.ts'
 
 
 export const Candidate = z.object({
@@ -64,7 +65,7 @@ export const selectCandidates = (tx: DbOrTx = db) =>
       totalFee: students.totalFee,
       outstandingBalance: students.outstandingBalance,
       // The student went on to another program (Lanjut program) from this one
-      hasLaterProgram: sql<boolean>`exists (select 1 from ${studentProfiles} later where later.previous_profile_id = ${studentProfiles.id})`,
+      hasLaterProgram: hasLaterEntry,
     })
     .from(graduationCandidates)
     .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
