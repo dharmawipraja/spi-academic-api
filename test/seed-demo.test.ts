@@ -63,7 +63,11 @@ test('the demo set includes upgraders', async () => {
   expect(later.every((r) => r.nim === byId.get(r.p.previousProfileId!)!.nim)).toBe(true)
   const naik = rows.filter((r) => r.p.status === 'naik_program' && r.p.level === 'd1')
   expect(naik.some((r) => next(r.p.id)?.p.level === 'd2' && next(r.p.id)?.p.status === 'in_house')).toBe(true)
-  expect(rows.some((r) => r.p.status === 'lulus' && r.p.level === 'd1' && next(r.p.id))).toBe(true)
+  const graduate = rows.find((r) => r.p.status === 'lulus' && r.p.level === 'd1' && next(r.p.id))!
+  expect(next(graduate.p.id)!.p.status).toBe('in_house')
+  expect(await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, graduate.p.id))).toHaveLength(1)
+  // The new entries' intake year comes from the seed's date
+  expect(later.every((r) => r.p.intakeYear === 2026)).toBe(true)
   expect(rows.some((r) => r.p.level === 'd1' && next(r.p.id)?.p.level === 'd2' && next(next(r.p.id)!.p.id)?.p.level === 'd3')).toBe(true)
   // A second run and a reset leave nothing of them behind
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })

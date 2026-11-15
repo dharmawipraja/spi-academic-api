@@ -196,13 +196,13 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     }
     return created
   })
-  await seedUpgraders(db)
+  await seedUpgraders(db, opts.now ?? new Date())
   return { created }
 }
 
 // Three students who continue to a higher program, through the service so they follow its rules. It runs after the
 // seed's transaction commits, because the service opens its own.
-async function seedUpgraders(db: DbOrTx): Promise<void> {
+async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
   const d1 = (status: StudentStatus) =>
     db.select({ id: studentProfiles.id, jurusanId: studentProfiles.jurusanId }).from(studentProfiles)
       .innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -210,7 +210,7 @@ async function seedUpgraders(db: DbOrTx): Promise<void> {
   const [inHouse, chain] = await d1('in_house')
   const [graduate] = await d1('lulus')
   if (!inHouse || !chain || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')
-  const year = Number(witaDate(new Date()).slice(0, 4))
+  const year = Number(witaDate(now).slice(0, 4))
   const actor = { id: null, ip: null }
   const go = async (from: { id: string; jurusanId: string }, level: Level) => (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year }, actor)).id
   await go(inHouse, 'd2') // D1 closes as Naik program, D2 is In house
