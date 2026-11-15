@@ -109,7 +109,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
 
 async function snap(c: Ctx): Promise<Snap> {
   const [p] = await q(sql`select p.study_status, p.status_reason, p.alumni_status, m.name as ojt, c.status as wisuda, c.fee_paid_at, c.round_id,
-    (select count(*)::int from student_profiles o where o.user_id = p.user_id) as profiles,
+    (select count(*)::int from student_profiles o where o.student_id = p.student_id) as profiles,
     (select k.label from cohort_memberships m join cohorts k on k.id = m.cohort_id where m.student_profile_id = p.id and m.ended_at is null) as kelas,
     (select coalesce(string_agg(distinct k.label, ',' order by k.label), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id) as classes
     from student_profiles p left join partners m on m.id = p.ojt_partner_id left join graduation_candidates c on c.student_profile_id = p.id where p.id = ${c.profileId}`)

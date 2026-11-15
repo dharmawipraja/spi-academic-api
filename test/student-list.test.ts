@@ -3,13 +3,15 @@ import { createApp } from '../src/app.ts'
 import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { wisudaStatusOf } from '../src/modules/graduation/status.ts'
 import type { CandidateState } from '../src/modules/graduation/schema.ts'
 
 const app = createApp()
+// The profiles of the students holding these NIMs
+const byNim = (...nims: string[]) => inArray(studentProfiles.studentId, db.select({ id: students.id }).from(students).where(inArray(students.nim, nims)))
 const M = 4_500_000
 let cookie: string
 
@@ -88,7 +90,7 @@ test('an empty Total bayar is its own payment group', async () => {
 })
 
 test('sorting by balance date puts students without a date last when descending', async () => {
-  const stamp = (nim: string, at: string) => db.update(studentProfiles).set({ balanceUpdatedAt: new Date(at) }).where(eq(studentProfiles.nim, nim))
+  const stamp = (nim: string, at: string) => db.update(students).set({ balanceUpdatedAt: new Date(at) }).where(eq(students.nim, nim))
   await stamp('26FBS1001', '2026-10-01T00:00:00Z')
   await stamp('25FBS2001', '2026-11-01T00:00:00Z')
   const nims = async (qs: string) => (await list(qs)).items.map((i: { nim: string }) => i.nim)
@@ -112,8 +114,8 @@ test('sorting by a column, ties broken by NIM', async () => {
   expect(await nims('?sort=status')).toEqual(['25HK2001', '26FBS1001', '26HK1001', '26HK1002', '26FBS1002', '25FBS2001'])
   expect(await nims('?sort=intakeYear&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '26HK1002', '25FBS2001', '25HK2001'])
   // Angkatan is empty for most: the filled rows lead in both directions
-  await db.update(studentProfiles).set({ angkatan: 25 }).where(eq(studentProfiles.nim, '26HK1002'))
-  await db.update(studentProfiles).set({ angkatan: 24 }).where(eq(studentProfiles.nim, '25HK2001'))
+  await db.update(studentProfiles).set({ angkatan: 25 }).where(byNim('26HK1002'))
+  await db.update(studentProfiles).set({ angkatan: 24 }).where(byNim('25HK2001'))
   expect((await nims('?sort=angkatan')).slice(0, 3)).toEqual(['25HK2001', '26HK1002', '25FBS2001'])
   expect((await nims('?sort=angkatan&dir=desc')).slice(0, 3)).toEqual(['26HK1002', '25HK2001', '25FBS2001'])
   expect(await nims('?sort=name')).toEqual(['25FBS2001', '26FBS1001', '26FBS1002', '25HK2001', '26HK1001', '26HK1002'])
@@ -139,7 +141,7 @@ test.each(['pimpinan', 'admin_sistem'] as const)('%s cannot list or download', a
 })
 
 test('only Staf Akademik reads one student', async () => {
-  const id = (await db.select().from(studentProfiles).where(eq(studentProfiles.nim, '26FBS1001')))[0].id
+  const id = (await db.select().from(studentProfiles).where(byNim('26FBS1001')))[0].id
   expect((await call(app, 'GET', `/api/students/${id}`)).status).toBe(401)
   for (const role of ['admin_sistem', 'pimpinan', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, role) })).status).toBe(403)
   const missing = await call(app, 'GET', `/api/students/${crypto.randomUUID()}`, { cookie })
@@ -149,8 +151,8 @@ test('only Staf Akademik reads one student', async () => {
 test('the Dosen pembimbing filter shows who each dosen supervises', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const ketut = await makeDosen({ name: 'Ketut Ardana' })
-  await db.update(studentProfiles).set({ supervisorId: made.id }).where(inArray(studentProfiles.nim, ['26FBS1001', '26HK1001']))
-  await db.update(studentProfiles).set({ supervisorId: ketut.id }).where(eq(studentProfiles.nim, '25HK2001'))
+  await db.update(studentProfiles).set({ supervisorId: made.id }).where(byNim('26FBS1001', '26HK1001'))
+  await db.update(studentProfiles).set({ supervisorId: ketut.id }).where(byNim('25HK2001'))
   expect((await list()).facets.supervisor).toEqual([
     { value: 'none', label: 'Belum ada', count: 3 },
     { value: made.id, label: 'I Made Sudarma', count: 2 },
@@ -169,8 +171,8 @@ test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last,
   const ketut = await makeDosen({ name: 'Ketut Ardana' })
   const ubud = await makePartner('Ubud Garden Resort')
   const kuta = await makePartner('Kuta Harbour Hotel')
-  await db.update(studentProfiles).set({ supervisorId: ketut.id, ojtPartnerId: ubud.id }).where(eq(studentProfiles.nim, '26FBS1002'))
-  await db.update(studentProfiles).set({ supervisorId: made.id, ojtPartnerId: kuta.id }).where(eq(studentProfiles.nim, '26HK1002'))
+  await db.update(studentProfiles).set({ supervisorId: ketut.id, ojtPartnerId: ubud.id }).where(byNim('26FBS1002'))
+  await db.update(studentProfiles).set({ supervisorId: made.id, ojtPartnerId: kuta.id }).where(byNim('26HK1002'))
   const firstThree = async (qs: string) => (await list(qs)).items.slice(0, 3).map((s: { nim: string }) => s.nim)
   expect(await firstThree('?sort=supervisor')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
   expect(await firstThree('?sort=supervisor&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])

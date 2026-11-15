@@ -25,20 +25,7 @@ test('the database keeps a Status alumni for Lulus students only, and a workplac
   await rejected({ status: 'training' }, 'student_profiles_alumni_needs_lulus') // leaving Lulus with a Status alumni
 })
 
-test('the old status column follows the new ones until it is dropped', async () => {
-  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
-  const legacy = async () => (await db.select({ v: studentProfiles.legacyStatus }).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0].v
-  const set = (v: Partial<typeof studentProfiles.$inferInsert>) => db.update(studentProfiles).set(v).where(eq(studentProfiles.id, s.profileId))
-  expect(await legacy()).toBe('training')
-  await set({ status: 'lulus' })
-  expect(await legacy()).toBe('alumni')
-  await set({ alumniStatus: 'on_board', workplace: 'Kapal Ocean Pearl', alumniSince: '2027-01-05' })
-  expect(await legacy()).toBe('on_board')
-  await set({ legacyStatus: 'cuti' }) // a write that touches neither new column is left as written
-  expect(await legacy()).toBe('cuti')
-})
-
-test('Lulus is not a current status: a graduate can start another program under a new NIM', async () => {
+test('Lulus is not a current status: a graduate can start another program', async () => {
   const a = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
-  await expect(makeStudent({ nim: '26FBS2001', jurusan: 'FBS', level: 'd2', userId: a.userId })).resolves.toBeTruthy()
+  await expect(makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: a.userId })).resolves.toBeTruthy()
 })

@@ -9,7 +9,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../src/modules/cur
 import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
+import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
@@ -118,24 +118,28 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 
 // A mahasiswa user with a known password, unless userId is given (then email and password are empty).
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
+// With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
+// payment stay as they are), and made from these options the first time.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
   gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
   ojtPartnerId?: string; supervisorId?: string
   statusSince?: string; alumniStatus?: AlumniStatus; alumniSince?: string; workplace?: string
-}): Promise<{ userId: string; profileId: string; email: string; password: string }> {
+}): Promise<{ userId: string; studentId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
+  const [student] = (opts.userId ? await db.select({ id: students.id }).from(students).where(eq(students.userId, opts.userId)) : [])
+  const studentId = student?.id ?? (await db
+    .insert(students)
+    .values({ userId: user.id, nim: opts.nim, gender: opts.gender ?? 'l', ...paymentOf(opts) })
+    .returning({ id: students.id }))[0].id
   const [profile] = await db
     .insert(studentProfiles)
     .values({
-      userId: user.id,
-      nim: opts.nim,
+      studentId,
       jurusanId: cohort?.jurusanId ?? (await jurusanId(opts.jurusan!)),
       level: cohort?.level ?? opts.level!,
-      gender: opts.gender ?? 'l',
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
-      ...paymentOf(opts),
       status: opts.status ?? 'in_house',
       ojtPartnerId: opts.ojtPartnerId,
       supervisorId: opts.supervisorId,
@@ -147,7 +151,7 @@ export async function makeStudent(opts: {
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
-  return { userId: user.id, profileId: profile.id, email: user.email, password: user.password }
+  return { userId: user.id, studentId, profileId: profile.id, email: user.email, password: user.password }
 }
 
 export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 'genap'; isActive?: boolean } = {}): Promise<{ id: string }> {

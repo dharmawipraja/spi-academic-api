@@ -15,7 +15,7 @@ import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../gradu
 import { partners } from '../partners/schema.ts'
 import { NO_SUPERVISOR, PAYMENTS, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
-import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
 
 export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt'])
@@ -36,9 +36,9 @@ export type StudentPage = z.infer<typeof StudentPage>
 type Sorting = { sort?: StudentSort; dir?: 'asc' | 'desc' }
 
 const SORT_COLUMNS = {
-  nim: [studentProfiles.nim],
+  nim: [students.nim],
   name: [users.name],
-  gender: [studentProfiles.gender],
+  gender: [students.gender],
   intakeYear: [studentProfiles.intakeYear],
   angkatan: [studentProfiles.angkatan],
   level: [studentProfiles.level],
@@ -46,8 +46,8 @@ const SORT_COLUMNS = {
   status: [studentProfiles.status],
   ojtPartner: [partners.name],
   supervisor: [supervisorUser.name],
-  balance: [studentProfiles.outstandingBalance],
-  balanceUpdatedAt: [studentProfiles.balanceUpdatedAt],
+  balance: [students.outstandingBalance],
+  balanceUpdatedAt: [students.balanceUpdatedAt],
 }
 
 // Often empty, so the filled rows lead in both directions
@@ -56,7 +56,7 @@ const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'superviso
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>
     dir === 'desc' ? sql`${c} desc nulls last` : EMPTY_LAST.includes(sort) ? sql`${c} asc nulls last` : sql`${c} asc nulls first`),
-  asc(studentProfiles.nim),
+  asc(students.nim),
   // Two programs of one person share a NIM, so the id settles their order between pages
   asc(studentProfiles.id),
 ]
@@ -66,7 +66,8 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
   const rows = await db
     .select({ value: expr, count: sql<number>`count(*) filter (where ${studentWhere(f, key) ?? sql`true`})`.mapWith(Number) })
     .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .groupBy(expr)
@@ -93,7 +94,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
     facetCounts(f, 'status', sql<string>`${studentProfiles.status}::text`),
     facetCounts(f, 'payment', paymentOf),
-    facetCounts(f, 'gender', sql<string>`${studentProfiles.gender}::text`),
+    facetCounts(f, 'gender', sql<string>`${students.gender}::text`),
     supervisorFacet(f),
     facetCounts(f, 'wisuda', wisudaStatusSql),
     facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
@@ -118,13 +119,14 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
   const [[t], rows, facet] = await Promise.all([
     db
       .select({
-        lunas: sql<number>`count(*) filter (where ${studentProfiles.outstandingBalance} = 0)`.mapWith(Number),
-        belumLunas: sql<number>`count(*) filter (where ${studentProfiles.outstandingBalance} > 0)`.mapWith(Number),
-        belumDiisi: sql<number>`count(*) filter (where ${studentProfiles.totalFee} is null)`.mapWith(Number),
-        outstanding: sql<number>`coalesce(sum(${studentProfiles.outstandingBalance}), 0)`.mapWith(Number),
+        lunas: sql<number>`count(*) filter (where ${students.outstandingBalance} = 0)`.mapWith(Number),
+        belumLunas: sql<number>`count(*) filter (where ${students.outstandingBalance} > 0)`.mapWith(Number),
+        belumDiisi: sql<number>`count(*) filter (where ${students.totalFee} is null)`.mapWith(Number),
+        outstanding: sql<number>`coalesce(sum(${students.outstandingBalance}), 0)`.mapWith(Number),
       })
       .from(studentProfiles)
-      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .innerJoin(users, eq(users.id, students.userId))
       .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
       .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
       // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked

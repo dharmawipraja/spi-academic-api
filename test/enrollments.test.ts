@@ -150,13 +150,15 @@ test('a class counts only students still In house, and the KRS of one who left i
 })
 
 test('someone in a second program sees only that program in the KRS', async () => {
-  const { term, b, sA, cookie } = await setup()
-  // The first record was left (the same program twice is only allowed after Keluar) but its class rows are still there
+  const { term, sA, cookie } = await setup()
+  // The first record was left, but its class rows are still there
   await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Pindah' }).where(eq(studentProfiles.id, sA.profileId))
-  await makeStudent({ cohortId: b.id, nim: '26FBS2001', userId: sA.userId })
-  await gen(cookie, term.id, b.id)
+  const hk = await makeCohort({ jurusan: 'HK', intakeYear: 2025 })
+  await makePackage({ jurusan: 'HK', semester: 1, courseIds: [(await makeCourse('HK101', 3)).id, (await makeCourse('HK102', 2)).id] })
+  await makeStudent({ cohortId: hk.id, nim: '26FBS2001', userId: sA.userId })
+  await gen(cookie, term.id, hk.id)
   const krs = await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, sA) })).json()
-  expect(krs.items.map((i: { cohortName: string }) => i.cohortName)).toEqual(['FBS D2 2025 A', 'FBS D2 2025 A'])
+  expect(krs.items.map((i: { cohortName: string }) => i.cohortName)).toEqual(['HK D2 2025 A', 'HK D2 2025 A'])
   expect(krs.totalSks).toBe(5)
 })
 

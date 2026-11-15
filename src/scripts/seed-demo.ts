@@ -7,7 +7,7 @@ import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../modules/graduation/schema.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
-import { cohortMemberships, studentProfiles } from '../modules/students/schema.ts'
+import { cohortMemberships, studentProfiles, students } from '../modules/students/schema.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../modules/students/schema.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { witaDate } from '../lib/time.ts'
@@ -62,9 +62,10 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
     // so a real partner that happens to share a name is left alone.
     if (opts.nodeEnv !== 'production') await tx.delete(partners).where(inArray(partners.name, DEMO_PARTNERS.map((p) => p.name)))
     const demo = await tx
-      .select({ profileId: studentProfiles.id, userId: users.id })
+      .select({ profileId: studentProfiles.id, studentId: students.id, userId: users.id })
       .from(studentProfiles)
-      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .innerJoin(users, eq(users.id, students.userId))
       .where(demoEmail)
     const lecturerIds = (await tx.select({ id: users.id }).from(users).where(demoLecturerEmail)).map((u) => u.id)
     const profileIds = demo.map((d) => d.profileId)
@@ -75,6 +76,7 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       await tx.delete(graduationResults).where(inArray(graduationResults.studentProfileId, profileIds))
       await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
+      await tx.delete(students).where(inArray(students.id, demo.map((d) => d.studentId)))
     }
     // Only after the demo students' records and results that point at it; like the partners, never in production
     if (opts.nodeEnv !== 'production') await tx.delete(graduationRounds).where(eq(graduationRounds.name, DEMO_ROUND))
@@ -100,9 +102,9 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
   const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
   return db.transaction(async (tx) => {
     const [real] = await tx
-      .select({ id: studentProfiles.id })
-      .from(studentProfiles)
-      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .select({ id: students.id })
+      .from(students)
+      .innerJoin(users, eq(users.id, students.userId))
       .where(or(isNull(users.email), not(demoEmail)))
       .limit(1)
     if (real) throw new Error('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
@@ -166,8 +168,9 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           endDate.setUTCMonth(endDate.getUTCMonth() + PROGRAM_MONTHS[level])
           const draw = lulus ? gradRng() * 0.95 : 1 // the old finished-student thresholds
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
+          const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           const [profile] = await tx.insert(studentProfiles).values({
-            userId, nim, jurusanId: j.id, level, gender, intakeYear: year, status, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt,
+            studentId: student.id, jurusanId: j.id, level, intakeYear: year, status,
             ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPartnerId: pick(partnerIds) } : {}),
             ...(lulus
               ? {

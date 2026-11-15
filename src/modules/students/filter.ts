@@ -6,7 +6,7 @@ import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_STATUSES, wisudaStatusSql } from '../graduation/status.ts'
-import { alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
 const Level = z.enum(LEVELS)
@@ -50,7 +50,8 @@ export const StudentFilterQuery = z.object({
 
 export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni'
 
-export const paymentOf = sql<string>`case when ${studentProfiles.totalFee} is null then 'belum_diisi' when ${studentProfiles.outstandingBalance} = 0 then 'lunas' else 'belum' end`
+// Every query that uses these joins students (on students.id = student_profiles.student_id) and users (on users.id = students.user_id)
+export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} = 0 then 'lunas' else 'belum' end`
 
 /** Search and facets are ANDed, a facet's options ORed. `except` leaves one facet out, for its own counts. */
 export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefined {
@@ -66,13 +67,13 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const wisuda = pick('wisuda')
   const alumni = pick('alumni')
   return and(
-    term ? or(ilike(users.name, term), ilike(studentProfiles.nim, term)) : undefined,
+    term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,
     jur ? inArray(jurusan.code, jur) : undefined,
     status ? inArray(studentProfiles.status, status) : undefined,
     payment ? inArray(paymentOf, payment) : undefined,
-    gender ? inArray(studentProfiles.gender, gender) : undefined,
+    gender ? inArray(students.gender, gender) : undefined,
     supervisor ? supervisedBy(supervisor) : undefined,
     wisuda ? inArray(wisudaStatusSql, wisuda) : undefined,
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,

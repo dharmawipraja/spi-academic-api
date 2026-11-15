@@ -59,8 +59,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     const post = (path: string, json?: unknown) => call(app, 'POST', path, { cookie, json })
     const patch = (path: string, json: unknown) => call(app, 'PATCH', path, { cookie, json })
     let n = 0
-    const students = () => q(sql`select p.id, p.nim, p.study_status as status, p.level, p.jurusan_id, p.total_fee from student_profiles p join users u on u.id = p.user_id where u.name like ${`W${seed}-%`}`)
-    const cands = () => q(sql`select c.id, c.status, c.student_profile_id, c.round_id from graduation_candidates c join student_profiles p on p.id = c.student_profile_id join users u on u.id = p.user_id where u.name like ${`W${seed}-%`}`)
+    const students = () => q(sql`select p.id, s.nim, p.study_status as status, p.level, p.jurusan_id, s.total_fee from student_profiles p join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
+    const cands = () => q(sql`select c.id, c.status, c.student_profile_id, c.round_id from graduation_candidates c join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
     const openRound = async () => (await q(sql`select id from graduation_rounds where closed_at is null`))[0]
     const reason = () => (r() < 0.9 ? 'Alasan uji' : '')
 
@@ -150,7 +150,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       }
     }
     for (const s of await q(sql`select p.study_status || coalesce('/' || c.status::text, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p left join graduation_candidates c on c.student_profile_id = p.id`)) reached.add(s.k)
-    if ((await q(sql`select 1 from student_profiles group by user_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
+    if ((await q(sql`select 1 from student_profiles group by student_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')

@@ -11,7 +11,7 @@ const N = Number(process.env.RACE_N ?? 4)
 // Each round builds its own students, so a long run (RACE_N=30) needs more than vitest's 5 s
 const TIMEOUT = 10_000 + N * 2_000
 const count = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))].length
-const underInactiveDosen = sql`select p.nim from student_profiles p where p.study_status = 'training' and not exists (
+const underInactiveDosen = sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and not exists (
   select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)`
 
 test(`magang never starts under a dosen who is switched off or loses the role at that moment (x${N})`, async () => {

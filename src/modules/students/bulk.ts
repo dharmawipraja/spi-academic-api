@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne, notInArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -14,9 +14,9 @@ import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
-import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, assertLecturer, isAway, isDosen, keepsPlacement, mapPgError, placementKept, placementRequired, sameProgram } from './service.ts'
+import { anotherActive, assertLecturer, isAway, isDosen, keepsPlacement, mapPgError, placementKept, placementRequired } from './service.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
@@ -55,8 +55,9 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
   const q = tx
     .select({
       id: studentProfiles.id,
-      userId: studentProfiles.userId,
-      nim: studentProfiles.nim,
+      studentId: studentProfiles.studentId,
+      userId: students.userId,
+      nim: students.nim,
       name: users.name,
       status: studentProfiles.status,
       statusSince: studentProfiles.statusSince,
@@ -69,7 +70,8 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
       level: studentProfiles.level,
     })
     .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(where)
@@ -105,29 +107,17 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     if (!changing.length) return { changed: 0, skipped }
 
     if ((CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)) {
-      const perUser = new Map<string, number>()
-      // Lulus rows are skipped above, so they never become one of the person's current rows
-      for (const r of rows) if (r.status !== 'lulus') perUser.set(r.userId, (perUser.get(r.userId) ?? 0) + 1)
+      const perStudent = new Map<string, number>()
+      // Lulus rows are skipped above, so they never become one of the student's current rows
+      for (const r of rows) if (r.status !== 'lulus') perStudent.set(r.studentId, (perStudent.get(r.studentId) ?? 0) + 1)
       const outside = await tx
-        .select({ userId: studentProfiles.userId })
+        .select({ studentId: studentProfiles.studentId })
         .from(studentProfiles)
-        .where(and(inArray(studentProfiles.userId, changing.map((r) => r.userId)), inArray(studentProfiles.status, [...CURRENT_STATUSES]), notInArray(studentProfiles.id, rows.map((r) => r.id))))
-      const blocked = new Set(outside.map((o) => o.userId))
-      const nims = changing.filter((r) => blocked.has(r.userId) || perUser.get(r.userId)! > 1).map((r) => r.nim).sort()
+        .where(and(inArray(studentProfiles.studentId, changing.map((r) => r.studentId)), inArray(studentProfiles.status, [...CURRENT_STATUSES]), notInArray(studentProfiles.id, rows.map((r) => r.id))))
+      const blocked = new Set(outside.map((o) => o.studentId))
+      // Two programs of one student share the NIM: named once
+      const nims = [...new Set(changing.filter((r) => blocked.has(r.studentId) || perStudent.get(r.studentId)! > 1).map((r) => r.nim))].sort()
       if (nims.length) throw anotherActive({ nims })
-    }
-
-    // One record per program unless they left it: a Keluar record brought back may meet the person's finished (Lulus)
-    // record of that program. The database refuses it too; this names who.
-    const back = changing.filter((r) => r.status === 'keluar')
-    if (body.status !== 'keluar' && back.length) {
-      const held = await tx
-        .select({ userId: studentProfiles.userId, jurusanId: studentProfiles.jurusanId, level: studentProfiles.level })
-        .from(studentProfiles)
-        // Only the rows that change are left out: a Lulus or unchanged row in the selection still holds its program
-        .where(and(inArray(studentProfiles.userId, back.map((r) => r.userId)), ne(studentProfiles.status, 'keluar'), notInArray(studentProfiles.id, changing.map((r) => r.id))))
-      const nims = back.filter((r) => held.some((h) => h.userId === r.userId && h.jurusanId === r.jurusanId && h.level === r.level)).map((r) => r.nim).sort()
-      if (nims.length) throw sameProgram({ nims })
     }
 
     // Magang starts with a place and a pembimbing: Mulai magang sets them, this only takes students who have both

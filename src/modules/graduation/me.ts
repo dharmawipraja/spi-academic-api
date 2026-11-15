@@ -1,7 +1,7 @@
 import { and, desc, eq, ne, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
-import { studentProfiles } from '../students/schema.ts'
+import { students } from '../students/schema.ts'
 import { selectCandidates, toCandidate } from './candidates.ts'
 import { graduationCandidates, graduationRounds } from './schema.ts'
 import { GraduationStatus } from './status.ts'
@@ -29,7 +29,7 @@ export type MyGraduation = z.infer<typeof MyGraduation>
 export async function myGraduation(userId: string): Promise<MyGraduation | null> {
   const [row] = await selectCandidates()
     // Someone taken out of wisuda (a laporan for the wrong student, say) sees nothing
-    .where(and(eq(studentProfiles.userId, userId), ne(graduationCandidates.status, 'dikeluarkan')))
+    .where(and(eq(students.userId, userId), ne(graduationCandidates.status, 'dikeluarkan')))
     .orderBy(sql`${graduationCandidates.status} = 'sudah_diwisuda'`, desc(graduationCandidates.createdAt))
     .limit(1)
   if (!row) return null

@@ -59,22 +59,25 @@ test('selected ids change only those students, and unchanged rows are not audite
 
 test('a change that would give one person two current profiles changes nobody', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'in_house' })
-  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
+  const b = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
   const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const res = await post('', { target: { ids: [b.profileId, c.profileId] }, status: 'in_house' })
   expect(res.status).toBe(409)
   const err = (await res.json()).error
   expect(err.code).toBe('ANOTHER_PROFILE_ACTIVE')
-  expect(err.details).toEqual({ nims: ['26FBS1002'] })
+  expect(err.details).toEqual({ nims: ['26FBS1001'] })
   expect(await statusOf(c.profileId)).toBe('keluar')
   expect(await audits()).toHaveLength(0)
 })
 
 test('two targeted profiles of one person cannot both become current', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'keluar' })
-  const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
-  const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'cuti', reason: 'Sakit' })
+  const b = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
+  const c = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+  const d = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: c.userId })
+  const res = await post('', { target: { ids: [a.profileId, b.profileId, c.profileId, d.profileId] }, status: 'cuti', reason: 'Sakit' })
   expect(res.status).toBe(409)
+  // Each student once, though both their programs were picked
   expect((await res.json()).error.details).toEqual({ nims: ['26FBS1001', '26FBS1002'] })
 })
 
@@ -173,14 +176,4 @@ test('Training in bulk needs a pembimbing who is still an active dosen', async (
   expect(res.status).toBe(400)
   expect((await res.json()).error).toMatchObject({ code: 'NOT_A_LECTURER', details: { nims: ['26FBS1001'] } })
   expect(await statusOf(s.profileId)).toBe('cuti')
-})
-
-// The Lulus record is in the selection but skipped, so it is still the person's record of that program
-test('a Keluar record brought back next to its own Lulus record in the same selection is refused by name', async () => {
-  const cookie = await cookieFor(app)
-  const lulus = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-06-01' })
-  const keluar = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar', statusSince: '2026-01-10', userId: lulus.userId })
-  const res = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [lulus.profileId, keluar.profileId] }, status: 'in_house' } })
-  expect(res.status).toBe(400)
-  expect((await res.json()).error).toMatchObject({ code: 'SAME_PROGRAM', details: { nims: ['25FBS1002'] } })
 })

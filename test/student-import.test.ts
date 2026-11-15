@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
@@ -19,7 +19,7 @@ test('rows typed by hand with odd casing and Excel-style amounts import', async 
     ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Cuti', '', '', '', '', '', '', '', '', 'Sakit', ''],
   ])
   expect(await res.json()).toEqual({ imported: 3 })
-  const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
+  const rows = (await db.select().from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))).map((r) => ({ ...r.students, ...r.student_profiles }))
   expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([
     ['26FBS1001', 'p', 26, 'in_house', 20000000, 15500000, 4500000],
     ['26FBS1002', 'l', 26, 'keluar', 20000000, 15500000, 4500000],
@@ -109,7 +109,7 @@ test('the template has the student columns in order', async () => {
 test('a NIK imports as typed, all 16 digits', async () => {
   const row = (nim: string, nik: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '', '', '', nik]
   expect(await (await run([row('26FBS1001', '5171014501079876'), row('26FBS1002', '')])).json()).toEqual({ imported: 2 })
-  const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
+  const rows = await db.select().from(students).orderBy(asc(students.nim))
   expect(rows.map((r) => r.nik)).toEqual(['5171014501079876', null])
 })
 
@@ -119,7 +119,7 @@ test('imported students cannot log in until an admin resets their password', asy
   const res = await login('anything-at-all')
   expect(res.status).toBe(401)
   expect((await res.json()).error.code).toBe('INVALID_CREDENTIALS')
-  const [row] = await db.select({ userId: studentProfiles.userId }).from(studentProfiles)
+  const [row] = await db.select({ userId: students.userId }).from(students)
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const { temporaryPassword } = await (await call(app, 'POST', `/api/users/${row.userId}/reset-password`, { cookie: admin })).json()
   expect((await login(temporaryPassword)).status).toBe(200)
@@ -153,7 +153,7 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
   expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Training perlu tempat OJT dan dosen pembimbing' })))
   const inHouse = ['26FBS1002', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', '', '', '']
   expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toEqual({ imported: 2 })
-  const rows = await db.select().from(studentProfiles).orderBy(asc(studentProfiles.nim))
+  const rows = await db.select({ ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))
   expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
 })
 
@@ -204,7 +204,7 @@ test('a Sejak that Excel made a date cell imports; a NIK that Excel made a numbe
 
 test('a NIK another student already has, or one that is twice in the file, is a row error', async () => {
   const old = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1' })
-  await db.update(studentProfiles).set({ nik: '5171014501070001' }).where(eq(studentProfiles.id, old.profileId))
+  await db.update(students).set({ nik: '5171014501070001' }).where(eq(students.id, old.studentId))
   const row = (nim: string, nik: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '', '', '', nik]
   const res = await run([row('26FBS1001', '5171014501070001'), row('26FBS1002', '5171014501070002'), row('26FBS1003', '5171014501070002')])
   expect(res.status).toBe(422)

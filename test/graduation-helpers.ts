@@ -4,7 +4,7 @@ import { db } from '../src/db/client.ts'
 import { graduationCandidates, graduationRounds } from '../src/modules/graduation/schema.ts'
 import type { CandidateState } from '../src/modules/graduation/schema.ts'
 import type { RoundInput } from '../src/modules/graduation/rounds.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 
 // A round written straight to the database, open unless `closed`
 export async function makeRound(over: Partial<RoundInput> & { closed?: boolean } = {}) {
@@ -18,7 +18,7 @@ export async function makeRound(over: Partial<RoundInput> & { closed?: boolean }
 
 // A wisuda candidate written straight to the database; its laporan is a made-up Drive file id
 export async function makeCandidate(opts: { profileId: string; roundId?: string | null; status?: CandidateState; feePaid?: boolean; reason?: string }) {
-  const [profile] = await db.select({ userId: studentProfiles.userId }).from(studentProfiles).where(eq(studentProfiles.id, opts.profileId))
+  const [profile] = await db.select({ userId: students.userId }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, opts.profileId))
   await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, opts.profileId))
   const [candidate] = await db
     .insert(graduationCandidates)

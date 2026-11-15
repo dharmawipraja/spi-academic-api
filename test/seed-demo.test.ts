@@ -7,7 +7,7 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
@@ -15,7 +15,7 @@ import { makeRound } from './graduation-helpers.ts'
 
 // Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
-const snapshot = () => db.select({ nim: studentProfiles.nim, status: studentProfiles.status }).from(studentProfiles).orderBy(studentProfiles.nim)
+const snapshot = () => db.select({ nim: students.nim, status: studentProfiles.status }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim)
 
 test('the demo set is the same every run and covers every option', async () => {
   const a = await seedDemo(ownerDb, { now: NOW })
@@ -28,27 +28,28 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(first).toHaveLength(a.created)
 
   const rows = await db
-    .select({ p: studentProfiles, email: users.email, code: jurusan.code })
+    .select({ p: studentProfiles, s: students, email: users.email, code: jurusan.code })
     .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
   const seen = (f: (r: (typeof rows)[number]) => string | number) => new Set(rows.map(f))
   expect(seen((r) => r.p.status)).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus']))
   expect(seen((r) => r.p.level)).toEqual(new Set(['d1', 'd2', 'd3']))
   expect(seen((r) => r.code)).toEqual(new Set(['FBP', 'FBS', 'HK']))
-  expect(seen((r) => r.p.gender)).toEqual(new Set(['l', 'p']))
+  expect(seen((r) => r.s.gender)).toEqual(new Set(['l', 'p']))
   expect(seen((r) => r.p.intakeYear)).toEqual(new Set([2022, 2023, 2024, 2025, 2026]))
-  expect(rows.some((r) => (r.p.outstandingBalance ?? 0) > 0)).toBe(true)
-  expect(rows.some((r) => r.p.outstandingBalance === 0)).toBe(true)
-  expect(rows.every(({ p }) => p.totalFee !== null && p.paidAmount !== null && p.totalFee > 0 && p.paidAmount <= p.totalFee && p.outstandingBalance === p.totalFee - p.paidAmount)).toBe(true)
+  expect(rows.some((r) => (r.s.outstandingBalance ?? 0) > 0)).toBe(true)
+  expect(rows.some((r) => r.s.outstandingBalance === 0)).toBe(true)
+  expect(rows.every(({ s }) => s.totalFee !== null && s.paidAmount !== null && s.totalFee > 0 && s.paidAmount <= s.totalFee && s.outstandingBalance === s.totalFee - s.paidAmount)).toBe(true)
   // A later angkatan pays more, and some students have a discount: a program and angkatan with more than one total
-  const fees = (level: string, year: number) => rows.filter((r) => r.p.level === level && r.p.intakeYear === year).map((r) => r.p.totalFee ?? 0)
+  const fees = (level: string, year: number) => rows.filter((r) => r.p.level === level && r.p.intakeYear === year).map((r) => r.s.totalFee ?? 0)
   expect(Math.max(...fees('d1', 2026))).toBeGreaterThan(Math.max(...fees('d1', 2022)))
   const groups = new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear}`))
-  expect(new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear} ${r.p.totalFee}`)).size).toBeGreaterThan(groups.size)
+  expect(new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear} ${r.s.totalFee}`)).size).toBeGreaterThan(groups.size)
   expect(rows.every((r) => r.email!.endsWith(`@${DEMO_EMAIL_DOMAIN}`))).toBe(true)
-  expect(rows.every((r) => r.email === `${r.p.nim.toLowerCase()}@demo.local`)).toBe(true)
-  expect(rows.every((r) => r.p.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.p.nim.slice(-3)}`)).toBe(true)
+  expect(rows.every((r) => r.email === `${r.s.nim.toLowerCase()}@demo.local`)).toBe(true)
+  expect(rows.every((r) => r.s.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.s.nim.slice(-3)}`)).toBe(true)
 })
 
 test('refuses next to real students and in production', async () => {
@@ -120,8 +121,8 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
 test('reset also clears the wisuda records of demo students', async () => {
   const { created } = await seedDemo(db)
   // A laporan is only taken from a Training student whose biaya kuliah is lunas
-  const [demo] = await db.select({ id: studentProfiles.id, totalFee: studentProfiles.totalFee }).from(studentProfiles).where(eq(studentProfiles.status, 'training')).limit(1)
-  await db.update(studentProfiles).set({ paidAmount: demo.totalFee }).where(eq(studentProfiles.id, demo.id))
+  const [demo] = await db.select({ id: studentProfiles.id, studentId: students.id, totalFee: students.totalFee }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.status, 'training')).limit(1)
+  await db.update(students).set({ paidAmount: demo.totalFee }).where(eq(students.id, demo.studentId))
   const staff = await createUser({ roles: ['staf_akademik'] })
   const round = await makeRound({ paymentDeadline: '2099-03-31' })
   await uploadLaporan({ studentProfileId: demo.id, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })

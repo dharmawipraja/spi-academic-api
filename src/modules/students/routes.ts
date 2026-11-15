@@ -64,7 +64,7 @@ const bulkApplyRoute = createRoute({
   responses: {
     200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
     ...authErrors,
-    400: errors('Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED), atau data Keluar yang kembali ke program yang sudah dimiliki orang itu (SAME_PROGRAM); details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    400: errors('Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
   },

@@ -6,7 +6,7 @@ import { closeRound } from '../src/modules/graduation/close.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import type { AlumniStatus } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
@@ -17,7 +17,7 @@ const OPEN = { paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.0
 let nim = 1000
 const candidate = async (opts: { roundId: string; name: string; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut'; reason?: string; owes?: number; alumni?: { alumniStatus: AlumniStatus; workplace?: string; alumniSince?: string } }) => {
   const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0, ...(opts.alumni && { status: 'lulus' as const, ...opts.alumni }) })
-  return makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, status: opts.status, reason: opts.reason })
+  return { ...(await makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, status: opts.status, reason: opts.reason })), studentId: s.studentId }
 }
 const close = async (id: string) => call(app, 'POST', `/api/graduation-rounds/${id}/close`, { cookie: await cookieFor(app) })
 const row = async (id: string) => (await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, id)))[0]
@@ -50,8 +50,8 @@ test('a Wisuda student who owes biaya kuliah again blocks closing', async () => 
   const round = await makeRound(OPEN)
   const raised = await candidate({ roundId: round.id, name: 'Citra', status: 'wisuda', feePaid: true })
   const cleared = await candidate({ roundId: round.id, name: 'Dewi', status: 'wisuda', feePaid: true })
-  await db.update(studentProfiles).set({ totalFee: 25_000_000 }).where(eq(studentProfiles.id, raised.studentProfileId))
-  await db.update(studentProfiles).set({ totalFee: null, paidAmount: null }).where(eq(studentProfiles.id, cleared.studentProfileId))
+  await db.update(students).set({ totalFee: 25_000_000 }).where(eq(students.id, raised.studentId))
+  await db.update(students).set({ totalFee: null, paidAmount: null }).where(eq(students.id, cleared.studentId))
   const res = await close(round.id)
   expect(res.status).toBe(409)
   expect((await res.json()).error.details).toEqual({ pending: [], unpaidTuition: [expect.stringMatching(/^Citra \(/), expect.stringMatching(/^Dewi \(/)] })

@@ -29,7 +29,7 @@ import { assertPartner } from '../partners/service.ts'
 import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum } from './schema.ts'
+import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
@@ -103,8 +103,8 @@ export const placementKept = (details?: unknown) => new AppError(400, 'PLACEMENT
 // The magang record stays once it has begun: Batalkan lulus sends a graduate back to Training, which needs both again
 export const keepsPlacement = (status: StudentStatus): boolean => status === 'training' || status === 'lulus'
 const notLulus = () => new AppError(409, 'NOT_LULUS', 'Lanjut program hanya untuk mahasiswa yang sudah Lulus')
-// Also from a Keluar record coming back, so it names the rule, not only a choice of program
-export const sameProgram = (details?: unknown) => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama, yang tidak berstatus Keluar. Satu orang hanya punya satu data per program.', details)
+// Names the rule, not only a choice of program
+const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = () => new AppError(409, 'PROGRAM_LOCKED', 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
 
 // Cuti and Keluar carry a reason; no other status does
@@ -136,12 +136,11 @@ export async function assertLecturer(tx: DbOrTx, id: string, message?: string): 
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
-  // 23P01: the exclusion constraint that keeps one NIM with one person
-  if (code === '23P01' && constraint === 'student_profiles_nim_one_person') return nimTaken()
-  if (code === '23P01' && constraint === 'student_profiles_nik_one_person') return nikTaken()
   if (code !== '23505') return err
   if (constraint === 'users_email_unique') return emailTaken()
-  if (constraint === 'student_profiles_one_current' || constraint === 'student_profiles_one_studying') return anotherActive()
+  if (constraint === 'students_nim_unique') return nimTaken()
+  if (constraint === 'students_nik_unique') return nikTaken()
+  if (constraint === 'student_profiles_one_studying') return anotherActive()
   if (constraint === 'student_profiles_one_per_program') return sameProgram()
   return err
 }
@@ -154,11 +153,11 @@ export const selectSummaries = (tx: DbOrTx = db) =>
   tx
     .select({
       id: studentProfiles.id,
-      userId: studentProfiles.userId,
-      nim: studentProfiles.nim,
-      nik: studentProfiles.nik,
+      userId: students.userId,
+      nim: students.nim,
+      nik: students.nik,
       name: users.name,
-      gender: studentProfiles.gender,
+      gender: students.gender,
       intakeYear: studentProfiles.intakeYear,
       angkatan: studentProfiles.angkatan,
       level: studentProfiles.level,
@@ -166,10 +165,10 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       status: studentProfiles.status,
       statusSince: studentProfiles.statusSince,
       statusReason: studentProfiles.statusReason,
-      totalFee: studentProfiles.totalFee,
-      paidAmount: studentProfiles.paidAmount,
-      outstandingBalance: studentProfiles.outstandingBalance,
-      balanceUpdatedAt: studentProfiles.balanceUpdatedAt,
+      totalFee: students.totalFee,
+      paidAmount: students.paidAmount,
+      outstandingBalance: students.outstandingBalance,
+      balanceUpdatedAt: students.balanceUpdatedAt,
       balanceUpdatedBy: { id: balanceUpdater.id, name: balanceUpdater.name },
       email: users.email,
       phone: users.phone,
@@ -193,9 +192,10 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       },
     })
     .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-    .leftJoin(balanceUpdater, eq(balanceUpdater.id, studentProfiles.balanceUpdatedById))
+    .leftJoin(balanceUpdater, eq(balanceUpdater.id, students.balanceUpdatedById))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .leftJoin(partners, eq(partners.id, studentProfiles.ojtPartnerId))
@@ -280,17 +280,18 @@ const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: coh
 const matchesCohort = (c: { jurusanId: string; level: Level; intakeYear: number }, s: { jurusanId: string; level: Level; intakeYear: number }) =>
   c.jurusanId === s.jurusanId && c.level === s.level && c.intakeYear === s.intakeYear
 
-// The account, its profile and, with a kelas, an open membership, inside the caller's transaction; returns the profile ID.
-// The password is random and never shown: staff hand out accounts later, so no one knows it.
+// The account, its student row, its profile and, with a kelas, an open membership, inside the caller's transaction;
+// returns the profile ID. The password is random and never shown: staff hand out accounts later, so no one knows it.
 async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: string }, actor: Actor): Promise<string> {
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
+  const [student] = await tx
+    .insert(students)
+    .values({ userId, nim: s.nim, nik: s.nik, gender: s.gender, totalFee: s.totalFee, paidAmount: s.paidAmount, balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id })
+    .returning({ id: students.id })
   const [profile] = await tx
     .insert(studentProfiles)
     .values({
-      userId,
-      nim: s.nim,
-      nik: s.nik,
-      gender: s.gender,
+      studentId: student.id,
       intakeYear: s.intakeYear,
       angkatan: s.angkatan,
       jurusanId: s.jurusanId,
@@ -298,10 +299,6 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       status: s.status,
       statusSince: s.statusSince,
       statusReason: s.statusReason,
-      totalFee: s.totalFee,
-      paidAmount: s.paidAmount,
-      balanceUpdatedAt: new Date(),
-      balanceUpdatedById: actor.id,
       ojtPartnerId: s.ojtPartnerId,
       supervisorId: s.supervisorId,
     })
@@ -365,10 +362,10 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
       await lockProgram(tx, fields)
       if (fields.ojtPartnerId) await assertPartner(tx, fields.ojtPartnerId)
       if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
-      const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nim, fields.nim))
+      const [taken] = await tx.select({ id: students.id }).from(students).where(eq(students.nim, fields.nim))
       if (taken) throw nimTaken()
       // A NIK is one person: the same one under another NIM would be the same human entered twice
-      if (fields.nik && (await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.nik, fields.nik))).length) throw nikTaken()
+      if (fields.nik && (await tx.select({ id: students.id }).from(students).where(eq(students.nik, fields.nik))).length) throw nikTaken()
       const id = await insertStudent(tx, { ...fields, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
       return (await load(id, tx))!
@@ -381,30 +378,32 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
 export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; angkatan?: number | null; cohortId?: string | null }
 
 /**
- * Lanjut program: a Lulus student starts another program. The person keeps the account and the NIM; the new program
- * is a new profile, In house from today, with its own payment, wisuda and alumni records. The finished one stays as it is.
+ * Lanjut program: a Lulus student starts another program. The student keeps the account, the NIM and the payment account;
+ * the new program is a new profile, In house from today, with its own wisuda and alumni records. The finished one stays as it is.
  */
 export async function continueStudent(id: string, input: ContinueInput, actor: Actor): Promise<StudentSummary> {
   const next = { level: input.level, jurusanId: input.jurusanId, intakeYear: input.intakeYear, angkatan: input.angkatan ?? null, cohortId: input.cohortId ?? null }
   try {
     return await db.transaction(async (tx) => {
-      const [from] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('update')
-      if (!from) throw notFound()
+      const [row] = await tx.select({ from: studentProfiles, nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+        .where(eq(studentProfiles.id, id)).for('update', { of: studentProfiles })
+      if (!row) throw notFound()
+      const { from, nim } = row
       if (from.status !== 'lulus') throw notLulus()
-      // Against every record of the person, not only the one clicked; one they left (Keluar) may be taken again
+      // Against every record of the student, not only the one clicked, Keluar included
       const [same] = await tx.select({ id: studentProfiles.id }).from(studentProfiles)
-        .where(and(eq(studentProfiles.userId, from.userId), eq(studentProfiles.level, next.level), eq(studentProfiles.jurusanId, next.jurusanId), ne(studentProfiles.status, 'keluar')))
+        .where(and(eq(studentProfiles.studentId, from.studentId), eq(studentProfiles.level, next.level), eq(studentProfiles.jurusanId, next.jurusanId)))
       if (same) throw sameProgram()
       await lockProgram(tx, next)
-      const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.userId, from.userId), inArray(studentProfiles.status, [...CURRENT_STATUSES])))
+      const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.studentId, from.studentId), inArray(studentProfiles.status, [...CURRENT_STATUSES])))
       if (other) throw anotherActive()
       const { cohortId, ...program } = next
       const [profile] = await tx
         .insert(studentProfiles)
-        .values({ userId: from.userId, nim: from.nim, nik: from.nik, gender: from.gender, ...program, status: 'in_house', statusSince: witaDate(new Date()) })
+        .values({ studentId: from.studentId, ...program, status: 'in_house', statusSince: witaDate(new Date()) })
         .returning({ id: studentProfiles.id })
       if (cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
-      await recordAudit({ actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id, before: { profileId: from.id, level: from.level, jurusanId: from.jurusanId }, after: { nim: from.nim, ...next }, ip: actor.ip }, tx)
+      await recordAudit({ actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id, before: { profileId: from.id, level: from.level, jurusanId: from.jurusanId }, after: { nim, ...next }, ip: actor.ip }, tx)
       return (await load(profile.id, tx))!
     })
   } catch (err) {
@@ -437,6 +436,8 @@ async function moveClasses(tx: DbOrTx, studentProfileId: string, from: string | 
 }
 
 const USER_KEYS = ['name', 'email', 'phone'] as const
+// What belongs to the student, whichever of their programs is edited
+const STUDENT_KEYS = ['nim', 'nik', 'gender', 'totalFee', 'paidAmount'] as const
 
 export async function updateStudent(id: string, patch: Partial<StudentFields>, actor: Actor): Promise<StudentSummary> {
   const wanted: Partial<StudentFields> = {
@@ -450,13 +451,15 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // Buat kelas kuliah's enrolment insert takes on it, a deadlock against the kelas locks below
       const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       if (!profile) throw notFound()
-      const [user] = await tx.select().from(users).where(eq(users.id, profile.userId)).for('update')
+      // Payment is one account for all of the student's programs, so its row is locked too, after the profile as uploadLaporan does
+      const [student] = await tx.select().from(students).where(eq(students.id, profile.studentId)).for('no key update')
+      const [user] = await tx.select().from(users).where(eq(users.id, student.userId)).for('update')
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const current: StudentFields = {
-        nim: profile.nim,
-        nik: profile.nik,
+        nim: student.nim,
+        nik: student.nik,
         name: user.name,
-        gender: profile.gender,
+        gender: student.gender,
         intakeYear: profile.intakeYear,
         angkatan: profile.angkatan,
         level: profile.level,
@@ -464,8 +467,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         status: profile.status,
         statusSince: profile.statusSince,
         statusReason: profile.statusReason,
-        totalFee: profile.totalFee,
-        paidAmount: profile.paidAmount,
+        totalFee: student.totalFee,
+        paidAmount: student.paidAmount,
         email: user.email,
         phone: user.phone,
         cohortId: open?.cohortId ?? null,
@@ -488,20 +491,18 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang on it
       if (profile.status === 'lulus' && keys.some((k) => k === 'level' || k === 'jurusanId')) throw programLocked()
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
-      // One record per program for a person, unless they left it: held by student_profiles_one_per_program, which
-      // mapPgError turns into SAME_PROGRAM (a Program change, or a Keluar record coming back)
+      // One record per program for a student: held by student_profiles_one_per_program, which mapPgError turns into SAME_PROGRAM
 
       if (keys.includes('email') && next.email) {
         const [taken] = await tx.select({ id: users.id }).from(users).where(and(eq(users.email, next.email), ne(users.id, user.id)))
         if (taken) throw emailTaken()
       }
       if (keys.includes('nik') && next.nik) {
-        const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.nik, next.nik), ne(studentProfiles.userId, profile.userId)))
+        const [taken] = await tx.select({ id: students.id }).from(students).where(and(eq(students.nik, next.nik), ne(students.id, student.id)))
         if (taken) throw nikTaken()
       }
       if (keys.includes('nim')) {
-        // The person's other profiles may hold the same NIM (lanjut program)
-        const [taken] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.nim, next.nim), ne(studentProfiles.userId, profile.userId)))
+        const [taken] = await tx.select({ id: students.id }).from(students).where(and(eq(students.nim, next.nim), ne(students.id, student.id)))
         if (taken) throw nimTaken()
       }
       if (keys.includes('jurusanId')) {
@@ -534,7 +535,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // The pembimbing is checked again when magang starts: the dosen may have left since being picked
       if (next.supervisorId && (keys.includes('supervisorId') || startsTraining)) await assertLecturer(tx, next.supervisorId)
       if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
-        const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.userId, profile.userId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
+        const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.studentId, profile.studentId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
         if (other) throw anotherActive()
       }
       let moved: { left: number; joined: number } | undefined
@@ -544,13 +545,15 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         moved = await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null)
       }
 
-      const profileKeys = keys.filter((k) => k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k))
-      if (profileKeys.length) {
+      const studentKeys = keys.filter((k) => (STUDENT_KEYS as readonly string[]).includes(k))
+      if (studentKeys.length) {
         const stamp = keys.some((k) => k === 'totalFee' || k === 'paidAmount') ? { balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id } : {}
-        await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), ...stamp, updatedAt: new Date() }).where(eq(studentProfiles.id, id))
+        await tx.update(students).set({ ...Object.fromEntries(studentKeys.map((k) => [k, next[k]])), ...stamp, updatedAt: new Date() }).where(eq(students.id, student.id))
       }
+      const profileKeys = keys.filter((k) => k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
+      if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       // A student who has left can't sign in (auth/identifier.ts), so the sessions they still hold end here
-      if (keys.includes('status') && next.status === 'keluar') await revokeUserSessions(profile.userId, {}, tx)
+      if (keys.includes('status') && next.status === 'keluar') await revokeUserSessions(student.userId, {}, tx)
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
@@ -624,10 +627,10 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const emailOf = (values: Record<string, string>) => normalizeEmail(values.email)
   const nims = rows.map((r) => nimOf(r.values)).filter(Boolean)
   const emails = rows.map((r) => emailOf(r.values)).filter(Boolean)
-  const takenNims = new Set(nims.length ? (await db.select({ nim: studentProfiles.nim }).from(studentProfiles).where(inArray(studentProfiles.nim, nims))).map((r) => r.nim) : [])
+  const takenNims = new Set(nims.length ? (await db.select({ nim: students.nim }).from(students).where(inArray(students.nim, nims))).map((r) => r.nim) : [])
   const takenEmails = new Set(emails.length ? (await db.select({ email: users.email }).from(users).where(inArray(users.email, emails))).map((r) => r.email) : [])
   const niks = rows.map((r) => r.values.nik).filter(Boolean)
-  const takenNiks = new Set(niks.length ? (await db.select({ nik: studentProfiles.nik }).from(studentProfiles).where(inArray(studentProfiles.nik, niks))).map((r) => r.nik) : [])
+  const takenNiks = new Set(niks.length ? (await db.select({ nik: students.nik }).from(students).where(inArray(students.nik, niks))).map((r) => r.nik) : [])
   const seenNiks = new Set<string>()
   const seenNims = new Set<string>()
   const seenEmails = new Set<string>()

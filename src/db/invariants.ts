@@ -9,8 +9,8 @@ export type Rule = { name: string; needsActiveTerm?: boolean; broken: SQL }
 
 export const RULES: Rule[] = [
   { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
-    select p.nim, p.study_status, c.status from student_profiles p full join graduation_candidates c on c.student_profile_id = p.id
-    where (p.study_status = 'lulus') <> (c.id is not null)` },
+    select s.nim, p.study_status, c.status from student_profiles p full join graduation_candidates c on c.student_profile_id = p.id
+    left join students s on s.id = p.student_id where (p.study_status = 'lulus') <> (c.id is not null)` },
   { name: 'a candidate still calon, wisuda or tidak_ikut inside a closed round', broken: sql`
     select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
     where r.closed_at is not null and c.status <> 'sudah_diwisuda'` },
@@ -20,28 +20,29 @@ export const RULES: Rule[] = [
   { name: 'Wisuda or Sudah diwisuda without the wisuda fee ticked', broken: sql`
     select id, status from graduation_candidates where status in ('wisuda', 'sudah_diwisuda') and fee_paid_at is null` },
   { name: 'a student who went through a closed round but has no Status alumni', broken: sql`
-    select distinct p.nim from graduation_results g join student_profiles p on p.id = g.student_profile_id where p.alumni_status is null` },
+    select distinct s.nim from graduation_results g join student_profiles p on p.id = g.student_profile_id join students s on s.id = p.student_id
+    where p.alumni_status is null` },
   { name: 'a round result that disagrees with the candidate (diwisuda in the results, something else now)', broken: sql`
-    select p.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
-    join student_profiles p on p.id = c.student_profile_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
+    select s.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
+    join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
   { name: 'Training without a tempat OJT or a pembimbing', broken: sql`
-    select nim from student_profiles where study_status = 'training' and (ojt_partner_id is null or supervisor_id is null)` },
+    select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and (p.ojt_partner_id is null or p.supervisor_id is null)` },
   { name: 'a reason kept on a status that is not Cuti or Keluar', broken: sql`
-    select nim, study_status from student_profiles where status_reason is not null and study_status not in ('cuti', 'keluar')` },
-  { name: 'Lulus with no day', broken: sql`select nim from student_profiles where study_status = 'lulus' and status_since is null` },
+    select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id where p.status_reason is not null and p.study_status not in ('cuti', 'keluar')` },
+  { name: 'Lulus with no day', broken: sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'lulus' and p.status_since is null` },
   // A status or alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000
   // floor catches a typo such as 0202; the old release took both, so this also finds what it left behind
   { name: 'a Sejak (status or alumni) after today or before 2000', broken: sql`
-    select nim from student_profiles where status_since > (now() at time zone 'Asia/Makassar')::date or status_since < '2000-01-01'
-      or alumni_since > (now() at time zone 'Asia/Makassar')::date or alumni_since < '2000-01-01'` },
+    select s.nim from student_profiles p join students s on s.id = p.student_id where p.status_since > (now() at time zone 'Asia/Makassar')::date or p.status_since < '2000-01-01'
+      or p.alumni_since > (now() at time zone 'Asia/Makassar')::date or p.alumni_since < '2000-01-01'` },
   { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
-    select user_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by user_id having count(*) > 1` },
-  { name: 'one NIM held by two people', broken: sql`select nim from student_profiles group by nim having count(distinct user_id) > 1` },
+    select student_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by student_id having count(*) > 1` },
   { name: 'Training under a pembimbing who is not an active dosen', broken: sql`
-    select p.nim from student_profiles p where p.study_status = 'training' and not exists (
+    select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and not exists (
       select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)` },
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
-    select p.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
+    select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
+    join students s on s.id = p.student_id
     where t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
     and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)
     -- Staff may add a student by hand to another kelas's class (a retake): only a hand-add writes enrollment.created, and
@@ -53,11 +54,12 @@ export const RULES: Rule[] = [
   { name: 'two classes of one course in one term for one student', broken: sql`
     select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1` },
   { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
-    select p.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id where m.ended_at is null
+    select s.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
+    where m.ended_at is null
     and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year
       or exists (select 1 from cohort_memberships o where o.student_profile_id = m.student_profile_id and o.ended_at is null and o.id <> m.id))` },
   { name: 'a student changed without an audit row', broken: sql`
-    select p.nim from student_profiles p where p.updated_at > p.created_at
+    select s.nim from student_profiles p join students s on s.id = p.student_id where p.updated_at > p.created_at
     and not exists (select 1 from audit_logs a where a.entity_id = p.id::text and a.entity_type = 'student')
     and not exists (select 1 from graduation_candidates c join audit_logs a on a.entity_id = c.id::text where c.student_profile_id = p.id)` },
 ]

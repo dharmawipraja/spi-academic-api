@@ -60,7 +60,7 @@ type Db = ReturnType<typeof drizzle<typeof schema>>
 
 // The starting situation every task in the session kit needs (docs/usability/kit.md)
 async function seedScenario(db: Db) {
-  const { users, userRoles, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, graduationCandidates, graduationResults, jurusan } = schema
+  const { users, userRoles, students, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, graduationCandidates, graduationResults, jurusan } = schema
   const staffHash = await hashPassword(LATIHAN_PASSWORD)
   const account = async (name: string, email: string, roles: Role[]) => {
     const [u] = await db.insert(users).values({ name, email, passwordHash: staffHash, mustChangePassword: false }).returning({ id: users.id })
@@ -96,10 +96,10 @@ async function seedScenario(db: Db) {
   type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; status?: 'in_house' | 'training' | 'cuti' | 'lulus'; reason?: string; paid?: number; place?: number; since?: string; alumniSince?: string }
   const student = async (s: S) => {
     const [u] = await db.insert(users).values({ name: s.name, email: null, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
+    const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
-      userId: u.id, nim: s.nim, jurusanId: j[s.code], level: 'd1', gender: s.gender, intakeYear: s.year, angkatan: s.year - 2000,
+      studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000,
       status: s.status ?? 'in_house', statusReason: s.reason ?? null, statusSince: s.since ?? null,
-      totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000,
       ...(s.place !== undefined ? { ojtPartnerId: mitra[s.place].id, supervisorId: dosen[s.place % dosen.length] } : {}),
       // Set here, not by a later update: a changed row with no audit row would break a rule
       ...(s.alumniSince ? { alumniStatus: 'alumni' as const, alumniSince: s.alumniSince } : {}),
@@ -160,8 +160,8 @@ async function selfCheck(db: Db) {
   const count = async (q: ReturnType<typeof sql>) => Number(([...(await db.execute(q))][0] as { n: unknown }).n)
   const needs: [string, ReturnType<typeof sql>, number][] = [
     ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where p.study_status = 'in_house' and p.ojt_partner_id is null`, 8],
-    ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles where study_status = 'training' and paid_amount = total_fee`, 2],
-    ['Training, belum lunas', sql`select count(*) as n from student_profiles where study_status = 'training' and paid_amount < total_fee`, 1],
+    ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and s.paid_amount = s.total_fee`, 2],
+    ['Training, belum lunas', sql`select count(*) as n from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and s.paid_amount < s.total_fee`, 1],
     ['Bisa wisuda, biaya wisuda belum dibayar, in the open gelombang', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is null`, 2],
     ['Bisa wisuda, biaya wisuda sudah dibayar', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is not null`, 2],
     ['Open gelombang whose ceremony has passed (Tutup gelombang)', sql`select count(*) as n from graduation_rounds where closed_at is null and ceremony_at < now()`, 1],

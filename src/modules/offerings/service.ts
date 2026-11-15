@@ -13,7 +13,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { cohortMemberships, studentProfiles, studentStatusEnum } from '../students/schema.ts'
+import { cohortMemberships, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { Term, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
@@ -298,19 +298,20 @@ export async function listOfferings(q: { termId: string; cohortId?: string; page
 async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | undefined> {
   const offering = await loadOffering(tx, id)
   if (!offering) return undefined
-  const students = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: studentProfiles.nim, name: users.name, status: studentProfiles.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+  const enrolled = await tx
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: studentProfiles.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .leftJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(eq(enrollments.offeringId, id))
-    .orderBy(asc(studentProfiles.nim))
+    .orderBy(asc(students.nim))
   return {
     ...offering,
-    students: students.map((s) => ({
+    students: enrolled.map((s) => ({
       enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status,
       cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, label: s.label }),
     })),

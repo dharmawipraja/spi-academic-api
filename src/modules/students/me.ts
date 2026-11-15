@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
-import { studentProfiles } from './schema.ts'
+import { studentProfiles, students } from './schema.ts'
 
 // Only what a pembimbing needs: no payment, contact or graduation data
 export const SupervisedStudents = z.object({
@@ -22,12 +22,13 @@ export type SupervisedStudents = z.infer<typeof SupervisedStudents>
 export async function mySupervisedStudents(userId: string): Promise<SupervisedStudents> {
   const items = await db
     // A left join gives { id: null, name: null } when there is no partner; drizzle reads that as null
-    .select({ id: studentProfiles.id, nim: studentProfiles.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, ojtPartner: { id: partners.id, name: partners.name } })
+    .select({ id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, ojtPartner: { id: partners.id, name: partners.name } })
     .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(partners, eq(partners.id, studentProfiles.ojtPartnerId))
     .where(and(eq(studentProfiles.supervisorId, userId), eq(studentProfiles.status, 'training')))
-    .orderBy(asc(users.name), asc(studentProfiles.nim))
+    .orderBy(asc(users.name), asc(students.nim))
   return { items }
 }

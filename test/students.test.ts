@@ -4,9 +4,9 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
-import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
+import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
 const app = createApp()
 
@@ -45,8 +45,8 @@ test('Sudah dibayar is never more than Total bayar, and Sisa bayar is the differ
   expect(await (await patch(cookie, s.id, { totalFee: 18000000, paidAmount: 18000000 })).json()).toMatchObject({ totalFee: 18000000, paidAmount: 18000000, outstandingBalance: 0 })
   // Sisa bayar can't be set: it isn't an input, and the database computes it
   expect(await (await patch(cookie, s.id, { outstandingBalance: 5 })).json()).toMatchObject({ outstandingBalance: 0 })
-  await expect(db.update(studentProfiles).set({ paidAmount: 18000001 }).where(eq(studentProfiles.id, s.id)))
-    .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_paid_within_total' } })
+  await expect(db.update(students).set({ paidAmount: 18000001 }).where(eq(students.userId, s.userId)))
+    .rejects.toMatchObject({ cause: { constraint_name: 'students_paid_within_total' } })
 })
 
 test('Total bayar can be left empty: belum diisi, never lunas', async () => {
@@ -62,8 +62,8 @@ test('Total bayar can be left empty: belum diisi, never lunas', async () => {
   const s = await (await post(cookie, { nim: '26FBS1004', totalFee: 20000000, paidAmount: 15500000 })).json()
   expect(await (await patch(cookie, s.id, { totalFee: null })).json()).toMatchObject({ totalFee: null, paidAmount: null, outstandingBalance: null })
   expect((await patch(cookie, s.id, { paidAmount: 5 })).status).toBe(400)
-  await expect(db.update(studentProfiles).set({ paidAmount: 5 }).where(eq(studentProfiles.id, blank.id)))
-    .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_paid_needs_total' } })
+  await expect(db.update(students).set({ paidAmount: 5 }).where(eq(students.userId, blank.userId)))
+    .rejects.toMatchObject({ cause: { constraint_name: 'students_paid_needs_total' } })
 })
 
 test('only Staf Akademik sees the students and changes their amounts', async () => {
@@ -164,7 +164,7 @@ test('a user can be in house, training or on leave under one NIM only', async ()
   const cookie = await cookieFor(app)
   const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   // Another program, so only the one-current rule applies (the same program is SAME_PROGRAM, see student-continue)
-  const older = await makeStudent({ nim: '26HK1001', jurusan: 'HK', level: 'd1', userId: first.userId, status: 'keluar' })
+  const older = await makeStudent({ nim: '24FBS1001', jurusan: 'HK', level: 'd1', userId: first.userId, status: 'keluar' })
   const res = await patch(cookie, older.profileId, { status: 'in_house' })
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
@@ -172,8 +172,8 @@ test('a user can be in house, training or on leave under one NIM only', async ()
 
 test('a user has at most one current profile, enforced by the database', async () => {
   const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  await expect(makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: expect.stringMatching(/^student_profiles_one_(current|studying)$/) } })
-  await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', userId: first.userId, status: 'keluar' })
+  await expect(makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_one_studying' } })
+  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3', userId: first.userId, status: 'keluar' })
 })
 
 test.each(['pimpinan', 'admin_sistem'] as const)('%s cannot create or edit', async (role) => {
@@ -199,7 +199,7 @@ test.each([
   let res!: Promise<Response>
   await db.transaction(async (tx) => {
     const [u] = await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', passwordHash: 'x' }).returning({ id: users.id })
-    await tx.insert(studentProfiles).values({ userId: u.id, nim: '26FBS2005', jurusanId: await jurusanId('FBS'), level: 'd2', gender: 'l', intakeYear: 2026 })
+    await tx.insert(students).values({ userId: u.id, nim: '26FBS2005', gender: 'l' })
     res = post(cookie, { nim: '26FBS9999', ...json })
     // Commit once the request waits on this transaction, so its pre-check has already passed
     while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
@@ -223,7 +223,7 @@ test('a NIM must be letters, digits, dots, slashes or hyphens, 3 to 20 long', as
   const cookie = await cookieFor(app)
   for (const nim of ['26FBS 2001', 'a@b', 'AB', 'A'.repeat(21)]) expect((await post(cookie, { nim })).status).toBe(422)
   expect((await (await post(cookie, { nim: ' 2024.fbs/001 ' })).json()).nim).toBe('2024.FBS/001')
-  await expect(makeStudent({ nim: '26FBS 2002', jurusan: 'FBS', level: 'd1' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_nim_format' } })
+  await expect(makeStudent({ nim: '26FBS 2002', jurusan: 'FBS', level: 'd1' })).rejects.toMatchObject({ cause: { constraint_name: 'students_nim_format' } })
 })
 
 test('a student keeps a tempat OJT and an active dosen as pembimbing, and both can be cleared', async () => {
@@ -435,13 +435,13 @@ test('one NIK is one person: the same NIK under another student is refused', asy
   expect((await patch(cookie, first.id, { nik, name: 'Ayu L' })).status).toBe(200)
 
   // The database holds the rule too, for two saves at the same instant
-  await expect(db.update(studentProfiles).set({ nik }).where(eq(studentProfiles.id, other.id))).rejects.toThrow()
+  await expect(db.update(students).set({ nik }).where(eq(students.userId, other.userId))).rejects.toMatchObject({ cause: { constraint_name: 'students_nik_unique' } })
   const both = await Promise.all([post(cookie, { nim: '26FBS1004', nik: '5171014501070009' }), post(cookie, { nim: '26FBS1005', nik: '5171014501070009' })])
   expect(both.map((r) => r.status).sort()).toEqual([201, 409])
   // The same person's record for a second program carries the same NIK
   await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, first.id))
   const d2 = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', userId: first.userId })
-  await db.update(studentProfiles).set({ nik }).where(eq(studentProfiles.id, d2.profileId))
+  expect((await (await call(app, 'GET', `/api/students/${d2.profileId}`, { cookie })).json()).nik).toBe(nik)
 })
 
 test('editing Program or Jurusan cannot give a person a second record of a program they already have', async () => {
@@ -453,7 +453,20 @@ test('editing Program or Jurusan cannot give a person a second record of a progr
   expect((await res.json()).error.code).toBe('SAME_PROGRAM')
   // Another jurusan is another program
   expect((await patch(cookie, d2.profileId, { level: 'd1', jurusanId: await jurusanId('HK') })).status).toBe(200)
-  // A program the person left (Keluar) may be taken again
-  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Pindah' }).where(eq(studentProfiles.id, d1.profileId))
-  expect((await patch(cookie, d2.profileId, { jurusanId: await jurusanId('FBS') })).status).toBe(200)
+})
+
+test('two programs of one person share one student row and one NIM', async () => {
+  const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-01-05' })
+  const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  expect(d2.studentId).toBe(d1.studentId)
+  expect((await ownerDb.execute(sql`select count(*)::int as n from students`))[0].n).toBe(1)
+})
+
+test('payment belongs to the student: Total bayar edited on one program shows on the other', async () => {
+  const cookie = await cookieFor(app)
+  const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-01-05' })
+  const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  await call(app, 'PATCH', `/api/students/${d2.profileId}`, { cookie, json: { totalFee: 2000, paidAmount: 500 } })
+  const other = await (await call(app, 'GET', `/api/students/${d1.profileId}`, { cookie })).json()
+  expect(other).toMatchObject({ totalFee: 2000, paidAmount: 500, outstandingBalance: 1500 })
 })

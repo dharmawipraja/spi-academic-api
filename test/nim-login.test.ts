@@ -7,11 +7,11 @@ import { call, makeCohort, makeStudent } from './helpers.ts'
 
 const app = createApp()
 
-test('a student logs in with any of their NIMs, in any case, or their email', async () => {  // Review Focus 5
+test('a student logs in with their NIM, in any case, or their email, whichever program is under way', async () => {  // Review Focus 5
   const { id: cohortId } = await makeCohort()
   const s = await makeStudent({ cohortId, nim: '24FBS1001', email: 'ayu@mail.test', status: 'keluar' })
-  await makeStudent({ cohortId, nim: '26FBS2001', userId: s.userId })
-  for (const identifier of [' 26fbs2001 ', '24FBS1001', 'Ayu@Mail.test']) {
+  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3', userId: s.userId })
+  for (const identifier of [' 24fbs1001 ', '24FBS1001', 'Ayu@Mail.test']) {
     expect((await call(app, 'POST', '/api/auth/login', { json: { identifier, password: s.password } })).status).toBe(200)
   }
 })

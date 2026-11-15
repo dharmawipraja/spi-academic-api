@@ -15,7 +15,7 @@ import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { studentProfiles } from '../students/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
 import { assertLecturer, mapPgError } from '../students/service.ts'
 import { currentRound, lockRounds, waitingCandidates } from './rounds.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
@@ -55,17 +55,18 @@ export const selectCandidates = (tx: DbOrTx = db) =>
   tx
     .select({
       c: graduationCandidates,
-      nim: studentProfiles.nim,
+      nim: students.nim,
       name: users.name,
       phone: users.phone,
       jurusanCode: jurusan.code,
       level: studentProfiles.level,
-      totalFee: studentProfiles.totalFee,
-      outstandingBalance: studentProfiles.outstandingBalance,
+      totalFee: students.totalFee,
+      outstandingBalance: students.outstandingBalance,
     })
     .from(graduationCandidates)
     .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
 
 export type CandidateRow = Awaited<ReturnType<typeof selectCandidates>>[number]
@@ -81,7 +82,7 @@ export const toCandidate = ({ c, totalFee, outstandingBalance, ...r }: Candidate
   reason: c.reason,
 })
 
-const candidatesWhere = async (where: SQL, tx: DbOrTx = db) => (await selectCandidates(tx).where(where).orderBy(asc(studentProfiles.nim))).map(toCandidate)
+const candidatesWhere = async (where: SQL, tx: DbOrTx = db) => (await selectCandidates(tx).where(where).orderBy(asc(students.nim))).map(toCandidate)
 
 /** The students in a round, by NIM. A closed round lists what each ended as, even after they moved on to a later round. */
 export async function listCandidates(roundId: string): Promise<Candidate[]> {
@@ -150,9 +151,10 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   const drive = getDrive()
   // A first look, outside any transaction: refuse early and name the file, without holding a lock during the upload
   const [profile] = await db
-    .select({ nim: studentProfiles.nim, name: users.name, level: studentProfiles.level, jurusanCode: jurusan.code, candidate: graduationCandidates.status, status: studentProfiles.status, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
+    .select({ nim: students.nim, name: users.name, level: studentProfiles.level, jurusanCode: jurusan.code, candidate: graduationCandidates.status, status: studentProfiles.status, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance })
     .from(studentProfiles)
-    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(eq(studentProfiles.id, input.studentProfileId))
@@ -168,14 +170,16 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       await lockRounds(tx)
       // Two uploads for the same student wait for each other here; 'no key update' still lets other rows point at the profile
       const [locked] = await tx
-        .select({ id: studentProfiles.id, status: studentProfiles.status, statusSince: studentProfiles.statusSince, totalFee: studentProfiles.totalFee, outstandingBalance: studentProfiles.outstandingBalance })
+        .select({ id: studentProfiles.id, studentId: studentProfiles.studentId, status: studentProfiles.status, statusSince: studentProfiles.statusSince })
         .from(studentProfiles)
         .where(eq(studentProfiles.id, input.studentProfileId))
         .for('no key update')
       if (!locked) throw studentNotFound()
+      // The payment is the student's, shared by their programs: share-locked after the profile, as updateStudent locks it
+      const [payment] = await tx.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance }).from(students).where(eq(students.id, locked.studentId)).for('share')
       // A graduate's laporan can be replaced too (the wrong PDF, or a file lost in Drive): only the file changes
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
-      if (!existing && locked.status !== 'lulus') assertMayGraduate(locked)
+      if (!existing && locked.status !== 'lulus') assertMayGraduate({ ...locked, ...payment })
       let becameLulus = false
 
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanUploadedAt: now, laporanUploadedById: actorId, updatedAt: new Date() }

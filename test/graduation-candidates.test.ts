@@ -7,7 +7,7 @@ import { users } from '../src/modules/auth/schema.ts'
 import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
@@ -312,14 +312,14 @@ test('a student who still owes biaya kuliah, or whose Total bayar is belum diisi
   expect(fakeDrive.uploads).toEqual([])
   expect(await db.select().from(graduationCandidates)).toEqual([])
   // Paid in full, the same student graduates
-  await db.update(studentProfiles).set({ paidAmount: 20_000_000 }).where(eq(studentProfiles.id, owes.profileId))
+  await db.update(students).set({ paidAmount: 20_000_000 }).where(eq(students.id, owes.studentId))
   expect((await send(await cookieFor(app), owes.profileId)).status).toBe(201)
   expect((await profile(owes.profileId)).status).toBe('lulus')
 })
 
 test('a payment taken back during the upload is refused and the file is trashed', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000 })
-  fakeDrive.onUpload = async () => { await ownerDb.update(studentProfiles).set({ paidAmount: 19_000_000 }).where(eq(studentProfiles.id, s.profileId)) }
+  fakeDrive.onUpload = async () => { await ownerDb.update(students).set({ paidAmount: 19_000_000 }).where(eq(students.id, s.studentId)) }
   const res = await send(await cookieFor(app), s.profileId)
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('TUITION_UNPAID')
