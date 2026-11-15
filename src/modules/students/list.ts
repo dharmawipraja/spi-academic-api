@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, not, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { FacetCount } from '../../lib/pagination.ts'
@@ -13,7 +13,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
 import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../graduation/status.ts'
 import { partners } from '../partners/schema.ts'
-import { NO_SUPERVISOR, PAYMENTS, hasLaterEntry, originOf, paymentOf, studentWhere } from './filter.ts'
+import { NO_SUPERVISOR, PAYMENTS, originOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
@@ -119,21 +119,26 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
 export async function listStudents(q: StudentFilter & Sorting & { page: number; pageSize: number }): Promise<StudentPage> {
   const where = studentWhere(q)
   const [[t], [{ n: total }], rows, facet] = await Promise.all([
+    // One row per distinct student among the matching rows: payment is one account per student
     db
       .select({
-        lunas: sql<number>`count(*) filter (where ${students.outstandingBalance} = 0)`.mapWith(Number),
-        belumLunas: sql<number>`count(*) filter (where ${students.outstandingBalance} > 0)`.mapWith(Number),
-        belumDiisi: sql<number>`count(*) filter (where ${students.totalFee} is null)`.mapWith(Number),
-        outstanding: sql<number>`coalesce(sum(${students.outstandingBalance}), 0)`.mapWith(Number),
+        lunas: sql<number>`count(*) filter (where m.outstanding_balance = 0)`.mapWith(Number),
+        belumLunas: sql<number>`count(*) filter (where m.outstanding_balance > 0)`.mapWith(Number),
+        belumDiisi: sql<number>`count(*) filter (where m.total_fee is null)`.mapWith(Number),
+        outstanding: sql<number>`coalesce(sum(m.outstanding_balance), 0)`.mapWith(Number),
       })
-      .from(studentProfiles)
-      .innerJoin(students, eq(students.id, studentProfiles.studentId))
-      .innerJoin(users, eq(users.id, students.userId))
-      .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-      .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
-      // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked.
-      // Payment is one account per student, so only the newest entry counts: each student once
-      .where(and(studentWhere(q, 'payment'), not(hasLaterEntry))),
+      .from(
+        db
+          .selectDistinctOn([students.id], { totalFee: students.totalFee, outstandingBalance: students.outstandingBalance })
+          .from(studentProfiles)
+          .innerJoin(students, eq(students.id, studentProfiles.studentId))
+          .innerJoin(users, eq(users.id, students.userId))
+          .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+          .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+          // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
+          .where(studentWhere(q, 'payment'))
+          .as('m'),
+      ),
     db
       .select({ n: sql<number>`count(*)`.mapWith(Number) })
       .from(studentProfiles)

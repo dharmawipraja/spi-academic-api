@@ -282,6 +282,9 @@ test('origin facet and summary', async () => {
   expect(fresh.items[0].origin).toEqual({ kind: 'baru', fromLevel: null, fromStatus: null, fromProfileId: null })
   const lanjut = await list('?origin=lanjut&status=naik_program&status=in_house')
   expect(lanjut.items.map((i: { id: string }) => i.id)).toEqual([d2])
+  expect(counts(r.facets.origin)).toEqual({ baru: 1, lanjut: 1 })
+  // the fresh student is outside intakeYear 2024; the facet follows the other filters
+  expect(counts((await list('?status=naik_program&status=in_house&status=lulus')).facets.origin)).toEqual({ baru: 5, lanjut: 1 })
 })
 
 test('totals count a student with two programs once', async () => {
@@ -292,6 +295,14 @@ test('totals count a student with two programs once', async () => {
   expect(r.totals).toMatchObject({ lunas: 1, belumLunas: 1, outstanding: 2400 })
   expect(counts(r.facets.status).lulus).toBe(1)
   expect(r.total).toBe(3)
+})
+
+test('totals count a continued student once even when only their D1 row shows', async () => {
+  const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2024, status: 'lulus', totalFee: 3000, outstandingBalance: 2400 })
+  await continueToD2(a.profileId, 2024)
+  const r = await list('?intakeYear=2024&level=d1')
+  expect(r.items).toHaveLength(1)
+  expect(r.totals).toMatchObject({ lunas: 0, belumLunas: 1, outstanding: 2400 })
 })
 
 test('export has Asal', async () => {
