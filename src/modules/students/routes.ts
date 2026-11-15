@@ -16,7 +16,7 @@ import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumn
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
-import { STUDENT_COLUMNS, StudentSummary, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
+import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
 const Status = z.enum(MANUAL_STATUSES)
@@ -239,6 +239,21 @@ const continueRoute = createRoute({
   },
 })
 
+// Batalkan lanjut program: `id` is the newer entry; the answer is the earlier one, back as it was
+const cancelContinueRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/{id}/cancel-continue',
+  request: { params: IdParam },
+  responses: {
+    200: { content: json(StudentSummary), description: 'Data program sebelumnya, kembali seperti sebelum Lanjut program; data program baru dihapus. Total bayar dan Sudah dibayar tidak berubah.' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya kelas kuliah, tempat OJT, dosen pembimbing atau data kelulusan (CONTINUE_IN_USE)'),
+  },
+})
+
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query'), actorOf(c)), 'database-mahasiswa.xlsx') as never)
@@ -252,6 +267,7 @@ export const studentRoutes = createRouter()
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))
+  .openapi(cancelContinueRoute, async (c) => c.json(await cancelContinue(c.req.valid('param').id, actorOf(c)), 200))
   .route('/', importRoutes({
     tag: 'students',
     middleware: allow('staf_akademik'),

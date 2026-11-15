@@ -37,6 +37,7 @@ export type AuditAction =
   | 'student.updated'
   | 'student.imported'
   | 'student.continued'
+  | 'student.continue_cancelled'
   | 'student.exported'
   | 'employee.updated'
   | 'employee.imported'

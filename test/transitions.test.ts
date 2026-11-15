@@ -106,6 +106,8 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`)
     case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : '2026-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
     case 'lanjut_program': return lanjut(c.staf, c.profileId, a.level, a.jurusan)
+    // The newer entry; a row whose state has none (a first entry) runs on its own entry, which is the 'no previous' case
+    case 'batalkan_lanjut': return post(`/api/students/${c.newProfileId ?? c.profileId}/cancel-continue`)
     case 'ubah_program': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { level: 'd2' } })
     case 'ojt_by_dosen': return post('/api/me/supervised-students/bulk-placement', { ids: [c.profileId], ojtPartnerId: c.partnerB }, a.whose === 'own' ? c.dosenOwn : c.dosenOther)
     case 'pindah_kelas': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { cohortId: c.kelasB } })

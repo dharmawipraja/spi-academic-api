@@ -410,6 +410,8 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id))).length) throw notNewestProgram()
       if (next.jurusanId !== from.jurusanId || LEVELS.indexOf(next.level) <= LEVELS.indexOf(from.level)) throw programOrder()
       const closing = from.status !== 'lulus'
+      let classesLeft = 0
+      let classesJoined = 0
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const leaving = closing ? open?.cohortId ?? null : null
       // Both kelas, in id order as Buat kelas kuliah locks them, so a run for either can't cross this and the two can't deadlock
@@ -431,7 +433,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
         if (active) {
           const later = (await tx.select().from(terms)).filter((t) => termRank(t) >= termRank(active)).map((t) => t.id)
-          await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, id), inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(inArray(classOfferings.termId, later)))))
+          classesLeft = (await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, id), inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(inArray(classOfferings.termId, later))))).returning({ id: enrollments.id })).length
         }
       }
       const { cohortId, ...program } = next
@@ -441,7 +443,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         .returning({ id: studentProfiles.id })
       if (cohortId) {
         await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
-        await moveClasses(tx, profile.id, null, cohortId)
+        classesJoined = (await moveClasses(tx, profile.id, null, cohortId)).joined
       }
       // A new Total bayar for the higher program; Sudah dibayar carries over, never reset
       const totalFee = input.totalFee ?? null
@@ -450,10 +452,62 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       }
       await recordAudit({
         actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id,
-        before: { profileId: id, level: from.level, jurusanId: from.jurusanId, status: from.status, statusSince: from.statusSince, statusReason: from.statusReason, cohortId: open?.cohortId ?? null },
-        after: { nim: student.nim, ...next, ...(totalFee !== null && { totalFee }) }, ip: actor.ip,
+        before: { profileId: id, level: from.level, jurusanId: from.jurusanId, status: from.status, statusSince: from.statusSince, statusReason: from.statusReason, cohortId: open?.cohortId ?? null, ...(totalFee !== null && { totalFee: student.totalFee }) },
+        after: { nim: student.nim, ...next, ...(totalFee !== null && { totalFee }), ...((classesLeft || classesJoined) && { classesLeft, classesJoined }) }, ip: actor.ip,
       }, tx)
       return (await load(profile.id, tx))!
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada yang bisa dibatalkan.')
+const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya kelas kuliah, tempat OJT, dosen pembimbing atau data kelulusan), jadi tidak bisa dibatalkan.')
+
+/**
+ * Batalkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
+ * the earlier one comes back as it was: an In house or Cuti entry gets its status, date, reason and kelas (with the
+ * kelas's classes from the active term on) back; a Lulus entry was never changed. The payment account is left alone.
+ */
+export async function cancelContinue(id: string, actor: Actor): Promise<StudentSummary> {
+  try {
+    return await db.transaction(async (tx) => {
+      // No key update, as in continueStudent, to stay clear of Buat kelas kuliah's enrolment insert
+      const [newer] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
+      if (!newer) throw notFound()
+      if (!newer.previousProfileId) throw notContinued()
+      const [earlier] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update')
+      if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notContinued()
+      const used = (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
+        || (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, id)).limit(1)).length
+      if (newer.status !== 'in_house' || newer.ojtPartnerId || newer.supervisorId || used) throw continueInUse()
+
+      const restore = earlier.status === 'naik_program'
+      const kelas = restore && earlier.naikFromCohortId
+        ? (await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.id, earlier.naikFromCohortId)).for('share'))[0]?.id ?? null
+        : null
+      if (restore) await lockActiveTerm(tx)
+      await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
+      await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
+      const status = restore ? earlier.naikFromStatus! : earlier.status
+      const statusSince = restore ? earlier.naikFromSince! : earlier.statusSince
+      let moved = { left: 0, joined: 0 }
+      if (restore) {
+        await tx.update(studentProfiles).set({
+          status, statusSince, statusReason: earlier.naikFromReason,
+          naikFromStatus: null, naikFromSince: null, naikFromReason: null, naikFromCohortId: null, updatedAt: new Date(),
+        }).where(eq(studentProfiles.id, earlier.id))
+        if (kelas) {
+          await tx.insert(cohortMemberships).values({ studentProfileId: earlier.id, cohortId: kelas })
+          moved = await moveClasses(tx, earlier.id, null, status === 'in_house' ? kelas : null)
+        }
+      }
+      await recordAudit({
+        actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
+        before: { profileId: id, level: newer.level }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }) }, ip: actor.ip,
+      }, tx)
+      return (await load(earlier.id, tx))!
     })
   } catch (err) {
     throw mapPgError(err)

@@ -8,7 +8,7 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Role } from '../src/types.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -137,6 +137,7 @@ test('upgrade with classes and no active term is refused', async () => {
   const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasA.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id })
   await refused(await lanjut(s.profileId), 409, 'NO_ACTIVE_TERM')
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))).toHaveLength(0)
   expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', naikFromStatus: null })
   expect(await openKelas(s.profileId)).toHaveLength(1)
   expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(1)
@@ -151,6 +152,7 @@ test('a new Total bayar applies and Sudah dibayar carries over', async () => {
   expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600, outstandingBalance: 2400, balanceUpdatedBy: { name: 'Test User' } })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
   expect(log.after).toMatchObject({ totalFee: 3000 })
+  expect(log.before).toMatchObject({ totalFee: 1000 })
 })
 
 test('Naik program is locked', async () => {
@@ -260,4 +262,90 @@ test('one NIM, one person: another student cannot take it, by the form or in the
   expect((await (await patch(d2.id, '26FBS2002')).json()).error.code).toBe('NIM_TAKEN')
   expect((await (await patch(d2.id, '27FBS2001')).json()).nim).toBe('27FBS2001')
   expect((await (await patch(s.profileId, '25FBS1001')).json()).nim).toBe('25FBS1001')
+})
+
+const cancel = async (id: string) => call(app, 'POST', `/api/students/${id}/cancel-continue`, { cookie: await cookieFor(app) })
+const classesOf = (profileId: string) => db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments)
+  .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, profileId))
+
+test('cancel after an upgrade from In house restores D1', async () => {
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const s = await d1({ cohortId: kelasA.id, statusSince: '2025-08-01' })
+  const gen = await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }] } })
+  expect(gen.status).toBe(200)
+  const classes = await classesOf(s.profileId)
+  expect(classes).toHaveLength(1)
+  const d2 = await (await lanjut(s.profileId)).json()
+  expect(await classesOf(s.profileId)).toHaveLength(0)
+  const res = await cancel(d2.id)
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ id: s.profileId, status: 'in_house', statusSince: '2025-08-01', cohort: { id: kelasA.id } })
+  expect(await classesOf(s.profileId)).toEqual(classes)
+  expect(await profile(d2.id)).toBeUndefined()
+  expect(await profile(s.profileId)).toMatchObject({ naikFromStatus: null, naikFromSince: null, naikFromReason: null, naikFromCohortId: null })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
+  expect([log.entityId, log.before, log.after]).toEqual([s.profileId, { profileId: d2.id, level: 'd2' }, { status: 'in_house', statusSince: '2025-08-01', classesJoined: 1 }])
+  const [up] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
+  expect(up.after).toMatchObject({ classesLeft: 1 })
+})
+
+test('cancel after an upgrade from Cuti restores the reason', async () => {
+  const s = await d1({ status: 'cuti', statusSince: '2026-02-01' })
+  await db.update(studentProfiles).set({ statusReason: 'Sakit' }).where(eq(studentProfiles.id, s.profileId))
+  const d2 = await (await lanjut(s.profileId)).json()
+  expect((await cancel(d2.id)).status).toBe(200)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'cuti', statusSince: '2026-02-01', statusReason: 'Sakit' })
+})
+
+test('cancel after Lulus leaves D1 untouched', async () => {
+  const s = await d1({ status: 'lulus', statusSince: '2026-10-01' })
+  const before = await profile(s.profileId)
+  const d2 = await (await lanjut(s.profileId)).json()
+  expect((await cancel(d2.id)).status).toBe(200)
+  expect(await profile(s.profileId)).toEqual(before)
+  expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(1)
+})
+
+test('cancel refused once the new program is in use', async () => {
+  const term = await makeTerm({ isActive: true })
+  const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027 })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const a = await d1()
+  const withClass = await (await lanjut(a.profileId)).json()
+  await db.insert(enrollments).values({ studentProfileId: withClass.id, offeringId: o.id })
+  await refused(await cancel(withClass.id), 409, 'CONTINUE_IN_USE')
+  const b = await d1({ nim: '25FBS1002' })
+  const placed = await (await lanjut(b.profileId)).json()
+  await db.update(studentProfiles).set({ ojtPartnerId: (await makePartner('Hotel A')).id }).where(eq(studentProfiles.id, placed.id))
+  await refused(await cancel(placed.id), 409, 'CONTINUE_IN_USE')
+  const c = await d1({ nim: '25FBS1003' })
+  const cuti = await (await lanjut(c.profileId)).json()
+  await db.update(studentProfiles).set({ status: 'cuti', statusReason: 'Sakit' }).where(eq(studentProfiles.id, cuti.id))
+  await refused(await cancel(cuti.id), 409, 'CONTINUE_IN_USE')
+  // Nothing changed in the refused ones
+  expect(await profile(a.profileId)).toMatchObject({ status: 'naik_program' })
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))).toHaveLength(0)
+})
+
+test('cancel refused on a first entry, an older entry and an unknown id', async () => {
+  const s = await d1()
+  await refused(await cancel(s.profileId), 409, 'NOT_CONTINUED')
+  const d2 = await (await lanjut(s.profileId)).json()
+  const d3 = await (await lanjut(d2.id, { level: 'd3' })).json()
+  await refused(await cancel(d2.id), 409, 'NOT_CONTINUED')
+  await refused(await cancel(crypto.randomUUID()), 404, 'STUDENT_NOT_FOUND')
+  expect((await cancel(d3.id)).status).toBe(200)
+  for (const role of ['pimpinan', 'admin_sistem', 'dosen'] as const) {
+    expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie: await cookieFor(app, role) })).status).toBe(403)
+  }
+})
+
+test('cancel leaves the payment account alone', async () => {
+  const s = await d1({ totalFee: 1000, outstandingBalance: 400 })
+  const d2 = await (await lanjut(s.profileId, { totalFee: 3000 })).json()
+  const res = await cancel(d2.id)
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600 })
 })

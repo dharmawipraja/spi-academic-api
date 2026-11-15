@@ -58,6 +58,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/students/bulk-placement', label: 'Atur tempat OJT dan pembimbing, mulai magang', roles: STAF, source: 'M' },
   { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/{id}/cancel-continue', label: 'Batalkan lanjut program', roles: STAF, source: 'L15' },
   { op: 'POST /api/me/supervised-students/bulk-placement', label: 'Dosen mengubah tempat OJT mahasiswa bimbingannya', roles: ['dosen'], source: 'M' },
 
   { op: 'POST /api/graduation-candidates', label: 'Unggah laporan akhir (menjadi Lulus)', roles: STAF, source: 'D5, P1' },
