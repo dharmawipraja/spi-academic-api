@@ -317,6 +317,18 @@ const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: coh
 const matchesCohort = (c: { jurusanId: string; level: Level; intakeYear: number }, s: { jurusanId: string; level: Level; intakeYear: number }) =>
   c.jurusanId === s.jurusanId && c.level === s.level && c.intakeYear === s.intakeYear
 
+// Every kelas a change needs, share-locked in one statement in id order, the order Buat kelas kuliah locks its kelas in
+// (for update), so the two never wait on each other in a cycle. A caller takes all its kelas here, before anything else
+// locks one: a later lock on a lower id would break the order. Shared is enough for every caller (none changes the kelas
+// row), and unlike for update it doesn't block the key lock a membership insert takes on the kelas.
+async function lockKelas(tx: DbOrTx, ids: (string | null | undefined)[]) {
+  const wanted = [...new Set(ids.filter((c): c is string => !!c))].sort()
+  const rows = wanted.length
+    ? await tx.select({ id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear }).from(cohorts).where(inArray(cohorts.id, wanted)).orderBy(asc(cohorts.id)).for('share')
+    : []
+  return new Map(rows.map((r) => [r.id, r]))
+}
+
 // The account, its student row, its profile and, with a kelas, an open membership, inside the caller's transaction;
 // returns the profile ID. The password is random and never shown: staff hand out accounts later, so no one knows it.
 async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: string }, actor: Actor): Promise<string> {
@@ -446,9 +458,9 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       let classesJoined = 0
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const leaving = closing ? open?.cohortId ?? null : null
-      // Both kelas, in id order as Buat kelas kuliah locks them, so a run for either can't cross this and the two can't deadlock
-      const both = [leaving, next.cohortId].filter((c): c is string => !!c).sort()
-      if (both.length) await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, both)).orderBy(asc(cohorts.id)).for('share')
+      // Both kelas at once, so a Buat kelas kuliah run for either can't cross this and the two can't deadlock; lockProgram
+      // then takes the new kelas again in the same mode, which never waits
+      await lockKelas(tx, [leaving, next.cohortId])
       await lockProgram(tx, next)
       // Classes follow the kelas from the active term on; with none active nobody knows which are still to come
       const active = await lockActiveTerm(tx)
@@ -499,8 +511,9 @@ const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru i
 
 /**
  * Batalkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
- * the earlier one comes back as it was: an In house or Cuti entry gets its status, date, reason and kelas (with the
- * kelas's classes from the active term on) back; a Lulus entry was never changed. The payment account is left alone.
+ * the earlier one comes back as it was: an In house or Cuti entry gets its status, date, reason and kelas (while the
+ * kelas still fits its program and tahun masuk; an In house one also its kelas's classes from the active term on) back;
+ * a Lulus entry was never changed. The payment account is left alone.
  */
 export async function cancelContinue(id: string, actor: Actor): Promise<StudentSummary> {
   try {
@@ -511,18 +524,19 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       if (!newer.previousProfileId) throw notContinued()
       const [earlier] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update')
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notContinued()
-      // Share-lock the newer entry's open kelas, as continueStudent does: Buat kelas kuliah locks it for update, so it has either
-      // enrolled the entry before the check below or waits for this delete (else the delete fails on the enrollments FK)
+      const restore = earlier.status === 'naik_program'
+      // The newer entry's open kelas and the one the earlier entry left, locked together (lockKelas). Buat kelas kuliah
+      // locks the newer one for update, so it has either enrolled the entry before the check below or waits for this
+      // delete (else the delete fails on the enrollments FK).
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
-      if (open) await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.id, open.cohortId)).for('share')
+      const locked = await lockKelas(tx, [open?.cohortId, restore ? earlier.naikFromCohortId : null])
       const used = (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
         || (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, id)).limit(1)).length
       if (newer.status !== 'in_house' || newer.ojtPartnerId || newer.supervisorId || used) throw continueInUse()
 
-      const restore = earlier.status === 'naik_program'
-      const kelas = restore && earlier.naikFromCohortId
-        ? (await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.id, earlier.naikFromCohortId)).for('share'))[0]?.id ?? null
-        : null
+      // Back into the kelas it left only while that still fits: Tahun masuk stays editable on a Naik program entry
+      const left = restore && earlier.naikFromCohortId ? locked.get(earlier.naikFromCohortId) : undefined
+      const kelas = left && matchesCohort(left, earlier) ? left.id : null
       if (restore) await lockActiveTerm(tx)
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
@@ -633,10 +647,12 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const lockedKeys: (keyof StudentFields)[] = profile.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : profile.status === 'lulus' ? ['level', 'jurusanId'] : []
       if (keys.some((k) => lockedKeys.includes(k))) throw programLocked(profile.status)
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
+      // The current and the new kelas, locked together (lockKelas) before any check that reads them: Buat kelas kuliah then
+      // either enrolled the student already or waits for this change, and the new kelas can't go before the student is in
+      const kelasRead = keys.some((k) => k === 'level' || k === 'jurusanId' || k === 'intakeYear' || k === 'cohortId')
+      const locked = await lockKelas(tx, kelasRead ? [current.cohortId, next.cohortId] : [])
       if (keys.some((k) => k === 'level' || k === 'jurusanId')) {
-        // Program and jurusan are corrected only before classes: the kelas fits are secondary, so this answers first.
-        // The kelas is share-locked first, so Buat kelas kuliah either enrolled the student already or waits for this change.
-        if (current.cohortId) await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.id, current.cohortId)).for('share')
+        // Program and jurusan are corrected only before classes: the kelas fits are secondary, so this answers first
         if ((await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) throw programHasClasses()
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
         if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
@@ -666,11 +682,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       }
       const membershipChanged = keys.includes('cohortId')
       if (membershipChanged) {
-        // Both kelas, in id order as Buat kelas kuliah locks them, so a run for the old kelas can't enrol the student
-        // into it while they leave, and the two can't deadlock
-        const both = [current.cohortId, next.cohortId].filter((c): c is string => !!c).sort()
-        await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, both)).orderBy(asc(cohorts.id)).for('share')
-        // Classes follow the kelas from the active term on; with none active nobody knows which are still to come
+        // Both kelas are locked above, so a Buat kelas kuliah run for the old kelas can't enrol the student into it while
+        // they leave. Classes follow the kelas from the active term on; with none active nobody knows which are still to come
         const active = await lockActiveTerm(tx)
         if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
           throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ikut pindah. Aktifkan semester dulu di halaman Semester, lalu pindahkan kelasnya.')
@@ -678,7 +691,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       }
       // The open kelas must still fit after a jurusan, program or tahun masuk change
       if (next.cohortId && (membershipChanged || keys.some((k) => k === 'jurusanId' || k === 'level' || k === 'intakeYear'))) {
-        const [cohort] = await tx.select().from(cohorts).where(eq(cohorts.id, next.cohortId)).for('share')
+        const cohort = locked.get(next.cohortId)
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
       }

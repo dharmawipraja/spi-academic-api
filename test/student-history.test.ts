@@ -33,6 +33,18 @@ test('history lists every program, and classes only up to the entry viewed', asy
   expect(onD1.classes.map((c: { course: { code: string } }) => c.course.code)).toEqual(['MK101'])
 })
 
+test('history gives what each entry\'s asal is read from: the first one\'s program before the system, then the chain order', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '25FBS1003', name: 'Citra', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025 })
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cameFromLevel: 'd1' } })).status).toBe(200)
+  const d3 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: { level: 'd3', jurusanId: await jurusanId('FBS'), intakeYear: 2027 } })).json()
+  const { programs } = await (await history(d3.id)).json()
+  expect(programs.map((p: { level: string; status: string; cameFromLevel: string | null }) => [p.level, p.status, p.cameFromLevel])).toEqual([['d2', 'naik_program', 'd1'], ['d3', 'in_house', null]])
+  // A first entry with nothing before it is Baru
+  const baru = await makeStudent({ nim: '25FBS1004', name: 'Dewi', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2025 })
+  expect((await (await history(baru.profileId)).json()).programs[0].cameFromLevel).toBeNull()
+})
+
 test('history of an unknown student is 404', async () => {
   const res = await history('00000000-0000-0000-0000-000000000000')
   expect([res.status, (await res.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])

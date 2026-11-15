@@ -299,6 +299,36 @@ test('cancel after an upgrade from Cuti restores the reason', async () => {
   expect(await profile(s.profileId)).toMatchObject({ status: 'cuti', statusSince: '2026-02-01', statusReason: 'Sakit' })
 })
 
+test('cancel after an upgrade from Cuti in a kelas gives the kelas back, without its classes', async () => {
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const s = await d1({ cohortId: kelasA.id, status: 'cuti', statusSince: '2026-02-01' })
+  await db.update(studentProfiles).set({ statusReason: 'Sakit' }).where(eq(studentProfiles.id, s.profileId))
+  // Kelas A has classes this semester; only an In house student is put in them
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }] } })).status).toBe(200)
+  expect(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelasA.id))).toHaveLength(1)
+  const d2 = await (await lanjut(s.profileId)).json()
+  const res = await cancel(d2.id)
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ status: 'cuti', statusSince: '2026-02-01', statusReason: 'Sakit', cohort: { id: kelasA.id } })
+  expect(await classesOf(s.profileId)).toEqual([])
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
+  expect(log.after).toEqual({ status: 'cuti', statusSince: '2026-02-01' })
+})
+
+test('cancel gives no kelas back once Tahun masuk no longer fits it', async () => {
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  const s = await d1({ cohortId: kelasA.id })
+  const d2 = await (await lanjut(s.profileId)).json()
+  // Tahun masuk stays editable on a Naik program entry
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { intakeYear: 2024 } })).status).toBe(200)
+  const res = await cancel(d2.id)
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ id: s.profileId, status: 'in_house', intakeYear: 2024, cohort: null })
+  expect(await openKelas(s.profileId)).toHaveLength(0)
+})
+
 test('cancel after Lulus leaves D1 untouched', async () => {
   const s = await d1({ status: 'lulus', statusSince: '2026-10-01' })
   const before = await profile(s.profileId)

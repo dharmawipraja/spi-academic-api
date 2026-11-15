@@ -200,16 +200,16 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
   return { created }
 }
 
-// Three students who continue to a higher program, through the service so they follow its rules. It runs after the
+// Four students who continue to a higher program, through the service so they follow its rules. It runs after the
 // seed's transaction commits, because the service opens its own.
 async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
   const d1 = (status: StudentStatus) =>
     db.select({ id: studentProfiles.id, jurusanId: studentProfiles.jurusanId }).from(studentProfiles)
       .innerJoin(students, eq(students.id, studentProfiles.studentId))
       .where(and(eq(studentProfiles.level, 'd1'), eq(studentProfiles.status, status))).orderBy(students.nim)
-  const [inHouse, chain] = await d1('in_house')
+  const [inHouse, chain, skipper] = await d1('in_house')
   const [graduate] = await d1('lulus')
-  if (!inHouse || !chain || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')
+  if (!inHouse || !chain || !skipper || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')
   const year = Number(witaDate(now).slice(0, 4))
   const actor = { id: null, ip: null }
   const go = async (from: { id: string; jurusanId: string }, level: Level) => (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year }, actor)).id
@@ -217,6 +217,7 @@ async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
   await go(graduate, 'd2') // the D1 stays Lulus
   const d2 = await go(chain, 'd2')
   await go({ id: d2, jurusanId: chain.jurusanId }, 'd3') // D1 -> D2 -> D3
+  await go(skipper, 'd3') // D1 -> D3 directly, skipping D2
 }
 
 if (import.meta.main) {

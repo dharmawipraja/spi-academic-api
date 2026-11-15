@@ -22,6 +22,9 @@ export const StudentHistory = z.object({
     intakeYear: z.number().int(),
     status: z.enum(studentStatusEnum.enumValues),
     statusSince: z.string().nullable(),
+    // Only on the first entry: the program the student did before the system (Asal "Lanjut dari D1 (sebelum sistem)").
+    // A later entry's asal is the entry before it in this list.
+    cameFromLevel: Level.nullable(),
   })),
   // Classes of this entry and the ones before it in the chain, newest term first
   classes: z.array(z.object({
@@ -41,7 +44,7 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   if (!asked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 
   const entries = await db
-    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, status: studentProfiles.status, statusSince: studentProfiles.statusSince })
+    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, status: studentProfiles.status, statusSince: studentProfiles.statusSince, cameFromLevel: studentProfiles.cameFromLevel })
     .from(studentProfiles)
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .where(eq(studentProfiles.studentId, asked.studentId))

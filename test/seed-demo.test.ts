@@ -69,6 +69,8 @@ test('the demo set includes upgraders', async () => {
   // The new entries' intake year comes from the seed's date
   expect(later.every((r) => r.p.intakeYear === 2026)).toBe(true)
   expect(rows.some((r) => r.p.level === 'd1' && next(r.p.id)?.p.level === 'd2' && next(next(r.p.id)!.p.id)?.p.level === 'd3')).toBe(true)
+  // One skipped D2: a Naik program D1 whose next entry is D3
+  expect(naik.some((r) => next(r.p.id)?.p.level === 'd3' && next(r.p.id)?.p.status === 'in_house')).toBe(true)
   // A second run and a reset leave nothing of them behind
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })
   expect(await db.select().from(studentProfiles)).toEqual([])

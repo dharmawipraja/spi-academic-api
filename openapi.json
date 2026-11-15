@@ -2997,6 +2997,18 @@
                     "string",
                     "null"
                   ]
+                },
+                "cameFromLevel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "d1",
+                    "d2",
+                    "d3",
+                    null
+                  ]
                 }
               },
               "required": [
@@ -3005,7 +3017,8 @@
                 "jurusan",
                 "intakeYear",
                 "status",
-                "statusSince"
+                "statusSince",
+                "cameFromLevel"
               ]
             }
           },
