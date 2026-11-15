@@ -38,14 +38,14 @@ export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): P
       // Taking a status away waits for a round that is closing, which would otherwise write its results in between
       if (next.alumniStatus === null) await lockRounds(tx)
       const rows = await targets(body.target, tx, true)
-      // Only Lulus students have a Status alumni
-      const skipped = rows.filter((r) => r.status !== 'lulus').map((r) => ({ nim: r.nim, name: r.name })).sort((a, b) => a.nim.localeCompare(b.nim))
+      // Only Lulus students have a Status alumni. Two entries of one student share the NIM: named once.
+      const skipped = [...new Map(rows.filter((r) => r.status !== 'lulus').map((r) => [r.nim, { nim: r.nim, name: r.name }])).values()].sort((a, b) => a.nim.localeCompare(b.nim))
       const changing = rows.filter((r) => r.status === 'lulus' && (r.alumniStatus !== next.alumniStatus || r.workplace !== next.workplace || r.alumniSince !== next.alumniSince))
       if (!changing.length) return { changed: 0, skipped }
       // Closing a gelombang makes its students Alumni for good: taking that away would leave a graduate with no Status alumni
       if (next.alumniStatus === null) {
         const closed = new Set((await tx.select({ id: graduationResults.studentProfileId }).from(graduationResults).where(inArray(graduationResults.studentProfileId, changing.map((r) => r.id)))).map((r) => r.id))
-        const nims = changing.filter((r) => closed.has(r.id)).map((r) => r.nim).sort()
+        const nims = [...new Set(changing.filter((r) => closed.has(r.id)).map((r) => r.nim))].sort()
         if (nims.length) throw new AppError(409, 'ALUMNI_LOCKED', 'Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup', { nims })
       }
 

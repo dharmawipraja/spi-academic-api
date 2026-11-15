@@ -622,7 +622,8 @@
                         "training",
                         "cuti",
                         "keluar",
-                        "lulus"
+                        "lulus",
+                        "naik_program"
                       ]
                     }
                   },
@@ -2116,7 +2117,8 @@
               "training",
               "cuti",
               "keluar",
-              "lulus"
+              "lulus",
+              "naik_program"
             ]
           },
           "statusSince": {
@@ -2424,7 +2426,8 @@
                     "training",
                     "cuti",
                     "keluar",
-                    "lulus"
+                    "lulus",
+                    "naik_program"
                   ]
                 },
                 "count": {
@@ -2540,7 +2543,8 @@
                 "training",
                 "cuti",
                 "keluar",
-                "lulus"
+                "lulus",
+                "naik_program"
               ]
             }
           },
@@ -2857,6 +2861,11 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "totalFee": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
           }
         },
         "required": [
@@ -6834,7 +6843,7 @@
             }
           },
           "409": {
-            "description": "Lulus tidak bisa dibatalkan, atau mahasiswa sudah punya data lain yang aktif",
+            "description": "Lulus tidak bisa dibatalkan (LULUS_LOCKED), mahasiswa sudah lanjut ke program berikutnya (HAS_LATER_PROGRAM), atau sudah punya data lain yang aktif",
             "content": {
               "application/json": {
                 "schema": {
@@ -9003,7 +9012,8 @@
                   "training",
                   "cuti",
                   "keluar",
-                  "lulus"
+                  "lulus",
+                  "naik_program"
                 ]
               }
             },
@@ -9486,7 +9496,8 @@
                   "training",
                   "cuti",
                   "keluar",
-                  "lulus"
+                  "lulus",
+                  "naik_program"
                 ]
               }
             },
@@ -10147,7 +10158,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10187,7 +10198,7 @@
             }
           },
           "409": {
-            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus (STATUS_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)",
+            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10315,7 +10326,7 @@
         },
         "responses": {
           "201": {
-            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini; data program yang sudah Lulus tidak berubah",
+            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan kelas kuliahnya mulai semester aktif); yang sudah Lulus tidak berubah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10325,7 +10336,7 @@
             }
           },
           "400": {
-            "description": "Program dan jurusan sama dengan yang sudah diselesaikan, atau kelas tidak sesuai jurusan, program dan tahun masuk",
+            "description": "Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), kelas tidak sesuai jurusan, program dan tahun masuk, atau Total bayar kurang dari Sudah dibayar (PAID_OVER_TOTAL)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10355,7 +10366,7 @@
             }
           },
           "404": {
-            "description": "Mahasiswa, jurusan atau kelas tidak ditemukan",
+            "description": "Mahasiswa atau kelas tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -10365,7 +10376,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa belum Lulus (NOT_LULUS), atau sudah punya data lain yang berstatus In house, Training atau Cuti",
+            "description": "Mahasiswa sedang Training (TRAINING_IN_PROGRESS), Keluar atau sudah Naik program (NOT_CONTINUABLE), sudah lanjut dari data ini (NOT_NEWEST_PROGRAM), sudah punya data lain yang berstatus In house, Training atau Cuti, atau punya kelas kuliah saat belum ada semester aktif (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {

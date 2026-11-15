@@ -287,10 +287,10 @@ test('Batalkan lulus needs a tempat OJT and a pembimbing who is still an active 
   expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: witaDate(new Date()), supervisorId: next.id })
 })
 
-test('Batalkan lulus is refused when the person already studies under another NIM', async () => {
+test('Batalkan lulus is refused when the person already studies another program', async () => {
   const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', ...(await placement()) })
   await makeCandidate({ profileId: d1.profileId })
-  await makeStudent({ nim: '26FBS2001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
   const res = await cancel(d1.profileId)
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')

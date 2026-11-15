@@ -204,15 +204,15 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
-    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus (STATUS_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
+    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
     422: errors('Data tidak valid'),
   },
 })
 
-// Lanjut program: the same person and NIM, a new record for the next program
+// Lanjut program: the same person and NIM, a new entry for a higher program in the same jurusan
 const continueRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -221,16 +221,20 @@ const continueRoute = createRoute({
   request: {
     params: IdParam,
     body: {
-      content: json(z.object({ level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan.optional(), cohortId: Fields.cohortId.optional() }).openapi('ContinueStudentBody')),
+      content: json(z.object({
+        level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan.optional(), cohortId: Fields.cohortId.optional(),
+        // Total bayar baru for the student's one payment account; left out, it stays as it is. Sudah dibayar carries over.
+        totalFee: Fields.totalFee.unwrap().optional(),
+      }).openapi('ContinueStudentBody')),
       required: true,
     },
   },
   responses: {
-    201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini; data program yang sudah Lulus tidak berubah' },
-    400: errors('Program dan jurusan sama dengan yang sudah diselesaikan, atau kelas tidak sesuai jurusan, program dan tahun masuk'),
+    201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan kelas kuliahnya mulai semester aktif); yang sudah Lulus tidak berubah.' },
+    400: errors('Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), kelas tidak sesuai jurusan, program dan tahun masuk, atau Total bayar kurang dari Sudah dibayar (PAID_OVER_TOTAL)'),
     ...authErrors,
-    404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
-    409: errors('Mahasiswa belum Lulus (NOT_LULUS), atau sudah punya data lain yang berstatus In house, Training atau Cuti'),
+    404: errors('Mahasiswa atau kelas tidak ditemukan'),
+    409: errors('Mahasiswa sedang Training (TRAINING_IN_PROGRESS), Keluar atau sudah Naik program (NOT_CONTINUABLE), sudah lanjut dari data ini (NOT_NEWEST_PROGRAM), sudah punya data lain yang berstatus In house, Training atau Cuti, atau punya kelas kuliah saat belum ada semester aktif (NO_ACTIVE_TERM)'),
     422: errors('Data tidak valid'),
   },
 })

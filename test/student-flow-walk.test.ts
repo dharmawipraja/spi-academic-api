@@ -117,8 +117,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [5, 'alumni', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         const st = pick(['alumni', 'landbase', 'on_board', null])
         return post('/api/students/alumni-status', { target: { ids }, alumniStatus: st, workplace: st === 'landbase' || st === 'on_board' ? 'Hotel X' : null, since: st ? '2026-01-05' : null }) }],
-      [5, 'lanjut-program', async () => { const s = pick((await students()).filter((x) => r() < 0.3 || x.status === 'lulus')); if (!s) return
-        return post(`/api/students/${s.id}/continue`, { level: pick(['d1', 'd2', 'd3']), jurusanId: pick([fbs, hk]), intakeYear: 2027 }) }],
+      // Mostly a higher program in the same jurusan, now and then with its kelas or a new Total bayar; now and then any program
+      [5, 'lanjut-program', async () => { const s = pick(await students()); if (!s) return
+        const higher = LEVELS.filter((l) => LEVELS.indexOf(l) > LEVELS.indexOf(s.level))
+        const sensible = higher.length > 0 && r() < 0.8
+        const level = sensible ? pick(higher)! : pick([...LEVELS])!
+        const jur = sensible ? s.jurusan_id : pick([fbs, hk])!
+        return post(`/api/students/${s.id}/continue`, { level, jurusanId: jur, intakeYear: 2026,
+          ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...(r() < 0.3 ? { totalFee: pick([500, 1000, 3000]) } : {}) }) }],
       // Between semesters staff switch the old one off before the next is active; kelas moves and Buat kelas kuliah wait
       [3, 'semester-off-on', async () => { const [t] = await q(sql`select is_active from terms where id = ${termNow.id}`)
         return post(`/api/terms/${termNow.id}/${t.is_active ? 'deactivate' : 'activate'}`) }],

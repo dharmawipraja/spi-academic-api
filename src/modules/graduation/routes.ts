@@ -155,7 +155,7 @@ const cancelLulusRoute = createRoute({
     204: { description: 'Mahasiswa kembali ke Training, data wisudanya dihapus dan laporannya dibuang dari Drive' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Lulus tidak bisa dibatalkan, atau mahasiswa sudah punya data lain yang aktif'),
+    409: errors('Lulus tidak bisa dibatalkan (LULUS_LOCKED), mahasiswa sudah lanjut ke program berikutnya (HAS_LATER_PROGRAM), atau sudah punya data lain yang aktif'),
     422: errors('Data tidak valid'),
   },
 })

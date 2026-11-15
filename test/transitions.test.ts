@@ -16,13 +16,16 @@ const PAST = '2026-01-10T02:00:00.000Z'
 const FUTURE = '2099-06-12T01:00:00.000Z'
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 
-type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string; termId?: string; kelasA?: string; kelasB?: string }
+type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string; termId?: string; kelasA?: string; kelasB?: string; newProfileId?: string }
 
 async function ok(res: Response | Promise<Response>, step: string): Promise<Response> {
   const r = await res
   if (r.status >= 300) throw new Error(`setting up "${step}" answered ${r.status}: ${await r.text()}`)
   return r
 }
+
+const lanjut = async (staf: string, profileId: string, level: string = 'd2', jurusan = 'FBS') =>
+  call(app, 'POST', `/api/students/${profileId}/continue`, { cookie: staf, json: { level, jurusanId: await jurusanId(jurusan), intakeYear: 2027 } })
 
 const upload = (staf: string, profileId: string) => {
   const body = new FormData()
@@ -63,6 +66,8 @@ async function build(state: State): Promise<Ctx> {
     if (state.startsWith('kelas_with_classes')) for (const k of [kelas.a, kelas.b]) await gen(k.id)
     if (state.endsWith('_no_term')) await ok(call(app, 'POST', `/api/terms/${kelas.term.id}/deactivate`, { cookie: staf }), 'nonaktifkan')
   }
+  // Upgraded the way staff do it: Lanjut program on the In house D1
+  if (state === 'naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx
 
   // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang
@@ -78,6 +83,7 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'lulus_keluar_wisuda') await ok(call(app, 'POST', `/api/graduation-candidates/${ctx.candidateId}/remove`, { cookie: staf, json: { reason: 'Salah unggah' } }), 'keluarkan')
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
   if (state === 'lulus_closed_round') await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
+  if (state === 'lulus_continued') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   return ctx
 }
 
@@ -99,7 +105,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'batal_keluar_wisuda': return post('/api/graduation-candidates/cancel-removal', { studentProfileId: c.profileId })
     case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`)
     case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : '2026-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
-    case 'lanjut_program': return post(`/api/students/${c.profileId}/continue`, { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027 })
+    case 'lanjut_program': return lanjut(c.staf, c.profileId, a.level, a.jurusan)
     case 'ubah_program': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { level: 'd2' } })
     case 'ojt_by_dosen': return post('/api/me/supervised-students/bulk-placement', { ids: [c.profileId], ojtPartnerId: c.partnerB }, a.whose === 'own' ? c.dosenOwn : c.dosenOther)
     case 'pindah_kelas': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { cohortId: c.kelasB } })

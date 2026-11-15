@@ -128,7 +128,9 @@ export async function makeStudent(opts: {
 }): Promise<{ userId: string; studentId: string; profileId: string; email: string; password: string }> {
   const user = opts.userId ? { id: opts.userId, email: '', password: '' } : await createUser({ name: opts.name, email: opts.email, roles: ['mahasiswa'] })
   const [cohort] = opts.cohortId ? await db.select().from(cohorts).where(eq(cohorts.id, opts.cohortId)) : [undefined]
-  const [student] = (opts.userId ? await db.select({ id: students.id }).from(students).where(eq(students.userId, opts.userId)) : [])
+  const [student] = (opts.userId ? await db.select({ id: students.id, nim: students.nim }).from(students).where(eq(students.userId, opts.userId)) : [])
+  // One NIM per person: a test that passes another would pass for the wrong reason
+  if (student && student.nim !== opts.nim) throw new Error(`makeStudent: user ${opts.userId} already has NIM ${student.nim}, not ${opts.nim}`)
   const studentId = student?.id ?? (await db
     .insert(students)
     .values({ userId: user.id, nim: opts.nim, gender: opts.gender ?? 'l', ...paymentOf(opts) })

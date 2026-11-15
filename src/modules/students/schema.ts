@@ -1,13 +1,15 @@
 import { sql } from 'drizzle-orm'
 import { bigint, check, date, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { termKindEnum } from '../terms/schema.ts'
 
-// Status perkuliahan. Lulus is never set by hand: it follows from the laporan akhir (graduation/candidates.ts).
-export const studentStatusEnum = pgEnum('study_status', ['in_house', 'training', 'cuti', 'keluar', 'lulus'])
+// Status perkuliahan. Lulus is never set by hand: it follows from the laporan akhir (graduation/candidates.ts). Neither is
+// Naik program: an entry closes with it when the student continues to a higher program before Lulus (Lanjut program).
+export const studentStatusEnum = pgEnum('study_status', ['in_house', 'training', 'cuti', 'keluar', 'lulus', 'naik_program'])
 export type StudentStatus = (typeof studentStatusEnum.enumValues)[number]
 export const MANUAL_STATUSES = ['in_house', 'training', 'cuti', 'keluar'] as const satisfies readonly StudentStatus[]
 export const alumniStatusEnum = pgEnum('alumni_status', ['alumni', 'landbase', 'on_board'])
@@ -26,6 +28,7 @@ export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
   cuti: 'Cuti',
   keluar: 'Keluar',
   lulus: 'Lulus',
+  naik_program: 'Naik program',
 }
 export const GENDER_LABELS: Record<Gender, string> = { l: 'Laki-laki', p: 'Perempuan' }
 
@@ -84,6 +87,14 @@ export const studentProfiles = pgTable('student_profiles', {
   ojtPartnerId: uuid().references(() => partners.id, { onDelete: 'set null' }),
   // Dosen pembimbing: a user with the dosen role, checked in the service
   supervisorId: uuid().references(() => users.id, { onDelete: 'set null' }),
+  // The entry this one continued from (Lanjut program); null when the student entered this program fresh.
+  // Named by hand: drizzle-kit would name it from the TypeScript key.
+  previousProfileId: uuid().unique('student_profiles_previous_profile_id_unique').references((): AnyPgColumn => studentProfiles.id),
+  // What a Naik program entry was before it closed, so a Lanjut program made by mistake can be undone
+  naikFromStatus: studentStatusEnum('naik_from_status'),
+  naikFromSince: date({ mode: 'string' }),
+  naikFromReason: text(),
+  naikFromCohortId: uuid().references(() => cohorts.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -98,6 +109,8 @@ export const studentProfiles = pgTable('student_profiles', {
   // Postgres reports the first failing check by name, and the ones above give the more useful message.
   check('student_profiles_alumni_since_needed', sql`${t.alumniStatus} is null or ${t.alumniSince} is not null`),
   check('student_profiles_workplace_needed', sql`${t.alumniStatus} is null or ${t.alumniStatus} = 'alumni' or ${t.workplace} is not null`),
+  // Lanjut program closes only an In house or Cuti entry as Naik program
+  check('student_profiles_naik_from_status', sql`${t.naikFromStatus} is null or ${t.naikFromStatus} in ('in_house', 'cuti')`),
   uniqueIndex('student_profiles_one_studying').on(t.studentId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
   // One entry per program (jurusan and level) for a student, Keluar included: a student who comes back returns on the same entry
   uniqueIndex('student_profiles_one_per_program').on(t.studentId, t.jurusanId, t.level),

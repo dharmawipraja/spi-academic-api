@@ -16,7 +16,7 @@ import { assertPartner } from '../partners/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, assertLecturer, isAway, isDosen, keepsPlacement, mapPgError, placementKept, placementRequired } from './service.ts'
+import { anotherActive, assertLecturer, isAway, isDosen, isFinal, keepsPlacement, mapPgError, placementKept, placementRequired } from './service.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
@@ -86,7 +86,7 @@ export async function previewBulkStatus(body: z.infer<typeof BulkStatusPreviewBo
     byStatus: studentStatusEnum.enumValues
       .map((status) => ({ status, count: rows.filter((r) => r.status === status).length }))
       .filter((s) => s.count > 0),
-    changing: rows.filter((r) => r.status !== 'lulus' && r.status !== body.status).length,
+    changing: rows.filter((r) => !isFinal(r.status) && r.status !== body.status).length,
   }
 }
 
@@ -101,15 +101,15 @@ export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promi
 async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<BulkStatusResult> {
   return db.transaction(async (tx) => {
     const rows = await targets(body.target, tx, true)
-    // A Lulus status is set by the laporan upload and never by hand
-    const skipped = rows.filter((r) => r.status === 'lulus').map((r) => ({ nim: r.nim, name: r.name }))
-    const changing = rows.filter((r) => r.status !== 'lulus' && r.status !== body.status)
+    // Lulus and Naik program are never set or changed by hand. Two entries of one student share the NIM: named once.
+    const skipped = [...new Map(rows.filter((r) => isFinal(r.status)).map((r) => [r.nim, { nim: r.nim, name: r.name }])).values()]
+    const changing = rows.filter((r) => !isFinal(r.status) && r.status !== body.status)
     if (!changing.length) return { changed: 0, skipped }
 
     if ((CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)) {
       const perStudent = new Map<string, number>()
-      // Lulus rows are skipped above, so they never become one of the student's current rows
-      for (const r of rows) if (r.status !== 'lulus') perStudent.set(r.studentId, (perStudent.get(r.studentId) ?? 0) + 1)
+      // Lulus and Naik program rows are skipped above, so they never become one of the student's current rows
+      for (const r of rows) if (!isFinal(r.status)) perStudent.set(r.studentId, (perStudent.get(r.studentId) ?? 0) + 1)
       const outside = await tx
         .select({ studentId: studentProfiles.studentId })
         .from(studentProfiles)

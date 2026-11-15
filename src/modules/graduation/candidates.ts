@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { asc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -44,6 +44,7 @@ const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisu
 const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa Training yang bisa diluluskan: semua program wajib magang')
 const tuitionUnpaid = () => new AppError(409, 'TUITION_UNPAID', 'Biaya kuliah mahasiswa ini belum lunas atau belum diisi, jadi belum bisa diluluskan')
 const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
+const hasLaterProgram = () => new AppError(409, 'HAS_LATER_PROGRAM', 'Lulus tidak bisa dibatalkan: mahasiswa ini sudah lanjut ke program berikutnya berdasarkan kelulusan ini')
 // Syarat lulus besides the laporan itself: magang (every program has one, so the student is in Training) and biaya kuliah lunas
 function assertMayGraduate(p: { status: string; totalFee: number | null; outstandingBalance: number | null }): void {
   if (p.status !== 'training') throw notStudying()
@@ -62,6 +63,8 @@ export const selectCandidates = (tx: DbOrTx = db) =>
       level: studentProfiles.level,
       totalFee: students.totalFee,
       outstandingBalance: students.outstandingBalance,
+      // The student went on to another program (Lanjut program) from this one
+      hasLaterProgram: sql<boolean>`exists (select 1 from ${studentProfiles} later where later.previous_profile_id = ${studentProfiles.id})`,
     })
     .from(graduationCandidates)
     .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
@@ -71,12 +74,12 @@ export const selectCandidates = (tx: DbOrTx = db) =>
 
 export type CandidateRow = Awaited<ReturnType<typeof selectCandidates>>[number]
 
-export const toCandidate = ({ c, totalFee, outstandingBalance, ...r }: CandidateRow): Candidate => ({
+export const toCandidate = ({ c, totalFee, outstandingBalance, hasLaterProgram, ...r }: CandidateRow): Candidate => ({
   ...r,
   id: c.id,
   studentProfileId: c.studentProfileId,
   laporan: { driveId: c.laporanDriveId, name: c.laporanName, url: driveFileUrl(c.laporanDriveId), uploadedAt: c.laporanUploadedAt.toISOString() },
-  tuition: { totalFee, outstandingBalance, lunas: tuitionLunas({ totalFee, outstandingBalance }) },
+  tuition: { totalFee, outstandingBalance, lunas: tuitionLunas({ totalFee, outstandingBalance, hasLaterProgram }) },
   feePaidAt: c.feePaidAt?.toISOString() ?? null,
   status: displayStatus(c),
   reason: c.reason,
@@ -244,6 +247,8 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
       // Lock the record too: fee ticks, wisuda actions and closing a round lock this row, not the profile
       const [record] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id)).for('update')
       if (locked.status !== 'lulus' || !record || record.status !== 'calon' || record.feePaidAt || locked.alumniStatus) throw lulusLocked()
+      // The later program was started on the strength of this graduation; Lanjut program locks this row too, so the two can't cross
+      if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, locked.id))).length) throw hasLaterProgram()
       // Back to Training on the same terms as any other way in: a tempat OJT, and a pembimbing who is still an active dosen
       if (!locked.ojtPartnerId || !locked.supervisorId) throw new AppError(400, 'PLACEMENT_REQUIRED', 'Mahasiswa ini belum punya tempat OJT dan dosen pembimbing. Isi keduanya dulu di data mahasiswa.')
       await assertLecturer(tx, locked.supervisorId, 'Dosen pembimbing mahasiswa ini sudah tidak aktif. Ganti pembimbingnya dulu di data mahasiswa.')

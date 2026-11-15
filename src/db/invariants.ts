@@ -61,7 +61,20 @@ export const RULES: Rule[] = [
   { name: 'a student changed without an audit row', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id where p.updated_at > p.created_at
     and not exists (select 1 from audit_logs a where a.entity_id = p.id::text and a.entity_type = 'student')
-    and not exists (select 1 from graduation_candidates c join audit_logs a on a.entity_id = c.id::text where c.student_profile_id = p.id)` },
+    and not exists (select 1 from graduation_candidates c join audit_logs a on a.entity_id = c.id::text where c.student_profile_id = p.id)
+    -- Lanjut program closes the earlier entry and writes its audit row on the new one, naming the earlier one
+    and not exists (select 1 from audit_logs a where a.action = 'student.continued' and a.before->>'profileId' = p.id::text)` },
+  // Lanjut program (the owner, 2026-11-15): a higher program in the same jurusan, from a Lulus entry or one it closes as Naik program
+  { name: 'a Naik program entry that no entry continues from', broken: sql`
+    select s.nim from student_profiles p join students s on s.id = p.student_id
+    where p.study_status = 'naik_program' and not exists (select 1 from student_profiles n where n.previous_profile_id = p.id)` },
+  { name: 'an entry continued from one that is not Lulus or Naik program, from another jurusan, or from a level not lower', broken: sql`
+    select s.nim, e.study_status as earlier, e.level as from_level, n.level as to_level from student_profiles n join student_profiles e on e.id = n.previous_profile_id
+    join students s on s.id = n.student_id
+    where e.study_status not in ('lulus', 'naik_program') or e.jurusan_id <> n.jurusan_id or e.level >= n.level or e.student_id <> n.student_id` },
+  { name: 'a Naik program entry still in a kelas', broken: sql`
+    select s.nim from student_profiles p join students s on s.id = p.student_id join cohort_memberships m on m.student_profile_id = p.id
+    where p.study_status = 'naik_program' and m.ended_at is null` },
 ]
 
 export type RuleResult = { name: string; status: 'pass' | 'broken' | 'skipped'; count: number; sample: Record<string, unknown>[] }

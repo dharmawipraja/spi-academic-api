@@ -1,91 +1,263 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull, like } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Role } from '../src/types.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeStudent } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 
 const lanjut = async (id: string, over: object = {}, role: Role = 'staf_akademik') =>
   call(app, 'POST', `/api/students/${id}/continue`, { cookie: await cookieFor(app, role), json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027, ...over } })
-const graduate = (over: object = {}) => makeStudent({ nim: '25FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', status: 'lulus', intakeYear: 2025, ...over })
+const d1 = (over: Partial<Parameters<typeof makeStudent>[0]> = {}) => makeStudent({ nim: '25FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2025, ...over })
+const profile = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
+const openKelas = (id: string) => db.select().from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+const refused = async (res: Response, status: number, code: string) => expect([res.status, (await res.json()).error.code]).toEqual([status, code])
+const today = () => witaDate(new Date())
 
-test('Lanjut program gives a Lulus student a new record for the next program, under the same account, NIM and payment', async () => {
-  const d1 = await graduate()
-  await db.update(students).set({ nik: '5171014501070001', totalFee: 1000, paidAmount: 600 }).where(eq(students.id, d1.studentId))
+test('before Lulus: D1 closes as Naik program and D2 starts In house', async () => {
+  const fbs = await jurusanId('FBS')
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025 })
+  const s = await d1({ cohortId: kelasA.id, statusSince: '2025-08-01' })
+  const res = await lanjut(s.profileId)
+  expect(res.status).toBe(201)
+  const d2 = await res.json()
+  expect(d2).toMatchObject({ userId: s.userId, nim: '25FBS1001', level: 'd2', status: 'in_house', statusSince: today() })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'naik_program', statusSince: today(), statusReason: null, naikFromStatus: 'in_house', naikFromSince: '2025-08-01', naikFromCohortId: kelasA.id })
+  expect(await openKelas(s.profileId)).toHaveLength(0)
+  expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
+  expect([log.entityId, log.before]).toEqual([d2.id, { profileId: s.profileId, level: 'd1', jurusanId: fbs, status: 'in_house', statusSince: '2025-08-01', statusReason: null, cohortId: kelasA.id }])
+  expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, angkatan: null, cohortId: null })
+})
+
+test('from Cuti keeps what is needed to undo it', async () => {
+  const s = await d1({ status: 'cuti', statusSince: '2026-02-01' })
+  await db.update(studentProfiles).set({ statusReason: 'Sakit' }).where(eq(studentProfiles.id, s.profileId))
+  expect((await lanjut(s.profileId)).status).toBe(201)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'naik_program', statusReason: null, naikFromStatus: 'cuti', naikFromReason: 'Sakit', naikFromSince: '2026-02-01', naikFromCohortId: null })
+})
+
+test('after Lulus: D1 stays Lulus', async () => {
+  const s = await d1({ status: 'lulus', statusSince: '2026-10-01', totalFee: 1000, outstandingBalance: 400 })
+  await db.update(students).set({ nik: '5171014501070001' }).where(eq(students.id, s.studentId))
+  const candidate = await makeCandidate({ profileId: s.profileId, feePaid: true })
+  const before = await profile(s.profileId)
   const { id: cohortId } = await makeCohort({ level: 'd2', intakeYear: 2027 })
-  const res = await lanjut(d1.profileId, { angkatan: 27, cohortId })
+  const res = await lanjut(s.profileId, { angkatan: 27, cohortId })
   expect(res.status).toBe(201)
   const d2 = await res.json()
   expect(d2).toMatchObject({
-    userId: d1.userId, nim: '25FBS1001', nik: '5171014501070001', name: 'Ayu Lestari', gender: 'p', level: 'd2', intakeYear: 2027, angkatan: 27,
-    status: 'in_house', statusSince: witaDate(new Date()), statusReason: null, totalFee: 1000, paidAmount: 600, cohort: { id: cohortId }, ojtPartner: null, supervisor: null, alumni: null, graduation: null,
+    userId: s.userId, nim: '25FBS1001', nik: '5171014501070001', name: 'Ayu Lestari', gender: 'p', level: 'd2', intakeYear: 2027, angkatan: 27,
+    status: 'in_house', statusSince: today(), statusReason: null, totalFee: 1000, paidAmount: 600, cohort: { id: cohortId }, ojtPartner: null, supervisor: null, alumni: null, graduation: null,
   })
-  expect(d2.id).not.toBe(d1.profileId)
-  expect(await db.select().from(cohortMemberships).where(eq(cohortMemberships.studentProfileId, d2.id))).toHaveLength(1)
-  // The finished program stays as it was
-  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, d1.profileId)))[0]).toMatchObject({ status: 'lulus', level: 'd1' })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
-  expect([log.entityId, log.before]).toEqual([d2.id, { profileId: d1.profileId, level: 'd1', jurusanId: await jurusanId('FBS') }])
-  expect(log.after).toMatchObject({ nim: '25FBS1001', level: 'd2', intakeYear: 2027, angkatan: 27, cohortId })
-  // One person, one login: the NIM still signs them in
-  expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: '25FBS1001', password: d1.password } })).status).toBe(200)
-  // Both records show in the list under the one NIM
+  expect(await profile(s.profileId)).toEqual(before)
+  expect((await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, s.profileId)))[0]).toEqual(candidate)
+  expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
+  // Both entries show in the list under the one NIM
   const list = await (await call(app, 'GET', '/api/students?search=25FBS1001', { cookie: await cookieFor(app) })).json()
-  expect(list.items.map((s: { level: string; status: string }) => [s.level, s.status]).sort()).toEqual([['d1', 'lulus'], ['d2', 'in_house']])
+  expect(list.items.map((x: { level: string; status: string }) => [x.level, x.status]).sort()).toEqual([['d1', 'lulus'], ['d2', 'in_house']])
 })
 
-test('Lanjut program is for a Lulus student with nothing else under way, into a different program', async () => {
-  const d1 = await graduate()
-  const refused = async (res: Response, status: number, code: string) => expect([res.status, (await res.json()).error.code]).toEqual([status, code])
-  await refused(await lanjut(d1.profileId, { level: 'd1' }), 400, 'SAME_PROGRAM')
-  await refused(await lanjut(d1.profileId, { jurusanId: crypto.randomUUID() }), 404, 'JURUSAN_NOT_FOUND')
-  const { id: other } = await makeCohort({ level: 'd2', intakeYear: 2026 })
-  await refused(await lanjut(d1.profileId, { cohortId: other }), 400, 'COHORT_MISMATCH')
-  await refused(await lanjut(crypto.randomUUID()), 404, 'STUDENT_NOT_FOUND')
-  expect((await lanjut(d1.profileId, { level: 's2' })).status).toBe(422)
-  for (const role of ['pimpinan', 'admin_sistem', 'dosen'] as const) expect((await lanjut(d1.profileId, {}, role)).status).toBe(403)
+test('skipping a level is allowed', async () => {
+  const s = await d1()
+  const res = await lanjut(s.profileId, { level: 'd3' })
+  expect([res.status, (await res.json()).level]).toEqual([201, 'd3'])
+})
 
-  for (const [i, status] of (['in_house', 'training', 'cuti', 'keluar'] as const).entries()) {
-    const s = await makeStudent({ nim: `26FBS900${i}`, jurusan: 'FBS', level: 'd1', status })
-    await refused(await lanjut(s.profileId), 409, 'NOT_LULUS')
+test('refusals', async () => {
+  const counts = async () => [(await db.select().from(studentProfiles)).length, (await db.select().from(auditLogs).where(like(auditLogs.action, 'student.%'))).length]
+  const refuses = async (id: string, body: object, status: number, code: string) => {
+    const before = await counts()
+    await refused(await lanjut(id, body), status, code)
+    expect(await counts(), code).toEqual(before)
   }
-  // The same jurusan at another program, or the same program in another jurusan, both count as different
-  expect((await lanjut(d1.profileId, { level: 'd1', jurusanId: await jurusanId('HK') })).status).toBe(201)
-  await refused(await lanjut(d1.profileId), 409, 'ANOTHER_PROFILE_ACTIVE')
-  expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, d1.studentId))).toHaveLength(2)
+  const training = await makeStudent({ nim: '26FBS9001', jurusan: 'FBS', level: 'd1', status: 'training' })
+  await refuses(training.profileId, {}, 409, 'TRAINING_IN_PROGRESS')
+  const keluar = await makeStudent({ nim: '26FBS9002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+  await refuses(keluar.profileId, {}, 409, 'NOT_CONTINUABLE')
+  const inHouse = await d1()
+  await refuses(inHouse.profileId, { level: 'd1' }, 400, 'PROGRAM_ORDER')
+  await refuses(inHouse.profileId, { jurusanId: await jurusanId('HK') }, 400, 'PROGRAM_ORDER')
+  await refuses(inHouse.profileId, { jurusanId: crypto.randomUUID() }, 400, 'PROGRAM_ORDER')
+  const { id: other } = await makeCohort({ level: 'd2', intakeYear: 2026 })
+  await refuses(inHouse.profileId, { cohortId: other }, 400, 'COHORT_MISMATCH')
+  await refuses(crypto.randomUUID(), {}, 404, 'STUDENT_NOT_FOUND')
+  // A Lulus D1 that already went on to D2: only the newest entry continues
+  const lulus = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  expect((await lanjut(lulus.profileId)).status).toBe(201)
+  await refuses(lulus.profileId, { level: 'd3' }, 409, 'NOT_NEWEST_PROGRAM')
+  // A program the student already holds, entered on its own: one entry per program
+  const held = await makeStudent({ nim: '25FBS1003', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  await makeStudent({ nim: '25FBS1003', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: held.userId })
+  await refuses(held.profileId, {}, 400, 'SAME_PROGRAM')
+  expect((await lanjut(inHouse.profileId, { level: 's2' })).status).toBe(422)
+  for (const role of ['pimpinan', 'admin_sistem', 'dosen'] as const) expect((await lanjut(inHouse.profileId, {}, role)).status).toBe(403)
+  expect((await profile(inHouse.profileId)).status).toBe('in_house')
+})
+
+test('upgrade leaves the D1 kelas and its classes from the active term on', async () => {
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const past = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  const kelasB = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'B' })
+  const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027, label: 'A' })
+  const [mk1, mk2, mk3] = [await makeCourse('MK101'), await makeCourse('MK201'), await makeCourse('MK301')]
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk1.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk2.id] })
+  const s = await d1({ cohortId: kelasA.id })
+  const gen = await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }, { cohortId: kelasD2.id, semester: 1 }] } })
+  expect(gen.status).toBe(200)
+  // A class added by hand from another kelas this term, and one from a term that is over
+  const [handAdded] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasB.id, courseId: mk3.id, semester: 1 }).returning()
+  const [old] = await db.insert(classOfferings).values({ termId: past.id, cohortId: kelasA.id, courseId: mk1.id, semester: 1 }).returning()
+  await db.insert(enrollments).values([{ studentProfileId: s.profileId, offeringId: handAdded.id }, { studentProfileId: s.profileId, offeringId: old.id }])
+
+  const res = await lanjut(s.profileId, { cohortId: kelasD2.id })
+  expect(res.status).toBe(201)
+  const d2 = await res.json()
+  const classes = (profileId: string) => db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments)
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, profileId))
+  expect(await openKelas(s.profileId)).toHaveLength(0)
+  expect(await classes(s.profileId)).toEqual([{ termId: past.id, cohortId: kelasA.id }])
+  expect(await classes(d2.id)).toEqual([{ termId: term.id, cohortId: kelasD2.id }])
+  expect(d2.cohort.id).toBe(kelasD2.id)
+})
+
+test('upgrade with classes and no active term is refused', async () => {
+  const term = await makeTerm({ isActive: false })
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025 })
+  const s = await d1({ cohortId: kelasA.id })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasA.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id })
+  await refused(await lanjut(s.profileId), 409, 'NO_ACTIVE_TERM')
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', naikFromStatus: null })
+  expect(await openKelas(s.profileId)).toHaveLength(1)
+  expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(1)
+})
+
+test('a new Total bayar applies and Sudah dibayar carries over', async () => {
+  const s = await d1({ totalFee: 1000, outstandingBalance: 400 })
+  await refused(await lanjut(s.profileId, { totalFee: 500 }), 400, 'PAID_OVER_TOTAL')
+  expect((await profile(s.profileId)).status).toBe('in_house')
+  const res = await lanjut(s.profileId, { totalFee: 3000 })
+  expect(res.status).toBe(201)
+  expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600, outstandingBalance: 2400, balanceUpdatedBy: { name: 'Test User' } })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
+  expect(log.after).toMatchObject({ totalFee: 3000 })
+})
+
+test('Naik program is locked', async () => {
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025 })
+  const s = await d1()
+  expect((await lanjut(s.profileId)).status).toBe(201)
+  const cookie = await cookieFor(app)
+  const patch = (json: object) => call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json })
+  await refused(await patch({ status: 'in_house' }), 409, 'STATUS_LOCKED')
+  await refused(await patch({ level: 'd3' }), 409, 'PROGRAM_LOCKED')
+  // A Naik program entry has no kelas, so it can't be put back in one
+  await refused(await patch({ cohortId: kelasA.id }), 409, 'PROGRAM_LOCKED')
+  const bulk = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId] }, status: 'keluar', reason: 'Pindah' } })
+  expect(await bulk.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
+  expect((await profile(s.profileId)).status).toBe('naik_program')
+  // What belongs to the person stays editable from any of their entries
+  expect((await (await patch({ name: 'Ayu Lestari Dewi' })).json()).name).toBe('Ayu Lestari Dewi')
+})
+
+test('bulk status and Status alumni name a student once when two of their entries are skipped', async () => {
+  const cookie = await cookieFor(app)
+  const s = await d1({ status: 'lulus' })
+  const d2 = await (await lanjut(s.profileId)).json()
+  const d3 = await (await lanjut(d2.id, { level: 'd3' })).json()
+  const res = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId, d2.id] }, status: 'cuti', reason: 'Sakit' } })
+  expect(await res.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
+  // Naik program D2 and In house D3: neither is Lulus
+  const alumni = await call(app, 'POST', '/api/students/alumni-status', { cookie, json: { target: { ids: [d2.id, d3.id] }, alumniStatus: 'alumni', workplace: null, since: '2026-01-05' } })
+  expect(await alumni.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
+})
+
+test('a continued entry stays above the one it came from, in the same jurusan', async () => {
+  const s = await d1()
+  const d2 = await (await lanjut(s.profileId)).json()
+  const cookie = await cookieFor(app)
+  const patch = (json: object) => call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json })
+  await refused(await patch({ jurusanId: await jurusanId('HK') }), 400, 'PROGRAM_ORDER')
+  await refused(await patch({ level: 'd1' }), 400, 'PROGRAM_ORDER')
+  expect((await (await patch({ level: 'd3' })).json()).level).toBe('d3')
+})
+
+test('Batalkan lulus is refused once a later program exists', async () => {
+  const s = await d1({ status: 'lulus' })
+  await makeCandidate({ profileId: s.profileId })
+  expect((await lanjut(s.profileId)).status).toBe(201)
+  const res = await call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
+  await refused(res, 409, 'HAS_LATER_PROGRAM')
+  expect((await profile(s.profileId)).status).toBe('lulus')
+})
+
+test('login after upgrade', async () => {
+  const cookie = await cookieFor(app)
+  const login = (nim: string, password: string) => call(app, 'POST', '/api/auth/login', { json: { identifier: nim, password } })
+  const leave = (id: string) => call(app, 'PATCH', `/api/students/${id}`, { cookie, json: { status: 'keluar', statusReason: 'Pindah' } })
+
+  const s = await d1()
+  const d2 = await (await lanjut(s.profileId)).json()
+  expect((await login('25FBS1001', s.password)).status).toBe(200)
+  expect((await leave(d2.id)).status).toBe(200)
+  // Upgraded, then left the higher program: gone from SPI without graduating
+  expect((await login('25FBS1001', s.password)).status).toBe(401)
+
+  // Graduated D1, then left D2: a graduate keeps access
+  const t = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  const t2 = await (await lanjut(t.profileId)).json()
+  expect((await leave(t2.id)).status).toBe(200)
+  expect((await login('25FBS1002', t.password)).status).toBe(200)
+})
+
+test('two Lanjut program at once make one entry', async () => {
+  // On a Lulus D1, whose status the first Lanjut leaves as it is, the second request reaches the newest-entry check
+  const s = await d1({ status: 'lulus' })
+  const cookie = await cookieFor(app)
+  const json = { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027 }
+  const answers = await Promise.all([1, 2].map(() => call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json })))
+  expect(answers.map((r) => r.status).sort()).toEqual([201, 409])
+  expect((await answers.find((r) => r.status === 409)!.json()).error.code).toBe('NOT_NEWEST_PROGRAM')
+  expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(2)
+})
+
+test('a Total bayar raised for the next program does not hold back the finished program\'s wisuda', async () => {
+  const cookie = await cookieFor(app)
+  const s = await d1({ status: 'lulus', totalFee: 1000 })
+  const round = await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
+  const c = await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })
+  const d2 = await lanjut(s.profileId, { totalFee: 3000 })
+  expect([d2.status, (await d2.json()).outstandingBalance]).toEqual([201, 2000])
+  const res = await call(app, 'POST', '/api/graduation-candidates/actions', { cookie, json: { action: 'tetapkan_wisuda', ids: [c.id] } })
+  expect(await res.json()).toEqual({ updated: 1, skipped: [] })
+  const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie })
+  expect([close.status, (await close.json()).graduated]).toEqual([200, 1])
+  expect((await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, c.id)))[0].status).toBe('sudah_diwisuda')
 })
 
 test('one NIM, one person: another student cannot take it, by the form or in the database', async () => {
-  const d1 = await graduate()
+  const s = await d1({ status: 'lulus' })
   const cookie = await cookieFor(app)
   const res = await call(app, 'POST', '/api/students', { cookie, json: { nim: '25fbs1001', name: 'Orang Lain', gender: 'l', intakeYear: 2026, level: 'd1', jurusanId: await jurusanId('FBS') } })
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'NIM_TAKEN'])
   await expect(makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2' })).rejects.toMatchObject({ cause: { constraint_name: 'students_nim_unique' } })
 
-  // Changing a NIM: free, or the person's own from another program, but never someone else's
-  const d2 = await (await lanjut(d1.profileId)).json()
+  // The NIM is the student's, whichever entry it is edited from, and never someone else's
+  const d2 = await (await lanjut(s.profileId)).json()
   const else1 = await makeStudent({ nim: '26FBS2002', jurusan: 'FBS', level: 'd1' })
   const patch = (id: string, nim: string) => call(app, 'PATCH', `/api/students/${id}`, { cookie, json: { nim } })
   expect((await (await patch(else1.profileId, '25FBS1001')).json()).error.code).toBe('NIM_TAKEN')
   expect((await (await patch(d2.id, '26FBS2002')).json()).error.code).toBe('NIM_TAKEN')
   expect((await (await patch(d2.id, '27FBS2001')).json()).nim).toBe('27FBS2001')
-  expect((await (await patch(d2.id, '25FBS1001')).json()).nim).toBe('25FBS1001')
-})
-
-test('Lanjut program looks at every record of the person, not only the one clicked', async () => {
-  const d1 = await graduate()
-  await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId, status: 'lulus' })
-  const hk = await makeStudent({ nim: '25FBS1001', jurusan: 'HK', level: 'd1', userId: d1.userId, status: 'keluar' })
-  const res = await lanjut(d1.profileId) // D2 FBS, which the person already finished
-  expect([res.status, (await res.json()).error.code]).toEqual([400, 'SAME_PROGRAM'])
-  // A program they left counts too: a student who comes back returns on that record
-  const left = await lanjut(d1.profileId, { level: 'd1', jurusanId: await jurusanId('HK') })
-  expect([left.status, (await left.json()).error.code]).toEqual([400, 'SAME_PROGRAM'])
-  expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, d1.studentId))).toHaveLength(3)
-  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, hk.profileId)))[0].status).toBe('keluar')
+  expect((await (await patch(s.profileId, '25FBS1001')).json()).nim).toBe('25FBS1001')
 })

@@ -54,7 +54,7 @@ test('counts for one filter follow every other filter and the search', async () 
 test('zero options still appear and tahun masuk is newest first', async () => {
   const r = await list()
   expect(r.facets.status).toEqual([
-    { value: 'in_house', count: 4 }, { value: 'training', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 1 }, { value: 'lulus', count: 0 },
+    { value: 'in_house', count: 4 }, { value: 'training', count: 1 }, { value: 'cuti', count: 0 }, { value: 'keluar', count: 1 }, { value: 'lulus', count: 0 }, { value: 'naik_program', count: 0 },
   ])
   expect(r.facets.intakeYear.map((f: { value: string }) => f.value)).toEqual(['2026', '2025'])
   expect(r.facets.payment).toEqual([{ value: 'lunas', count: 3 }, { value: 'belum', count: 3 }, { value: 'belum_diisi', count: 0 }])
@@ -197,7 +197,7 @@ test('the Wisuda and Alumni filters combine, each with its counts', async () => 
   const all = await list()
   expect(all.facets.wisuda).toEqual([{ value: 'bisa_wisuda', count: 2 }, { value: 'wisuda', count: 0 }, { value: 'tidak_ikut', count: 1 }, { value: 'keluar_wisuda', count: 1 }])
   expect(all.facets.alumni).toEqual([{ value: 'alumni', count: 1 }, { value: 'landbase', count: 0 }, { value: 'on_board', count: 1 }])
-  expect(counts(all.facets.status)).toEqual({ in_house: 4, training: 1, cuti: 0, keluar: 1, lulus: 4 }) // the six from beforeEach, after Task 1
+  expect(counts(all.facets.status)).toEqual({ in_house: 4, training: 1, cuti: 0, keluar: 1, lulus: 4, naik_program: 0 }) // the six from beforeEach, after Task 1
   const picked = await list('?status=lulus&wisuda=tidak_ikut&alumni=on_board')
   expect(picked.items.map((s: { nim: string }) => s.nim)).toEqual(['24FBS1003'])
   expect(picked.items[0].graduation).toMatchObject({ wisudaStatus: 'tidak_ikut', feePaid: false, reason: 'Sakit', skipped: [] })

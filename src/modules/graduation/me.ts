@@ -23,7 +23,7 @@ export const MyGraduation = z.object({
 export type MyGraduation = z.infer<typeof MyGraduation>
 
 /**
- * The signed-in student's wisuda for the portal card, or null before any laporan or once taken out of wisuda. With several NIMs (D1, then D2),
+ * The signed-in student's wisuda for the portal card, or null before any laporan or once taken out of wisuda. With several programs (D1, then D2),
  * the one still under way comes first, then the most recent. No file ids: the laporan stays with Staf Akademik.
  */
 export async function myGraduation(userId: string): Promise<MyGraduation | null> {

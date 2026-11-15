@@ -80,7 +80,9 @@ export const StudentSummary = z.object({
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
 
-const statusLocked = () => new AppError(409, 'STATUS_LOCKED', 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Gunakan Batalkan lulus bila laporan akhirnya salah unggah.')
+const statusLocked = (status: StudentStatus) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
+  ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
+  : 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Gunakan Batalkan lulus bila laporan akhirnya salah unggah.')
 const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
@@ -102,10 +104,18 @@ export const placementRequired = (details?: unknown) => new AppError(400, 'PLACE
 export const placementKept = (details?: unknown) => new AppError(400, 'PLACEMENT_REQUIRED', 'Tempat OJT dan dosen pembimbing tidak bisa dikosongkan selama mahasiswa Training atau sudah Lulus', details)
 // The magang record stays once it has begun: Batalkan lulus sends a graduate back to Training, which needs both again
 export const keepsPlacement = (status: StudentStatus): boolean => status === 'training' || status === 'lulus'
-const notLulus = () => new AppError(409, 'NOT_LULUS', 'Lanjut program hanya untuk mahasiswa yang sudah Lulus')
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
-const programLocked = () => new AppError(409, 'PROGRAM_LOCKED', 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
+const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
+  ? 'Program, jurusan dan kelas data yang sudah Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
+  : 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
+const trainingInProgress = () => new AppError(409, 'TRAINING_IN_PROGRESS', 'Mahasiswa ini sedang Training. Selesaikan atau hentikan magangnya dulu, lalu lanjutkan programnya.')
+const notContinuable = () => new AppError(409, 'NOT_CONTINUABLE', 'Lanjut program hanya untuk mahasiswa In house, Cuti atau Lulus, bukan yang Keluar atau sudah Naik program')
+const notNewestProgram = () => new AppError(409, 'NOT_NEWEST_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya. Lanjut program hanya dari data programnya yang terbaru.')
+const programOrder = () => new AppError(400, 'PROGRAM_ORDER', 'Program harus lebih tinggi dari program sebelumnya, di jurusan yang sama')
+
+// Lulus and Naik program close an entry for good: neither is set or changed by hand
+export const isFinal = (status: StudentStatus): boolean => status === 'lulus' || status === 'naik_program'
 
 // Cuti and Keluar carry a reason; no other status does
 export const isAway = (status: StudentStatus): boolean => status === 'cuti' || status === 'keluar'
@@ -142,6 +152,7 @@ export const mapPgError = (err: unknown): unknown => {
   if (constraint === 'students_nik_unique') return nikTaken()
   if (constraint === 'student_profiles_one_studying') return anotherActive()
   if (constraint === 'student_profiles_one_per_program') return sameProgram()
+  if (constraint === 'student_profiles_previous_profile_id_unique') return notNewestProgram()
   return err
 }
 
@@ -375,35 +386,73 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   }
 }
 
-export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; angkatan?: number | null; cohortId?: string | null }
+export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; angkatan?: number | null; cohortId?: string | null; totalFee?: number | null }
 
 /**
- * Lanjut program: a Lulus student starts another program. The student keeps the account, the NIM and the payment account;
- * the new program is a new profile, In house from today, with its own wisuda and alumni records. The finished one stays as it is.
+ * Lanjut program: the student starts a higher program in the same jurusan, from their newest entry, In house, Cuti or
+ * Lulus. The new program is a new entry, In house from today, under the same account, NIM and payment account. A Lulus
+ * entry stays as it is. An In house or Cuti one closes as Naik program: it leaves its kelas and its classes from the
+ * active term on, and keeps what it was in the naik_from columns, so the step can be undone.
  */
 export async function continueStudent(id: string, input: ContinueInput, actor: Actor): Promise<StudentSummary> {
   const next = { level: input.level, jurusanId: input.jurusanId, intakeYear: input.intakeYear, angkatan: input.angkatan ?? null, cohortId: input.cohortId ?? null }
   try {
     return await db.transaction(async (tx) => {
-      const [row] = await tx.select({ from: studentProfiles, nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
-        .where(eq(studentProfiles.id, id)).for('update', { of: studentProfiles })
-      if (!row) throw notFound()
-      const { from, nim } = row
-      if (from.status !== 'lulus') throw notLulus()
-      // Against every record of the student, not only the one clicked, Keluar included
-      const [same] = await tx.select({ id: studentProfiles.id }).from(studentProfiles)
-        .where(and(eq(studentProfiles.studentId, from.studentId), eq(studentProfiles.level, next.level), eq(studentProfiles.jurusanId, next.jurusanId)))
-      if (same) throw sameProgram()
+      // No key update, as in updateStudent: a plain update lock would deadlock against Buat kelas kuliah, which waits on
+      // the kelas locks below while its enrolment insert takes a key lock on this row
+      const [from] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
+      if (!from) throw notFound()
+      // Payment is one account for all the student's programs: locked after the entry, as updateStudent does
+      const [student] = await tx.select().from(students).where(eq(students.id, from.studentId)).for('no key update')
+      if (from.status === 'training') throw trainingInProgress()
+      if (from.status === 'keluar' || from.status === 'naik_program') throw notContinuable()
+      // Held by student_profiles_previous_profile_id_unique as well, for two requests at once
+      if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id))).length) throw notNewestProgram()
+      if (next.jurusanId !== from.jurusanId || LEVELS.indexOf(next.level) <= LEVELS.indexOf(from.level)) throw programOrder()
+      const closing = from.status !== 'lulus'
+      const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+      const leaving = closing ? open?.cohortId ?? null : null
+      // Both kelas, in id order as Buat kelas kuliah locks them, so a run for either can't cross this and the two can't deadlock
+      const both = [leaving, next.cohortId].filter((c): c is string => !!c).sort()
+      if (both.length) await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, both)).orderBy(asc(cohorts.id)).for('share')
       await lockProgram(tx, next)
-      const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.studentId, from.studentId), inArray(studentProfiles.status, [...CURRENT_STATUSES])))
-      if (other) throw anotherActive()
+      // Classes follow the kelas from the active term on; with none active nobody knows which are still to come
+      const active = await lockActiveTerm(tx)
+      if (closing) {
+        if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
+          throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ditinggalkan. Aktifkan semester dulu di halaman Semester, lalu lanjutkan programnya.')
+        }
+        // Closed first: the new entry is In house, and a student studies one program at a time (student_profiles_one_studying)
+        await tx.update(studentProfiles).set({
+          status: 'naik_program', statusSince: witaDate(new Date()), statusReason: null,
+          naikFromStatus: from.status, naikFromSince: from.statusSince, naikFromReason: from.statusReason, naikFromCohortId: leaving, updatedAt: new Date(),
+        }).where(eq(studentProfiles.id, id))
+        await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+        // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
+        if (active) {
+          const later = (await tx.select().from(terms)).filter((t) => termRank(t) >= termRank(active)).map((t) => t.id)
+          await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, id), inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(inArray(classOfferings.termId, later)))))
+        }
+      }
       const { cohortId, ...program } = next
       const [profile] = await tx
         .insert(studentProfiles)
-        .values({ studentId: from.studentId, ...program, status: 'in_house', statusSince: witaDate(new Date()) })
+        .values({ studentId: from.studentId, ...program, status: 'in_house', statusSince: witaDate(new Date()), previousProfileId: id })
         .returning({ id: studentProfiles.id })
-      if (cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
-      await recordAudit({ actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id, before: { profileId: from.id, level: from.level, jurusanId: from.jurusanId }, after: { nim, ...next }, ip: actor.ip }, tx)
+      if (cohortId) {
+        await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
+        await moveClasses(tx, profile.id, null, cohortId)
+      }
+      // A new Total bayar for the higher program; Sudah dibayar carries over, never reset
+      const totalFee = input.totalFee ?? null
+      if (totalFee !== null && totalFee !== student.totalFee) {
+        await tx.update(students).set({ ...settlePayment(totalFee, student.paidAmount, false), balanceUpdatedAt: new Date(), balanceUpdatedById: actor.id, updatedAt: new Date() }).where(eq(students.id, student.id))
+      }
+      await recordAudit({
+        actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id,
+        before: { profileId: id, level: from.level, jurusanId: from.jurusanId, status: from.status, statusSince: from.statusSince, statusReason: from.statusReason, cohortId: open?.cohortId ?? null },
+        after: { nim: student.nim, ...next, ...(totalFee !== null && { totalFee }) }, ip: actor.ip,
+      }, tx)
       return (await load(profile.id, tx))!
     })
   } catch (err) {
@@ -487,10 +536,17 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       if (status !== current.status) wanted.statusSince ??= witaDate(new Date())
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
-      if (profile.status === 'lulus' && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked()
-      // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang on it
-      if (profile.status === 'lulus' && keys.some((k) => k === 'level' || k === 'jurusanId')) throw programLocked()
+      if (isFinal(profile.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(profile.status)
+      // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang
+      // on it. A Naik program entry is history the next program grew from, and it never sits in a kelas.
+      const lockedKeys: (keyof StudentFields)[] = profile.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : profile.status === 'lulus' ? ['level', 'jurusanId'] : []
+      if (keys.some((k) => lockedKeys.includes(k))) throw programLocked(profile.status)
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
+      // A continued entry stays a higher program in the jurusan it came from; that entry's program is locked, so no lock here
+      if (profile.previousProfileId && keys.some((k) => k === 'level' || k === 'jurusanId')) {
+        const [earlier] = await tx.select({ level: studentProfiles.level, jurusanId: studentProfiles.jurusanId }).from(studentProfiles).where(eq(studentProfiles.id, profile.previousProfileId))
+        if (next.jurusanId !== earlier.jurusanId || LEVELS.indexOf(next.level) <= LEVELS.indexOf(earlier.level)) throw programOrder()
+      }
       // One record per program for a student: held by student_profiles_one_per_program, which mapPgError turns into SAME_PROGRAM
 
       if (keys.includes('email') && next.email) {
