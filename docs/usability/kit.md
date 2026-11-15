@@ -98,6 +98,8 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 > **Tugas 11.** Dua mahasiswa baru Housekeeping ada di file `mahasiswa-baru-excel.xlsx` di desktop, yang sudah diisi di Excel. Masukkan keduanya ke aplikasi sekaligus. Tunjukkan juga dari mana Anda mengambil format Excel kosongnya.
 
+> **Tugas 12.** Gede Surya Pratama (NIM 26FBS1006) tidak jadi lulus D1; dia langsung melanjutkan ke D2 F&B Service, masuk 2026. Catat. Lalu ternyata keputusan itu salah, dan dia tetap di D1. Kembalikan.
+
 ## 5. What each task should end with (for you, not the participant)
 
 | Task | Done when | Watch for |
@@ -113,6 +115,7 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 | 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Status alumni on the record? |
 | 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they read the note that her kelas kuliah move too? |
 | 11 | Both students imported, after the check step; they found the template download | **This is the Excel rehearsal:** the first time a file saved by Excel goes back in. Note any error word for word. If the import fails on it, use `mahasiswa-baru.xlsx` to finish the task, note the failure as severity 4, and keep the Excel file for me. |
+| 12 | Gede has a D2 entry, In house, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Batalkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program (Naik program is not in the status list)? Do they find Batalkan lanjut program on the new entry, and understand that it only works while the new program is untouched? |
 
 ## 6. After the sessions
 

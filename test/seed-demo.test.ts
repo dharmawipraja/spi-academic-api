@@ -15,7 +15,7 @@ import { makeRound } from './graduation-helpers.ts'
 
 // Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
-const snapshot = () => db.select({ nim: students.nim, status: studentProfiles.status }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim)
+const snapshot = () => db.select({ nim: students.nim, status: studentProfiles.status, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim, studentProfiles.level)
 
 test('the demo set is the same every run and covers every option', async () => {
   const a = await seedDemo(ownerDb, { now: NOW })
@@ -25,7 +25,7 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(await snapshot()).toEqual(first)
   expect(await db.select().from(partners)).toHaveLength(10)
   expect(a.created).toBeGreaterThanOrEqual(110)
-  expect(first).toHaveLength(a.created)
+  expect(first.length).toBeGreaterThan(a.created) // the upgraders have more than one entry
 
   const rows = await db
     .select({ p: studentProfiles, s: students, email: users.email, code: jurusan.code })
@@ -34,7 +34,7 @@ test('the demo set is the same every run and covers every option', async () => {
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
   const seen = (f: (r: (typeof rows)[number]) => string | number) => new Set(rows.map(f))
-  expect(seen((r) => r.p.status)).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus']))
+  expect(seen((r) => r.p.status)).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus', 'naik_program']))
   expect(seen((r) => r.p.level)).toEqual(new Set(['d1', 'd2', 'd3']))
   expect(seen((r) => r.code)).toEqual(new Set(['FBP', 'FBS', 'HK']))
   expect(seen((r) => r.s.gender)).toEqual(new Set(['l', 'p']))
@@ -49,7 +49,26 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear} ${r.s.totalFee}`)).size).toBeGreaterThan(groups.size)
   expect(rows.every((r) => r.email!.endsWith(`@${DEMO_EMAIL_DOMAIN}`))).toBe(true)
   expect(rows.every((r) => r.email === `${r.s.nim.toLowerCase()}@demo.local`)).toBe(true)
-  expect(rows.every((r) => r.s.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.s.nim.slice(-3)}`)).toBe(true)
+  expect(rows.filter((r) => !r.p.previousProfileId).every((r) => r.s.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.s.nim.slice(-3)}`)).toBe(true)
+})
+
+test('the demo set includes upgraders', async () => {
+  const { created } = await seedDemo(ownerDb, { now: NOW })
+  const rows = await db.select({ p: studentProfiles, nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+  const byId = new Map(rows.map((r) => [r.p.id, r]))
+  const next = (id: string) => rows.find((r) => r.p.previousProfileId === id)
+  const later = rows.filter((r) => r.p.previousProfileId)
+  expect(rows.length).toBe(created + later.length)
+  // One student per upgrader: the NIM stays the same across their entries
+  expect(later.every((r) => r.nim === byId.get(r.p.previousProfileId!)!.nim)).toBe(true)
+  const naik = rows.filter((r) => r.p.status === 'naik_program' && r.p.level === 'd1')
+  expect(naik.some((r) => next(r.p.id)?.p.level === 'd2' && next(r.p.id)?.p.status === 'in_house')).toBe(true)
+  expect(rows.some((r) => r.p.status === 'lulus' && r.p.level === 'd1' && next(r.p.id))).toBe(true)
+  expect(rows.some((r) => r.p.level === 'd1' && next(r.p.id)?.p.level === 'd2' && next(next(r.p.id)!.p.id)?.p.level === 'd3')).toBe(true)
+  // A second run and a reset leave nothing of them behind
+  expect(await resetDemo(ownerDb)).toEqual({ removed: created })
+  expect(await db.select().from(studentProfiles)).toEqual([])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.entityType, 'student'))).toEqual([])
 })
 
 test('refuses next to real students and in production', async () => {
@@ -137,7 +156,7 @@ test('reset also clears the wisuda records of demo students', async () => {
 test('finished demo students are Lulus with a wisuda record and a Status alumni', async () => {
   await seedDemo(ownerDb, { now: NOW })
   const rows = await db.select({ p: studentProfiles, c: graduationCandidates }).from(studentProfiles).leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
-  expect(new Set(rows.map((r) => r.p.status))).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus']))
+  expect(new Set(rows.map((r) => r.p.status))).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus', 'naik_program']))
   const lulus = rows.filter((r) => r.p.status === 'lulus')
   expect(new Set(lulus.map((r) => r.p.alumniStatus))).toEqual(new Set(['alumni', 'landbase', 'on_board']))
   expect(lulus.every((r) => r.c?.status === 'sudah_diwisuda' && r.p.statusSince && r.p.alumniSince)).toBe(true)

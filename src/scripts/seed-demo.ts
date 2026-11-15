@@ -9,6 +9,7 @@ import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../modules/students/schema.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../modules/students/schema.ts'
+import { continueStudent } from '../modules/students/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { witaDate } from '../lib/time.ts'
 import type { Level } from '../types.ts'
@@ -71,6 +72,8 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
     const profileIds = demo.map((d) => d.profileId)
     const userIds = [...demo.map((d) => d.userId), ...lecturerIds]
     if (profileIds.length) {
+      // The audit rows of Lanjut program, which the service writes
+      await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'student'), inArray(auditLogs.entityId, profileIds)))
       await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
       await tx.delete(graduationResults).where(inArray(graduationResults.studentProfileId, profileIds))
@@ -85,7 +88,7 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
     if (lecturerIds.length) await tx.delete(offeringLecturers).where(inArray(offeringLecturers.userId, lecturerIds))
     await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'user'), inArray(auditLogs.entityId, userIds)))
     await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade; real students they supervised keep no pembimbing
-    return { removed: demo.length }
+    return { removed: new Set(demo.map((d) => d.studentId)).size } // students, not program entries
   })
 }
 
@@ -100,7 +103,7 @@ function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentS
 export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date } = {}): Promise<{ created: number }> {
   if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
   const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
-  return db.transaction(async (tx) => {
+  const created = await db.transaction(async (tx) => {
     const [real] = await tx
       .select({ id: students.id })
       .from(students)
@@ -191,8 +194,29 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
         }
       }
     }
-    return { created }
+    return created
   })
+  await seedUpgraders(db)
+  return { created }
+}
+
+// Three students who continue to a higher program, through the service so they follow its rules. It runs after the
+// seed's transaction commits, because the service opens its own.
+async function seedUpgraders(db: DbOrTx): Promise<void> {
+  const d1 = (status: StudentStatus) =>
+    db.select({ id: studentProfiles.id, jurusanId: studentProfiles.jurusanId }).from(studentProfiles)
+      .innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .where(and(eq(studentProfiles.level, 'd1'), eq(studentProfiles.status, status))).orderBy(students.nim)
+  const [inHouse, chain] = await d1('in_house')
+  const [graduate] = await d1('lulus')
+  if (!inHouse || !chain || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')
+  const year = Number(witaDate(new Date()).slice(0, 4))
+  const actor = { id: null, ip: null }
+  const go = async (from: { id: string; jurusanId: string }, level: Level) => (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year }, actor)).id
+  await go(inHouse, 'd2') // D1 closes as Naik program, D2 is In house
+  await go(graduate, 'd2') // the D1 stays Lulus
+  const d2 = await go(chain, 'd2')
+  await go({ id: d2, jurusanId: chain.jurusanId }, 'd3') // D1 -> D2 -> D3
 }
 
 if (import.meta.main) {
@@ -207,5 +231,6 @@ if (import.meta.main) {
     process.exitCode = 1
   } finally {
     await db.$client.end()
+    await (await import('../db/client.ts')).db.$client.end() // the app pool Lanjut program used
   }
 }
