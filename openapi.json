@@ -9259,6 +9259,18 @@
                     "minimum": 1,
                     "maximum": 999
                   },
+                  "cameFromLevel": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "d1",
+                      "d2",
+                      "d3",
+                      null
+                    ]
+                  },
                   "level": {
                     "type": "string",
                     "enum": [
@@ -9364,7 +9376,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), atau Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9404,7 +9416,7 @@
             }
           },
           "409": {
-            "description": "NIM atau email sudah digunakan",
+            "description": "NIM, NIK (milik mahasiswa lain; pesannya menyebut namanya dan menunjuk Lanjut program) atau email sudah digunakan",
             "content": {
               "application/json": {
                 "schema": {
@@ -10061,6 +10073,18 @@
                     "minimum": 1,
                     "maximum": 999
                   },
+                  "cameFromLevel": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "d1",
+                      "d2",
+                      "d3",
+                      null
+                    ]
+                  },
                   "level": {
                     "type": "string",
                     "enum": [
@@ -10158,7 +10182,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER) atau Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10198,7 +10222,7 @@
             }
           },
           "409": {
-            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)",
+            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya kelas kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {

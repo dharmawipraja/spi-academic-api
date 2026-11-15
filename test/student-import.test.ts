@@ -8,7 +8,7 @@ import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartne
 const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal']
 const run = async (rows: (string | number | Date)[][]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
@@ -86,7 +86,7 @@ test('an existing NIM, a NIM twice in the file, or an unknown kelas is a row err
     ['26FBS1004', 'Eka', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'Z'],
   ])
   expect(await errorsOf(res)).toEqual([
-    { row: 2, column: 'NIM', message: 'NIM sudah digunakan' },
+    { row: 2, column: 'NIM', message: 'NIM ini sudah dipakai Test User. Untuk program berikutnya, gunakan Lanjut program.' },
     { row: 4, column: 'NIM', message: 'NIM 26FBS1002 muncul lebih dari sekali' },
     { row: 5, column: 'Email', message: 'Email sudah digunakan' },
     { row: 6, column: 'Kelas', message: 'Kelas FBS D1 2026 Z tidak ditemukan' },
@@ -103,7 +103,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has the student columns in order', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Alasan', 'Sejak', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
 })
 
 test('a NIK imports as typed, all 16 digits', async () => {
@@ -209,8 +209,26 @@ test('a NIK another student already has, or one that is twice in the file, is a 
   const res = await run([row('26FBS1001', '5171014501070001'), row('26FBS1002', '5171014501070002'), row('26FBS1003', '5171014501070002')])
   expect(res.status).toBe(422)
   expect(await errorsOf(res)).toEqual([
-    { row: 2, column: 'NIK', message: 'NIK sudah dipakai mahasiswa lain' },
+    { row: 2, column: 'NIK', message: 'NIK ini sudah dipakai Test User. Untuk program berikutnya, gunakan Lanjut program.' },
     { row: 4, column: 'NIK', message: 'NIK 5171014501070002 muncul lebih dari sekali' },
   ])
   expect(await db.select().from(studentProfiles)).toHaveLength(1)
+})
+
+test('import refuses an existing NIM with the Lanjut program hint, and reads Asal', async () => {
+  const old = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Dewi Lama' })
+  const row = (nim: string, level: string, asal: string) => header.map((h) => ({ NIM: nim, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: level, Jurusan: 'FBS', 'Status perkuliahan': 'In house', Asal: asal })[h as 'NIM'] ?? '')
+  const res = await run([row('25FBS1001', 'D1', '')])
+  expect(res.status).toBe(422)
+  const [first] = await errorsOf(res)
+  expect(first.message).toContain('gunakan Lanjut program')
+  expect(first.message).toContain('Dewi Lama')
+  expect(old.profileId).toBeTruthy()
+
+  const bad = await run([row('26FBS1001', 'D1', 'Lanjut dari D2')])
+  expect(await errorsOf(bad)).toEqual([{ row: 2, column: 'Asal', message: 'Asal harus program di bawah Program' }])
+  const ok = await run([row('26FBS1002', 'D2', 'Lanjut dari D1'), row('26FBS1003', 'D2', 'Baru'), row('26FBS1004', 'D2', '')])
+  expect(await ok.json()).toEqual({ imported: 3 })
+  const got = await db.select({ nim: students.nim, from: studentProfiles.cameFromLevel }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))
+  expect(got.filter((g) => g.nim.startsWith('26')).map((g) => g.from)).toEqual(['d1', null, null])
 })

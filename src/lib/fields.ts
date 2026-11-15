@@ -54,6 +54,18 @@ export const ProgramCell = z
 
 const lower = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 
+// Asal: a blank cell or Baru means no earlier program; "Lanjut dari D1" names the lower program the student came from
+export const ASAL_OPTIONS = ['Baru', 'Lanjut dari D1', 'Lanjut dari D2'] as const
+export const AsalCell = z
+  .string()
+  .transform((v, ctx): Level | null => {
+    const w = lower(v)
+    if (!w || w === 'baru') return null
+    const m = /^lanjut dari (d[12])$/.exec(w)
+    if (!m) ctx.issues.push({ code: 'custom', message: `Asal harus salah satu: ${ASAL_OPTIONS.join(', ')}`, input: v })
+    return m?.[1] as Level
+  })
+
 const GENDER_WORDS: Record<string, Gender> = { 'laki-laki': 'l', l: 'l', perempuan: 'p', p: 'p' }
 export const GenderCell = z
   .string()

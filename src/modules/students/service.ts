@@ -6,7 +6,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { driveFileUrl } from '../../lib/google-drive.ts'
-import { AngkatanCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, RupiahCellOrBlank, StatusCell, StatusSince, YearCell } from '../../lib/fields.ts'
+import { AngkatanCell, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, RupiahCellOrBlank, StatusCell, StatusSince, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -86,9 +86,14 @@ const statusLocked = (status: StudentStatus) => new AppError(409, 'STATUS_LOCKED
 const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
-const nimTaken = () => new AppError(409, 'NIM_TAKEN', 'NIM sudah digunakan')
-const NIK_TAKEN = 'NIK sudah dipakai mahasiswa lain'
-const nikTaken = () => new AppError(409, 'NIK_TAKEN', NIK_TAKEN)
+// Names the student who holds it and points to Lanjut program, which is what staff meant when a student's next program
+// reuses the NIM. Two saves at the same instant don't know the name (mapPgError), so it is optional.
+const heldBy = (what: string, name?: string) => `${what} ini sudah dipakai ${name ?? 'mahasiswa lain'}. Untuk program berikutnya, gunakan Lanjut program.`
+const nimTaken = (name?: string) => new AppError(409, 'NIM_TAKEN', heldBy('NIM', name))
+const nikTaken = (name?: string) => new AppError(409, 'NIK_TAKEN', heldBy('NIK', name))
+const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah mahasiswa punya kelas kuliah. Untuk program berikutnya, gunakan Lanjut program.')
+const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
+const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
 export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa')
@@ -146,6 +151,8 @@ export async function assertLecturer(tx: DbOrTx, id: string, message?: string): 
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
+  if (code === '23514' && constraint === 'student_profiles_came_from_lower') return cameFromNotLower()
+  if (code === '23514' && constraint === 'student_profiles_came_from_alone') return cameFromContinued()
   if (code !== '23505') return err
   if (constraint === 'users_email_unique') return emailTaken()
   if (constraint === 'students_nim_unique') return nimTaken()
@@ -272,6 +279,7 @@ type StudentFields = {
   gender: Gender
   intakeYear: number
   angkatan: number | null
+  cameFromLevel: Level | null
   level: Level
   jurusanId: string
   status: StudentStatus
@@ -305,6 +313,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & { passwordHash: stri
       studentId: student.id,
       intakeYear: s.intakeYear,
       angkatan: s.angkatan,
+      cameFromLevel: s.cameFromLevel,
       jurusanId: s.jurusanId,
       level: s.level,
       status: s.status,
@@ -325,6 +334,7 @@ export type StudentInput = {
   gender: Gender
   intakeYear: number
   angkatan?: number | null
+  cameFromLevel?: Level | null
   level: Level
   jurusanId: string
   status?: StudentStatus
@@ -358,6 +368,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     nim: input.nim.trim().toUpperCase(),
     nik: input.nik ?? null,
     angkatan: input.angkatan ?? null,
+    cameFromLevel: input.cameFromLevel ?? null,
     status,
     statusSince: input.statusSince ?? witaDate(new Date()),
     statusReason: isAway(status) ? input.statusReason! : null,
@@ -373,10 +384,13 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
       await lockProgram(tx, fields)
       if (fields.ojtPartnerId) await assertPartner(tx, fields.ojtPartnerId)
       if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
-      const [taken] = await tx.select({ id: students.id }).from(students).where(eq(students.nim, fields.nim))
-      if (taken) throw nimTaken()
+      const holder = (col: typeof students.nim | typeof students.nik, v: string) =>
+        tx.select({ name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId)).where(eq(col, v)).then((r) => r[0])
+      const taken = await holder(students.nim, fields.nim)
+      if (taken) throw nimTaken(taken.name)
       // A NIK is one person: the same one under another NIM would be the same human entered twice
-      if (fields.nik && (await tx.select({ id: students.id }).from(students).where(eq(students.nik, fields.nik))).length) throw nikTaken()
+      const nikHolder = fields.nik ? await holder(students.nik, fields.nik) : undefined
+      if (nikHolder) throw nikTaken(nikHolder.name)
       const id = await insertStudent(tx, { ...fields, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
       return (await load(id, tx))!
@@ -479,6 +493,10 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       if (!newer.previousProfileId) throw notContinued()
       const [earlier] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update')
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notContinued()
+      // Share-lock the newer entry's open kelas, as continueStudent does: Buat kelas kuliah locks it for update, so it has either
+      // enrolled the entry before the check below or waits for this delete (else the delete fails on the enrollments FK)
+      const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+      if (open) await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.id, open.cohortId)).for('share')
       const used = (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
         || (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, id)).limit(1)).length
       if (newer.status !== 'in_house' || newer.ojtPartnerId || newer.supervisorId || used) throw continueInUse()
@@ -565,6 +583,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         gender: student.gender,
         intakeYear: profile.intakeYear,
         angkatan: profile.angkatan,
+        cameFromLevel: profile.cameFromLevel,
         level: profile.level,
         jurusanId: profile.jurusanId,
         status: profile.status,
@@ -596,6 +615,14 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const lockedKeys: (keyof StudentFields)[] = profile.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : profile.status === 'lulus' ? ['level', 'jurusanId'] : []
       if (keys.some((k) => lockedKeys.includes(k))) throw programLocked(profile.status)
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
+      if (keys.some((k) => k === 'level' || k === 'jurusanId')) {
+        // Program and jurusan are corrected only before classes: the kelas fits are secondary, so this answers first.
+        // The kelas is share-locked first, so Buat kelas kuliah either enrolled the student already or waits for this change.
+        if (current.cohortId) await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.id, current.cohortId)).for('share')
+        if ((await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) throw programHasClasses()
+        // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
+        if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
+      }
       // A continued entry stays a higher program in the jurusan it came from; that entry's program is locked, so no lock here
       if (profile.previousProfileId && keys.some((k) => k === 'level' || k === 'jurusanId')) {
         const [earlier] = await tx.select({ level: studentProfiles.level, jurusanId: studentProfiles.jurusanId }).from(studentProfiles).where(eq(studentProfiles.id, profile.previousProfileId))
@@ -608,12 +635,12 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         if (taken) throw emailTaken()
       }
       if (keys.includes('nik') && next.nik) {
-        const [taken] = await tx.select({ id: students.id }).from(students).where(and(eq(students.nik, next.nik), ne(students.id, student.id)))
-        if (taken) throw nikTaken()
+        const [taken] = await tx.select({ name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId)).where(and(eq(students.nik, next.nik), ne(students.id, student.id)))
+        if (taken) throw nikTaken(taken.name)
       }
       if (keys.includes('nim')) {
-        const [taken] = await tx.select({ id: students.id }).from(students).where(and(eq(students.nim, next.nim), ne(students.id, student.id)))
-        if (taken) throw nimTaken()
+        const [taken] = await tx.select({ name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId)).where(and(eq(students.nim, next.nim), ne(students.id, student.id)))
+        if (taken) throw nimTaken(taken.name)
       }
       if (keys.includes('jurusanId')) {
         const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, next.jurusanId)).for('share')
@@ -686,6 +713,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Boleh kosong. Nomor angkatan, contoh 26.' },
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', note: 'Kode jurusan seperti di halaman Jurusan, contoh FBS.' },
+  { key: 'cameFrom', header: 'Asal', example: 'Baru', options: ASAL_OPTIONS, note: 'Boleh kosong (sama dengan Baru). Lanjut dari D1 atau D2 untuk mahasiswa yang masuk langsung ke program yang lebih tinggi; harus di bawah Program.' },
   { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]), note: 'Training perlu Tempat OJT dan Dosen pembimbing.' },
   { key: 'statusReason', header: 'Alasan', example: '', note: 'Wajib untuk status Cuti dan Keluar; kosongkan untuk status lain.' },
   { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01; tidak boleh melewati hari ini.' },
@@ -706,6 +734,7 @@ const RowSchema = z.object({
   intakeYear: YearCell,
   angkatan: AngkatanCell.optional(),
   level: ProgramCell,
+  cameFrom: AsalCell.optional(),
   jurusan: z.string().trim().toUpperCase().min(1),
   status: StatusCell,
   statusReason: Reason.optional(),
@@ -737,10 +766,12 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const emailOf = (values: Record<string, string>) => normalizeEmail(values.email)
   const nims = rows.map((r) => nimOf(r.values)).filter(Boolean)
   const emails = rows.map((r) => emailOf(r.values)).filter(Boolean)
-  const takenNims = new Set(nims.length ? (await db.select({ nim: students.nim }).from(students).where(inArray(students.nim, nims))).map((r) => r.nim) : [])
   const takenEmails = new Set(emails.length ? (await db.select({ email: users.email }).from(users).where(inArray(users.email, emails))).map((r) => r.email) : [])
   const niks = rows.map((r) => r.values.nik).filter(Boolean)
-  const takenNiks = new Set(niks.length ? (await db.select({ nik: students.nik }).from(students).where(inArray(students.nik, niks))).map((r) => r.nik) : [])
+  const holders = (col: typeof students.nim | typeof students.nik, vals: string[]) =>
+    vals.length ? db.select({ v: col, name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId)).where(inArray(col, vals)) : []
+  const takenNims = new Map((await holders(students.nim, nims)).map((r) => [r.v, r.name]))
+  const takenNiks = new Map((await holders(students.nik, niks)).map((r) => [r.v, r.name]))
   const seenNiks = new Set<string>()
   const seenNims = new Set<string>()
   const seenEmails = new Set<string>()
@@ -748,12 +779,12 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     const nim = nimOf(values)
     const email = emailOf(values)
     if (nim && seenNims.has(nim)) extra.push({ row, column: header('nim'), message: `NIM ${nim} muncul lebih dari sekali` })
-    else if (nim && takenNims.has(nim)) extra.push({ row, column: header('nim'), message: 'NIM sudah digunakan' })
+    else if (nim && takenNims.has(nim)) extra.push({ row, column: header('nim'), message: nimTaken(takenNims.get(nim)).message })
     if (email && seenEmails.has(email)) extra.push({ row, column: header('email'), message: `Email ${email} muncul lebih dari sekali` })
     else if (email && takenEmails.has(email)) extra.push({ row, column: header('email'), message: 'Email sudah digunakan' })
     const nik = values.nik
     if (nik && seenNiks.has(nik)) extra.push({ row, column: header('nik'), message: `NIK ${nik} muncul lebih dari sekali` })
-    else if (nik && takenNiks.has(nik)) extra.push({ row, column: header('nik'), message: NIK_TAKEN })
+    else if (nik && takenNiks.has(nik)) extra.push({ row, column: header('nik'), message: nikTaken(takenNiks.get(nik)).message })
     if (nik) seenNiks.add(nik)
     seenNims.add(nim)
     seenEmails.add(email)
@@ -770,6 +801,10 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     const paidError = data.totalFee === null ? (data.paidAmount === null ? null : TOTAL_FEE_MISSING) : data.paidAmount !== null && data.paidAmount > data.totalFee ? PAID_OVER_TOTAL : null
     if (paidError) {
       extra.push({ row, column: header('paidAmount'), message: paidError })
+      continue
+    }
+    if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
+      extra.push({ row, column: header('cameFrom'), message: cameFromNotLower().message })
       continue
     }
     const jurusanId = jurusanByCode.get(data.jurusan)
@@ -815,7 +850,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     // A blank Sejak stays empty: the sheet often holds old data whose day nobody knows
-    targets.push({ ...data, ...settlePayment(data.totalFee, data.paidAmount, false), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
+    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...settlePayment(data.totalFee, data.paidAmount, false), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, angkatan: data.angkatan ?? null, email: data.email ?? null, phone: data.phone ?? null, ojtPartnerId, supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
   if (dryRun) return { imported: targets.length, preview: targets.map((t) => `${t.nim} · ${t.name}`) }

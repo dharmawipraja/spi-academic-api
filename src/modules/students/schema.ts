@@ -90,6 +90,9 @@ export const studentProfiles = pgTable('student_profiles', {
   // The entry this one continued from (Lanjut program); null when the student entered this program fresh.
   // Named by hand: drizzle-kit would name it from the TypeScript key.
   previousProfileId: uuid().unique('student_profiles_previous_profile_id_unique').references((): AnyPgColumn => studentProfiles.id),
+  // The lower program a student entered fresh at a higher program came from (Asal); null when none, and always null on a
+  // continued entry, whose previous entry says it
+  cameFromLevel: levelEnum(),
   // What a Naik program entry was before it closed, so a Lanjut program made by mistake can be undone
   naikFromStatus: studentStatusEnum('naik_from_status'),
   naikFromSince: date({ mode: 'string' }),
@@ -109,6 +112,9 @@ export const studentProfiles = pgTable('student_profiles', {
   // Postgres reports the first failing check by name, and the ones above give the more useful message.
   check('student_profiles_alumni_since_needed', sql`${t.alumniStatus} is null or ${t.alumniSince} is not null`),
   check('student_profiles_workplace_needed', sql`${t.alumniStatus} is null or ${t.alumniStatus} = 'alumni' or ${t.workplace} is not null`),
+  // Named by hand: drizzle-kit would name them from the TypeScript keys
+  check('student_profiles_came_from_alone', sql`${t.cameFromLevel} is null or ${t.previousProfileId} is null`),
+  check('student_profiles_came_from_lower', sql`${t.cameFromLevel} is null or ${t.cameFromLevel} < ${t.level}`),
   // Lanjut program closes only an In house or Cuti entry as Naik program
   check('student_profiles_naik_from_status', sql`${t.naikFromStatus} is null or ${t.naikFromStatus} in ('in_house', 'cuti')`),
   uniqueIndex('student_profiles_one_studying').on(t.studentId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),

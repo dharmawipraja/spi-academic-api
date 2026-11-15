@@ -4,9 +4,10 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 
@@ -469,4 +470,40 @@ test('payment belongs to the student: Total bayar edited on one program shows on
   await call(app, 'PATCH', `/api/students/${d2.profileId}`, { cookie, json: { totalFee: 2000, paidAmount: 500 } })
   const other = await (await call(app, 'GET', `/api/students/${d1.profileId}`, { cookie })).json()
   expect(other).toMatchObject({ totalFee: 2000, paidAmount: 500, outstandingBalance: 1500 })
+})
+
+test('Tambah mahasiswa refuses an existing NIM and points to Lanjut program', async () => {
+  const cookie = await cookieFor(app)
+  await post(cookie, { nik: '5171014501070001' })
+  const nim = await post(cookie, { name: 'Lain' })
+  const nimBody = await nim.json()
+  expect([nim.status, nimBody.error.code]).toEqual([409, 'NIM_TAKEN'])
+  expect(nimBody.error.message).toContain('gunakan Lanjut program')
+  expect(nimBody.error.message).toContain('Ayu Lestari')
+  const nik = await post(cookie, { nim: '26FBS1002', nik: '5171014501070001' })
+  const nikBody = await nik.json()
+  expect([nik.status, nikBody.error.code]).toEqual([409, 'NIK_TAKEN'])
+  expect(nikBody.error.message).toContain('gunakan Lanjut program')
+  expect(nikBody.error.message).toContain('Ayu Lestari')
+})
+
+test('Asal on Tambah', async () => {
+  const cookie = await cookieFor(app)
+  const ok = await post(cookie, { level: 'd2', cameFromLevel: 'd1' })
+  expect(ok.status).toBe(201)
+  const bad = await post(cookie, { nim: '26FBS1002', level: 'd1', cameFromLevel: 'd1' })
+  expect([bad.status, (await bad.json()).error.code]).toEqual([400, 'CAME_FROM_NOT_LOWER'])
+})
+
+test('program can be corrected only before classes', async () => {
+  const cookie = await cookieFor(app)
+  const free = await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1' })
+  expect((await patch(cookie, free.profileId, { level: 'd2' })).status).toBe(200)
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  const held = await makeStudent({ nim: '26FBS3002', cohortId: kelas.id })
+  const term = await makeTerm({ isActive: true })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  await db.insert(enrollments).values({ studentProfileId: held.profileId, offeringId: o.id })
+  const res = await patch(cookie, held.profileId, { level: 'd2' })
+  expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
 })
