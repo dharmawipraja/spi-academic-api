@@ -495,6 +495,19 @@ test('Asal on Tambah', async () => {
   expect([bad.status, (await bad.json()).error.code]).toEqual([400, 'CAME_FROM_NOT_LOWER'])
 })
 
+test('Asal on the edit form', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS3101', jurusan: 'FBS', level: 'd2' })
+  expect((await (await patch(cookie, s.profileId, { cameFromLevel: 'd1' })).json()).origin).toMatchObject({ kind: 'sebelum_sistem', fromLevel: 'd1' })
+  const notLower = await patch(cookie, s.profileId, { cameFromLevel: 'd2' })
+  expect([notLower.status, (await notLower.json()).error.code]).toEqual([400, 'CAME_FROM_NOT_LOWER'])
+  // An entry that came through Lanjut program has its asal in the entry before it
+  const d3 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: { level: 'd3', jurusanId: await jurusanId('FBS'), intakeYear: 2027 } })).json()
+  const continued = await patch(cookie, d3.id, { cameFromLevel: 'd1' })
+  expect([continued.status, (await continued.json()).error.code]).toEqual([400, 'CAME_FROM_CONTINUED'])
+  expect((await db.select({ cameFromLevel: studentProfiles.cameFromLevel }).from(studentProfiles).where(eq(studentProfiles.id, d3.id)))[0].cameFromLevel).toBeNull()
+})
+
 test('program can be corrected only before classes', async () => {
   const cookie = await cookieFor(app)
   const free = await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1' })

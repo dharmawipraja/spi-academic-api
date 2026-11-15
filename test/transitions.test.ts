@@ -44,7 +44,7 @@ async function build(state: State): Promise<Ctx> {
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
   const studying = state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
   // Kelas A and B of the student's program with a paket, in the active semester
-  const kelas = state.startsWith('kelas') ? {
+  const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
     a: await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' }),
     b: await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'B' }),
@@ -67,7 +67,18 @@ async function build(state: State): Promise<Ctx> {
     if (state.endsWith('_no_term')) await ok(call(app, 'POST', `/api/terms/${kelas.term.id}/deactivate`, { cookie: staf }), 'nonaktifkan')
   }
   // Upgraded the way staff do it: Lanjut program on the In house D1
-  if (state === 'naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
+  if (state.startsWith('naik')) ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
+  const patchD2 = (json: object, step: string) => ok(call(app, 'PATCH', `/api/students/${ctx.newProfileId}`, { cookie: staf, json }), step)
+  if (state === 'naik_d2_classes') {
+    // The D2 joins a kelas of its program and tahun masuk, then gets that kelas's classes
+    const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+    const kelasD2 = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2027, label: 'A' })
+    await makePackage({ jurusan: 'FBS', level: 'd2', semester: 1, courseIds: [(await makeCourse('MK201')).id] })
+    await patchD2({ cohortId: kelasD2.id }, 'kelas D2')
+    await ok(call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: term.id, cohorts: [{ cohortId: kelasD2.id, semester: 1 }] } }), 'buat kelas kuliah D2')
+  }
+  if (state === 'naik_d2_ojt') await patchD2({ ojtPartnerId: partnerB.id }, 'tempat OJT D2')
+  if (state === 'naik_d2_cuti') await patchD2({ status: 'cuti', statusReason: 'Sakit' }, 'cuti D2')
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx
 
   // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang

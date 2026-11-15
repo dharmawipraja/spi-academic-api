@@ -59,7 +59,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     const post = (path: string, json?: unknown) => call(app, 'POST', path, { cookie, json })
     const patch = (path: string, json: unknown) => call(app, 'PATCH', path, { cookie, json })
     let n = 0
-    const students = () => q(sql`select p.id, s.nim, p.study_status as status, p.level, p.jurusan_id, s.total_fee from student_profiles p join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
+    const students = () => q(sql`select p.id, s.nim, p.study_status as status, p.level, p.jurusan_id, p.previous_profile_id, p.intake_year, s.total_fee from student_profiles p join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
     const cands = () => q(sql`select c.id, c.status, c.student_profile_id, c.round_id from graduation_candidates c join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
     const openRound = async () => (await q(sql`select id from graduation_rounds where closed_at is null`))[0]
     const reason = () => (r() < 0.9 ? 'Alasan uji' : '')
@@ -125,6 +125,15 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const jur = sensible ? s.jurusan_id : pick([fbs, hk])!
         return post(`/api/students/${s.id}/continue`, { level, jurusanId: jur, intakeYear: 2026,
           ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...(r() < 0.3 ? { totalFee: pick([500, 1000, 3000]) } : {}) }) }],
+      // Batalkan lanjut program: mostly on an In house entry that came through Lanjut program, now and then on any entry
+      [4, 'cancel-continue', async () => { const all = await students(); const continued = all.filter((s) => s.previous_profile_id && (s.status === 'in_house' || r() < 0.2))
+        const s = pick(continued.length && r() < 0.85 ? continued : all); if (!s) return
+        return post(`/api/students/${s.id}/cancel-continue`) }],
+      // Tahun masuk corrected on any entry, often one a later program grew from (Naik program or Lulus); an entry off
+      // 2026, the year of every kelas here, mostly goes back to it
+      [4, 'intake-year', async () => { const all = await students(); const grownFrom = all.filter((s) => all.some((o) => o.previous_profile_id === s.id))
+        const s = pick(grownFrom.length && r() < 0.6 ? grownFrom : all); if (!s) return
+        return patch(`/api/students/${s.id}`, { intakeYear: s.intake_year !== 2026 && r() < 0.7 ? 2026 : pick([2025, 2027])! }) }],
       // Between semesters staff switch the old one off before the next is active; kelas moves and Buat kelas kuliah wait
       [3, 'semester-off-on', async () => { const [t] = await q(sql`select is_active from terms where id = ${termNow.id}`)
         return post(`/api/terms/${termNow.id}/${t.is_active ? 'deactivate' : 'activate'}`) }],
@@ -162,6 +171,10 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
     if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
+    if ((await q(sql`select 1 from audit_logs where action = 'student.continue_cancelled' limit 1`)).length) reached.add('continue-cancelled')
+    // Tahun masuk changed on an entry after a later program grew from it
+    if ((await q(sql`select 1 from audit_logs u join audit_logs c on c.action = 'student.continued' and c.before->>'profileId' = u.entity_id and c.id < u.id
+      where u.action = 'student.updated' and u.after ? 'intakeYear' limit 1`)).length) reached.add('intake-year-after-lanjut')
   }
   if (process.env.WALK_SEEDS) console.log('responses:', [...tally].sort().map(([k, v]) => `${k}=${v}`).join('  '), '\nstates reached:', [...reached].sort().join('  '))
   expect(tally.size).toBeGreaterThan(20)
