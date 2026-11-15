@@ -1,0 +1,39 @@
+import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeStudent, makeTerm } from './helpers.ts'
+
+const app = createApp()
+
+const history = async (id: string) => call(app, 'GET', `/api/students/${id}/history`, { cookie: await cookieFor(app) })
+
+test('history lists every program, and classes only up to the entry viewed', async () => {
+  const t1 = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+  const t2 = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  const kelasD1 = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027, label: 'A' })
+  const s = await makeStudent({ nim: '25FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2025 })
+  const res = await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: await cookieFor(app), json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027 } })
+  expect(res.status).toBe(201)
+  const d2 = await res.json()
+  const [o1] = await db.insert(classOfferings).values({ termId: t1.id, cohortId: kelasD1.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const [o2] = await db.insert(classOfferings).values({ termId: t2.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  await db.insert(enrollments).values([{ studentProfileId: s.profileId, offeringId: o1.id }, { studentProfileId: d2.id, offeringId: o2.id }])
+
+  const onD2 = await (await history(d2.id)).json()
+  expect(onD2.programs.map((p: { level: string }) => p.level)).toEqual(['d1', 'd2'])
+  expect(onD2.classes.map((c: { level: string; course: { code: string } }) => [c.level, c.course.code])).toEqual([['d2', 'MK201'], ['d1', 'MK101']])
+  expect(onD2.classes[0].term).toEqual({ academicYear: 2027, kind: 'ganjil' })
+  expect(onD2.classes[0].kelas).toBe('FBS D2 2027 A')
+
+  // Viewing D1: both programs still listed, but D2's class is not
+  const onD1 = await (await history(s.profileId)).json()
+  expect(onD1.programs).toHaveLength(2)
+  expect(onD1.classes.map((c: { course: { code: string } }) => c.course.code)).toEqual(['MK101'])
+})
+
+test('history of an unknown student is 404', async () => {
+  const res = await history('00000000-0000-0000-0000-000000000000')
+  expect([res.status, (await res.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])
+})

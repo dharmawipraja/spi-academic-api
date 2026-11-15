@@ -15,6 +15,7 @@ import {
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
+import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
@@ -183,6 +184,19 @@ const createStudentRoute = createRoute({
   },
 })
 
+const historyRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/{id}/history',
+  request: { params: IdParam },
+  responses: {
+    200: { content: json(StudentHistory), description: 'Semua program mahasiswa dan kelas kuliah di program ini dan sebelumnya' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+  },
+})
+
 const getRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -280,6 +294,7 @@ export const studentRoutes = createRouter()
     run: importStudents,
   }))
   // After the fixed paths (export, import-template) so {id} never swallows them
+  .openapi(historyRoute, async (c) => c.json(await studentHistory(c.req.valid('param').id), 200))
   .openapi(getRoute, async (c) => c.json(await getStudent(c.req.valid('param').id), 200))
 
 export const studentMeRoutes = createRouter()

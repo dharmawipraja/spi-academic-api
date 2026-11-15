@@ -1,0 +1,73 @@
+import { asc, eq, inArray } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { LEVELS } from '../../types.ts'
+import { cohorts } from '../cohorts/schema.ts'
+import { cohortName } from '../cohorts/service.ts'
+import { courses } from '../courses/schema.ts'
+import { jurusan } from '../jurusan/schema.ts'
+import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { terms } from '../terms/schema.ts'
+import { studentProfiles, studentStatusEnum } from './schema.ts'
+
+const Level = z.enum(LEVELS)
+
+export const StudentHistory = z.object({
+  // Every entry of the student, oldest first
+  programs: z.array(z.object({
+    id: z.string(),
+    level: Level,
+    jurusan: z.object({ code: z.string(), name: z.string() }),
+    intakeYear: z.number().int(),
+    status: z.enum(studentStatusEnum.enumValues),
+    statusSince: z.string().nullable(),
+  })),
+  // Classes of this entry and the ones before it in the chain, newest term first
+  classes: z.array(z.object({
+    enrollmentId: z.string(),
+    profileId: z.string(),
+    level: Level,
+    term: z.object({ academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']) }),
+    course: z.object({ code: z.string(), name: z.string() }),
+    kelas: z.string().nullable(),
+  })),
+}).openapi('StudentHistory')
+export type StudentHistory = z.infer<typeof StudentHistory>
+
+// `id` is the program entry being viewed
+export async function studentHistory(id: string): Promise<StudentHistory> {
+  const [asked] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id))
+  if (!asked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+
+  const entries = await db
+    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, status: studentProfiles.status, statusSince: studentProfiles.statusSince })
+    .from(studentProfiles)
+    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .where(eq(studentProfiles.studentId, asked.studentId))
+  // The chain is at most 3 entries, so walk it in memory: root first, then whoever continued from it
+  const chain: typeof entries = []
+  for (let next = entries.find((e) => !e.previousProfileId); next; next = entries.find((e) => e.previousProfileId === next!.id)) chain.push(next)
+  const upToViewed = chain.slice(0, chain.findIndex((e) => e.id === id) + 1)
+
+  const rows = await db
+    .select({
+      enrollmentId: enrollments.id, profileId: enrollments.studentProfileId, term: { academicYear: terms.academicYear, kind: terms.kind }, course: { code: courses.code, name: courses.name },
+      cohort: { level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, jurusanCode: jurusan.code },
+    })
+    .from(enrollments)
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId))
+    .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
+    .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
+    .where(inArray(enrollments.studentProfileId, upToViewed.map((e) => e.id)))
+    .orderBy(asc(courses.code))
+  const levelOf = new Map(upToViewed.map((e) => [e.id, e.level]))
+  // Within a year the genap term follows the ganjil one
+  const classes = rows
+    .map(({ cohort, ...r }) => ({ ...r, level: levelOf.get(r.profileId)!, kelas: cohortName(cohort) }))
+    .sort((a, b) => b.term.academicYear - a.term.academicYear || (a.term.kind === b.term.kind ? 0 : a.term.kind === 'genap' ? -1 : 1))
+
+  return { programs: chain.map(({ previousProfileId: _, ...p }) => p), classes }
+}
