@@ -27,6 +27,8 @@ export const fakeKasirClient: Kasir = {
   async find(nim) {
     fakeKasir.calls++
     if (fakeKasir.down) throw new Error('Kasir tidak bisa dihubungi')
-    return fakeKasir.accounts.find((a) => norm(a.nim) === norm(nim)) ?? null
+    // Like the real client: a NIM listed twice is not found
+    const found = fakeKasir.accounts.filter((a) => norm(a.nim) === norm(nim))
+    return found.length === 1 ? found[0] : null
   },
 }

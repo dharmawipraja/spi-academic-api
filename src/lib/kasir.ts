@@ -54,7 +54,10 @@ export function createKasir(config: { url: string; apiKey: string }, fetchImpl: 
     },
     async find(nim) {
       const n = normalizeNim(nim)
-      return (await get(n)).find((s) => s.nim === n) ?? null
+      const found = (await get(n)).filter((s) => s.nim === n)
+      // Two accounts for one NIM could carry either figure, so neither is used (the sync skips such a NIM the same way)
+      if (found.length > 1) logger.warn({ count: found.length }, 'kasir lists a NIM more than once')
+      return found.length === 1 ? found[0] : null
     },
   }
 }

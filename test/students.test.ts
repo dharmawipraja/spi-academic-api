@@ -78,6 +78,14 @@ test('create with a negative Sudah bayar in kasir still saves, with no figures',
   expect(await res.json()).toMatchObject({ totalFee: null, paidAmount: null, balanceUpdatedAt: null })
 })
 
+test('create with a NIM kasir lists twice saves without figures', async () => {
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 1000, 1000), account('26fbs1001 ', 3000, 200)]
+  const res = await post(await cookieFor(app))
+  expect(res.status).toBe(201)
+  expect(await res.json()).toMatchObject({ totalFee: null, paidAmount: null, balanceUpdatedAt: null })
+})
+
 test('payment sent in the create body is ignored', async () => {
   const res = await post(await cookieFor(app), { totalFee: 20000000, paidAmount: 15500000 })
   expect(res.status).toBe(201)
@@ -105,6 +113,15 @@ test('a matched NIM can\'t move to a NIM kasir doesn\'t know', async () => {
     const res = await patch(await cookieFor(app), s.profileId, { nim })
     expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message: NIM_LOCKED }])
   }
+  expect(await studentRow(s.profileId)).toMatchObject({ nim: '26FBS1001', totalFee: 1000, paidAmount: 600 })
+})
+
+test('a matched NIM can\'t move onto a NIM kasir lists twice', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 1000, outstandingBalance: 400 })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1002', 3000, 700), account('26FBS1002', 3000, 3000)]
+  const res = await patch(await cookieFor(app), s.profileId, { nim: '26FBS1002' })
+  expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message: NIM_LOCKED }])
   expect(await studentRow(s.profileId)).toMatchObject({ nim: '26FBS1001', totalFee: 1000, paidAmount: 600 })
 })
 
