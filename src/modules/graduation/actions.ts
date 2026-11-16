@@ -6,6 +6,7 @@ import { Reason } from '../../lib/fields.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { syncKasir } from '../kasir/service.ts'
 import type { AuditAction } from '../audit/service.ts'
 import { alreadyGraduated, selectCandidates } from './candidates.ts'
 import type { CandidateRow } from './candidates.ts'
@@ -70,6 +71,8 @@ function decide(body: CandidateAction, row: CandidateRow, actorId: string | null
  * in `skipped` with the reason. The fee tick also works for students waiting for the next round, since it carries over.
  */
 export async function applyAction(body: CandidateAction, actor: Actor): Promise<ActionResult> {
+  // Before the transaction, which share-locks student rows the sync updates; a false answer leaves the copy to decide
+  if (body.action === 'tetapkan_wisuda') await syncKasir()
   return db.transaction(async (tx) => {
     // The rounds lock first, like closing a round: the two then never hold rows the other is waiting for
     await lockRounds(tx)

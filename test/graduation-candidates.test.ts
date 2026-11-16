@@ -13,6 +13,7 @@ import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as mak
 import { tuitionLunas } from '../src/modules/graduation/status.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -352,4 +353,33 @@ test('the database refuses Wisuda without the wisuda fee ticked', async () => {
 test('an overpaid student is lunas, one with no total is not', () => {
   expect(tuitionLunas({ totalFee: 1000, outstandingBalance: -500 })).toBe(true)
   expect(tuitionLunas({ totalFee: null, outstandingBalance: null })).toBe(false)
+})
+
+const kasirSays = (nim: string, totalFee: number, paidAmount: number) => {
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim, name: 'Ayu', totalFee, paidAmount }]
+}
+
+test('upload reads kasir first', async () => {
+  await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  kasirSays('24FBS1001', 20_000_000, 20_000_000)
+  expect((await send(await cookieFor(app), s.profileId)).status).toBe(201)
+  expect((await profile(s.profileId)).status).toBe('lulus')
+})
+
+test('upload with kasir down decides on the copy', async () => {
+  fakeKasir.configured = true
+  fakeKasir.down = true
+  const paid = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000 })
+  const owes = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  expect((await send(await cookieFor(app), paid.profileId)).status).toBe(201)
+  const res = await send(await cookieFor(app), owes.profileId)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('TUITION_UNPAID')
+})
+
+test('an overpaid student can be luluskan', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 1000, outstandingBalance: -500 })
+  expect((await send(await cookieFor(app), s.profileId)).status).toBe(201)
 })

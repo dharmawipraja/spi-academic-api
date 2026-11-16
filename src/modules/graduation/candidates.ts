@@ -12,6 +12,7 @@ import { witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { syncKasir } from '../kasir/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -152,6 +153,8 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
     throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', 'Laporan harus berupa file PDF')
   }
+  // Before the transaction (it share-locks the student row the sync updates), and before Drive so a refusal leaves no file
+  await syncKasir()
   const drive = getDrive()
   // A first look, outside any transaction: refuse early and name the file, without holding a lock during the upload
   const [profile] = await db

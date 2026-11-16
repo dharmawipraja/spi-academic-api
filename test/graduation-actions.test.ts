@@ -5,9 +5,10 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { graduationCandidates } from '../src/modules/graduation/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 const OPEN = { paymentDeadline: '2099-03-31' }
@@ -202,4 +203,23 @@ test('the audit row of each action says what the record was and what it became',
     ['graduation.fee_unpaid', { status: 'calon', feePaid: true, reason: null }, { status: 'calon', feePaid: false, reason: null, nim }],
     ['graduation.tidak_ikut', { status: 'calon', feePaid: false, reason: null }, { status: 'tidak_ikut', feePaid: false, reason: 'Sakit', nim }],
   ])
+})
+
+test('Tetapkan Wisuda reads kasir first', async () => {
+  const round = await makeRound(OPEN)
+  const c = await candidate({ roundId: round.id, feePaid: true, owes: 1_000 })
+  const [p] = await db.select({ nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, c.studentProfileId))
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim: p.nim, name: 'Ayu', totalFee: 20_000_000, paidAmount: 20_000_000 }]
+  expect((await (await act({ action: 'tetapkan_wisuda', ids: [c.id] })).json()).updated).toBe(1)
+  expect((await row(c.id)).status).toBe('wisuda')
+})
+
+test('Tetapkan Wisuda with kasir down decides on the copy', async () => {
+  const round = await makeRound(OPEN)
+  const c = await candidate({ roundId: round.id, feePaid: true, owes: 1_000 })
+  fakeKasir.configured = true
+  fakeKasir.down = true
+  expect((await (await act({ action: 'tetapkan_wisuda', ids: [c.id] })).json()).updated).toBe(0)
+  expect((await row(c.id)).status).toBe('calon')
 })

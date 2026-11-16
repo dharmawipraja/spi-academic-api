@@ -5,6 +5,7 @@ import { AppError } from '../../lib/errors.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { syncKasir } from '../kasir/service.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { selectCandidates } from './candidates.ts'
 import { lockRounds } from './rounds.ts'
@@ -49,6 +50,7 @@ async function closingPlan(tx: Tx | typeof db, id: string) {
 
 /** The numbers staff see before they confirm Tutup gelombang. */
 export async function previewClose(id: string): Promise<z.infer<typeof ClosePreview>> {
+  await syncKasir()
   const [round] = await db.select().from(graduationRounds).where(eq(graduationRounds.id, id))
   if (!round) throw new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
   if (round.closedAt) throw new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup')
@@ -62,6 +64,7 @@ export async function previewClose(id: string): Promise<z.infer<typeof ClosePrev
  * Status alumni yet becomes Alumni on the closing day.
  */
 export async function closeRound(id: string, actor: Actor, now = new Date()): Promise<z.infer<typeof CloseResult>> {
+  await syncKasir() // outside the transaction, which share-locks the rows the sync updates
   return db.transaction(async (tx) => {
     await lockRounds(tx)
     const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')

@@ -10,6 +10,7 @@ import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import type { AlumniStatus } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 // Closing needs a ceremony that has passed
@@ -158,4 +159,26 @@ test('a later close leaves an earlier Status alumni alone', async () => {
   expect(await closeRound(second.id, { id: null, ip: null }, new Date('2028-01-15T02:00:00Z'))).toEqual({ graduated: 1, carried: 0, alumni: 0 })
   expect((await alumniOf(skipper.studentProfileId)).since).toBe('2027-07-20')
   expect((await alumniOf(out.profileId)).since).toBe('2027-07-20')
+})
+
+test('the close preview and close read kasir first', async () => {
+  const round = await makeRound(OPEN)
+  const c = await candidate({ roundId: round.id, name: 'Ayu', status: 'wisuda', feePaid: true, owes: 1_000 })
+  const [s] = await db.select({ nim: students.nim }).from(students).where(eq(students.id, c.studentId))
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim: s.nim, name: 'Ayu', totalFee: 20_000_000, paidAmount: 20_000_000 }]
+  const preview = await call(app, 'GET', `/api/graduation-rounds/${round.id}/close-preview`, { cookie: await cookieFor(app) })
+  expect(preview.status).toBe(200)
+  expect((await preview.json()).wisuda).toBe(1)
+  // The copy owes again; the close reads kasir itself
+  await db.update(students).set({ totalFee: 20_000_000, paidAmount: 0 }).where(eq(students.id, c.studentId))
+  expect((await close(round.id)).status).toBe(200)
+})
+
+test('closing with kasir down decides on the copy', async () => {
+  const round = await makeRound(OPEN)
+  await candidate({ roundId: round.id, name: 'Ayu', status: 'wisuda', feePaid: true, owes: 1_000 })
+  fakeKasir.configured = true
+  fakeKasir.down = true
+  expect((await close(round.id)).status).toBe(409)
 })
