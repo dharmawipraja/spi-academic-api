@@ -137,8 +137,10 @@ test('a NIM kasir doesn\'t know can be corrected, and picks up kasir\'s figures 
   fakeKasir.down = true
   expect(await (await patch(cookie, s.profileId, { nim: '26FBS1002' })).json()).toMatchObject({ nim: '26FBS1002', totalFee: null, paidAmount: null, balanceUpdatedAt: null })
   fakeKasir.down = false
-  fakeKasir.accounts = [account('26FBS1004', 1000, 1000), account('26FBS1005', 0, 300)]
+  fakeKasir.accounts = [account('26FBS1004', 1000, 1000), account('26FBS1005', 0, 300), account('26FBS1007', 1000, -500)]
   expect(await (await patch(cookie, s.profileId, { nim: '26FBS1003' })).json()).toMatchObject({ nim: '26FBS1003', totalFee: null, paidAmount: null, balanceUpdatedAt: null })
+  // A negative Sudah bayar can't be stored, so the NIM saves without figures
+  expect(await (await patch(cookie, s.profileId, { nim: '26FBS1007' })).json()).toMatchObject({ nim: '26FBS1007', totalFee: null, paidAmount: null, balanceUpdatedAt: null })
   // Kasir's total of 0 is a total not set yet
   expect(await (await patch(cookie, s.profileId, { nim: '26FBS1005' })).json()).toMatchObject({ nim: '26FBS1005', totalFee: null, paidAmount: 300, balanceUpdatedAt: expect.any(String) })
   // Matched now, so it is locked to kasir NIMs
