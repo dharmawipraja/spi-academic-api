@@ -225,6 +225,13 @@
       "when": 1794745726825,
       "tag": "0031_required_angkatan_phone",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1794804154661,
+      "tag": "0032_restore_removed_candidate",
+      "breakpoints": true
     }
   ]
 }

@@ -39,6 +39,8 @@ export const graduationCandidates = pgTable('graduation_candidates', {
   feePaidById: uuid().references(() => users.id, { onDelete: 'set null' }),
   // Null: waiting for the next round (calon), or taken out of wisuda (dikeluarkan)
   roundId: uuid().references(() => graduationRounds.id, { onDelete: 'restrict' }),
+  // The round a Keluar wisuda student was taken out of, so Batalkan keluar wisuda puts them back where they were
+  removedFromRoundId: uuid().references(() => graduationRounds.id, { onDelete: 'set null' }),
   status: candidateStateEnum().notNull().default('calon'),
   reason: text(),
   // The day the student's Training began, kept because becoming Lulus overwrites it: Batalkan lulus puts it back
@@ -53,6 +55,7 @@ export const graduationCandidates = pgTable('graduation_candidates', {
     when ${t.status} in ('wisuda', 'tidak_ikut', 'sudah_diwisuda') then ${t.roundId} is not null
     when ${t.status} = 'dikeluarkan' then ${t.roundId} is null
     else true end`),
+  check('graduation_candidates_removed_from', sql`${t.removedFromRoundId} is null or ${t.status} = 'dikeluarkan'`),
 ])
 
 // What each student ended a closed round as, so the round keeps its history after its students move on

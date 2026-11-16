@@ -195,7 +195,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         const round = await currentRound(tx)
         const roundId = round && witaDate(now) <= round.paymentDeadline ? round.id : null
         // Someone taken out of wisuda comes back as a fresh candidate, keeping their fee tick
-        const placed = { ...laporan, roundId, status: 'calon' as const, reason: null }
+        const placed = { ...laporan, roundId, removedFromRoundId: null, status: 'calon' as const, reason: null }
         if (existing) {
           await tx.update(graduationCandidates).set(placed).where(eq(graduationCandidates.id, existing.id))
           id = existing.id

@@ -118,6 +118,7 @@ test('Keluarkan dari wisuda takes the student out, and a new laporan brings them
   const staff = await createUser({ roles: ['staf_akademik'] })
   const back = await uploadLaporan({ studentProfileId: c.studentProfileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })
   expect(back).toMatchObject({ id: c.id, status: 'sudah_bayar', reason: null })
+  expect((await row(c.id)).removedFromRoundId).toBeNull()
 
   const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
   const done = await candidate({ roundId: closed.id, status: 'sudah_diwisuda' })
@@ -151,6 +152,32 @@ test('Batalkan keluar wisuda puts the student back in the open round as Bisa wis
   expect([again.status, (await again.json()).error.code]).toEqual([409, 'NOT_REMOVED'])
   const bare = await makeStudent({ nim: '24FBS9001', jurusan: 'FBS', level: 'd1' })
   expect((await restore(bare.profileId)).status).toBe(404)
+})
+
+test('Batalkan keluar wisuda puts a student who was waiting back on the waiting list, not into a round past its deadline', async () => {
+  // Uploaded after the deadline, so waiting; taken out by a wrong click; the round is still open but its deadline has passed
+  await makeRound({ paymentDeadline: '2020-01-31' })
+  const c = await candidate({ roundId: null })
+  await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
+  expect((await restore(c.studentProfileId)).status).toBe(204)
+  expect(await row(c.id)).toMatchObject({ status: 'calon', roundId: null, removedFromRoundId: null })
+})
+
+test('Batalkan keluar wisuda puts a waiting student into an open round that still takes new students, as an upload would', async () => {
+  const round = await makeRound(OPEN)
+  const c = await candidate({ roundId: null })
+  await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
+  expect((await restore(c.studentProfileId)).status).toBe(204)
+  expect(await row(c.id)).toMatchObject({ status: 'calon', roundId: round.id })
+})
+
+test('Keluarkan dari wisuda remembers the round the student was in, and Batalkan forgets it', async () => {
+  const round = await makeRound({ paymentDeadline: '2020-01-31' })
+  const c = await candidate({ roundId: round.id })
+  await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
+  expect(await row(c.id)).toMatchObject({ status: 'dikeluarkan', roundId: null, removedFromRoundId: round.id })
+  await restore(c.studentProfileId)
+  expect(await row(c.id)).toMatchObject({ roundId: round.id, removedFromRoundId: null })
 })
 
 test('with no open round, Batalkan keluar wisuda leaves the student waiting for the next one', async () => {
