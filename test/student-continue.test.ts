@@ -251,6 +251,8 @@ test('a Total bayar raised for the next program does not hold back the finished 
   fakeKasir.configured = true
   fakeKasir.accounts = [{ nim: '25FBS1001', name: 'Ayu Lestari', totalFee: 3000, paidAmount: 1000 }]
   expect(await syncKasir()).toBe(true)
+  // The student owes 2000 now, so the wisuda below goes through only because the program is finished
+  expect((await db.select().from(students).where(eq(students.id, s.studentId)))[0]).toMatchObject({ totalFee: 3000, outstandingBalance: 2000 })
   const res = await call(app, 'POST', '/api/graduation-candidates/actions', { cookie, json: { action: 'tetapkan_wisuda', ids: [c.id] } })
   expect(await res.json()).toEqual({ updated: 1, skipped: [] })
   const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie })
