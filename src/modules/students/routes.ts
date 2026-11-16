@@ -24,7 +24,7 @@ const Status = z.enum(MANUAL_STATUSES)
 
 const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
 
-// Students are Staf Akademik's work, the two amounts (Total bayar, Sudah dibayar) included
+// Students are Staf Akademik's work; the two amounts (Total bayar, Sudah dibayar) are kasir's, shown as they were last copied
 const listRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -139,9 +139,6 @@ const Fields = {
   statusSince: StatusSince,
   // Required when the status becomes Cuti or Keluar; not kept for the other statuses
   statusReason: Reason,
-  // null: belum diisi
-  totalFee: z.number().int().min(0).max(1_000_000_000_000).nullable(),
-  paidAmount: z.number().int().min(0).max(1_000_000_000_000).nullable(),
   email: Email.nullable(),
   phone: Phone,
   cohortId: z.uuid().nullable(),
@@ -163,8 +160,6 @@ const createStudentRoute = createRoute({
         status: Status.optional(),
         statusSince: Fields.statusSince.optional(),
         statusReason: Fields.statusReason.optional(),
-        totalFee: Fields.totalFee.optional(),
-        paidAmount: Fields.paidAmount.optional(),
         email: Fields.email.optional(),
         cohortId: Fields.cohortId.optional(),
         ojtPartnerId: Fields.ojtPartnerId.optional(),
@@ -175,7 +170,7 @@ const createStudentRoute = createRoute({
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
     ...authErrors,
     404: errors('Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('NIM, NIK (milik mahasiswa lain; pesannya menyebut namanya dan menunjuk Lanjut program) atau email sudah digunakan'),
@@ -220,7 +215,7 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, sudah dibayar lebih dari total bayar, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER) atau Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya kelas kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
@@ -239,15 +234,13 @@ const continueRoute = createRoute({
     body: {
       content: json(z.object({
         level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan, cohortId: Fields.cohortId.optional(),
-        // Total bayar baru for the student's one payment account; left out, it stays as it is. Sudah dibayar carries over.
-        totalFee: Fields.totalFee.unwrap().optional(),
       }).openapi('ContinueStudentBody')),
       required: true,
     },
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan kelas kuliahnya mulai semester aktif); yang sudah Lulus tidak berubah.' },
-    400: errors('Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), kelas tidak sesuai jurusan, program dan tahun masuk, atau Total bayar kurang dari Sudah dibayar (PAID_OVER_TOTAL)'),
+    400: errors('Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), atau kelas tidak sesuai jurusan, program dan tahun masuk'),
     ...authErrors,
     404: errors('Mahasiswa atau kelas tidak ditemukan'),
     409: errors('Mahasiswa sedang Training (TRAINING_IN_PROGRESS), Keluar atau sudah Naik program (NOT_CONTINUABLE), sudah lanjut dari data ini (NOT_NEWEST_PROGRAM), sudah punya data lain yang berstatus In house, Training atau Cuti, atau punya kelas kuliah saat belum ada semester aktif (NO_ACTIVE_TERM)'),

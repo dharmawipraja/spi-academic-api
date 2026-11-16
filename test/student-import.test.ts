@@ -4,10 +4,12 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 
-// Columns are found by header, not position: NIK sits last here so the rows below can leave it out
+// Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
+// Sudah dibayar are an old file's columns, which the import ignores.
 const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
@@ -21,20 +23,19 @@ const filled = (rows: Row[]): Row[] => rows.map((row) => {
 const run = async (rows: Row[]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...filled(rows)]) })
 const errorsOf = async (res: Response) => (await res.json()).error.details.errors
 
-test('rows typed by hand with odd casing and Excel-style amounts import', async () => {
+test('rows typed by hand with odd casing import', async () => {
   const res = await run([
     ['26fbs1001', 'Ayu', 'perempuan', 2026, 26, 'd1', ' FBS ', 'in house', 20000000, 15500000, '', '', ''],
     ['26FBS1002', 'Budi', 'L', 2026, ' 26 ', 'D1', 'FBS', 'Keluar', 'Rp 20.000.000', 'Rp 15.500.000', '', '', '', '', '', '', ' Pindah kampus ', '2026-08-01'],
     ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Cuti', '', '', '', '', '', '', '', '', 'Sakit', ''],
   ])
-  expect(await res.json()).toEqual({ imported: 3 })
+  expect(await res.json()).toMatchObject({ imported: 3 })
   const rows = (await db.select().from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))).map((r) => ({ ...r.students, ...r.student_profiles }))
-  expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([
-    ['26FBS1001', 'p', 26, 'in_house', 20000000, 15500000, 4500000],
-    ['26FBS1002', 'l', 26, 'keluar', 20000000, 15500000, 4500000],
-    ['26HK1001', 'l', 26, 'cuti', null, null, null],
+  expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status])).toEqual([
+    ['26FBS1001', 'p', 26, 'in_house'],
+    ['26FBS1002', 'l', 26, 'keluar'],
+    ['26HK1001', 'l', 26, 'cuti'],
   ])
-  expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
   // The reason and the day come from the sheet; a blank Sejak stays empty
   expect(rows.map((r) => [r.statusReason, r.statusSince])).toEqual([[null, null], ['Pindah kampus', '2026-08-01'], ['Sakit', null]])
 })
@@ -64,18 +65,9 @@ test('bad cells are listed by row and column and nothing is written', async () =
     bad({ Jurusan: 'ABC' }),
     bad({ 'Status perkuliahan': 'Alumni' }),
     bad({ 'Status perkuliahan': 'Lulus' }),
-    bad({ 'Sudah dibayar': '4.500.000,50' }),
-    bad({ 'Sudah dibayar': '-200' }),
-    bad({ 'Sudah dibayar': 'abc' }),
     bad({ NIM: '' }),
-    bad({ 'Sudah dibayar': '4500000.50' }),
-    bad({ 'Sudah dibayar': 4500000.5 }),
-    bad({ 'Total bayar': 'abc' }),
-    bad({ 'Total bayar': 4000000, 'Sudah dibayar': 4500000 }),
-    bad({ 'Total bayar': '', 'Sudah dibayar': 100 }),
   ])
   expect(res.status).toBe(422)
-  const money = 'Harus angka rupiah, contoh 4500000'
   expect(await errorsOf(res)).toEqual([
     { row: 2, column: 'Gender', message: 'Gender harus Laki-laki atau Perempuan' },
     { row: 3, column: 'NIK', message: 'NIK harus 16 angka' },
@@ -84,15 +76,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 5, column: 'Jurusan', message: 'Jurusan tidak ditemukan' },
     { row: 6, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
     { row: 7, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
-    { row: 8, column: 'Sudah dibayar', message: money },
-    { row: 9, column: 'Sudah dibayar', message: money },
-    { row: 10, column: 'Sudah dibayar', message: money },
-    { row: 11, column: 'NIM', message: 'Wajib diisi' },
-    { row: 12, column: 'Sudah dibayar', message: money },
-    { row: 13, column: 'Sudah dibayar', message: money },
-    { row: 14, column: 'Total bayar', message: money },
-    { row: 15, column: 'Sudah dibayar', message: 'Sudah dibayar tidak boleh lebih dari Total bayar' },
-    { row: 16, column: 'Sudah dibayar', message: 'Isi Total bayar dulu' },
+    { row: 8, column: 'NIM', message: 'Wajib diisi' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
 })
@@ -117,19 +101,62 @@ test('an existing NIM, a NIM twice in the file, or an unknown kelas is a row err
 test('a kelas label places the student in the matching kelas', async () => {
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'a']])
-  expect(await res.json()).toEqual({ imported: 1 })
+  expect(await res.json()).toMatchObject({ imported: 1 })
   const list = await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })
   expect((await list.json()).items[0].cohort).toEqual({ id: kelas.id, name: 'FBS D1 2026 A' })
 })
 
-test('the template has the student columns in order', async () => {
+test('the template has no payment columns', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+})
+
+test('an old file with Total bayar and Sudah dibayar columns still imports and ignores them', async () => {
+  const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 20000000, 'Rp 15.500.000'], ['26FBS1002', 'Budi', 'L', 2026, '', 'D1', 'FBS', 'In house', 'abc', -200]])
+  expect(await res.json()).toMatchObject({ imported: 2 })
+  expect((await db.select().from(students)).map((r) => [r.totalFee, r.paidAmount, r.balanceUpdatedAt])).toEqual([[null, null, null], [null, null, null]])
+})
+
+const kasirRow = (nim: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house']
+const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })
+
+test('the check warns about NIMs kasir doesn\'t know', async () => {
+  fakeKasir.configured = true
+  // A negative Sudah bayar can't be stored, so that NIM is listed like a missing one
+  fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1003', 1000, -500)]
+  const cookie = await cookieFor(app)
+  const send = async (query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...filled([kasirRow('26FBS1001'), kasirRow('26fbs1002'), kasirRow('26FBS1003')])]) })
+  const warnings = ['NIM 26FBS1002 belum ada di kasir; data pembayarannya belum bisa ditampilkan', 'NIM 26FBS1003 belum ada di kasir; data pembayarannya belum bisa ditampilkan']
+  expect(await (await send('?dryRun=1')).json()).toEqual({ imported: 3, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu', '26FBS1003 · Ayu'], warnings })
+  expect(await db.select().from(studentProfiles)).toEqual([])
+  // Kasir is asked once per upload, not once per row
+  expect(fakeKasir.calls).toBe(1)
+  // The warnings don't stop the import
+  expect(await (await send()).json()).toEqual({ imported: 3, warnings })
+  expect((await db.select().from(students).orderBy(asc(students.nim))).map((r) => [r.nim, r.totalFee, r.paidAmount])).toEqual([['26FBS1001', 1000, 600], ['26FBS1002', null, null], ['26FBS1003', null, null]])
+})
+
+test('the check says when kasir can\'t be reached', async () => {
+  fakeKasir.configured = true
+  fakeKasir.down = true
+  const res = await upload(app, '/api/students/import?dryRun=1', { cookie: await cookieFor(app), file: await sheetFile([header, ...filled([kasirRow('26FBS1001'), kasirRow('26FBS1002')])]) })
+  expect(await res.json()).toEqual({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu'], warnings: ['Kasir tidak bisa dihubungi, jadi NIM belum dicek ke kasir'] })
+})
+
+test('imported students get kasir\'s figures', async () => {
+  fakeKasir.configured = true
+  // Kasir's total of 0 is a total not set yet
+  fakeKasir.accounts = [account('26FBS1001', 20000000, 15500000), account('26FBS1002', 0, 300)]
+  // Every NIM is in kasir, so there is no warnings key
+  expect(await (await run([kasirRow('26FBS1001'), kasirRow('26FBS1002')])).json()).toEqual({ imported: 2 })
+  const rows = await db.select().from(students).orderBy(asc(students.nim))
+  expect(rows.map((r) => [r.nim, r.totalFee, r.paidAmount, r.outstandingBalance, r.balanceUpdatedById])).toEqual([['26FBS1001', 20000000, 15500000, 4500000, null], ['26FBS1002', null, 300, null, null]])
+  expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
 })
 
 test('a NIK imports as typed, all 16 digits', async () => {
   const row = (nim: string, nik: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '', '', '', nik]
-  expect(await (await run([row('26FBS1001', '5171014501079876'), row('26FBS1002', '')])).json()).toEqual({ imported: 2 })
+  expect(await (await run([row('26FBS1001', '5171014501079876'), row('26FBS1002', '')])).json()).toMatchObject({ imported: 2 })
   const rows = await db.select().from(students).orderBy(asc(students.nim))
   expect(rows.map((r) => r.nik)).toEqual(['5171014501079876', null])
 })
@@ -173,7 +200,7 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
   const half = await run([row('26FBS1001', 'Hotel Mulia Bali', ''), row('26FBS1002', '', 'I Made Sudarma'), row('26FBS1003', '', '')])
   expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Training perlu tempat OJT dan dosen pembimbing' })))
   const inHouse = ['26FBS1002', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', '', '', '']
-  expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toEqual({ imported: 2 })
+  expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toMatchObject({ imported: 2 })
   const rows = await db.select({ ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))
   expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
 })
@@ -190,7 +217,7 @@ test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async (
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
   // A reason typed for a status that has none is dropped
-  expect(await (await run([row('26FBS1001', 'In house', 'Tidak perlu', '2026-08-01')])).json()).toEqual({ imported: 1 })
+  expect(await (await run([row('26FBS1001', 'In house', 'Tidak perlu', '2026-08-01')])).json()).toMatchObject({ imported: 1 })
   expect((await db.select().from(studentProfiles))[0]).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
 })
 
@@ -200,7 +227,7 @@ test('a dry run checks every row and says who would go in, writing nothing', asy
   const send = async (rows: Row[], query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...filled(rows)]) })
   const dry = await send([row('26FBS1001'), row('26FBS1002')], '?dryRun=1')
   expect(dry.status).toBe(200)
-  expect(await dry.json()).toEqual({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu'] })
+  expect(await dry.json()).toMatchObject({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu'] })
   expect(await db.select().from(studentProfiles)).toEqual([])
   // The same checks as the real run
   const bad = await send([row('26FBS1001', 'X')], '?dryRun=1')
@@ -209,13 +236,13 @@ test('a dry run checks every row and says who would go in, writing nothing', asy
   // Only dryRun=1 is a dry run; anything else is refused rather than run for real by accident
   expect((await send([row('26FBS1001')], '?dryRun=true')).status).toBe(422)
   expect(await db.select().from(studentProfiles)).toEqual([])
-  expect(await (await send([row('26FBS1001'), row('26FBS1002')])).json()).toEqual({ imported: 2 })
+  expect(await (await send([row('26FBS1001'), row('26FBS1002')])).json()).toMatchObject({ imported: 2 })
   expect(await db.select().from(studentProfiles)).toHaveLength(2)
 })
 
 test('a Sejak that Excel made a date cell imports; a NIK that Excel made a number is refused', async () => {
   const row = (nim: string, nik: string | number, sejak: string | Date) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'Keluar', '', '', '', '', '', '', '', nik, 'Pindah', sejak]
-  expect(await (await run([row('26FBS1001', '', new Date('2026-08-01T00:00:00Z'))])).json()).toEqual({ imported: 1 })
+  expect(await (await run([row('26FBS1001', '', new Date('2026-08-01T00:00:00Z'))])).json()).toMatchObject({ imported: 1 })
   expect((await db.select().from(studentProfiles))[0].statusSince).toBe('2026-08-01')
   // Excel keeps 15 digits of a number, so the 16th is already gone by the time the file is saved
   const res = await run([row('26FBS1002', 5171014501070001, '')])
@@ -249,7 +276,7 @@ test('import refuses an existing NIM with the Lanjut program hint, and reads Asa
   const bad = await run([row('26FBS1001', 'D1', 'Lanjut dari D2')])
   expect(await errorsOf(bad)).toEqual([{ row: 2, column: 'Asal', message: 'Asal harus program di bawah Program' }])
   const ok = await run([row('26FBS1002', 'D2', 'Lanjut dari D1'), row('26FBS1003', 'D2', 'Baru'), row('26FBS1004', 'D2', '')])
-  expect(await ok.json()).toEqual({ imported: 3 })
+  expect(await ok.json()).toMatchObject({ imported: 3 })
   const got = await db.select({ nim: students.nim, from: studentProfiles.cameFromLevel }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))
   expect(got.filter((g) => g.nim.startsWith('26')).map((g) => g.from)).toEqual(['d1', null, null])
 })

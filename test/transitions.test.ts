@@ -5,7 +5,9 @@ import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { witaDate } from '../src/lib/time.ts'
+import { syncKasir } from '../src/modules/kasir/service.ts'
 import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
 import type { Action, Row, Snap, State } from './transition-table.ts'
@@ -89,8 +91,12 @@ async function build(state: State): Promise<Ctx> {
   const act = (action: string, extra: object = {}) => ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action, ids: [ctx.candidateId], ...extra } }), action)
   if (['lulus_bisa_paid', 'lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_paid_tuition_unpaid', 'round_ready_tuition_unpaid'].includes(state)) await act('tandai_bayar')
   if (['lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'round_ready_tuition_unpaid'].includes(state)) await act('tetapkan_wisuda')
-  // A correction to the amounts after Lulus leaves biaya kuliah owing again
-  if (state === 'lulus_paid_tuition_unpaid' || state === 'round_ready_tuition_unpaid') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { paidAmount: 500 } }), 'koreksi bayar')
+  // Kasir corrects the amounts after Lulus, which leaves biaya kuliah owing again
+  if (state === 'lulus_paid_tuition_unpaid' || state === 'round_ready_tuition_unpaid') {
+    fakeKasir.configured = true
+    fakeKasir.accounts = [{ nim: base.nim, name: 'Test User', totalFee: 1000, paidAmount: 500 }]
+    if (!(await syncKasir())) throw new Error('setting up "koreksi bayar": the kasir sync failed')
+  }
   if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut') await act('tidak_ikut', { reason: 'Kerja' })
   if (state === 'lulus_keluar_wisuda') await ok(call(app, 'POST', `/api/graduation-candidates/${ctx.candidateId}/remove`, { cookie: staf, json: { reason: 'Salah unggah' } }), 'keluarkan')
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')

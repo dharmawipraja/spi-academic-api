@@ -8,8 +8,10 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Role } from '../src/types.ts'
+import { syncKasir } from '../src/modules/kasir/service.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 
@@ -151,16 +153,14 @@ test('upgrade with classes and no active term is refused', async () => {
   expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(1)
 })
 
-test('a new Total bayar applies and Sudah dibayar carries over', async () => {
+test('Lanjut program leaves the payment account as it is', async () => {
   const s = await d1({ totalFee: 1000, outstandingBalance: 400 })
-  await refused(await lanjut(s.profileId, { totalFee: 500 }), 400, 'PAID_OVER_TOTAL')
-  expect((await profile(s.profileId)).status).toBe('in_house')
   const res = await lanjut(s.profileId, { totalFee: 3000 })
   expect(res.status).toBe(201)
-  expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600, outstandingBalance: 2400 })
+  expect(await res.json()).toMatchObject({ totalFee: 1000, paidAmount: 600, outstandingBalance: 400 })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
-  expect(log.after).toMatchObject({ totalFee: 3000 })
-  expect(log.before).toMatchObject({ totalFee: 1000 })
+  expect(log.before).not.toHaveProperty('totalFee')
+  expect(log.after).not.toHaveProperty('totalFee')
 })
 
 test('Naik program is locked', async () => {
@@ -246,8 +246,11 @@ test('a Total bayar raised for the next program does not hold back the finished 
   const s = await d1({ status: 'lulus', totalFee: 1000 })
   const round = await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
   const c = await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })
-  const d2 = await lanjut(s.profileId, { totalFee: 3000 })
-  expect([d2.status, (await d2.json()).outstandingBalance]).toEqual([201, 2000])
+  expect((await lanjut(s.profileId)).status).toBe(201)
+  // Kasir raises the total for the next program
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim: '25FBS1001', name: 'Ayu Lestari', totalFee: 3000, paidAmount: 1000 }]
+  expect(await syncKasir()).toBe(true)
   const res = await call(app, 'POST', '/api/graduation-candidates/actions', { cookie, json: { action: 'tetapkan_wisuda', ids: [c.id] } })
   expect(await res.json()).toEqual({ updated: 1, skipped: [] })
   const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie })
@@ -256,7 +259,8 @@ test('a Total bayar raised for the next program does not hold back the finished 
 })
 
 test('one NIM, one person: another student cannot take it, by the form or in the database', async () => {
-  const s = await d1({ status: 'lulus' })
+  // Neither student is in kasir, so their NIMs aren't locked to kasir's
+  const s = await d1({ status: 'lulus', totalFee: null })
   const cookie = await cookieFor(app)
   const res = await call(app, 'POST', '/api/students', { cookie, json: { nim: '25fbs1001', name: 'Orang Lain', gender: 'l', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } })
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'NIM_TAKEN'])
@@ -264,7 +268,7 @@ test('one NIM, one person: another student cannot take it, by the form or in the
 
   // The NIM is the student's, whichever entry it is edited from, and never someone else's
   const d2 = await (await lanjut(s.profileId)).json()
-  const else1 = await makeStudent({ nim: '26FBS2002', jurusan: 'FBS', level: 'd1' })
+  const else1 = await makeStudent({ nim: '26FBS2002', jurusan: 'FBS', level: 'd1', totalFee: null })
   const patch = (id: string, nim: string) => call(app, 'PATCH', `/api/students/${id}`, { cookie, json: { nim } })
   expect((await (await patch(else1.profileId, '25FBS1001')).json()).error.code).toBe('NIM_TAKEN')
   expect((await (await patch(d2.id, '26FBS2002')).json()).error.code).toBe('NIM_TAKEN')
@@ -382,7 +386,8 @@ test('cancel refused on a first entry, an older entry and an unknown id', async 
 
 test('cancel leaves the payment account alone', async () => {
   const s = await d1({ totalFee: 1000, outstandingBalance: 400 })
-  const d2 = await (await lanjut(s.profileId, { totalFee: 3000 })).json()
+  const d2 = await (await lanjut(s.profileId)).json()
+  await db.update(students).set({ totalFee: 3000 }).where(eq(students.id, s.studentId))
   const res = await cancel(d2.id)
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600 })

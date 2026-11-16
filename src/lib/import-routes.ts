@@ -10,10 +10,11 @@ import { readSheet, writeTemplate, xlsxResponse } from './spreadsheet.ts'
 import type { Column, SheetRow } from './spreadsheet.ts'
 import type { Actor, AppEnv } from '../types.ts'
 
-// preview: on a check (dryRun), who would go in, so staff can see it's the right file before an import that can't be undone
-export type ImportOutcome = { imported: number; preview?: string[]; file?: Uint8Array; filename?: string }
+// preview: on a check (dryRun), who would go in, so staff can see it's the right file before an import that can't be undone.
+// warnings: what staff should know but doesn't stop the import (the students' NIMs kasir doesn't know).
+export type ImportOutcome = { imported: number; preview?: string[]; warnings?: string[]; file?: Uint8Array; filename?: string }
 
-export const ImportSummary = z.object({ imported: z.number().int(), preview: z.array(z.string()).optional() }).openapi('ImportSummary')
+export const ImportSummary = z.object({ imported: z.number().int(), preview: z.array(z.string()).optional(), warnings: z.array(z.string()).optional() }).openapi('ImportSummary')
 
 // Upload routes share it: the whole request, file included, up to 10 MB
 export const uploadLimit = bodyLimit({
@@ -78,7 +79,7 @@ export function importRoutes(opts: {
         const { code } = pgError(err)
         throw code === '23505' || code === '23503' || code === '40P01' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err
       })
-      if (opts.returns === 'summary' || dryRun) return c.json({ imported: outcome.imported, ...(dryRun && outcome.preview ? { preview: outcome.preview } : {}) }, 200) as never
+      if (opts.returns === 'summary' || dryRun) return c.json({ imported: outcome.imported, ...(dryRun && outcome.preview ? { preview: outcome.preview } : {}), ...(outcome.warnings ? { warnings: outcome.warnings } : {}) }, 200) as never
       return xlsxResponse(c, outcome.file!, outcome.filename!) as never
     })
 }

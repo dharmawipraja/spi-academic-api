@@ -58,11 +58,13 @@ test('student rows in the listing leave out the amounts, the NIK, the phone and 
   const adminCookie = await loginAs(app, admin)
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
-  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000, nik: '5171014501070001', phone: '081234567890' } })).json()
-  await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { totalFee: 18_000_000, paidAmount: 18_000_000, status: 'cuti', statusReason: 'Sakit' } })
+  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, nik: '5171014501070001', phone: '081234567890' } })).json()
+  await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { status: 'cuti', statusReason: 'Sakit' } })
+  // A payment edit from before the amounts came from kasir
+  await recordAudit({ actorId: null, action: 'student.updated', entityType: 'student', entityId: created.id, before: { totalFee: 20_000_000, paidAmount: 15_500_000 }, after: { totalFee: 18_000_000, paidAmount: 18_000_000 }, ip: null })
 
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()
-  expect(page.items).toHaveLength(2)
+  expect(page.items).toHaveLength(3)
   for (const i of page.items) {
     for (const key of ['totalFee', 'paidAmount', 'nik', 'phone', 'statusReason']) {
       expect(i.before ?? {}).not.toHaveProperty(key)
@@ -71,15 +73,15 @@ test('student rows in the listing leave out the amounts, the NIK, the phone and 
   }
   expect(page.items.find((i: { action: string }) => i.action === 'student.created').after).toMatchObject({ nim: '26FBS1001' })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(stored.after).toMatchObject({ paidAmount: 15_500_000, nik: '5171014501070001', phone: '081234567890' })
+  expect(stored.after).toMatchObject({ nik: '5171014501070001', phone: '081234567890' })
   // What stays visible is enough to follow the change
-  expect(page.items.find((i: { action: string }) => i.action === 'student.updated').after).toMatchObject({ status: 'cuti' })
+  expect(page.items.filter((i: { action: string }) => i.action === 'student.updated').map((i: { after: unknown }) => i.after)).toContainEqual(expect.objectContaining({ status: 'cuti' }))
 })
 
 test('a download row in the listing leaves out the payment and wisuda filters, which next to a NIM would tell who still owes', async () => {
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
-  await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id, totalFee: 20_000_000, paidAmount: 15_500_000 } })
+  await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id } })
   // Wisuda means the wisuda fee is paid, so that filter says as much about payment as the other
   expect((await call(app, 'GET', '/api/students/export?payment=belum&wisuda=wisuda&search=26FBS1001', { cookie: staff })).status).toBe(200)
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))

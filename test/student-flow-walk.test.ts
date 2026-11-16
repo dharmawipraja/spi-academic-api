@@ -6,7 +6,9 @@ import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
+import { syncKasir } from '../src/modules/kasir/service.ts'
 import { checkData } from '../src/db/invariants.ts'
+import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 const SEEDS = Number(process.env.WALK_SEEDS ?? 3)
@@ -41,6 +43,9 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const PAST = '2020-06-01T02:00:00.000Z'
   const FUTURE = '2099-06-12T01:00:00.000Z'
+  // The figures come from kasir. One account no student has keeps kasir's list from ever being empty, which the client treats as a failure.
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim: 'KASIR-LAIN', name: 'Bukan mahasiswa', totalFee: 1000, paidAmount: 0 }]
   for (let seed = 1; seed <= SEEDS; seed++) {
     const r = rng(seed)
     const int = (n: number) => Math.floor(r() * n)
@@ -67,11 +72,13 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     const without = (required: Record<string, unknown>) => { if (r() >= 0.1) return required; const { [pick(Object.keys(required))!]: _gone, ...rest } = required; return rest }
 
     const actions: [number, string, () => Promise<Response | undefined>][] = [
-      // Angkatan and No HP are required: now and then one is left out, and the API refuses the student
-      [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; return post('/api/students', {
-        nim: `W${seed}X${++n}`, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', intakeYear: 2026, level, jurusanId: jur,
+      // Angkatan and No HP are required: now and then one is left out, and the API refuses the student. Most new students
+      // are in kasir already.
+      [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; const nim = `W${seed}X${++n}`
+        if (r() < 0.6) fakeKasir.accounts.push({ nim, name: `W${seed}-${n}`, totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 })
+        return post('/api/students', {
+        nim, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', intakeYear: 2026, level, jurusanId: jur,
         ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 26, phone: '081234567890' }),
-        ...(r() < 0.6 ? { totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 } : {}),
         ...(r() < 0.15 ? { status: pick(['training', 'cuti', 'keluar']), statusReason: reason() || undefined, ...(r() < 0.5 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) } : {}),
       }) }],
       // Mostly a kelas of the student's own program; now and then no kelas, or one that does not fit
@@ -92,8 +99,12 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [10, 'mulai-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/students/bulk-placement', { target: { ids }, ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id, startTraining: true }) }],
       [3, 'clear-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: null }) }],
-      [10, 'payment', async () => { const s = pick(await students()); if (!s) return
-        return patch(`/api/students/${s.id}`, pick([{ totalFee: 1000, paidAmount: 1000 }, { totalFee: 1000, paidAmount: 250 }, { totalFee: null }, { totalFee: 0 }])!) }],
+      // Kasir changes a student's figures, lunas half the time (paid up or overpaid; else part paid, no total yet, or the NIM
+      // gone), and the sync copies them
+      [10, 'kasir', async () => { const s = pick(await students()); if (!s) return
+        const figures = pick([{ totalFee: 1000, paidAmount: 1000 }, { totalFee: 1000, paidAmount: 1000 }, { totalFee: 1000, paidAmount: 250 }, { totalFee: 1000, paidAmount: 1500 }, { totalFee: 0, paidAmount: 300 }, null])
+        fakeKasir.accounts = [...fakeKasir.accounts.filter((a) => a.nim !== s.nim), ...(figures ? [{ nim: s.nim, name: 'Kasir', ...figures }] : [])]
+        return new Response(null, { status: (await syncKasir()) ? 200 : 503 }) }],
       [14, 'upload', async () => { const s = pick(await students()); if (!s) return
         const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'laporan.pdf'))
         return app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
@@ -120,14 +131,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [5, 'alumni', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         const st = pick(['alumni', 'landbase', 'on_board', null])
         return post('/api/students/alumni-status', { target: { ids }, alumniStatus: st, workplace: st === 'landbase' || st === 'on_board' ? 'Hotel X' : null, since: st ? '2026-01-05' : null }) }],
-      // Mostly a higher program in the same jurusan, now and then with its kelas or a new Total bayar; now and then any program
+      // Mostly a higher program in the same jurusan, now and then with its kelas; now and then any program
       [5, 'lanjut-program', async () => { const s = pick(await students()); if (!s) return
         const higher = LEVELS.filter((l) => LEVELS.indexOf(l) > LEVELS.indexOf(s.level))
         const sensible = higher.length > 0 && r() < 0.8
         const level = sensible ? pick(higher)! : pick([...LEVELS])!
         const jur = sensible ? s.jurusan_id : pick([fbs, hk])!
         return post(`/api/students/${s.id}/continue`, { level, jurusanId: jur, intakeYear: 2026,
-          ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 27 }), ...(r() < 0.3 ? { totalFee: pick([500, 1000, 3000]) } : {}) }) }],
+          ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 27 }) }) }],
       // Batalkan lanjut program: mostly on an In house entry that came through Lanjut program, now and then on any entry
       [4, 'cancel-continue', async () => { const all = await students(); const continued = all.filter((s) => s.previous_profile_id && (s.status === 'in_house' || r() < 0.2))
         const s = pick(continued.length && r() < 0.85 ? continued : all); if (!s) return
@@ -146,7 +157,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [3, 'import', async () => {
         const rows = Array.from({ length: 1 + int(3) }, () => { const level = pick([...LEVELS])!; const code = pick(['FBS', 'HK'])!; const st = pick(['In house', 'In house', 'Training', 'Cuti', 'Keluar'])!; const i = ++n
           const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': 2026, Program: level.toUpperCase(), Jurusan: code,
-            'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '', 'Total bayar': r() < 0.6 ? 1000 : '', 'Sudah dibayar': r() < 0.4 ? 1000 : '',
+            'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '',
             Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat OJT': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
           return STUDENT_COLUMNS.map((c) => byHeader[c.header] ?? '') })
         return upload(app, '/api/students/import', { cookie, file: await sheetFile([STUDENT_COLUMNS.map((c) => c.header), ...rows]) }) }],

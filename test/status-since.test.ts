@@ -51,7 +51,7 @@ test('the import refuses a Sejak after today, and its check names the students i
   expect(future.status).toBe(422)
   expect((await future.json()).error.details.errors).toEqual([{ row: 2, column: 'Sejak', message: expect.stringContaining('hari ini') }])
   const check = await upload(app, '/api/students/import?dryRun=1', { cookie, file: await file(today) })
-  expect(await check.json()).toEqual({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Budi'] })
+  expect(await check.json()).toMatchObject({ imported: 2, preview: ['26FBS1001 · Ayu', '26FBS1002 · Budi'] })
   expect(await db.select().from(studentProfiles)).toHaveLength(0)
 })
 
