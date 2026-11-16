@@ -2,7 +2,7 @@
 // academic_latihan; Gmail and Sentry off; laporan and MoU uploads go to the real Drive account but into practice
 // folders, so practice files never mix with real ones (the owner's choice, 2026-11-14).
 //   pnpm latihan:reset   (re)create the database with the same starting data, before each participant
-//   pnpm latihan:api     the API on :3100, for the web's `pnpm dev:latihan` on :5174
+//   pnpm latihan:api     the API on :3100 (with a fake kasir on :3199), for the web's `pnpm dev:latihan` on :5174
 // Participants sign in as peserta1@latihan.local, peserta2@… and peserta3@… with LATIHAN_PASSWORD below.
 import { spawn } from 'node:child_process'
 import { sql } from 'drizzle-orm'
@@ -15,10 +15,14 @@ import { setupAppRole } from '../db/roles.ts'
 import { seedReferenceData } from '../db/seed.ts'
 import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
+import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
 import type { Role } from '../types.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
+// Made up, for the fake kasir the practice API talks to (port 3199)
+const KASIR_PORT = 3199
+const KASIR_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 const NAME = 'academic_latihan'
 const named = (url: string, db: string) => Object.assign(new URL(url), { pathname: `/${db}` }).toString()
 
@@ -188,8 +192,9 @@ async function selfCheck(db: Db) {
   }
 }
 
-function api() {
+async function api() {
   const u = urls()
+  const kasir = await startFakeKasir({ databaseUrl: u.app, port: KASIR_PORT, apiKey: KASIR_KEY })
   const child = spawn(process.execPath, ['--env-file=.env', '--import', './src/instrument.ts', 'src/index.ts'], {
     stdio: 'inherit',
     env: {
@@ -197,16 +202,17 @@ function api() {
       // This laptop only: the practice passwords are in the repo, and the sessions may run on campus Wi-Fi
       DATABASE_URL: u.app, DATABASE_OWNER_URL: '', PORT: '3100', LISTEN_HOST: '127.0.0.1', APP_ORIGIN: 'http://localhost:5174', COOKIE_SECURE: 'false',
       GMAIL_REFRESH_TOKEN: '', SENTRY_DSN: '', UPLOAD_DIR: './.tmp/uploads-latihan',
+      KASIR_URL: `http://127.0.0.1:${KASIR_PORT}/`, KASIR_API_KEY: KASIR_KEY,
       GOOGLE_DRIVE_FOLDER: 'Akademik/Latihan-Laporan', GOOGLE_DRIVE_MOU_FOLDER: 'Akademik/Latihan-MoU',
     },
   })
-  child.on('exit', (code) => process.exit(code ?? 0))
+  child.on('exit', (code) => void kasir.close().finally(() => process.exit(code ?? 0)))
 }
 
 if (import.meta.main) {
   const command = process.argv[2]
   if (command === 'reset') await reset().then(() => process.exit(0), (e: unknown) => { console.error(e instanceof Error ? e.message : e); process.exit(1) })
-  else if (command === 'api') api()
+  else if (command === 'api') await api()
   else {
     console.error('Penggunaan: pnpm latihan:reset | pnpm latihan:api')
     process.exit(1)

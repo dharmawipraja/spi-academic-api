@@ -10,7 +10,7 @@ You run the sessions. This kit has the setup, the premortem, the tasks (in Bahas
 | Time | Premortem 60 min with everyone. Then 45–60 min per participant. |
 | Place | This laptop, with the practice copy. Participants use the mouse and keyboard; you sit beside them. |
 | Files | In this folder: `laporan-akhir-contoh.pdf` (task 4), `template-mahasiswa.xlsx` (the app's own blank template, for the Excel step below) and `mahasiswa-baru.xlsx` (task 11 fallback). Copy them to the desktop. |
-| Excel | This laptop has no Excel. **Before the sessions**, ask one staff member to open `template-mahasiswa.xlsx` in Excel on an SPI computer, fill in the two students below, save it as `mahasiswa-baru-excel.xlsx` and bring it on a USB stick. Task 11 imports that file, so it's the first test of a file saved by Excel. Ni Wayan Sukerti: NIM 26HK1005, perempuan, Housekeeping D1, masuk 2026, angkatan 26, kelas A, No HP 081233445501, In house, Total bayar 20000000, Sudah dibayar 10000000. I Gusti Ngurah Rai: NIM 26HK1006, laki-laki, same, No HP 081233445502, Sudah dibayar 20000000. |
+| Excel | This laptop has no Excel. **Before the sessions**, ask one staff member to open `template-mahasiswa.xlsx` in Excel on an SPI computer, fill in the two students below, save it as `mahasiswa-baru-excel.xlsx` and bring it on a USB stick. The payment columns stay empty: payment comes from the fake kasir, which already knows both NIMs. Task 11 imports that file, so it's the first test of a file saved by Excel. Ni Wayan Sukerti: NIM 26HK1005, perempuan, Housekeeping D1, masuk 2026, angkatan 26, kelas A, No HP 081233445501, In house. I Gusti Ngurah Rai: NIM 26HK1006, laki-laki, same, No HP 081233445502. |
 
 ## 1. Setup
 
@@ -76,7 +76,7 @@ Send me everything at 3 and 4 first.
 
 Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the ones before them.
 
-> **Tugas 1.** Ni Kadek Ayu Suryani baru mendaftar: F&B Service, D1, masuk 2026, angkatan 26, kelas A, NIM 26FBS1009, No HP 0812 3344 5566. Biaya kuliahnya Rp 20.000.000 dan dia sudah membayar Rp 5.000.000. Masukkan datanya.
+> **Tugas 1.** Ni Kadek Ayu Suryani baru mendaftar: F&B Service, D1, masuk 2026, angkatan 26, kelas A, NIM 26FBS1009, No HP 0812 3344 5566. Masukkan datanya.
 
 > **Tugas 2.** Ayu Lestari, I Made Wirawan dan Ni Luh Putu Sari mulai magang di Hotel Segara Nusa Dua, dibimbing Ibu Made Sari. Catat.
 
@@ -104,12 +104,12 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 | Task | Done when | Watch for |
 |---|---|---|
-| 1 | 26FBS1009 is in the list with Sisa Rp 15.000.000, and her page (Simpan opens it) shows kelas A | On the Tambah page: typing the amount with dots or "Rp"; whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan; if Simpan finds a problem, whether they use the list at the top of the page |
+| 1 | 26FBS1009 is in the list with Sisa Rp 15.000.000 (the figures come from the fake kasir, not from them), and her page (Simpan opens it) shows kelas A | On the Tambah page: after they type the NIM, does the name appear from kasir, and do they notice? Do they look for a place to type the amount, and do they find the figures on her page? Whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan; if Simpan finds a problem, whether they use the list at the top of the page |
 | 2 | All three are Training at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its In house tab, or go through the students' pages one by one? On a student's page, Ubah status perkuliahan offers Training only once the Magang card has a tempat OJT and pembimbing, and points to the Magang page |
 | 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find Ubah status perkuliahan on each student's page, and "Sejak" in that dialog? Do they know Keluar needs a reason? |
 | 4 | Rizky is Lulus and Bisa wisuda | Where do they look: Unggah laporan akhir on his page, or the Wisuda page? |
 | 5 | Rizky is back in Training, the wisuda record is gone | Do they find "Batalkan lulus…", a small link under the Perkuliahan buttons on his page? Do they understand what it does? |
-| 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next? The message points to the Pembayaran card on her page |
+| 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next? Do they look on the Pembayaran card on her page, and do they understand that the amount is corrected in kasir, not here? |
 | 7 | Yoga and Nanda paid; Yoga, Agung, Citra Wisuda; Nanda Tidak ikut with a reason | Ticking several at once; the difference between paid and Wisuda |
 | 8 | The gelombang is closed (Selesai); Nanda waits for the next one; all became Alumni | Do they read the summary before confirming? Do they understand closing is final? |
 | 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Ubah status alumni in the Alumni step of her page? |

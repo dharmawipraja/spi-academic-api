@@ -76,6 +76,7 @@ New resource → your GitHub App → `spi-academic-api`, branch `main`, build pa
   | `SENTRY_DSN` | the API's Sentry DSN, or empty |
   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | see [Google Drive](#google-drive-laporan-akhir) |
   | `GMAIL_REFRESH_TOKEN` | see [Email](#email-gmail) |
+  | `KASIR_URL`, `KASIR_API_KEY` | see [Kasir SPI](#kasir-spi-payment-figures) |
 
   The rest have working defaults. `APP_VERSION` comes from the deployed commit.
 - Under **Persistent Storage**, open the `uploads` volume and add a backup schedule like the database's (`0 18 * * *`, S3, 14 days).
@@ -142,6 +143,18 @@ Sign in again (step 5 and 6) when:
 - switching to SPI's Google account (laporan already uploaded stay in the old Drive, and their links keep working for whoever has access);
 - access was removed in that Google account's security settings (Third-party connections);
 - uploads answer "Akses Google Drive perlu diatur ulang", and Sentry reports `Google Drive refused token: invalid_grant`. The API uses the sign-in at startup and every 6 hours, so a dead one shows up there within hours, and Google's six-month expiry for unused sign-ins never kicks in while the API runs.
+
+## Kasir SPI (payment figures)
+
+Total bayar and Sudah bayar come from Kasir SPI, the separate PHP app on Hostinger. The API reads them through a read-only endpoint, `api_akademik.php`, every 15 minutes and before graduation decisions. Staff can't type them in akademik.
+
+1. In kasir's repo, take `api_akademik.php` and `config_akademik.php.example`. Copy the example to `config_akademik.php` and fill in the database settings and a key made with `openssl rand -hex 32`. The endpoint accepts only a 64-character lowercase hex key. `config_akademik.php` stays out of git.
+2. If hPanel lets you make a MySQL user with SELECT only on kasir's database, use that user in `config_akademik.php`. If it doesn't, use kasir's own login.
+3. Upload `api_akademik.php` and `config_akademik.php` to kasir's web root through hPanel's File Manager.
+4. Check it from your laptop, with the real key in place of `<key>`: `curl -H 'X-Api-Key: <key>' 'https://<kasir-domain>/api_akademik.php?nim=<a real NIM>'` should answer with that student, and the same call without the header should answer 401.
+5. On the API resource in Coolify, set `KASIR_URL` to the full address of the file (HTTPS) and `KASIR_API_KEY` to the same key, then redeploy.
+
+Until both are set the API doesn't sync, and the student page says the payment data can't be shown. A wrong key or a missing file reaches Sentry. Don't point a dev or practice copy at the real kasir: the first sync would clear every seeded student's figures. Use `pnpm kasir:fake`.
 
 ## Email (Gmail)
 
