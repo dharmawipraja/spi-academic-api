@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { students } from '../src/modules/students/schema.ts'
@@ -108,6 +108,21 @@ test('a sync waits out a share-locked student without deadlocking', async () => 
   })
   expect(await sync).toBe(true)
   expect(await row(a.studentId)).toMatchObject({ totalFee: 2000, paidAmount: 100 })
+})
+
+test("a NIM changed while the sync runs doesn't get the old NIM's figures", async () => {
+  const s = await withFigures('26FBS1001', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, 100), account('26FBS1002', 3000, 700)]
+  let sync: Promise<boolean> | undefined
+  await db.transaction(async (tx) => {
+    // What a NIM edit writes, held open until the sync, which read the old NIM, waits on the row
+    await tx.update(students).set({ nim: '26FBS1002', totalFee: 3000, paidAmount: 700 }).where(eq(students.id, s.studentId))
+    sync = syncKasir()
+    while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
+  })
+  expect(await sync).toBe(true)
+  expect(await row(s.studentId)).toMatchObject({ nim: '26FBS1002', totalFee: 3000, paidAmount: 700 })
 })
 
 test('a NIM kasir lists twice keeps the last good figures', async () => {

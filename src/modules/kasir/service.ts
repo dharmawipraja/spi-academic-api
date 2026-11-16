@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { getKasir, type KasirAccount } from '../../lib/kasir.ts'
@@ -65,8 +65,9 @@ async function run(): Promise<boolean> {
     const next = kasirFigures(account)
     if (next.totalFee === s.totalFee && next.paidAmount === s.paidAmount) continue
     try {
-      // One statement per student and no transaction, so it never holds a lock another request waits on
-      await db.update(students).set({ ...next, balanceUpdatedAt: new Date(), balanceUpdatedById: null }).where(eq(students.id, s.id))
+      // One statement per student and no transaction, so it never holds one row lock while waiting for another.
+      // The NIM in the WHERE: a NIM edit since the read above already took the new NIM's figures, so the old ones must not land.
+      await db.update(students).set({ ...next, balanceUpdatedAt: new Date(), balanceUpdatedById: null }).where(and(eq(students.id, s.id), eq(students.nim, s.nim)))
       changed++
     } catch (err) {
       logger.error({ err, studentId: s.id }, 'kasir sync could not update a student')
