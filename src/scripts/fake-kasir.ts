@@ -33,7 +33,10 @@ export async function startFakeKasir(opts: { databaseUrl: string; port: number; 
         const rows = await sqlClient<{ nim: string; name: string; total: string | null; paid: string }[]>`
           select s.nim, u.name, s.total_fee as total, s.paid_amount as paid
           from students s join users u on u.id = s.user_id where s.paid_amount is not null`
-        let students: Account[] = [...rows.map((r) => ({ nim: r.nim, name: r.name, totalFee: Number(r.total ?? 0), paidAmount: Number(r.paid) })), ...EXTRA]
+        const fromDb = rows.map((r) => ({ nim: r.nim, name: r.name, totalFee: Number(r.total ?? 0), paidAmount: Number(r.paid) }))
+        // The database row wins: once staff create an EXTRA student, a second entry would make the NIM listed twice
+        const have = new Set(fromDb.map((r) => r.nim))
+        let students: Account[] = [...fromDb, ...EXTRA.filter((e) => !have.has(e.nim))]
         const nim = new URL(req.url ?? '/', 'http://x').searchParams.get('nim')
         if (nim !== null) students = students.filter((s) => s.nim === nim)
         send(res, 200, { students })

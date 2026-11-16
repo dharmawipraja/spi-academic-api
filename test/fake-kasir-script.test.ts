@@ -38,3 +38,11 @@ test('a wrong key is refused, and so is anything but GET', async () => {
   expect([bad.status, await bad.json()]).toEqual([401, { error: 'unauthorized' }])
   expect((await fetch(url, { method: 'POST', headers: { 'X-Api-Key': KEY } })).status).toBe(405)
 })
+
+test('a kit NIM that staff have created is listed once, with the database figures', async () => {
+  await makeStudent({ nim: '26FBS1009', name: 'Ni Kadek Ayu Suryani', jurusan: 'FBS', level: 'd1', totalFee: 20_000_000, outstandingBalance: 1_000_000 })
+  const { url } = await start()
+  const kasir = createKasir({ url, apiKey: KEY })
+  expect(await kasir.find('26FBS1009')).toEqual({ nim: '26FBS1009', name: 'Ni Kadek Ayu Suryani', totalFee: 20_000_000, paidAmount: 19_000_000 })
+  expect((await kasir.all()).filter((a) => a.nim === '26FBS1009')).toHaveLength(1)
+})
