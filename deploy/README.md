@@ -148,7 +148,7 @@ Sign in again (step 5 and 6) when:
 
 Total bayar and Sudah bayar come from Kasir SPI, the separate PHP app on Hostinger. The API reads them through a read-only endpoint, `api_akademik.php`, every 15 minutes and before graduation decisions. Staff can't type them in akademik.
 
-1. In kasir's repo, take `api_akademik.php` and `config_akademik.php.example`. Copy the example to `config_akademik.php` and fill in the database settings and a key made with `openssl rand -hex 32`. The endpoint accepts only a 64-character lowercase hex key. `config_akademik.php` stays out of git.
+1. In kasir's repo, take `api_akademik.php` and `config_akademik.example.php`. Copy the example to `config_akademik.php` and fill in the database settings and a key made with `openssl rand -hex 32`. The endpoint accepts only a 64-character lowercase hex key. `config_akademik.php` stays out of git.
 2. If hPanel lets you make a MySQL user with SELECT only on kasir's database, use that user in `config_akademik.php`. If it doesn't, use kasir's own login.
 3. Upload `api_akademik.php` and `config_akademik.php` to kasir's web root through hPanel's File Manager.
 4. Check it from your laptop, with the real key in place of `<key>`: `curl -H 'X-Api-Key: <key>' 'https://<kasir-domain>/api_akademik.php?nim=<a real NIM>'` should answer with that student, and the same call without the header should answer 401.
