@@ -1,6 +1,6 @@
 # Staff usability session kit
 
-Three Staf Akademik each try eleven real tasks on a practice copy of the system while you watch, before version 1 is released. Before that, a one-hour premortem with the same staff. Only staff can show where a screen confuses them or where a rule doesn't match how SPI works. The automated tests can't, because they check the code against our own reading of the rules.
+Three Staf Akademik each try twelve real tasks on a practice copy of the system while you watch, before version 1 is released. Before that, a one-hour premortem with the same staff. Only staff can show where a screen confuses them or where a rule doesn't match how SPI works. The automated tests can't, because they check the code against our own reading of the rules.
 
 You run the sessions. This kit has the setup, the premortem, the tasks (in Bahasa Indonesia, for participants) and what to watch for.
 
@@ -33,7 +33,7 @@ cd ../academic-web && pnpm dev:latihan     # terminal 2: the practice web on :51
 - A laporan or MoU uploaded in the session goes to your real Google Drive, but into the practice folders `Akademik/Latihan-Laporan` and `Akademik/Latihan-MoU`. Batalkan lulus moves the file to the Drive trash. Empty those folders after the sessions if you like.
 - The graduates already in the practice data have made-up laporan files, so "Buka di Drive" doesn't open for them. Say so if a participant clicks it.
 
-Every task was done once on 2026-11-14 on a fresh practice copy, through the API the screens use, and worked as described below. In the browser I only checked that the Magang, Wisuda and Mahasiswa pages show the practice data. The tasks themselves haven't been clicked through on screen, so a screen problem is still possible: that's what the sessions are for.
+Every task was done once on 2026-11-14 on a fresh practice copy, through the API the screens use, and worked as described below. On 2026-11-16, after the Mahasiswa pages were redesigned, tasks 1, 3, 6 and 9 to 12 were also clicked through on screen. Tasks 1, 3 and 11 stopped just before their last save, so the practice data stayed as it was. Tasks 4 and 5 (the laporan upload) couldn't be run, because the practice copy's Google Drive access had expired, and tasks 2, 7 and 8 weren't part of that pass. A screen problem is still possible: that's what the sessions are for.
 
 ## 2. Premortem (60 min, before the sessions)
 
