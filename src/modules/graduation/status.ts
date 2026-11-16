@@ -48,7 +48,7 @@ export function displayStatus(c: { status: CandidateState; feePaidAt: Date | nul
   return c.feePaidAt ? 'sudah_bayar' : 'belum_bayar'
 }
 
-// Biaya kuliah lunas: a Total bayar is known (a 0 is a full scholarship) and nothing is left of it, or more than all of it was paid. A program the
+// Biaya kuliah lunas: a Total bayar is known (kasir's 0 means not entered yet and is stored as null) and nothing is left of it, or more than all of it was paid. A program the
 // student went on from counts as lunas: it was lunas to become Lulus, and a total raised later for the next program (one
 // payment account per student) must not hold back the finished program's wisuda.
 export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: number | null; hasLaterProgram?: boolean }): boolean =>

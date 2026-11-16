@@ -44,7 +44,7 @@ export const students = pgTable('students', {
   gender: genderEnum().notNull(),
   // Total bayar and Sudah dibayar, copied from Kasir SPI by the kasir sync: one account per student, whatever programs they enter.
   // The total differs by angkatan and discount. A null paid_amount means the student is not in kasir; a null total_fee with a
-  // paid amount means kasir has no total for them yet. Either is belum diisi, which a 0 (a full scholarship) must not be mistaken for.
+  // paid amount means kasir has no total for them yet (kasir's 0 is stored as null). Either is belum diisi.
   totalFee: bigint({ mode: 'number' }),
   paidAmount: bigint({ mode: 'number' }),
   // Sisa bayar, worked out by Postgres so it can never disagree with the two above; null while belum diisi. Negative when
