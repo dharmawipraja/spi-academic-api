@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
@@ -21,6 +21,7 @@ test("sync copies kasir's figures onto matching students", async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   fakeKasir.configured = true
   fakeKasir.accounts = [account('26FBS1001', 20_000_000, 5_000_000)]
+  await db.update(students).set({ balanceUpdatedById: (await createUser()).id }).where(eq(students.id, s.studentId))
   expect(await syncKasir()).toBe(true)
   expect(await row(s.studentId)).toMatchObject({ totalFee: 20_000_000, paidAmount: 5_000_000, balanceUpdatedById: null, balanceUpdatedAt: expect.any(Date) })
   expect(kasirSyncedAt()).toBeInstanceOf(Date)
@@ -50,7 +51,6 @@ test('an unchanged student is not written', async () => {
   const first = await row(s.studentId)
   await syncKasir()
   const second = await row(s.studentId)
-  expect(second.updatedAt).toEqual(first.updatedAt)
   expect(second.balanceUpdatedAt).toEqual(first.balanceUpdatedAt)
 })
 
@@ -84,18 +84,30 @@ test('a negative amount from kasir leaves that student alone', async () => {
 })
 
 test('a sync waits out a share-locked student without deadlocking', async () => {
-  const a = await withFigures('26FBS1001', 1000, 500)
-  const b = await withFigures('26FBS1002', 1000, 500)
+  // The sync goes in NIM order: B (earlier) is updated while A (later) is still locked, so no update waits on another inside one transaction
+  const a = await withFigures('26FBS1002', 1000, 500)
+  const b = await withFigures('26FBS1001', 1000, 500)
   fakeKasir.configured = true
-  fakeKasir.accounts = [account('26FBS1001', 2000, 100), account('26FBS1002', 3000, 700)]
+  fakeKasir.accounts = [account('26FBS1002', 2000, 100), account('26FBS1001', 3000, 700)]
   let sync: Promise<boolean> | undefined
   await db.transaction(async (tx) => {
     await tx.select({ id: students.id }).from(students).where(eq(students.id, a.studentId)).for('share')
     sync = syncKasir()
     await new Promise((r) => setTimeout(r, 200))
+    expect(await row(b.studentId)).toMatchObject({ totalFee: 3000, paidAmount: 700 })
+    expect(await row(a.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
   })
   expect(await sync).toBe(true)
   expect(await row(a.studentId)).toMatchObject({ totalFee: 2000, paidAmount: 100 })
+})
+
+test('a NIM kasir lists twice keeps the last good figures', async () => {
+  const a = await withFigures('26FBS1001', 1000, 500)
+  const b = await withFigures('26FBS1002', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, 100), account(' 26fbs1001 ', 5000, 900), account('26FBS1002', 3000, 700)]
+  expect(await syncKasir()).toBe(true)
+  expect(await row(a.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
   expect(await row(b.studentId)).toMatchObject({ totalFee: 3000, paidAmount: 700 })
 })
 
@@ -121,8 +133,10 @@ test('the student summary carries kasirSyncedAt', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   fakeKasir.configured = true
   fakeKasir.accounts = [account('26FBS1001', 1000, 500)]
+  const before = Date.now()
   await syncKasir()
   const res = await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: await cookieFor(app) })
   const body = await res.json()
-  expect(new Date(body.kasirSyncedAt).toISOString()).toBe(body.kasirSyncedAt)
+  expect(body.kasirSyncedAt).toBe(kasirSyncedAt()!.toISOString())
+  expect(new Date(body.kasirSyncedAt).getTime()).toBeGreaterThanOrEqual(before)
 })

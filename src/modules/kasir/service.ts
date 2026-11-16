@@ -9,24 +9,30 @@ import { students } from '../students/schema.ts'
 export const kasirFigures = (a: KasirAccount | null | undefined): { totalFee: number | null; paidAmount: number | null } =>
   a ? { totalFee: a.totalFee === 0 ? null : a.totalFee, paidAmount: a.paidAmount } : { totalFee: null, paidAmount: null }
 
-/** Kasir's accounts by NIM; null when kasir isn't set up or can't be reached. A NIM kasir lists twice is dropped, since either figure could be the wrong one. */
-export async function kasirAccounts(): Promise<Map<string, KasirAccount> | null> {
+// A NIM kasir lists twice could carry either figure, so it is left out of the map and reported apart
+async function readKasir(): Promise<{ accounts: Map<string, KasirAccount>; ambiguous: Set<string> } | null> {
   const kasir = getKasir()
   if (!kasir) return null
   try {
-    const map = new Map<string, KasirAccount>()
-    const twice = new Set<string>()
+    const accounts = new Map<string, KasirAccount>()
+    const ambiguous = new Set<string>()
     for (const a of await kasir.all()) {
-      if (map.has(a.nim)) twice.add(a.nim)
-      map.set(a.nim, a)
+      const nim = a.nim.trim().toUpperCase()
+      if (accounts.has(nim)) ambiguous.add(nim)
+      accounts.set(nim, a)
     }
-    for (const nim of twice) map.delete(nim)
-    if (twice.size) logger.warn({ count: twice.size }, 'kasir lists some NIMs twice, skipped')
-    return map
+    for (const nim of ambiguous) accounts.delete(nim)
+    if (ambiguous.size) logger.warn({ count: ambiguous.size }, 'kasir lists some NIMs twice, skipped')
+    return { accounts, ambiguous }
   } catch (err) {
     logger.warn({ err }, 'kasir accounts unavailable')
     return null
   }
+}
+
+/** Kasir's accounts by NIM; null when kasir isn't set up or can't be reached. A NIM kasir lists twice is left out. */
+export async function kasirAccounts(): Promise<Map<string, KasirAccount> | null> {
+  return (await readKasir())?.accounts ?? null
 }
 
 let syncedAt: Date | null = null
@@ -36,10 +42,13 @@ let running: Promise<boolean> | undefined
 export const kasirSyncedAt = (): Date | null => syncedAt
 
 async function run(): Promise<boolean> {
-  const accounts = await kasirAccounts()
-  if (!accounts) return false
+  const read = await readKasir()
+  if (!read) return false
+  const { accounts, ambiguous } = read
   let changed = 0
-  for (const s of await db.select({ id: students.id, nim: students.nim, totalFee: students.totalFee, paidAmount: students.paidAmount }).from(students)) {
+  for (const s of await db.select({ id: students.id, nim: students.nim, totalFee: students.totalFee, paidAmount: students.paidAmount }).from(students).orderBy(students.nim)) {
+    // Kasir can't say which of two accounts is right, so the last good figures stay
+    if (ambiguous.has(s.nim)) continue
     const next = kasirFigures(accounts.get(s.nim))
     if (next.totalFee === s.totalFee && next.paidAmount === s.paidAmount) continue
     try {
