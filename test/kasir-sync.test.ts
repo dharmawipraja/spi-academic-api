@@ -1,9 +1,10 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
+import { logger } from '../src/lib/logger.ts'
 import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
@@ -76,11 +77,19 @@ test('not set up, sync does nothing', async () => {
 test('a negative amount from kasir leaves that student alone', async () => {
   const a = await withFigures('26FBS1001', 1000, 500)
   const b = await withFigures('26FBS1002', 1000, 500)
+  const c = await withFigures('26FBS1003', 1000, 500)
   fakeKasir.configured = true
-  fakeKasir.accounts = [account('26FBS1001', 2000, -1000), account('26FBS1002', 3000, 700)]
+  fakeKasir.accounts = [account('26FBS1001', 2000, -1000), account('26FBS1002', 3000, 700), account('26FBS1003', -1000, 500)]
+  const warn = vi.spyOn(logger, 'warn')
+  const error = vi.spyOn(logger, 'error')
   expect(await syncKasir()).toBe(true)
   expect(await row(a.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
+  expect(await row(c.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
   expect(await row(b.studentId)).toMatchObject({ totalFee: 3000, paidAmount: 700 })
+  // One warn line a run with the count and no NIMs, and no error line for a row the database would refuse
+  expect(warn).toHaveBeenCalledWith({ count: 2 }, expect.any(String))
+  expect(error).not.toHaveBeenCalled()
+  vi.restoreAllMocks()
 })
 
 test('a sync waits out a share-locked student without deadlocking', async () => {

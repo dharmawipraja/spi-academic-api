@@ -66,6 +66,8 @@ export const RULES: Rule[] = [
     and not exists (select 1 from audit_logs a where a.action = 'student.continued' and a.before->>'profileId' = p.id::text)` },
   // Lanjut program (the owner, 2026-11-15): a higher program in the same jurusan, from a Lulus entry or one it closes as Naik program
   { name: 'a student with a Total bayar but no Sudah bayar', broken: sql`select id from students where total_fee is not null and paid_amount is null` },
+  // Kasir takes a minus, and a negative total would read as lunas (the kasir sync skips such an account)
+  { name: 'a negative Total bayar', broken: sql`select id from students where total_fee < 0` },
   { name: 'a Naik program entry that no entry continues from', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id
     where p.study_status = 'naik_program' and not exists (select 1 from student_profiles n where n.previous_profile_id = p.id)` },

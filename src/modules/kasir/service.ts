@@ -5,9 +5,15 @@ import { getKasir, type KasirAccount } from '../../lib/kasir.ts'
 import { logger } from '../../lib/logger.ts'
 import { students } from '../students/schema.ts'
 
+// A kasir account's two amounts; a lookup answer, whose total of 0 is already null, fits too
+type Amounts = Pick<KasirAccount, 'paidAmount'> & { totalFee: number | null }
+
 /** What a student's row holds for a kasir account: no account is belum diisi, and a kasir total of 0 is a total not set yet */
-export const kasirFigures = (a: KasirAccount | null | undefined): { totalFee: number | null; paidAmount: number | null } =>
+export const kasirFigures = (a: Amounts | null | undefined): { totalFee: number | null; paidAmount: number | null } =>
   a ? { totalFee: a.totalFee === 0 ? null : a.totalFee, paidAmount: a.paidAmount } : { totalFee: null, paidAmount: null }
+
+/** Kasir takes a minus in either amount (typed by hand, no minimum); such an account is not used, or a minus total would read as lunas */
+export const isUsableAccount = (a: Amounts): boolean => a.paidAmount >= 0 && (a.totalFee ?? 0) >= 0
 
 // A NIM kasir lists twice could carry either figure, so it is left out of the map and reported apart
 async function readKasir(): Promise<{ accounts: Map<string, KasirAccount>; ambiguous: Set<string> } | null> {
@@ -46,10 +52,17 @@ async function run(): Promise<boolean> {
   if (!read) return false
   const { accounts, ambiguous } = read
   let changed = 0
+  let unusable = 0
   for (const s of await db.select({ id: students.id, nim: students.nim, totalFee: students.totalFee, paidAmount: students.paidAmount }).from(students).orderBy(students.nim)) {
     // Kasir can't say which of two accounts is right, so the last good figures stay
     if (ambiguous.has(s.nim)) continue
-    const next = kasirFigures(accounts.get(s.nim))
+    const account = accounts.get(s.nim)
+    // A minus in kasir is a typo or a withdrawal past what was paid: the last good figures stay until kasir is corrected
+    if (account && !isUsableAccount(account)) {
+      unusable++
+      continue
+    }
+    const next = kasirFigures(account)
     if (next.totalFee === s.totalFee && next.paidAmount === s.paidAmount) continue
     try {
       // One statement per student and no transaction, so it never holds a lock another request waits on
@@ -59,6 +72,7 @@ async function run(): Promise<boolean> {
       logger.error({ err, studentId: s.id }, 'kasir sync could not update a student')
     }
   }
+  if (unusable) logger.warn({ count: unusable }, 'kasir has a negative amount for some students, skipped')
   syncedAt = new Date()
   logger.info({ changed }, 'kasir sync')
   return true

@@ -70,12 +70,15 @@ test('create while kasir is down still saves', async () => {
   expect(await res.json()).toMatchObject({ totalFee: null, paidAmount: null, balanceUpdatedAt: null })
 })
 
-test('create with a negative Sudah bayar in kasir still saves, with no figures', async () => {
+test('create with a negative amount in kasir still saves, with no figures', async () => {
+  const cookie = await cookieFor(app)
   fakeKasir.configured = true
-  fakeKasir.accounts = [account('26FBS1001', 1000, -500)]
-  const res = await post(await cookieFor(app))
-  expect(res.status).toBe(201)
-  expect(await res.json()).toMatchObject({ totalFee: null, paidAmount: null, balanceUpdatedAt: null })
+  fakeKasir.accounts = [account('26FBS1001', 1000, -500), account('26FBS1002', -1000, 500)]
+  for (const nim of ['26FBS1001', '26FBS1002']) {
+    const res = await post(cookie, { nim })
+    expect(res.status).toBe(201)
+    expect(await res.json()).toMatchObject({ nim, totalFee: null, paidAmount: null, balanceUpdatedAt: null })
+  }
 })
 
 test('create with a NIM kasir lists twice saves without figures', async () => {
@@ -107,9 +110,9 @@ test('PATCH with totalFee changes nothing', async () => {
 test('a matched NIM can\'t move to a NIM kasir doesn\'t know', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 1000, outstandingBalance: 400 })
   fakeKasir.configured = true
-  // A negative Sudah bayar can't be stored, so that account is no better than none
-  fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1003', 1000, -500)]
-  for (const nim of ['26FBS1002', '26FBS1003']) {
+  // An account with a negative amount is not used, so it is no better than none
+  fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1003', 1000, -500), account('26FBS1004', -1000, 500)]
+  for (const nim of ['26FBS1002', '26FBS1003', '26FBS1004']) {
     const res = await patch(await cookieFor(app), s.profileId, { nim })
     expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message: NIM_LOCKED }])
   }
@@ -658,5 +661,6 @@ test('the database takes a paid amount above the total, and a paid amount withou
   await set({ totalFee: 1000, paidAmount: 1500 })
   await set({ totalFee: null, paidAmount: 500 })
   await expect(set({ paidAmount: -1 })).rejects.toMatchObject({ cause: { constraint_name: 'students_paid_min' } })
+  await expect(set({ totalFee: -1, paidAmount: 0 })).rejects.toMatchObject({ cause: { constraint_name: 'students_total_min' } })
   await expect(set({ totalFee: 1000, paidAmount: null })).rejects.toMatchObject({ cause: { constraint_name: 'students_total_needs_paid' } })
 })

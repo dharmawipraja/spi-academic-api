@@ -29,7 +29,7 @@ import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
-import { kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
+import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -138,9 +138,9 @@ export const isFinal = (status: StudentStatus): boolean => status === 'lulus' ||
 export const isAway = (status: StudentStatus): boolean => status === 'cuti' || status === 'keluar'
 
 type Figures = ReturnType<typeof kasirFigures>
-// The figures a student row takes from kasir. A negative Sudah bayar (kasir lets a withdrawal exceed what was paid) can't
-// be stored (students_paid_min), so that account counts as none, like a NIM kasir doesn't have.
-const storable = (f: Figures | null): Figures => (f && f.paidAmount !== null && f.paidAmount >= 0 ? { totalFee: f.totalFee, paidAmount: f.paidAmount } : { totalFee: null, paidAmount: null })
+// The figures a student row takes from kasir. An account with a negative amount is not usable (isUsableAccount), so it
+// counts as none, like a NIM kasir doesn't have.
+const storable = (a: Parameters<typeof isUsableAccount>[0] | null | undefined): Figures => kasirFigures(a && isUsableAccount(a) ? a : null)
 
 // Same rule as a class offering's lecturers: an active user holding the dosen role
 export const isDosen = and(eq(users.isActive, true), exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))))
@@ -864,7 +864,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     // A blank Sejak stays empty: the sheet often holds old data whose day nobody knows
-    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasirFigures(kasir?.get(data.nim))), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null, ojtPartnerId, supervisorId })
+    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null, ojtPartnerId, supervisorId })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
   const warnings = kasir

@@ -122,18 +122,18 @@ const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, n
 
 test('the check warns about NIMs kasir doesn\'t know', async () => {
   fakeKasir.configured = true
-  // A negative Sudah bayar can't be stored, so that NIM is listed like a missing one
-  fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1003', 1000, -500)]
+  // An account with a negative amount is not used, so that NIM is listed like a missing one
+  fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1003', 1000, -500), account('26FBS1004', -1000, 500)]
   const cookie = await cookieFor(app)
-  const send = async (query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...filled([kasirRow('26FBS1001'), kasirRow('26fbs1002'), kasirRow('26FBS1003')])]) })
-  const warnings = ['NIM 26FBS1002 belum ada di kasir; data pembayarannya belum bisa ditampilkan', 'NIM 26FBS1003 belum ada di kasir; data pembayarannya belum bisa ditampilkan']
-  expect(await (await send('?dryRun=1')).json()).toEqual({ imported: 3, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu', '26FBS1003 · Ayu'], warnings })
+  const send = async (query = '') => upload(app, `/api/students/import${query}`, { cookie, file: await sheetFile([header, ...filled([kasirRow('26FBS1001'), kasirRow('26fbs1002'), kasirRow('26FBS1003'), kasirRow('26FBS1004')])]) })
+  const warnings = ['NIM 26FBS1002 belum ada di kasir; data pembayarannya belum bisa ditampilkan', 'NIM 26FBS1003 belum ada di kasir; data pembayarannya belum bisa ditampilkan', 'NIM 26FBS1004 belum ada di kasir; data pembayarannya belum bisa ditampilkan']
+  expect(await (await send('?dryRun=1')).json()).toEqual({ imported: 4, preview: ['26FBS1001 · Ayu', '26FBS1002 · Ayu', '26FBS1003 · Ayu', '26FBS1004 · Ayu'], warnings })
   expect(await db.select().from(studentProfiles)).toEqual([])
   // Kasir is asked once per upload, not once per row
   expect(fakeKasir.calls).toBe(1)
   // The warnings don't stop the import
-  expect(await (await send()).json()).toEqual({ imported: 3, warnings })
-  expect((await db.select().from(students).orderBy(asc(students.nim))).map((r) => [r.nim, r.totalFee, r.paidAmount])).toEqual([['26FBS1001', 1000, 600], ['26FBS1002', null, null], ['26FBS1003', null, null]])
+  expect(await (await send()).json()).toEqual({ imported: 4, warnings })
+  expect((await db.select().from(students).orderBy(asc(students.nim))).map((r) => [r.nim, r.totalFee, r.paidAmount])).toEqual([['26FBS1001', 1000, 600], ['26FBS1002', null, null], ['26FBS1003', null, null], ['26FBS1004', null, null]])
 })
 
 test('the check says when kasir can\'t be reached', async () => {

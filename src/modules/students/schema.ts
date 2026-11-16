@@ -61,6 +61,8 @@ export const students = pgTable('students', {
   check('students_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
   check('students_nik_format', sql`${t.nik} ~ '^[0-9]{16}$'`),
   check('students_paid_min', sql`${t.paidAmount} >= 0`),
+  // Kasir takes a minus; one stored here would read as lunas (sisa below 0)
+  check('students_total_min', sql`${t.totalFee} >= 0`),
   // Paid null means "not in kasir" only while a total never appears without a paid amount
   check('students_total_needs_paid', sql`${t.totalFee} is null or ${t.paidAmount} is not null`),
 ])
