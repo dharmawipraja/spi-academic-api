@@ -232,8 +232,8 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `GOOGLE_DRIVE_FOLDER` | api | `Akademik/Laporan-Mahasiswa` | The folder path in My Drive; the app makes it on the first upload |
 | `GOOGLE_DRIVE_MOU_FOLDER` | api | `Akademik/MoU-Mitra` | The folder for the partners' MoU documents, made the same way |
 | `GMAIL_REFRESH_TOKEN` | api | unset | From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out and the admin hands passwords over in person |
-| `KASIR_URL` | api | unset | The `api_akademik.php` address on Kasir SPI. HTTPS, except `localhost` and `127.0.0.1` in dev. With it or the key unset, nothing syncs and the payment card says the data isn't available |
-| `KASIR_API_KEY` | api | unset | The key Kasir SPI expects in `X-Api-Key`, at least 32 characters. `pnpm kasir:fake` is the stand-in for dev and the practice copy |
+| `KASIR_URL` | api | unset | The `api_akademik.php` address on Kasir SPI. HTTPS, except `localhost` and `127.0.0.1` in dev. With both unset, nothing syncs and the payment card says the data isn't available. With only one set, the API won't start |
+| `KASIR_API_KEY` | api | unset | The key Kasir SPI expects in `X-Api-Key`: 64 lowercase hex characters (`openssl rand -hex 32`), the only kind it accepts. `pnpm kasir:fake` is the stand-in for dev and the practice copy |
 | `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
 | `API_UPSTREAM` | web (Caddy) | none | The API container on Coolify's network, e.g. `api-<uuid>:3000` |
 | `PROXY_SECRET` | api, web (Caddy) | unset | The same random value on both; only requests carrying it may set the client address. Unset in dev and tests, required in production |

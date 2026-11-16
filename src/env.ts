@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-const schema = z.object({
+export const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   // Migrations and dev tools only; the API container never gets it
   DATABASE_OWNER_URL: z.string().optional().transform((v) => v || undefined),
@@ -25,7 +25,7 @@ const schema = z.object({
   GOOGLE_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
   // From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out
   GMAIL_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
-  // Kasir SPI's m_mhs endpoint (student payment figures); both unset means no sync. Plain http only for a local fake.
+  // Kasir SPI's api_akademik.php (student payment figures). Set both or neither; neither means no sync. Plain http only for a local fake.
   KASIR_URL: z
     .string()
     .optional()
@@ -35,7 +35,8 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => v || undefined)
-    .refine((v) => v === undefined || v.length >= 32, 'must be at least 32 characters'),
+    // The only key api_akademik.php accepts
+    .refine((v) => v === undefined || /^[0-9a-f]{64}$/.test(v), 'must be 64 lowercase hex characters (openssl rand -hex 32)'),
   GOOGLE_DRIVE_FOLDER: z.string().min(1).default('Akademik/Laporan-Mahasiswa'),
   // The partners' MoU documents, kept apart from the laporan
   GOOGLE_DRIVE_MOU_FOLDER: z.string().min(1).default('Akademik/MoU-Mitra'),
@@ -45,9 +46,15 @@ const schema = z.object({
     .optional()
     .transform((v) => v || undefined)
     .refine((v) => v === undefined || v.length >= 32, 'must be at least 32 characters (openssl rand -hex 32)'),
+}).superRefine((e, ctx) => {
+  // Half a kasir config would quietly sync nothing
+  if (!e.KASIR_URL !== !e.KASIR_API_KEY) {
+    const [missing, set] = e.KASIR_URL ? ['KASIR_API_KEY', 'KASIR_URL'] : ['KASIR_URL', 'KASIR_API_KEY']
+    ctx.addIssue({ code: 'custom', path: [missing], message: `must be set with ${set} (set both or neither)` })
+  }
 })
 
-const parsed = schema.safeParse(process.env)
+const parsed = envSchema.safeParse(process.env)
 if (!parsed.success) {
   console.error('Invalid environment variables:')
   for (const issue of parsed.error.issues) console.error(`  ${issue.path.join('.')}: ${issue.message}`)

@@ -154,7 +154,7 @@ Total bayar and Sudah bayar come from Kasir SPI, the separate PHP app on Hosting
 4. Check it from your laptop, with the real key in place of `<key>`: `curl -H 'X-Api-Key: <key>' 'https://<kasir-domain>/api_akademik.php?nim=<a real NIM>'` should answer with that student, and the same call without the header should answer 401.
 5. On the API resource in Coolify, set `KASIR_URL` to the full address of the file (HTTPS) and `KASIR_API_KEY` to the same key, then redeploy.
 
-Until both are set the API doesn't sync, and the student page says the payment data can't be shown. A wrong key or a missing file reaches Sentry. Don't point a dev or practice copy at the real kasir: the first sync would clear every seeded student's figures. Use `pnpm kasir:fake`.
+Until both are set the API doesn't sync, and the student page says the payment data can't be shown. Set them together: with only one, the API won't start, and its log names the one that's missing. A wrong key or a missing file reaches Sentry. Don't point a dev or practice copy at the real kasir: the first sync would clear every seeded student's figures. Use `pnpm kasir:fake`.
 
 ## Email (Gmail)
 
