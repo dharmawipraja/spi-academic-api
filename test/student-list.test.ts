@@ -312,3 +312,15 @@ test('export has Asal', async () => {
   expect(head).toContain('Asal')
   expect(rows.map((r) => r[head.indexOf('Asal')]).sort()).toEqual(['Baru', 'Lanjut dari D1 (Lulus)'])
 })
+
+test('overpaid counts as lunas, paid without a total as belum diisi, and only what is owed adds up', async () => {
+  const pay = (nim: string, totalFee: number | null, paidAmount: number) => db.update(students).set({ totalFee, paidAmount }).where(eq(students.nim, nim))
+  await makeStudent({ nim: '26FBS1003', name: 'Fani', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2026, status: 'in_house' })
+  await pay('26FBS1001', 1000, 700) // owes 300
+  await pay('26FBS1002', 1000, 1000) // lunas
+  await pay('25FBS2001', 1000, 1500) // overpaid by 500
+  await pay('26FBS1003', null, 500) // a paid amount but no total yet
+  const r = await list('?jurusan=FBS')
+  expect(r.totals).toEqual({ lunas: 2, belumLunas: 1, belumDiisi: 1, outstanding: 300 })
+  expect((await list('?jurusan=FBS&payment=lunas')).total).toBe(2)
+})

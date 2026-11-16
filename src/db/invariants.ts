@@ -65,6 +65,7 @@ export const RULES: Rule[] = [
     -- Lanjut program closes the earlier entry and writes its audit row on the new one, naming the earlier one
     and not exists (select 1 from audit_logs a where a.action = 'student.continued' and a.before->>'profileId' = p.id::text)` },
   // Lanjut program (the owner, 2026-11-15): a higher program in the same jurusan, from a Lulus entry or one it closes as Naik program
+  { name: 'a student with a Total bayar but no Sudah bayar', broken: sql`select id from students where total_fee is not null and paid_amount is null` },
   { name: 'a Naik program entry that no entry continues from', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id
     where p.study_status = 'naik_program' and not exists (select 1 from student_profiles n where n.previous_profile_id = p.id)` },

@@ -10,6 +10,7 @@ import { files } from '../src/modules/files/schema.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
+import { tuitionLunas } from '../src/modules/graduation/status.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
@@ -346,4 +347,9 @@ test('the database refuses Wisuda without the wisuda fee ticked', async () => {
   }
   await db.update(graduationCandidates).set({ status: 'wisuda', feePaidAt: new Date() }).where(eq(graduationCandidates.id, c.id))
   await expect(db.update(graduationCandidates).set({ feePaidAt: null }).where(eq(graduationCandidates.id, c.id))).rejects.toMatchObject({ cause: { constraint_name: 'graduation_candidates_wisuda_paid' } })
+})
+
+test('an overpaid student is lunas, one with no total is not', () => {
+  expect(tuitionLunas({ totalFee: 1000, outstandingBalance: -500 })).toBe(true)
+  expect(tuitionLunas({ totalFee: null, outstandingBalance: null })).toBe(false)
 })

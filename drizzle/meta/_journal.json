@@ -232,6 +232,13 @@
       "when": 1794804154661,
       "tag": "0032_restore_removed_candidate",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1794841095440,
+      "tag": "0033_first_hellcat",
+      "breakpoints": true
     }
   ]
 }

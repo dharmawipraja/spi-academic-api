@@ -122,10 +122,10 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
     // One row per distinct student among the matching rows: payment is one account per student
     db
       .select({
-        lunas: sql<number>`count(*) filter (where m.outstanding_balance = 0)`.mapWith(Number),
+        lunas: sql<number>`count(*) filter (where m.outstanding_balance <= 0)`.mapWith(Number),
         belumLunas: sql<number>`count(*) filter (where m.outstanding_balance > 0)`.mapWith(Number),
         belumDiisi: sql<number>`count(*) filter (where m.total_fee is null)`.mapWith(Number),
-        outstanding: sql<number>`coalesce(sum(m.outstanding_balance), 0)`.mapWith(Number),
+        outstanding: sql<number>`coalesce(sum(greatest(m.outstanding_balance, 0)), 0)`.mapWith(Number),
       })
       .from(
         db

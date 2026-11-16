@@ -50,8 +50,6 @@ test('Sudah dibayar is never more than Total bayar, and Sisa bayar is the differ
   expect(await (await patch(cookie, s.id, { totalFee: 18000000, paidAmount: 18000000 })).json()).toMatchObject({ totalFee: 18000000, paidAmount: 18000000, outstandingBalance: 0 })
   // Sisa bayar can't be set: it isn't an input, and the database computes it
   expect(await (await patch(cookie, s.id, { outstandingBalance: 5 })).json()).toMatchObject({ outstandingBalance: 0 })
-  await expect(db.update(students).set({ paidAmount: 18000001 }).where(eq(students.userId, s.userId)))
-    .rejects.toMatchObject({ cause: { constraint_name: 'students_paid_within_total' } })
 })
 
 test('Total bayar can be left empty: belum diisi, never lunas', async () => {
@@ -67,8 +65,6 @@ test('Total bayar can be left empty: belum diisi, never lunas', async () => {
   const s = await (await post(cookie, { nim: '26FBS1004', totalFee: 20000000, paidAmount: 15500000 })).json()
   expect(await (await patch(cookie, s.id, { totalFee: null })).json()).toMatchObject({ totalFee: null, paidAmount: null, outstandingBalance: null })
   expect((await patch(cookie, s.id, { paidAmount: 5 })).status).toBe(400)
-  await expect(db.update(students).set({ paidAmount: 5 }).where(eq(students.userId, blank.userId)))
-    .rejects.toMatchObject({ cause: { constraint_name: 'students_paid_needs_total' } })
 })
 
 test('only Staf Akademik sees the students and changes their amounts', async () => {
@@ -556,4 +552,13 @@ test('program can be corrected only before classes', async () => {
   await db.insert(enrollments).values({ studentProfileId: held.profileId, offeringId: o.id })
   const res = await patch(cookie, held.profileId, { level: 'd2' })
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
+})
+
+test('the database takes a paid amount above the total, and a paid amount without a total', async () => {
+  const s = await makeStudent({ nim: '26FBS1009', jurusan: 'FBS', level: 'd1', totalFee: 1000 })
+  const set = (v: Partial<typeof students.$inferInsert>) => db.update(students).set(v).where(eq(students.id, s.studentId))
+  await set({ totalFee: 1000, paidAmount: 1500 })
+  await set({ totalFee: null, paidAmount: 500 })
+  await expect(set({ paidAmount: -1 })).rejects.toMatchObject({ cause: { constraint_name: 'students_paid_min' } })
+  await expect(set({ totalFee: 1000, paidAmount: null })).rejects.toMatchObject({ cause: { constraint_name: 'students_total_needs_paid' } })
 })

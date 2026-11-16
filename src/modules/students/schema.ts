@@ -42,11 +42,13 @@ export const students = pgTable('students', {
   // KTP number, typed in by Staf Akademik
   nik: text().unique(),
   gender: genderEnum().notNull(),
-  // Total bayar and Sudah dibayar, typed in from SPI's finance system: one account per student, whatever programs they enter.
-  // The total differs by angkatan and discount. Null means belum diisi: never typed in, which a typed 0 (a full scholarship) must not be mistaken for.
+  // Total bayar and Sudah dibayar, copied from Kasir SPI by the kasir sync: one account per student, whatever programs they enter.
+  // The total differs by angkatan and discount. A null paid_amount means the student is not in kasir; a null total_fee with a
+  // paid amount means kasir has no total for them yet. Either is belum diisi, which a 0 (a full scholarship) must not be mistaken for.
   totalFee: bigint({ mode: 'number' }),
   paidAmount: bigint({ mode: 'number' }),
-  // Sisa bayar, worked out by Postgres so it can never disagree with the two above; null while belum diisi
+  // Sisa bayar, worked out by Postgres so it can never disagree with the two above; null while belum diisi. Negative when
+  // the student paid more than the total, which is lunas.
   outstandingBalance: bigint({ mode: 'number' }).generatedAlwaysAs(sql`"total_fee" - "paid_amount"`),
   balanceUpdatedAt: timestamp({ withTimezone: true }),
   balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
@@ -57,8 +59,8 @@ export const students = pgTable('students', {
   check('students_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
   check('students_nik_format', sql`${t.nik} ~ '^[0-9]{16}$'`),
   check('students_paid_min', sql`${t.paidAmount} >= 0`),
-  check('students_paid_within_total', sql`${t.paidAmount} <= ${t.totalFee}`),
-  check('students_paid_needs_total', sql`(${t.totalFee} is null) = (${t.paidAmount} is null)`),
+  // Paid null means "not in kasir" only while a total never appears without a paid amount
+  check('students_total_needs_paid', sql`${t.totalFee} is null or ${t.paidAmount} is not null`),
 ])
 
 // One per program the student entered (the program entry)

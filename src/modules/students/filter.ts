@@ -54,7 +54,7 @@ export const StudentFilterQuery = z.object({
 export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id) and users (on users.id = students.user_id)
-export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} = 0 then 'lunas' else 'belum' end`
+export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
 
 // The student went on to a later program from this entry (Lanjut program)
 export const hasLaterEntry = sql<boolean>`exists (select 1 from student_profiles n where n.previous_profile_id = ${studentProfiles.id})`
