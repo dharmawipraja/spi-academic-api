@@ -104,18 +104,18 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 | Task | Done when | Watch for |
 |---|---|---|
-| 1 | 26FBS1009 is in the list, in kelas A, Sisa bayar Rp 15.000.000 | Typing the amount with dots or "Rp"; whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan |
-| 2 | All three are Training at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its In house tab, or change status one by one in the student form? |
-| 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find "Sejak"? Do they know Keluar needs a reason? |
-| 4 | Rizky is Lulus and Bisa wisuda | Where do they look: the student's record, or the Wisuda page? |
-| 5 | Rizky is back in Training, the wisuda record is gone | Do they find Batalkan lulus? Do they understand what it does? |
-| 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next (find where the payment is entered)? |
+| 1 | 26FBS1009 is in the list with Sisa Rp 15.000.000, and her page (Simpan opens it) shows kelas A | On the Tambah page: typing the amount with dots or "Rp"; whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan; if Simpan finds a problem, whether they use the list at the top of the page |
+| 2 | All three are Training at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its In house tab, or go through the students' pages one by one? On a student's page, Ubah status perkuliahan offers Training only once the Magang card has a tempat OJT and pembimbing, and points to the Magang page |
+| 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find Ubah status perkuliahan on each student's page, and "Sejak" in that dialog? Do they know Keluar needs a reason? |
+| 4 | Rizky is Lulus and Bisa wisuda | Where do they look: Unggah laporan akhir on his page, or the Wisuda page? |
+| 5 | Rizky is back in Training, the wisuda record is gone | Do they find "Batalkan lulus…", a small link under the Perkuliahan buttons on his page? Do they understand what it does? |
+| 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next? The message points to the Pembayaran card on her page |
 | 7 | Yoga and Nanda paid; Yoga, Agung, Citra Wisuda; Nanda Tidak ikut with a reason | Ticking several at once; the difference between paid and Wisuda |
 | 8 | The gelombang is closed (Selesai); Nanda waits for the next one; all became Alumni | Do they read the summary before confirming? Do they understand closing is final? |
-| 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Status alumni on the record? |
-| 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they read the note that her kelas kuliah move too? |
+| 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Ubah status alumni in the Alumni step of her page? |
+| 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they find Ubah on the Program card of her page? Do they read the note above Simpan program that her kelas kuliah move too? |
 | 11 | Both students imported, after the check step; they found the template download | **This is the Excel rehearsal:** the first time a file saved by Excel goes back in. Note any error word for word. If the import fails on it, use `mahasiswa-baru.xlsx` to finish the task, note the failure as severity 4, and keep the Excel file for me. |
-| 12 | Gede has a D2 entry, In house, in kelas FBS D2 2026 A, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Batalkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program (Naik program is not in the status list)? Do they find Batalkan lanjut program on the new entry, and understand that it only works while the new program is untouched? |
+| 12 | Gede has a D2 entry, In house, in kelas FBS D2 2026 A, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Batalkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program on his page (Naik program is not in the status list)? Do they find "Batalkan lanjut program…", a small link on the D2 tab, and understand that it only works while the new program is untouched? |
 
 ## 6. After the sessions
 
