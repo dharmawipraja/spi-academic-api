@@ -25,6 +25,17 @@ const schema = z.object({
   GOOGLE_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
   // From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out
   GMAIL_REFRESH_TOKEN: z.string().optional().transform((v) => v || undefined),
+  // Kasir SPI's m_mhs endpoint (student payment figures); both unset means no sync. Plain http only for a local fake.
+  KASIR_URL: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined)
+    .refine((v) => v === undefined || (URL.canParse(v) && (new URL(v).protocol === 'https:' || ['localhost', '127.0.0.1'].includes(new URL(v).hostname))), 'must be an https URL (http only for localhost)'),
+  KASIR_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined)
+    .refine((v) => v === undefined || v.length >= 32, 'must be at least 32 characters'),
   GOOGLE_DRIVE_FOLDER: z.string().min(1).default('Akademik/Laporan-Mahasiswa'),
   // The partners' MoU documents, kept apart from the laporan
   GOOGLE_DRIVE_MOU_FOLDER: z.string().min(1).default('Akademik/MoU-Mitra'),

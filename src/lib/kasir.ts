@@ -1,0 +1,67 @@
+import * as Sentry from '@sentry/node'
+import { z } from 'zod'
+import { env } from '../env.ts'
+import { logger } from './logger.ts'
+
+/**
+ * Read-only client for Kasir SPI's m_mhs endpoint: each student's Total bayar and Sudah dibayar. Values come back
+ * as kasir holds them (a withdrawal can leave paidAmount negative); what to do with them is the sync service's call.
+ */
+export type KasirAccount = { nim: string; name: string; totalFee: number; paidAmount: number }
+export type Kasir = {
+  all(): Promise<KasirAccount[]>
+  find(nim: string): Promise<KasirAccount | null>
+}
+
+const normalizeNim = (nim: string) => nim.trim().toUpperCase()
+const answer = z.object({ students: z.array(z.object({ nim: z.string(), name: z.string(), totalFee: z.number().int(), paidAmount: z.number().int() })) })
+
+export function createKasir(config: { url: string; apiKey: string }, fetchImpl: typeof fetch = fetch, { timeoutMs = 5000 } = {}): Kasir {
+  const fail = (): never => {
+    throw new Error('Kasir tidak bisa dihubungi')
+  }
+  const get = async (nim?: string): Promise<KasirAccount[]> => {
+    const url = new URL(config.url)
+    if (nim !== undefined) url.searchParams.set('nim', nim)
+    // redirect: 'error' so the key never follows a redirect to another host
+    const res = await fetchImpl(url, { method: 'GET', headers: { 'X-Api-Key': config.apiKey }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }).catch((err: unknown) => {
+      logger.warn({ err }, 'kasir unreachable')
+      return fail()
+    })
+    if (!res.ok) {
+      logger.warn({ status: res.status }, 'kasir request failed')
+      // A wrong key or a moved file won't heal on its own
+      if (res.status < 500 && res.status !== 429) Sentry.captureMessage(`Kasir refused the request: ${res.status}`, 'error')
+      return fail()
+    }
+    const parsed = answer.safeParse(await res.json().catch(() => null))
+    if (!parsed.success) {
+      logger.warn({ status: res.status }, 'kasir answer not understood')
+      return fail()
+    }
+    return parsed.data.students.map((s) => ({ ...s, nim: normalizeNim(s.nim) }))
+  }
+
+  return {
+    async all() {
+      const students = await get()
+      // An empty list is far more likely a broken kasir than a campus with no students
+      if (students.length === 0) {
+        logger.warn('kasir returned no students')
+        return fail()
+      }
+      return students
+    },
+    async find(nim) {
+      const n = normalizeNim(nim)
+      return (await get(n)).find((s) => s.nim === n) ?? null
+    },
+  }
+}
+
+let shared: Kasir | undefined
+/** The one kasir client for this process; null until both KASIR_URL and KASIR_API_KEY are set */
+export function getKasir(): Kasir | null {
+  if (!env.KASIR_URL || !env.KASIR_API_KEY) return null
+  return (shared ??= createKasir({ url: env.KASIR_URL, apiKey: env.KASIR_API_KEY }))
+}

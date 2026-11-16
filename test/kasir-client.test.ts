@@ -1,0 +1,80 @@
+import * as Sentry from '@sentry/node'
+import { afterEach, expect, test, vi } from 'vitest'
+import { createKasir } from '../src/lib/kasir.ts'
+
+vi.mock('@sentry/node', async (importOriginal) => ({ ...(await importOriginal<typeof import('@sentry/node')>()), captureMessage: vi.fn() }))
+
+const cfg = { url: 'https://kasir.test/api/m_mhs.php', apiKey: 'k'.repeat(32) }
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+const row = { nim: '26FBS1001', name: 'Ayu', totalFee: 5_000_000, paidAmount: 2_000_000 }
+const recorder = (answer: () => Response | Promise<Response>) => {
+  const calls: { url: string; init: RequestInit }[] = []
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(input), init: init! })
+    return answer()
+  }) as typeof fetch
+  return { calls, f }
+}
+const DOWN = 'Kasir tidak bisa dihubungi'
+
+afterEach(() => vi.mocked(Sentry.captureMessage).mockClear())
+
+test('all() sends the key in X-Api-Key and no nim', async () => {
+  const { calls, f } = recorder(() => json({ students: [row] }))
+  expect(await createKasir(cfg, f).all()).toEqual([row])
+  expect(calls[0].url).toBe(cfg.url)
+  expect((calls[0].init.headers as Record<string, string>)['X-Api-Key']).toBe(cfg.apiKey)
+  expect(calls[0].init.method).toBe('GET')
+})
+
+test('all() normalizes NIMs', async () => {
+  const { f } = recorder(() => json({ students: [{ ...row, nim: ' 26fbs1001 ' }] }))
+  expect((await createKasir(cfg, f).all())[0].nim).toBe('26FBS1001')
+})
+
+test('find() asks for one NIM and returns it or null', async () => {
+  const one = recorder(() => json({ students: [row] }))
+  expect(await createKasir(cfg, one.f).find(' 26fbs1001')).toEqual(row)
+  expect(one.calls[0].url.endsWith('?nim=26FBS1001')).toBe(true)
+  const slash = recorder(() => json({ students: [] }))
+  expect(await createKasir(cfg, slash.f).find('2223.26/07')).toBeNull()
+  expect(slash.calls[0].url.endsWith('?nim=2223.26%2F07')).toBe(true)
+})
+
+test('an empty list from all() is a failure', async () => {
+  await expect(createKasir(cfg, recorder(() => json({ students: [] })).f).all()).rejects.toThrow(DOWN)
+})
+
+test.each([
+  ['a non-2xx answer', () => json({ error: 'server' }, 500)],
+  ['a network error', () => Promise.reject(new TypeError('fetch failed'))],
+  ['malformed JSON', () => new Response('<html>', { status: 200 })],
+  ['a fractional amount', () => json({ students: [{ ...row, paidAmount: 10.5 }] })],
+])('%s is a failure', async (_n, answer) => {
+  await expect(createKasir(cfg, recorder(answer).f).all()).rejects.toThrow(DOWN)
+})
+
+test('a negative amount passes through', async () => {
+  const { f } = recorder(() => json({ students: [{ ...row, paidAmount: -1000 }] }))
+  expect((await createKasir(cfg, f).all())[0].paidAmount).toBe(-1000)
+})
+
+test('a refused key reaches Sentry', async () => {
+  const spy = vi.mocked(Sentry.captureMessage)
+  await expect(createKasir(cfg, recorder(() => json({ error: 'unauthorized' }, 401)).f).all()).rejects.toThrow(DOWN)
+  expect(spy).toHaveBeenCalledTimes(1)
+  await expect(createKasir(cfg, recorder(() => json({ error: 'server' }, 500)).f).all()).rejects.toThrow(DOWN)
+  expect(spy).toHaveBeenCalledTimes(1)
+})
+
+test('redirects are refused', async () => {
+  const { calls, f } = recorder(() => json({ students: [row] }))
+  await createKasir(cfg, f).all()
+  expect(calls[0].init.redirect).toBe('error')
+})
+
+test('a slow kasir times out', async () => {
+  const f = ((_u: unknown, init?: RequestInit) =>
+    new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(init.signal!.reason)))) as typeof fetch
+  await expect(createKasir(cfg, f, { timeoutMs: 20 }).all()).rejects.toThrow(DOWN)
+})
