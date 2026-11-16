@@ -157,7 +157,7 @@ test('a new Total bayar applies and Sudah dibayar carries over', async () => {
   expect((await profile(s.profileId)).status).toBe('in_house')
   const res = await lanjut(s.profileId, { totalFee: 3000 })
   expect(res.status).toBe(201)
-  expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600, outstandingBalance: 2400, balanceUpdatedBy: { name: 'Test User' } })
+  expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600, outstandingBalance: 2400 })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
   expect(log.after).toMatchObject({ totalFee: 3000 })
   expect(log.before).toMatchObject({ totalFee: 1000 })

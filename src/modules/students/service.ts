@@ -29,6 +29,7 @@ import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
+import { kasirSyncedAt } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -55,7 +56,8 @@ export const StudentSummary = z.object({
   // Sisa bayar: totalFee - paidAmount, computed by the database
   outstandingBalance: z.number().int().nullable(),
   balanceUpdatedAt: z.string().nullable(),
-  balanceUpdatedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+  // When the kasir sync last finished a run (null until the first one since the API started)
+  kasirSyncedAt: z.string().nullable(),
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
@@ -174,7 +176,6 @@ export const mapPgError = (err: unknown): unknown => {
 }
 
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
-const balanceUpdater = alias(users, 'balance_updater')
 export const supervisorUser = alias(users, 'supervisor')
 const previousProfile = alias(studentProfiles, 'previous')
 
@@ -198,7 +199,6 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       paidAmount: students.paidAmount,
       outstandingBalance: students.outstandingBalance,
       balanceUpdatedAt: students.balanceUpdatedAt,
-      balanceUpdatedBy: { id: balanceUpdater.id, name: balanceUpdater.name },
       email: users.email,
       phone: users.phone,
       cohort: { id: cohorts.id, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label },
@@ -228,7 +228,6 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(previousProfile, eq(previousProfile.id, studentProfiles.previousProfileId))
-    .leftJoin(balanceUpdater, eq(balanceUpdater.id, students.balanceUpdatedById))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .leftJoin(partners, eq(partners.id, studentProfiles.ojtPartnerId))
@@ -240,7 +239,7 @@ type Skipped = { roundName: string; reason: string | null }
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, balanceUpdatedBy, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
@@ -263,7 +262,7 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, balanceUpdate
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
-  balanceUpdatedBy: balanceUpdatedBy?.id ? { id: balanceUpdatedBy.id, name: balanceUpdatedBy.name } : null,
+  kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null,
   cohort: cohort?.id ? { id: cohort.id, name: cohortName({ jurusanCode: r.jurusan.code, ...cohort }) } : null,
 })
 

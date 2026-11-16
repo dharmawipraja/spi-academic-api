@@ -4,6 +4,7 @@ import { env } from './env.ts'
 import { getMailer } from './lib/gmail.ts'
 import { driveConfigured, getDrive } from './lib/google-drive.ts'
 import { logger } from './lib/logger.ts'
+import { syncKasir } from './modules/kasir/service.ts'
 import { deleteExpiredSessions } from './modules/auth/sessions.ts'
 
 const server = serve({ fetch: createApp().fetch, port: env.PORT, hostname: env.LISTEN_HOST }, (info) => logger.info({ port: info.port }, 'API listening'))
@@ -33,3 +34,7 @@ const everySixHours = () => {
 }
 everySixHours()
 setInterval(everySixHours, 6 * 3600_000).unref()
+
+// Kasir's figures drift all day as payments come in, so copy them at startup and every 15 minutes (syncKasir never throws)
+void syncKasir()
+setInterval(() => void syncKasir(), 15 * 60_000).unref()

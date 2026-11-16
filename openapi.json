@@ -1439,6 +1439,75 @@
           "name"
         ]
       },
+      "KasirLookup": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "found"
+                ]
+              },
+              "nim": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "totalFee": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "paidAmount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "status",
+              "nim",
+              "name",
+              "totalFee",
+              "paidAmount"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "missing"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "message"
+            ]
+          }
+        ]
+      },
       "LecturerPage": {
         "type": "object",
         "properties": {
@@ -2161,22 +2230,10 @@
               "null"
             ]
           },
-          "balanceUpdatedBy": {
+          "kasirSyncedAt": {
             "type": [
-              "object",
+              "string",
               "null"
-            ],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name"
             ]
           },
           "email": {
@@ -2443,7 +2500,7 @@
           "paidAmount",
           "outstandingBalance",
           "balanceUpdatedAt",
-          "balanceUpdatedBy",
+          "kasirSyncedAt",
           "email",
           "phone",
           "cohort",
@@ -8277,6 +8334,71 @@
           },
           "409": {
             "description": "Jurusan masih dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kasir-accounts": {
+      "get": {
+        "tags": [
+          "kasir"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9./-]{2,19}$"
+            },
+            "required": true,
+            "name": "nim",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Akun mahasiswa di kasir, tidak ada di kasir, atau kasir tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KasirLookup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
             "content": {
               "application/json": {
                 "schema": {

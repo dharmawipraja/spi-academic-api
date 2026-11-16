@@ -1,0 +1,128 @@
+import { expect, test } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { students } from '../src/modules/students/schema.ts'
+import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
+import { call, cookieFor, makeStudent } from './helpers.ts'
+import { fakeKasir } from './fake-kasir.ts'
+
+const app = createApp()
+const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })
+const row = async (studentId: string) => (await db.select().from(students).where(eq(students.id, studentId)))[0]
+const withFigures = async (nim: string, totalFee: number, paidAmount: number) => {
+  const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1' })
+  await db.update(students).set({ totalFee, paidAmount }).where(eq(students.id, s.studentId))
+  return s
+}
+const other = account('99ZZZ9999', 1, 0) // kasir never gives an empty list, so "knows nobody we have" still needs one account
+
+test("sync copies kasir's figures onto matching students", async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 20_000_000, 5_000_000)]
+  expect(await syncKasir()).toBe(true)
+  expect(await row(s.studentId)).toMatchObject({ totalFee: 20_000_000, paidAmount: 5_000_000, balanceUpdatedById: null, balanceUpdatedAt: expect.any(Date) })
+  expect(kasirSyncedAt()).toBeInstanceOf(Date)
+})
+
+test('Total bayar 0 in kasir is belum diisi', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 0, 3_000_000)]
+  await syncKasir()
+  expect(await row(s.studentId)).toMatchObject({ totalFee: null, paidAmount: 3_000_000 })
+})
+
+test("a student kasir doesn't have loses their figures", async () => {
+  const s = await withFigures('26FBS1001', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [other]
+  await syncKasir()
+  expect(await row(s.studentId)).toMatchObject({ totalFee: null, paidAmount: null })
+})
+
+test('an unchanged student is not written', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 1000, 500)]
+  await syncKasir()
+  const first = await row(s.studentId)
+  await syncKasir()
+  const second = await row(s.studentId)
+  expect(second.updatedAt).toEqual(first.updatedAt)
+  expect(second.balanceUpdatedAt).toEqual(first.balanceUpdatedAt)
+})
+
+test('a failing kasir changes nothing', async () => {
+  const s = await withFigures('26FBS1001', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 9999, 9999)]
+  await syncKasir()
+  const before = kasirSyncedAt()
+  fakeKasir.down = true
+  expect(await syncKasir()).toBe(false)
+  expect(await row(s.studentId)).toMatchObject({ totalFee: 9999, paidAmount: 9999 })
+  expect(kasirSyncedAt()).toBe(before)
+})
+
+test('not set up, sync does nothing', async () => {
+  const s = await withFigures('26FBS1001', 1000, 500)
+  expect(await syncKasir()).toBe(false)
+  expect(await row(s.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
+  expect(fakeKasir.calls).toBe(0)
+})
+
+test('a negative amount from kasir leaves that student alone', async () => {
+  const a = await withFigures('26FBS1001', 1000, 500)
+  const b = await withFigures('26FBS1002', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, -1000), account('26FBS1002', 3000, 700)]
+  expect(await syncKasir()).toBe(true)
+  expect(await row(a.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
+  expect(await row(b.studentId)).toMatchObject({ totalFee: 3000, paidAmount: 700 })
+})
+
+test('a sync waits out a share-locked student without deadlocking', async () => {
+  const a = await withFigures('26FBS1001', 1000, 500)
+  const b = await withFigures('26FBS1002', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, 100), account('26FBS1002', 3000, 700)]
+  let sync: Promise<boolean> | undefined
+  await db.transaction(async (tx) => {
+    await tx.select({ id: students.id }).from(students).where(eq(students.id, a.studentId)).for('share')
+    sync = syncKasir()
+    await new Promise((r) => setTimeout(r, 200))
+  })
+  expect(await sync).toBe(true)
+  expect(await row(a.studentId)).toMatchObject({ totalFee: 2000, paidAmount: 100 })
+  expect(await row(b.studentId)).toMatchObject({ totalFee: 3000, paidAmount: 700 })
+})
+
+test('lookup answers found, missing and unavailable', async () => {
+  const cookie = await cookieFor(app)
+  const get = async (nim: string) => (await call(app, 'GET', `/api/kasir-accounts?nim=${nim}`, { cookie })).json()
+  expect(await get('26FBS1001')).toEqual({ status: 'unavailable', message: 'Kasir belum diatur' })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 0, 3000), account('26FBS1002', 2000, 500)]
+  expect(await get('26fbs1002')).toEqual({ status: 'found', nim: '26FBS1002', name: 'Nama 26FBS1002', totalFee: 2000, paidAmount: 500 })
+  expect(await get('26fbs1001')).toMatchObject({ status: 'found', totalFee: null, paidAmount: 3000 })
+  expect(await get('26FBS7777')).toEqual({ status: 'missing' })
+  fakeKasir.down = true
+  expect(await get('26FBS1001')).toEqual({ status: 'unavailable', message: 'Kasir tidak bisa dihubungi' })
+})
+
+test('only Staf Akademik can look up', async () => {
+  const res = await call(app, 'GET', '/api/kasir-accounts?nim=26FBS1001', { cookie: await cookieFor(app, 'dosen') })
+  expect(res.status).toBe(403)
+})
+
+test('the student summary carries kasirSyncedAt', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 1000, 500)]
+  await syncKasir()
+  const res = await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: await cookieFor(app) })
+  const body = await res.json()
+  expect(new Date(body.kasirSyncedAt).toISOString()).toBe(body.kasirSyncedAt)
+})

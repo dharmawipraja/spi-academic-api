@@ -20,6 +20,8 @@ export const fakeKasirClient: Kasir = {
   async all() {
     fakeKasir.calls++
     if (fakeKasir.down) throw new Error('Kasir tidak bisa dihubungi')
+    // Like the real client: an empty list is a failure, so no sync test can clear everyone's figures through a path production never takes
+    if (!fakeKasir.accounts.length) throw new Error('Kasir tidak bisa dihubungi')
     return fakeKasir.accounts
   },
   async find(nim) {

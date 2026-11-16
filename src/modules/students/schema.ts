@@ -50,7 +50,9 @@ export const students = pgTable('students', {
   // Sisa bayar, worked out by Postgres so it can never disagree with the two above; null while belum diisi. Negative when
   // the student paid more than the total, which is lunas.
   outstandingBalance: bigint({ mode: 'number' }).generatedAlwaysAs(sql`"total_fee" - "paid_amount"`),
+  // When the kasir sync last changed this student's figures
   balanceUpdatedAt: timestamp({ withTimezone: true }),
+  // No longer written (the sync writes null); kept only so the previous release keeps working. Drop it in a later release (ARCHITECTURE §6).
   balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
