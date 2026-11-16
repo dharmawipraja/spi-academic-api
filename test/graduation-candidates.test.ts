@@ -377,6 +377,7 @@ test('upload with kasir down decides on the copy', async () => {
   const res = await send(await cookieFor(app), owes.profileId)
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('TUITION_UNPAID')
+  expect(fakeKasir.calls).toBeGreaterThan(0)
 })
 
 test('an overpaid student can be luluskan', async () => {

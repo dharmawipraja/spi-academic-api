@@ -222,4 +222,5 @@ test('Tetapkan Wisuda with kasir down decides on the copy', async () => {
   fakeKasir.down = true
   expect((await (await act({ action: 'tetapkan_wisuda', ids: [c.id] })).json()).updated).toBe(0)
   expect((await row(c.id)).status).toBe('calon')
+  expect(fakeKasir.calls).toBeGreaterThan(0)
 })

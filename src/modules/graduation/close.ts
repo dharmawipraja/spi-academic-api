@@ -50,7 +50,6 @@ async function closingPlan(tx: Tx | typeof db, id: string) {
 
 /** The numbers staff see before they confirm Tutup gelombang. */
 export async function previewClose(id: string): Promise<z.infer<typeof ClosePreview>> {
-  await syncKasir()
   const [round] = await db.select().from(graduationRounds).where(eq(graduationRounds.id, id))
   if (!round) throw new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
   if (round.closedAt) throw new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup')
