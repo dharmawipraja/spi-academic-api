@@ -60,6 +60,8 @@ services:
       GOOGLE_DRIVE_FOLDER: ${GOOGLE_DRIVE_FOLDER:-Akademik/Laporan-Mahasiswa}
       GOOGLE_DRIVE_MOU_FOLDER: ${GOOGLE_DRIVE_MOU_FOLDER:-Akademik/MoU-Mitra}
       GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      KASIR_URL: ${KASIR_URL:-}
+      KASIR_API_KEY: ${KASIR_API_KEY:-}
     volumes:
       - uploads:/data/uploads
       # Survives deploys, unlike the container's own log; not backed up (deploy/README.md, Monitoring)
