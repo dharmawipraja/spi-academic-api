@@ -231,8 +231,22 @@ test('the lecturer picker lists active dosen only, for staf_akademik', async () 
   await makeDosen({ name: 'Bu Rina', isActive: false })
   await createUser({ name: 'Budi', roles: ['pimpinan'] })
   const res = await call(app, 'GET', '/api/lecturers?search=an', { cookie })
-  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String), supervising: 0 }])
+  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String), supervising: 0, active: true }])
   expect((await call(app, 'GET', '/api/lecturers', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
+})
+
+// Perbaiki of an ended magang may name a dosen switched off since, so its picker lists them too
+test('the lecturer picker with all=1 also lists inactive dosen, marked active: false', async () => {
+  const cookie = await cookieFor(app)
+  await makeDosen({ name: 'Pak Andi' })
+  await makeDosen({ name: 'Bu Rina', isActive: false })
+  await createUser({ name: 'Budi', roles: ['pimpinan'] })
+  const res = await call(app, 'GET', '/api/lecturers?all=1', { cookie })
+  expect(res.status).toBe(200)
+  const page = await res.json()
+  expect(page.total).toBe(2)
+  expect(page.items.map((i: { name: string; active: boolean }) => [i.name, i.active])).toEqual([['Bu Rina', false], ['Pak Andi', true]])
+  expect((await call(app, 'GET', '/api/lecturers?all=yes', { cookie })).status).toBe(422)
 })
 
 test('the plan counts the classes a kelas already has, so a deleted one shows before a run makes it again', async () => {

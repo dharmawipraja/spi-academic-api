@@ -51,7 +51,12 @@ const bulkPreviewRoute = createRoute({
   method: 'post',
   path: '/bulk-status/preview',
   request: { body: { content: json(BulkStatusPreviewBody), required: true } },
-  responses: { 200: { content: json(BulkStatusPreview), description: 'Berapa mahasiswa yang akan berubah, per status sekarang' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: {
+    200: { content: json(BulkStatusPreview), description: 'Berapa mahasiswa yang akan berubah, per status sekarang; yang Training tidak dihitung bila tujuannya In house (dilewati, SEDANG_MAGANG)' },
+    400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang)'),
+    ...authErrors,
+    422: errors('Data tidak valid'),
+  },
 })
 
 const bulkApplyRoute = createRoute({

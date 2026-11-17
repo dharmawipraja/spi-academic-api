@@ -45,6 +45,10 @@ export const RULES: Rule[] = [
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where pl.since <= m.started_on` },
   { name: 'a magang place that starts after its magang\'s ended_on', broken: sql`
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.since > m.ended_on` },
+  // Pindah tempat skips the place the student is at, and Perbaiki refuses a place equal to its neighbour (TEMPAT_SAMA)
+  { name: 'two consecutive places of one magang at the same Tempat OJT', broken: sql`
+    select id from (select pl.id, pl.partner_id, lag(pl.partner_id) over (partition by pl.magang_id order by pl.since nulls first) as before from magang_places pl) p
+    where partner_id = before` },
   // The year-2000 floor is a table constraint
   { name: 'a magang or place date after today', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id

@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -19,7 +19,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang, magang } from '../magang/schema.ts'
 import { endMagangForStatus } from '../magang/service.ts'
 import { studentProfiles, students } from '../students/schema.ts'
-import { assertLecturer, mapPgError } from '../students/service.ts'
+import { assertLecturer, beforeMagangStart, mapPgError } from '../students/service.ts'
 import { currentRound, lockRounds, waitingCandidates } from './rounds.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
 import { GRADUATION_STATUS_LABELS, GraduationStatus, displayStatus, tuitionLunas } from './status.ts'
@@ -52,16 +52,22 @@ const tuitionUnpaid = () => new AppError(409, 'TUITION_UNPAID', 'Biaya kuliah ma
 const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
 const laporanBeforePlace = 'Tempat magang terakhir mahasiswa ini baru dimulai setelah hari laporan diunggah, jadi magangnya belum bisa diselesaikan. Perbaiki tanggal tempat magangnya dulu.'
 const hasLaterProgram = () => new AppError(409, 'HAS_LATER_PROGRAM', 'Lulus tidak bisa dibatalkan: mahasiswa ini sudah lanjut ke program berikutnya berdasarkan kelulusan ini')
+type LatestMagang = { endedAs: 'selesai' | 'berhenti' | null; placeSince: string | null } | undefined
 // Syarat lulus besides the laporan itself: a magang (every program has one), still under way (Training: the laporan ends
-// it) or finished (In house after Selesai magang), and biaya kuliah lunas
-function assertMayGraduate(p: { status: string; totalFee: number | null; outstandingBalance: number | null; latestEndedAs: 'selesai' | 'berhenti' | null | undefined }): void {
-  if (p.status === 'in_house' && p.latestEndedAs !== 'selesai') throw magangRequired()
+// it on `today`, which must not be before its current place began) or finished (In house after Selesai magang), and
+// biaya kuliah lunas
+function assertMayGraduate(p: { status: string; totalFee: number | null; outstandingBalance: number | null; latest: LatestMagang }, today: string): void {
+  if (p.status === 'in_house' && p.latest?.endedAs !== 'selesai') throw magangRequired()
   if (p.status !== 'training' && p.status !== 'in_house') throw notStudying()
+  if (p.status === 'training' && (!p.latest || p.latest.endedAs)) {
+    throw magangRequired('Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diselesaikan dengan laporan akhir. Data magangnya perlu diperbaiki dulu.')
+  }
+  if (p.status === 'training' && p.latest?.placeSince && today < p.latest.placeSince) throw beforeMagangStart(laporanBeforePlace)
   if (!tuitionLunas(p)) throw tuitionUnpaid()
 }
-// How the profile's latest magang ended: null while it is ongoing, undefined with none
-const latestEndedAs = async (tx: DbOrTx, profileId: string) =>
-  (await tx.select({ endedAs: latestMagang.endedAs }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId)))[0]?.endedAs
+// The profile's latest magang: how it ended (null while ongoing) and when its current place began; undefined with none
+const latestOf = async (tx: DbOrTx, profileId: string): Promise<LatestMagang> =>
+  (await tx.select({ endedAs: latestMagang.endedAs, placeSince: latestMagang.placeSince }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId)))[0]
 export const alreadyGraduated = () => new AppError(409, 'ALREADY_GRADUATED', 'Mahasiswa ini sudah diwisuda')
 
 export const selectCandidates = (tx: DbOrTx = db) =>
@@ -166,7 +172,8 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   // Before the transaction (it share-locks the student row the sync updates), and before Drive so a refusal leaves no file
   await syncKasir()
   const drive = getDrive()
-  // A first look, outside any transaction: refuse early and name the file, without holding a lock during the upload
+  const today = witaDate(now)
+  // A first look, outside any transaction: every refusal comes before the file goes to Drive, and no lock is held during the upload
   const [profile] = await db
     .select({ nim: students.nim, name: users.name, level: studentProfiles.level, jurusanCode: jurusan.code, candidate: graduationCandidates.status, status: studentProfiles.status, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance })
     .from(studentProfiles)
@@ -176,7 +183,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(eq(studentProfiles.id, input.studentProfileId))
   if (!profile) throw studentNotFound()
-  if (!profile.candidate) assertMayGraduate({ ...profile, latestEndedAs: await latestEndedAs(db, input.studentProfileId) })
+  if (!profile.candidate) assertMayGraduate({ ...profile, latest: await latestOf(db, input.studentProfileId) }, today)
   // The program is in the name: someone who continued to another program has two laporan under one NIM
   const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - ${profile.level.toUpperCase()} ${profile.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
   let result: { candidate: Candidate; replaced: string | null }
@@ -196,8 +203,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       // A graduate's laporan can be replaced too (the wrong PDF, or a file lost in Drive): only the file changes
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
       // Read after the lock, so a Selesai magang or its Batalkan that got the lock first is seen
-      if (!existing) assertMayGraduate({ ...locked, ...payment, latestEndedAs: await latestEndedAs(tx, locked.id) })
-      const today = witaDate(now)
+      if (!existing) assertMayGraduate({ ...locked, ...payment, latest: await latestOf(tx, locked.id) }, today)
       const becameLulus = !existing
 
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanUploadedAt: now, laporanUploadedById: actorId, updatedAt: new Date() }
@@ -218,7 +224,6 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
           let magangEndedId: string | null = null
           if (locked.status === 'training') {
             magangEndedId = await endMagangForStatus(tx, locked.id, today, 'selesai', laporanBeforePlace) ?? null
-            if (!magangEndedId) throw magangRequired('Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diselesaikan dengan laporan akhir. Data magangnya perlu diperbaiki dulu.')
             await recordAudit({
               actorId, action: 'magang.finished', entityType: 'student', entityId: locked.id,
               before: { status: locked.status, statusSince: locked.statusSince }, after: { status: 'lulus', statusSince: today, magang: 'selesai' }, ip: actor.ip,
@@ -278,14 +283,20 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
       if (record.magangEndedId) {
         // Training again on the same terms as Mulai magang: a pembimbing who is still an active dosen. Ganti pembimbing
         // does not reach a Lulus student, so the way through is Admin Sistem switching the dosen back on (ruling R15).
-        const [m] = await tx.update(magang).set({ endedOn: null, endedAs: null, updatedAt: new Date() }).where(eq(magang.id, record.magangEndedId)).returning({ supervisorId: magang.supervisorId })
+        const [m] = await tx.update(magang).set({ endedOn: null, endedAs: null, updatedAt: new Date() })
+          .where(and(eq(magang.id, record.magangEndedId), eq(magang.studentProfileId, locked.id))).returning({ supervisorId: magang.supervisorId })
+        // Only broken data gets here (the data check names it): another student's magang is never reopened
+        if (!m) throw new Error(`wisuda record ${record.id} names a magang that is not its student's`)
         const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId))
         await assertLecturer(tx, m.supervisorId, `Dosen pembimbing magangnya, ${dosen.name}, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu atau memberinya peran Dosen lagi, lalu coba lagi.`)
       }
       await tx.delete(graduationCandidates).where(eq(graduationCandidates.id, record.id))
       const back = { status: record.magangEndedId ? 'training' as const : 'in_house' as const, statusSince: record.statusSinceBefore }
       await tx.update(studentProfiles).set({ ...back, updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
-      await recordAudit({ actorId: actor.id, action: 'student.lulus_cancelled', entityType: 'student', entityId: locked.id, before: { status: 'lulus', laporanDriveId: record.laporanDriveId, laporanName: record.laporanName }, after: back, ip: actor.ip }, tx)
+      await recordAudit({
+        actorId: actor.id, action: 'student.lulus_cancelled', entityType: 'student', entityId: locked.id,
+        before: { status: 'lulus', laporanDriveId: record.laporanDriveId, laporanName: record.laporanName }, after: { ...back, magangReopened: record.magangEndedId }, ip: actor.ip,
+      }, tx)
       return record.laporanDriveId
     })
   } catch (err) {

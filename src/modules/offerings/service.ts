@@ -243,7 +243,7 @@ export const ClassOfferingDetail = ClassOffering.extend({
 }).openapi('ClassOfferingDetail')
 export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
 
-export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int() }).openapi('LecturerOption')
+export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int(), active: z.boolean() }).openapi('LecturerOption')
 
 const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
 const hhmm = (t: string) => t.slice(0, 5)
@@ -407,10 +407,11 @@ export async function deleteOffering(id: string, actor: Actor): Promise<void> {
   })
 }
 
-export async function listLecturers(q: { search?: string; page: number; pageSize: number }) {
+// Active dosen; with `all`, also those switched off, which Perbaiki may name on a magang that has ended
+export async function listLecturers(q: { search?: string; all?: '1'; page: number; pageSize: number }) {
   const term = q.search?.trim() ? `%${q.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
   const where = and(
-    eq(users.isActive, true),
+    q.all ? undefined : eq(users.isActive, true),
     exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))),
     term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
   )
@@ -418,6 +419,6 @@ export async function listLecturers(q: { search?: string; page: number; pageSize
   // Training students this dosen supervises: their ongoing magang
   // (its own sql inside the parentheses, so drizzle keeps users.id qualified in a select with no join)
   const supervising = sql<number>`(${sql`select count(*) from ${magang} where ${magang.supervisorId} = ${users.id} and ${magang.endedAs} is null`})`.mapWith(Number)
-  const items = await db.select({ id: users.id, name: users.name, email: users.email, supervising }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const items = await db.select({ id: users.id, name: users.name, email: users.email, supervising, active: users.isActive }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items, page: q.page, pageSize: q.pageSize, total }
 }

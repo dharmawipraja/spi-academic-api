@@ -58,7 +58,7 @@ export const MagangPlaceFix = z.object({
   from: StatusSince.optional(),
   // Selesai or Berhenti of an ended magang, on its last place only
   endedOn: StatusSince.optional(),
-  // The magang's pembimbing, an active dosen
+  // The magang's pembimbing: an active dosen while the magang runs; on one that has ended, any dosen, switched off or not
   supervisorId: z.uuid().optional(),
 }).strict().openapi('MagangPlaceFix')
 
@@ -109,7 +109,7 @@ const supervisorRoute = createRoute({
   path: '/supervisor',
   request: { body: { content: json(MagangSupervisorBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Training dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG)' },
+    200: { content: json(MagangBulkResult), description: 'Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Training dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG); yang sudah dibimbing dosen itu tidak berubah dan tidak dihitung' },
     400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
     ...authErrors,
     422: errors('Data tidak valid'),
@@ -122,9 +122,9 @@ const undoRoute = createRoute({
   path: '/undo',
   request: { body: { content: json(MagangUndoBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Mahasiswa yang langkah terakhirnya lain dilewati dan disebut di skipped (LANGKAH_BERUBAH)' },
-    400: errors('Pembimbing magang yang dibuka lagi bukan dosen aktif (NOT_A_LECTURER); tidak ada yang diubah'),
+    200: { content: json(MagangBulkResult), description: 'Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), pembimbing magang yang dibuka lagi bukan dosen aktif (PEMBIMBING_TIDAK_AKTIF), atau kembali dari Keluar padahal data lain mahasiswa itu berstatus In house, Training atau Cuti (PROGRAM_LAIN_AKTIF)' },
     ...authErrors,
+    409: errors('Bersamaan dengan pembatalan ini, data lain mahasiswa itu menjadi In house, Training atau Cuti (ANOTHER_PROFILE_ACTIVE); tidak ada yang diubah'),
     422: errors('Data tidak valid'),
   },
 })
@@ -136,7 +136,7 @@ const fixRoute = createRoute({
   request: { params: IdParam, body: { content: json(MagangPlaceFix), required: true } },
   responses: {
     204: { description: 'Data magang diperbaiki; tanggal status yang bersumber dari tanggal itu ikut berubah' },
-    400: errors('Tanggal tempat tidak setelah tempat sebelumnya atau tidak sebelum tempat berikutnya (PLACE_DATE_ORDER), magang berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START), tanggal selesai pada tempat yang tidak punya (NO_END_DATE), atau pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
+    400: errors('Tanggal tempat tidak setelah tempat sebelumnya atau tidak sebelum tempat berikutnya (PLACE_DATE_ORDER), tempat OJT sama dengan tempat sebelum atau sesudahnya (TEMPAT_SAMA), magang berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START), tanggal selesai pada tempat yang tidak punya (NO_END_DATE), atau pembimbing bukan dosen aktif untuk magang yang berjalan, atau bukan dosen untuk magang yang sudah berakhir (NOT_A_LECTURER)'),
     ...authErrors,
     404: errors('Tempat magang atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED)'),

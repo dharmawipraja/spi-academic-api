@@ -85,7 +85,9 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
   return lock ? q.for('no key update', { of: studentProfiles }) : q
 }
 
+// Counts what applyBulkStatus would do: it refuses Training as a target and leaves a Training student going to In house
 export async function previewBulkStatus(body: z.infer<typeof BulkStatusPreviewBody>): Promise<z.infer<typeof BulkStatusPreview>> {
+  if (body.status === 'training') throw useMulaiMagang()
   const rows = await targets(body.target, db, false)
   return {
     total: rows.length,

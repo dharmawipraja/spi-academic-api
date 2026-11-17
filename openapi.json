@@ -1562,13 +1562,17 @@
           },
           "supervising": {
             "type": "integer"
+          },
+          "active": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
           "email",
-          "supervising"
+          "supervising",
+          "active"
         ]
       },
       "MagangBulkResult": {
@@ -1577,11 +1581,20 @@
           "changed": {
             "type": "integer"
           },
+          "changedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "skipped": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
+                "id": {
+                  "type": "string"
+                },
                 "nim": {
                   "type": "string"
                 },
@@ -1596,11 +1609,14 @@
                     "TANGGAL_PINDAH",
                     "TEMPAT_SAMA",
                     "TANGGAL_SELESAI",
-                    "LANGKAH_BERUBAH"
+                    "LANGKAH_BERUBAH",
+                    "PEMBIMBING_TIDAK_AKTIF",
+                    "PROGRAM_LAIN_AKTIF"
                   ]
                 }
               },
               "required": [
+                "id",
                 "nim",
                 "name",
                 "reason"
@@ -1610,6 +1626,7 @@
         },
         "required": [
           "changed",
+          "changedIds",
           "skipped"
         ]
       },
@@ -8917,11 +8934,22 @@
             "required": false,
             "name": "search",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "all",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Daftar dosen aktif",
+            "description": "Daftar dosen aktif; dengan all=1 juga dosen yang sudah tidak aktif",
             "content": {
               "application/json": {
                 "schema": {
@@ -9227,7 +9255,7 @@
         },
         "responses": {
           "200": {
-            "description": "Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Training dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG)",
+            "description": "Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Training dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG); yang sudah dibimbing dosen itu tidak berubah dan tidak dihitung",
             "content": {
               "application/json": {
                 "schema": {
@@ -9301,7 +9329,7 @@
         },
         "responses": {
           "200": {
-            "description": "Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Mahasiswa yang langkah terakhirnya lain dilewati dan disebut di skipped (LANGKAH_BERUBAH)",
+            "description": "Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), pembimbing magang yang dibuka lagi bukan dosen aktif (PEMBIMBING_TIDAK_AKTIF), atau kembali dari Keluar padahal data lain mahasiswa itu berstatus In house, Training atau Cuti (PROGRAM_LAIN_AKTIF)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9311,7 +9339,7 @@
             }
           },
           "400": {
-            "description": "Pembimbing magang yang dibuka lagi bukan dosen aktif (NOT_A_LECTURER); tidak ada yang diubah",
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9332,6 +9360,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bersamaan dengan pembatalan ini, data lain mahasiswa itu menjadi In house, Training atau Cuti (ANOTHER_PROFILE_ACTIVE); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -9389,7 +9427,7 @@
             "description": "Data magang diperbaiki; tanggal status yang bersumber dari tanggal itu ikut berubah"
           },
           "400": {
-            "description": "Tanggal tempat tidak setelah tempat sebelumnya atau tidak sebelum tempat berikutnya (PLACE_DATE_ORDER), magang berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START), tanggal selesai pada tempat yang tidak punya (NO_END_DATE), atau pembimbing bukan dosen aktif (NOT_A_LECTURER)",
+            "description": "Tanggal tempat tidak setelah tempat sebelumnya atau tidak sebelum tempat berikutnya (PLACE_DATE_ORDER), tempat OJT sama dengan tempat sebelum atau sesudahnya (TEMPAT_SAMA), magang berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START), tanggal selesai pada tempat yang tidak punya (NO_END_DATE), atau pembimbing bukan dosen aktif untuk magang yang berjalan, atau bukan dosen untuk magang yang sudah berakhir (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11028,7 +11066,7 @@
         },
         "responses": {
           "200": {
-            "description": "Berapa mahasiswa yang akan berubah, per status sekarang",
+            "description": "Berapa mahasiswa yang akan berubah, per status sekarang; yang Training tidak dihitung bila tujuannya In house (dilewati, SEDANG_MAGANG)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11038,7 +11076,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang)",
             "content": {
               "application/json": {
                 "schema": {

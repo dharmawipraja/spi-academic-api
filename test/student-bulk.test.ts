@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, loginAs, makeStudent } from './helpers.ts'
+import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
 let cookie: string
@@ -135,6 +135,18 @@ test('Training is never set in bulk: Mulai magang starts it, and nobody changes'
   expect([res.status, (await res.json()).error.code]).toEqual([400, 'USE_MULAI_MAGANG'])
   expect(await statusOf(s.profileId)).toBe('cuti')
   expect(await audits()).toHaveLength(0)
+})
+
+test('the preview agrees with the apply: a Training row going to In house is skipped, and a Training target answers USE_MULAI_MAGANG', async () => {
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  const t = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ...placed })
+  const c = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  const target = { ids: [t.profileId, c.profileId] }
+  expect(await (await post('/preview', { target, status: 'in_house' })).json()).toEqual({ total: 2, byStatus: [{ status: 'training', count: 1 }, { status: 'cuti', count: 1 }], changing: 1 })
+  expect(await (await post('', { target, status: 'in_house' })).json()).toMatchObject({ changed: 1, skipped: [{ nim: '26FBS1001', reason: 'SEDANG_MAGANG' }] })
+  // The apply refuses Training as a target, so the count before it does too
+  const preview = await post('/preview', { target, status: 'training' })
+  expect([preview.status, (await preview.json()).error.code]).toEqual([400, 'USE_MULAI_MAGANG'])
 })
 
 test('students set to Keluar in bulk are signed out', async () => {

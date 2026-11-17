@@ -37,8 +37,9 @@ const counts = (facet: { value: string; count: number }[]) => Object.fromEntries
 const idOf = async (nim: string) => (await db.select({ id: studentProfiles.id }).from(studentProfiles).where(byNim(nim)))[0].id
 // Mulai magang for the In house students holding these NIMs
 const mulai = async (supervisorId: string, ojtPartnerId: string, ...nims: string[]) => {
-  const res = await call(app, 'POST', '/api/magang/start', { cookie, json: { target: { ids: await Promise.all(nims.map(idOf)) }, ojtPartnerId, supervisorId } })
-  expect(await res.json()).toEqual({ changed: nims.length, skipped: [] })
+  const ids = await Promise.all(nims.map(idOf))
+  const res = await call(app, 'POST', '/api/magang/start', { cookie, json: { target: { ids }, ojtPartnerId, supervisorId } })
+  expect(await res.json()).toEqual({ changed: nims.length, changedIds: [...ids].sort(), skipped: [] })
 }
 
 test('counts for one filter follow every other filter and the search', async () => {

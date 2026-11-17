@@ -126,8 +126,9 @@ const lecturerListRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery.extend({ search: z.string().optional() }) },
-  responses: { 200: { content: json(pageSchema(LecturerOption).openapi('LecturerPage')), description: 'Daftar dosen aktif' }, ...authErrors, 422: errors('Data tidak valid') },
+  // all=1 also lists the dosen switched off (active: false), for Perbaiki of a magang that has ended
+  request: { query: PaginationQuery.extend({ search: z.string().optional(), all: z.literal('1').optional() }) },
+  responses: { 200: { content: json(pageSchema(LecturerOption).openapi('LecturerPage')), description: 'Daftar dosen aktif; dengan all=1 juga dosen yang sudah tidak aktif' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 export const offeringRoutes = createRouter()

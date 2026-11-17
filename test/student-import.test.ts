@@ -367,17 +367,22 @@ test('import of a row back from the hotel takes an optional Mulai on or before S
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
   const back = { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' }
-  const bad = await run([
+  const rows = filled([
     inHouseRow('26FBS1001', { ...back, 'Mulai magang': '2026-10-21' }),
     inHouseRow('26FBS1002', { 'Mulai magang': '2026-08-01' }),
     inHouseRow('26FBS1003', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Mulai magang': '2026-08-01' }),
   ])
-  expect(bad.status).toBe(422)
-  expect(await errorsOf(bad)).toEqual([
-    { row: 2, column: 'Mulai magang', message: 'Mulai magang tidak boleh setelah Selesai magang.' },
-    { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
-    { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
-  ])
+  // The check staff run first answers what the import itself would
+  for (const dry of [true, false]) {
+    const bad = await upload(app, `/api/students/import${dry ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
+    expect(bad.status).toBe(422)
+    expect(await errorsOf(bad)).toEqual([
+      { row: 2, column: 'Mulai magang', message: 'Mulai magang tidak boleh setelah Selesai magang.' },
+      { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
+      { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
+    ])
+  }
+  expect(await db.select().from(studentProfiles)).toEqual([])
   const ok = await run([inHouseRow('26FBS1001', { ...back, 'Mulai magang': '2026-08-01' }), inHouseRow('26FBS1002', { ...back, 'Mulai magang': '2026-10-20' })])
   expect(await ok.json()).toMatchObject({ imported: 2 })
   expect([...(await ownerDb.execute(sql`select s.nim, m.started_on, m.ended_on from magang m join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])

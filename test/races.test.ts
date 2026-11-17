@@ -6,6 +6,7 @@ import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { fakeDrive } from './fake-drive.ts'
 
 const app = createApp()
 const N = Number(process.env.RACE_N ?? 4)
@@ -160,13 +161,49 @@ test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to ano
     const [from, to] = [await makeDosen({ name: `Dosen C${i}` }), await makeDosen({ name: `Dosen D${i}` })]
     const s = await makeStudent({ nim: `26FBS6${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: hotel.id, supervisorId: from.id })
     const dosen = await loginAs(app, from)
-    const [move, change] = await Promise.all([
-      call(app, 'POST', '/api/me/supervised-students/move', { cookie: dosen, json: { ids: [s.profileId], ojtPartnerId: next.id } }),
-      after(i, () => call(app, 'POST', '/api/magang/supervisor', { cookie: staff, json: { target: { ids: [s.profileId] }, supervisorId: to.id } })),
-    ])
-    expect([move.status, change.status], `${await move.clone().text()} ${await change.clone().text()}`).toEqual([200, 200])
+    const move = () => call(app, 'POST', '/api/me/supervised-students/move', { cookie: dosen, json: { ids: [s.profileId], ojtPartnerId: next.id } })
+    const change = () => call(app, 'POST', '/api/magang/supervisor', { cookie: staff, json: { target: { ids: [s.profileId] }, supervisorId: to.id } })
+    // Odd rounds hold the move back, even rounds the Ganti, so each gets to lock the student first
+    const [moved, changed] = await Promise.all(i % 2 ? [after(i, move), change()] : [move(), after(i, change)])
+    expect([moved.status, changed.status], `${await moved.clone().text()} ${await changed.clone().text()}`).toEqual([200, 200])
     // Whichever went first, the move never comes after the student had another pembimbing
     expect(await count(sql`select 1 from audit_logs m join audit_logs g on g.entity_id = m.entity_id
       where m.entity_id = ${s.profileId} and m.action = 'magang.moved' and g.action = 'magang.supervisor_changed' and m.id > g.id`)).toBe(0)
+    expect(await broken()).toEqual([])
   }
 }, TIMEOUT)
+
+// The two magang pairs above made certain: the other request runs while the laporan is on its way to Drive, after the
+// upload's first look and before its transaction
+const ended = (profileId: string) => ownerDb.execute(sql`select c.magang_ended_id, c.status_since_before, m.id as magang_id from graduation_candidates c
+  join magang m on m.student_profile_id = c.student_profile_id where c.student_profile_id = ${profileId}`)
+
+test('Selesai magang that lands during the upload: the laporan takes the returned student, and ends no magang itself', async () => {
+  const staff = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS5001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  fakeDrive.onUpload = async () => {
+    expect((await (await call(app, 'POST', '/api/magang/finish', { cookie: staff, json: { target: { ids: [s.profileId] }, on: '2026-10-20' } })).json()).changed).toBe(1)
+  }
+  const up = await upload(staff, s.profileId)
+  expect(up.status, await up.clone().text()).toBe(201)
+  expect(await lulusAfterSelesai(s.profileId)).toBe(1)
+  // Batalkan lulus will take them back to In house from the day they returned
+  expect([...(await ended(s.profileId))]).toMatchObject([{ magang_ended_id: null, status_since_before: '2026-10-20' }])
+  expect(await broken()).toEqual([])
+})
+
+test('Batalkan selesai magang that lands during the upload: the laporan ends the reopened magang', async () => {
+  const staff = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS5002', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  expect((await (await call(app, 'POST', '/api/magang/finish', { cookie: staff, json: { target: { ids: [s.profileId] }, on: '2026-10-20' } })).json()).changed).toBe(1)
+  fakeDrive.onUpload = async () => {
+    expect((await (await call(app, 'POST', '/api/magang/undo', { cookie: staff, json: { ids: [s.profileId], step: 'selesai' } })).json()).changed).toBe(1)
+  }
+  const up = await upload(staff, s.profileId)
+  expect(up.status, await up.clone().text()).toBe(201)
+  expect(await lulusAfterSelesai(s.profileId)).toBe(1)
+  // Batalkan lulus will reopen that magang and take them back to Training from Mulai
+  const [row] = [...(await ended(s.profileId))] as { magang_ended_id: string; status_since_before: string; magang_id: string }[]
+  expect(row).toMatchObject({ magang_ended_id: row.magang_id, status_since_before: '2026-02-01' })
+  expect(await broken()).toEqual([])
+})
