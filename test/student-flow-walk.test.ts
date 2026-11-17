@@ -100,6 +100,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       // Now and then from an earlier day, so a Cuti dated 2026-01-15 would end the magang before it began
       [10, 'mulai-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/start', { target: { ids }, ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id, ...(r() < 0.3 ? { since: '2026-02-01' } : {}) }) }],
+      // Now and then a day before Mulai, which is skipped and named; a Training student comes back In house otherwise
+      [6, 'finish-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
+        return post('/api/magang/finish', { target: { ids }, ...(r() < 0.3 ? { on: '2026-01-10' } : {}) }) }],
+      // Now and then a day on or before the current place's start, or the place the student is at already
+      [6, 'move-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
+        return post('/api/magang/move', { target: { ids }, ojtPartnerId: partner.id, ...(r() < 0.5 ? { on: pick(['2026-01-10', '2026-02-01', '2026-03-01'])! } : {}), ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+      [4, 'change-supervisor', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
+        return post('/api/magang/supervisor', { target: { ids }, supervisorId: pick([dosen1, dosen2])!.id }) }],
       // A form from before the magang records still sends Tempat OJT or pembimbing: refused, nothing changes
       [3, 'stale-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: dosen1.id }) }],
       // Kasir changes a student's figures, lunas half the time (paid up or overpaid; else part paid, no total yet, or the NIM

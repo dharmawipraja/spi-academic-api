@@ -35,7 +35,7 @@ test('a dosen lists only their own students in Training, without payment data', 
   const res = await call(app, 'GET', '/api/me/supervised-students', { cookie: await loginAs(app, me) })
   expect(res.status).toBe(200)
   expect(await res.json()).toEqual({
-    items: [{ id: mine.profileId, nim: '26FBS1001', name: 'Ayu', jurusan: { code: 'FBS', name: 'F&B Service + Bar & Barista' }, ojtPartner: { id: hotelA.id, name: 'Hotel A' } }],
+    items: [{ id: mine.profileId, nim: '26FBS1001', name: 'Ayu', jurusan: { code: 'FBS', name: 'F&B Service + Bar & Barista' }, ojtPartner: { id: hotelA.id, name: 'Hotel A' }, startedOn: null, placeSince: null }],
   })
 })
 

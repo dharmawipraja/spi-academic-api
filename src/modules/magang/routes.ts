@@ -5,7 +5,7 @@ import { authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import { BulkTarget } from '../students/bulk.ts'
-import { MagangBulkResult, startMagang } from './service.ts'
+import { MagangBulkResult, changeSupervisor, finishMagang, moveMagang, startMagang } from './service.ts'
 
 // The bodies live here, not in service.ts: the students module imports the magang service, and BulkTarget (from
 // students/bulk.ts) used at load time there would close an import cycle
@@ -18,6 +18,31 @@ export const MagangStartBody = z.object({
   // Mulai magang, a WITA day; today when left out
   since: StatusSince.optional(),
 }).openapi('MagangStartBody')
+
+export const MagangFinishBody = z.object({
+  target: BulkTarget,
+  // Selesai magang, a WITA day; today when left out
+  on: StatusSince.optional(),
+}).openapi('MagangFinishBody')
+
+export const MagangMoveBody = z.object({
+  target: BulkTarget,
+  // The new Tempat OJT
+  ojtPartnerId: z.uuid(),
+  // The day of the move, after the current place's start; today when left out
+  on: StatusSince.optional(),
+  // A new pembimbing with the move; an active dosen
+  supervisorId: z.uuid().optional(),
+}).openapi('MagangMoveBody')
+
+export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).openapi('MagangSupervisorBody')
+
+// A dosen moves their own students only: ids of anyone else are dropped without a word
+export const SupervisedMoveBody = z.object({
+  ids: z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda'),
+  ojtPartnerId: z.uuid(),
+  on: StatusSince.optional(),
+}).openapi('SupervisedMoveBody')
 
 const common = { tags: ['magang'], security, middleware: allow('staf_akademik') }
 
@@ -35,8 +60,79 @@ const startRoute = createRoute({
   },
 })
 
+const finishRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/finish',
+  request: { body: { content: json(MagangFinishBody), required: true } },
+  responses: {
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training selesai magang (Selesai) dan kembali In house pada hari itu; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, atau TANGGAL_SELESAI bila sebelum Mulai)' },
+    ...authErrors,
+    422: errors('Data tidak valid'),
+  },
+})
+
+const moveRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/move',
+  request: { body: { content: json(MagangMoveBody), required: true } },
+  responses: {
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training pindah ke tempat OJT baru pada hari itu dan tetap Training; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)' },
+    400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
+    ...authErrors,
+    404: errors('Mitra (tempat OJT) tidak ditemukan'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+const supervisorRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/supervisor',
+  request: { body: { content: json(MagangSupervisorBody), required: true } },
+  responses: {
+    200: { content: json(MagangBulkResult), description: 'Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Training dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG)' },
+    400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
+    ...authErrors,
+    422: errors('Data tidak valid'),
+  },
+})
+
+const supervisedMoveRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'post',
+  path: '/supervised-students/move',
+  request: { body: { content: json(SupervisedMoveBody), required: true } },
+  responses: {
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training bimbingan dosen ini pindah ke tempat OJT baru; mahasiswa lain (bukan bimbingannya atau bukan Training) dilewati tanpa disebut, kecuali tempat sama atau tanggal tidak setelah awal tempat sekarang' },
+    ...authErrors,
+    404: errors('Mitra (tempat OJT) tidak ditemukan'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 export const magangRoutes = createRouter()
   .openapi(startRoute, async (c) => {
     const { target, ...input } = c.req.valid('json')
     return c.json(await startMagang(target, input, actorOf(c)), 200)
+  })
+  .openapi(finishRoute, async (c) => {
+    const { target, ...input } = c.req.valid('json')
+    return c.json(await finishMagang(target, input, actorOf(c)), 200)
+  })
+  .openapi(moveRoute, async (c) => {
+    const { target, ...input } = c.req.valid('json')
+    return c.json(await moveMagang(target, input, actorOf(c)), 200)
+  })
+  .openapi(supervisorRoute, async (c) => {
+    const { target, ...input } = c.req.valid('json')
+    return c.json(await changeSupervisor(target, input, actorOf(c)), 200)
+  })
+
+// Mounted under /me beside the student routes, so the dosen's own page keeps one prefix
+export const magangMeRoutes = createRouter()
+  .openapi(supervisedMoveRoute, async (c) => {
+    const { ids, ...input } = c.req.valid('json')
+    return c.json(await moveMagang({ ids }, input, actorOf(c), c.get('user').id), 200)
   })

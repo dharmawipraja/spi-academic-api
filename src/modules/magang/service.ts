@@ -88,3 +88,115 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
     throw mapPgError(err)
   }
 }
+
+/** The ongoing magang of each profile with its current place (the latest by day; the first place has none) */
+async function ongoingOf(tx: DbOrTx, profileIds: string[]) {
+  const out = new Map<string, { id: string; startedOn: string | null; supervisorId: string; partnerId: string; since: string | null }>()
+  if (!profileIds.length) return out
+  const rows = await tx.select({ profileId: magang.studentProfileId, id: magang.id, startedOn: magang.startedOn, supervisorId: magang.supervisorId })
+    .from(magang).where(and(inArray(magang.studentProfileId, profileIds), isNull(magang.endedAs)))
+  const places = await tx.select({ magangId: magangPlaces.magangId, partnerId: magangPlaces.partnerId, since: magangPlaces.since })
+    .from(magangPlaces).where(inArray(magangPlaces.magangId, rows.map((r) => r.id))).orderBy(sql`${magangPlaces.since} desc nulls last`)
+  for (const r of rows) {
+    const place = places.find((p) => p.magangId === r.id)
+    if (place) out.set(r.profileId, { id: r.id, startedOn: r.startedOn, supervisorId: r.supervisorId, partnerId: place.partnerId, since: place.since })
+  }
+  return out
+}
+
+/**
+ * Selesai magang: each Training student's ongoing magang ends as Selesai on `on` (today when left out) and the student
+ * is In house from that day. Kelas and classes stay as they are. Anyone else, or a day before Mulai, is skipped and named.
+ */
+export async function finishMagang(target: BulkTarget, input: { on?: string }, actor: Actor): Promise<MagangBulkResult> {
+  const on = input.on ?? witaDate(new Date())
+  try {
+    return await db.transaction(async (tx) => {
+      const rows = await targets(target, tx, true)
+      const current = await ongoingOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
+      const skipped: MagangSkip[] = skip(rows.filter((r) => !current.has(r.id)), 'TIDAK_SEDANG_MAGANG')
+      const early = rows.filter((r) => current.has(r.id) && current.get(r.id)!.startedOn !== null && on < current.get(r.id)!.startedOn!)
+      skipped.push(...skip(early, 'TANGGAL_SELESAI'))
+      const finishing = rows.filter((r) => current.has(r.id) && !early.includes(r))
+      for (const r of finishing) {
+        await tx.update(magang).set({ endedOn: on, endedAs: 'selesai', updatedAt: new Date() }).where(eq(magang.id, current.get(r.id)!.id))
+        await tx.update(studentProfiles).set({ status: 'in_house', statusSince: on, updatedAt: new Date() }).where(eq(studentProfiles.id, r.id))
+        await recordAudit({
+          actorId: actor.id, action: 'magang.finished', entityType: 'student', entityId: r.id,
+          before: { status: r.status, statusSince: r.statusSince }, after: { status: 'in_house', statusSince: on, magang: 'selesai' }, ip: actor.ip,
+        }, tx)
+      }
+      return { changed: finishing.length, skipped }
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+/**
+ * Pindah tempat: a new place from `on` (today when left out), optionally under a new pembimbing; the student stays Training.
+ * With `supervisorOf`, only that dosen's Training students are in scope and the rest are dropped without a word, so a dosen
+ * is never told another dosen's student's NIM or name.
+ */
+export async function moveMagang(
+  target: BulkTarget, input: { ojtPartnerId: string; on?: string; supervisorId?: string }, actor: Actor, supervisorOf?: string,
+): Promise<MagangBulkResult> {
+  const on = input.on ?? witaDate(new Date())
+  try {
+    return await db.transaction(async (tx) => {
+      await assertPartner(tx, input.ojtPartnerId)
+      if (input.supervisorId) await assertLecturer(tx, input.supervisorId)
+      const scope = supervisorOf ? and(eq(studentProfiles.supervisorId, supervisorOf), eq(studentProfiles.status, 'training')) : undefined
+      const rows = await targets(target, tx, true, scope)
+      const current = await ongoingOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
+      const skipped: MagangSkip[] = skip(rows.filter((r) => !current.has(r.id)), 'TIDAK_SEDANG_MAGANG')
+      const moving = []
+      const same = [], early = []
+      for (const r of rows.filter((r) => current.has(r.id))) {
+        const c = current.get(r.id)!
+        const start = c.since ?? c.startedOn
+        if (c.partnerId === input.ojtPartnerId) same.push(r)
+        else if (start !== null && on <= start) early.push(r)
+        else moving.push(r)
+      }
+      skipped.push(...skip(same, 'TEMPAT_SAMA'), ...skip(early, 'TANGGAL_PINDAH'))
+      for (const r of moving) {
+        const c = current.get(r.id)!
+        await tx.insert(magangPlaces).values({ magangId: c.id, partnerId: input.ojtPartnerId, since: on })
+        if (input.supervisorId) await tx.update(magang).set({ supervisorId: input.supervisorId, updatedAt: new Date() }).where(eq(magang.id, c.id))
+        await recordAudit({
+          actorId: actor.id, action: 'magang.moved', entityType: 'student', entityId: r.id,
+          before: { ojtPartnerId: c.partnerId, supervisorId: c.supervisorId },
+          after: { ojtPartnerId: input.ojtPartnerId, supervisorId: input.supervisorId ?? c.supervisorId, since: on }, ip: actor.ip,
+        }, tx)
+      }
+      await syncMirror(tx, moving.map((r) => r.id))
+      return { changed: moving.length, skipped }
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+/** Ganti pembimbing: the ongoing magang of each Training student gets the new dosen, in place */
+export async function changeSupervisor(target: BulkTarget, input: { supervisorId: string }, actor: Actor): Promise<MagangBulkResult> {
+  try {
+    return await db.transaction(async (tx) => {
+      await assertLecturer(tx, input.supervisorId)
+      const rows = await targets(target, tx, true)
+      const current = await ongoingOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
+      const changing = rows.filter((r) => current.has(r.id))
+      for (const r of changing) {
+        await tx.update(magang).set({ supervisorId: input.supervisorId, updatedAt: new Date() }).where(eq(magang.id, current.get(r.id)!.id))
+        await recordAudit({
+          actorId: actor.id, action: 'magang.supervisor_changed', entityType: 'student', entityId: r.id,
+          before: { supervisorId: current.get(r.id)!.supervisorId }, after: { supervisorId: input.supervisorId }, ip: actor.ip,
+        }, tx)
+      }
+      await syncMirror(tx, changing.map((r) => r.id))
+      return { changed: changing.length, skipped: skip(rows.filter((r) => !current.has(r.id)), 'TIDAK_SEDANG_MAGANG') }
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}

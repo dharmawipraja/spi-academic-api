@@ -3,6 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { magangStartedOnSql, placeSinceSql } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles, students } from './schema.ts'
 
@@ -14,6 +15,9 @@ export const SupervisedStudents = z.object({
     name: z.string(),
     jurusan: z.object({ code: z.string(), name: z.string() }),
     ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
+    // The magang's Mulai, and the day the student moved to the current place (null for the first place)
+    startedOn: z.string().nullable(),
+    placeSince: z.string().nullable(),
   })),
 }).openapi('SupervisedStudents')
 export type SupervisedStudents = z.infer<typeof SupervisedStudents>
@@ -22,7 +26,7 @@ export type SupervisedStudents = z.infer<typeof SupervisedStudents>
 export async function mySupervisedStudents(userId: string): Promise<SupervisedStudents> {
   const items = await db
     // A left join gives { id: null, name: null } when there is no partner; drizzle reads that as null
-    .select({ id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, ojtPartner: { id: partners.id, name: partners.name } })
+    .select({ id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, ojtPartner: { id: partners.id, name: partners.name }, startedOn: magangStartedOnSql, placeSince: placeSinceSql })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))

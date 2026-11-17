@@ -6,7 +6,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
@@ -19,7 +19,7 @@ const PAST = '2026-01-10T02:00:00.000Z'
 const FUTURE = '2099-06-12T01:00:00.000Z'
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 
-type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; termId?: string; kelasA?: string; kelasB?: string; newProfileId?: string }
+type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string; termId?: string; kelasA?: string; kelasB?: string; newProfileId?: string }
 
 async function ok(res: Response | Promise<Response>, step: string): Promise<Response> {
   const r = await res
@@ -42,9 +42,11 @@ async function build(state: State): Promise<Ctx> {
   const partnerA = await makePartner('Hotel A')
   const partnerB = await makePartner('Hotel B')
   const own = await makeDosen({ name: 'Dosen Pembimbing' })
-  const placed = { ojtPartnerId: partnerA.id, supervisorId: own.id }
+  const other = await makeDosen({ name: 'Dosen Lain' })
+  // A Mulai the move and finish rows can go before
+  const placed = { ojtPartnerId: partnerA.id, supervisorId: own.id, statusSince: '2026-09-01' }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
-  const studying = state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
+  const studying = state === 'returned' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -60,7 +62,9 @@ async function build(state: State): Promise<Ctx> {
     ...(state === 'training_unpaid' ? { outstandingBalance: 500 } : {}),
   })
   if (state === 'cuti' || state === 'keluar') await ownerDb.execute(sql`update student_profiles set status_reason = 'Alasan awal' where id = ${s.profileId}`)
-  const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id }
+  const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
+  if (state === 'returned') await ok(call(app, 'POST', '/api/magang/finish', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'selesai magang')
+  if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
   if (state === 'training_round_open') ctx.roundId = (await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: FUTURE })).id
   if (kelas) {
     Object.assign(ctx, { termId: kelas.term.id, kelasA: kelas.a.id, kelasB: kelas.b.id })
@@ -115,6 +119,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
         : call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { status: a.to, statusReason: reason, statusSince: since } })
     }
     case 'mulai_magang': return post('/api/magang/start', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, supervisorId: (await q(sql`select id from users where name = 'Dosen Pembimbing'`))[0].id })
+    case 'selesai_magang': return post('/api/magang/finish', { target: { ids: [c.profileId] } })
+    case 'pindah_tempat': return post('/api/magang/move', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, ...(a.on ? { on: '2026-08-01' } : {}) })
+    case 'ganti_pembimbing': return post('/api/magang/supervisor', { target: { ids: [c.profileId] }, supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id })
+    case 'pindah_by_dosen': return call(app, 'POST', '/api/me/supervised-students/move', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: { ids: [c.profileId], ojtPartnerId: c.partnerB } })
     case 'upload': return upload(c.staf, c.profileId)
     case 'batalkan_lulus': return post('/api/graduation-candidates/cancel-lulus', { studentProfileId: c.profileId })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) })

@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { studentProfiles } from '../students/schema.ts'
-import { magang } from './schema.ts'
+import { magang, magangPlaces } from './schema.ts'
 
 // The Magang page's three lists: Belum magang, Sedang magang, Menunggu laporan
 export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan'] as const
@@ -16,6 +16,9 @@ const latest = (column: AnyPgColumn) =>
 
 export const magangStartedOnSql: SQL<string | null> = latest(magang.startedOn)
 export const magangEndedOnSql: SQL<string | null> = latest(magang.endedOn)
+
+// The day the student moved to the latest magang's current place; null for its first place
+export const placeSinceSql: SQL<string | null> = sql<string | null>`(select ${magangPlaces.since} from ${magangPlaces} where ${magangPlaces.magangId} = (select ${magang.id} from ${magang} where ${magang.studentProfileId} = ${studentProfiles.id} order by ${magang.createdAt} desc limit 1) order by ${magangPlaces.since} desc nulls last limit 1)`
 
 // Only an In house or Training entry is in a list, so a Lulus or Naik program entry never shows. Literals are inline
 // because a bound value would break a GROUP BY on it (as wisudaStatusSql).

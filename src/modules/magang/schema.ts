@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, date, pgEnum, pgTable, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { check, date, index, pgEnum, pgTable, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
@@ -24,6 +24,8 @@ export const magang = pgTable('magang', {
 }, (t) => [
   check('magang_end_pair', sql`(${t.endedOn} is null) = (${t.endedAs} is null)`),
   check('magang_dates_order', sql`${t.startedOn} is null or ${t.endedOn} is null or ${t.endedOn} >= ${t.startedOn}`),
+  // The latest magang of a profile, read per row by the list, facets, sorts and syncMirror
+  index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
   uniqueIndex('magang_one_ongoing').on(t.studentProfileId).where(sql`${t.endedAs} is null`),
 ])
 

@@ -253,6 +253,13 @@
       "when": 1794898504666,
       "tag": "0035_magang",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1794901460585,
+      "tag": "0036_lame_hannibal_king",
+      "breakpoints": true
     }
   ]
 }
