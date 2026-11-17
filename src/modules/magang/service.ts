@@ -9,7 +9,7 @@ import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
 import { studentProfiles } from '../students/schema.ts'
-import { assertLecturer, mapPgError } from '../students/service.ts'
+import { assertLecturer, beforeMagangStart, mapPgError } from '../students/service.ts'
 import { magang, magangPlaces } from './schema.ts'
 
 // Why a student a bulk magang action reached was left as they were
@@ -56,7 +56,11 @@ export async function insertMagang(tx: DbOrTx, m: {
 
 /** A Training student going Cuti or Keluar: the ongoing magang ends as Berhenti on the status day */
 export async function endMagangForStatus(tx: DbOrTx, profileId: string, on: string): Promise<void> {
-  // A day before Mulai fails magang_dates_order, which mapPgError answers as BEFORE_MAGANG_START
+  // A day before Mulai fails magang_dates_order, which mapPgError answers as BEFORE_MAGANG_START; a day before the
+  // current place began is the same refusal, which only this check can make (the place is in another table)
+  const [late] = await tx.select({ since: sql<string | null>`max(${magangPlaces.since})` }).from(magangPlaces).innerJoin(magang, eq(magang.id, magangPlaces.magangId))
+    .where(and(eq(magang.studentProfileId, profileId), isNull(magang.endedAs)))
+  if (late?.since && on < late.since) throw beforeMagangStart()
   await tx.update(magang).set({ endedOn: on, endedAs: 'berhenti', updatedAt: new Date() }).where(and(eq(magang.studentProfileId, profileId), isNull(magang.endedAs)))
 }
 
@@ -106,7 +110,7 @@ async function ongoingOf(tx: DbOrTx, profileIds: string[]) {
 
 /**
  * Selesai magang: each Training student's ongoing magang ends as Selesai on `on` (today when left out) and the student
- * is In house from that day. Kelas and classes stay as they are. Anyone else, or a day before Mulai, is skipped and named.
+ * is In house from that day. Kelas and classes stay as they are. Anyone else, or a day before the current place began (Mulai for the first), is skipped and named.
  */
 export async function finishMagang(target: BulkTarget, input: { on?: string }, actor: Actor): Promise<MagangBulkResult> {
   const on = input.on ?? witaDate(new Date())
@@ -115,7 +119,7 @@ export async function finishMagang(target: BulkTarget, input: { on?: string }, a
       const rows = await targets(target, tx, true)
       const current = await ongoingOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
       const skipped: MagangSkip[] = skip(rows.filter((r) => !current.has(r.id)), 'TIDAK_SEDANG_MAGANG')
-      const early = rows.filter((r) => current.has(r.id) && current.get(r.id)!.startedOn !== null && on < current.get(r.id)!.startedOn!)
+      const early = rows.filter((r) => current.has(r.id) && (current.get(r.id)!.since ?? current.get(r.id)!.startedOn) !== null && on < (current.get(r.id)!.since ?? current.get(r.id)!.startedOn)!)
       skipped.push(...skip(early, 'TANGGAL_SELESAI'))
       const finishing = rows.filter((r) => current.has(r.id) && !early.includes(r))
       for (const r of finishing) {

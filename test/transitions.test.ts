@@ -119,7 +119,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
         : call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { status: a.to, statusReason: reason, statusSince: since } })
     }
     case 'mulai_magang': return post('/api/magang/start', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, supervisorId: (await q(sql`select id from users where name = 'Dosen Pembimbing'`))[0].id })
-    case 'selesai_magang': return post('/api/magang/finish', { target: { ids: [c.profileId] } })
+    case 'selesai_magang': return post('/api/magang/finish', { target: { ids: [c.profileId] }, ...(a.on ? { on: '2026-09-15' } : {}) })
     case 'pindah_tempat': return post('/api/magang/move', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, ...(a.on ? { on: '2026-08-01' } : {}) })
     case 'ganti_pembimbing': return post('/api/magang/supervisor', { target: { ids: [c.profileId] }, supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id })
     case 'pindah_by_dosen': return call(app, 'POST', '/api/me/supervised-students/move', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: { ids: [c.profileId], ojtPartnerId: c.partnerB } })

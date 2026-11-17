@@ -344,3 +344,25 @@ test('changeSupervisor updates the ongoing magang and the mirror', async () => {
   const off = await post('/api/magang/supervisor', { target: { ids: [s.profileId] }, supervisorId: (await makeDosen({ isActive: false })).id })
   expect([off.status, (await off.json()).error.code]).toEqual([400, 'NOT_A_LECTURER'])
 })
+
+test('finish refuses a day before the current place began, and accepts the day it began', async () => {
+  const s = await training()
+  const b = await makePartner('Hotel B')
+  const target = { ids: [s.profileId] }
+  await post('/api/magang/move', { target, ojtPartnerId: b.id, on: '2026-10-10' })
+  expect(await (await post('/api/magang/finish', { target, on: '2026-09-15' })).json()).toEqual({ changed: 0, skipped: [{ nim: '26FBS1001', name: 'Test User', reason: 'TANGGAL_SELESAI' }] })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training' })
+  expect((await magangOf(s.profileId))[0].ended_as).toBeNull()
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.finished'))).toEqual([])
+  expect(await (await post('/api/magang/finish', { target, on: '2026-10-10' })).json()).toEqual({ changed: 1, skipped: [] })
+  expect((await magangOf(s.profileId))[0]).toMatchObject({ ended_on: '2026-10-10', ended_as: 'selesai' })
+})
+
+test('Cuti dated before the current place began is refused like before Mulai', async () => {
+  const s = await training()
+  const b = await makePartner('Hotel B')
+  await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: b.id, on: '2026-10-10' })
+  const res = await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-09-15' })
+  expect([res.status, (await res.json()).error.code]).toEqual([400, 'BEFORE_MAGANG_START'])
+  expect((await profile(s.profileId)).status).toBe('training')
+})

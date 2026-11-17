@@ -23,7 +23,7 @@ export type State =
 
 export type Action =
   | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean }
-  | { do: 'mulai_magang' } | { do: 'selesai_magang' } | { do: 'pindah_tempat'; on?: 'before_start' } | { do: 'ganti_pembimbing' } | { do: 'pindah_by_dosen'; whose: 'own' | 'other' } | { do: 'upload' } | { do: 'batalkan_lulus' }
+  | { do: 'mulai_magang' } | { do: 'selesai_magang'; on?: 'before_move' } | { do: 'pindah_tempat'; on?: 'before_start' } | { do: 'ganti_pembimbing' } | { do: 'pindah_by_dosen'; whose: 'own' | 'other' } | { do: 'upload' } | { do: 'batalkan_lulus' }
   | { do: 'wisuda'; action: 'tandai_bayar' | 'tetapkan_wisuda' | 'batalkan_wisuda' | 'tidak_ikut' | 'batalkan_tidak_ikut' }
   | { do: 'keluarkan' } | { do: 'batal_keluar_wisuda' } | { do: 'tutup' }
   | { do: 'alumni'; to: 'landbase' | null; tomorrow?: boolean } | { do: 'batalkan_lanjut' } | { do: 'lanjut_program'; level?: Level; jurusan?: 'FBS' | 'HK' } | { do: 'ubah_program' }
@@ -73,6 +73,7 @@ export const ROWS: Row[] = [
   { situasi: 'Training', aksi: 'Pindah tempat ke Hotel B', oleh: STAF, hasil: 'Tetap Training dan magang yang sama; tempat baru dari hari itu', source: 'MW17§5', state: 'training', action: { do: 'pindah_tempat' }, allowed: true, to: { study: 'training', ojt: 'Hotel B', magang: 'ongoing:Hotel B', places: 2 } },
   { situasi: 'Training', aksi: 'Pindah tempat bertanggal sebelum Mulai', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: tanggal pindah harus setelah awal tempat sekarang', source: 'MW17§5', state: 'training', action: { do: 'pindah_tempat', on: 'before_start' }, allowed: false, answer: 'skipped:TANGGAL_PINDAH' },
   { situasi: 'Training sudah pindah ke Hotel B', aksi: 'Pindah tempat ke Hotel B', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: sudah di tempat itu', source: 'MW17§5', state: 'training_moved', action: { do: 'pindah_tempat' }, allowed: false, answer: 'skipped:TEMPAT_SAMA' },
+  { situasi: 'Training sudah pindah ke Hotel B', aksi: 'Selesai magang bertanggal sebelum pindah', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: magang tidak bisa berakhir sebelum tempat sekarang dimulai', source: 'MW17§5', state: 'training_moved', action: { do: 'selesai_magang', on: 'before_move' }, allowed: false, answer: 'skipped:TANGGAL_SELESAI' },
   { situasi: 'Training sudah pindah ke Hotel B', aksi: 'Selesai magang', oleh: STAF, hasil: 'Menjadi In house; magangnya Selesai di tempat terakhir dengan kedua tempat tercatat', source: 'MW17§5', state: 'training_moved', action: { do: 'selesai_magang' }, allowed: true, to: { study: 'in_house', magang: 'selesai:Hotel B', places: 2 } },
   { situasi: 'Training', aksi: 'Ganti pembimbing', oleh: STAF, hasil: 'Magang yang berjalan memakai pembimbing baru; tempat dan status tetap', source: 'MW17§5', state: 'training', action: { do: 'ganti_pembimbing' }, allowed: true, to: { study: 'training', ojt: 'Hotel A', magang: 'ongoing:Hotel A', places: 1 } },
   { situasi: 'In house', aksi: 'Ganti pembimbing', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: hanya mahasiswa Training', source: 'MW17§5', state: 'in_house', action: { do: 'ganti_pembimbing' }, allowed: false, answer: 'skipped:TIDAK_SEDANG_MAGANG' },

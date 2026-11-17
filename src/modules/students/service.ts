@@ -127,7 +127,7 @@ export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Statu
 const useSelesaiMagang = () => new AppError(400, 'USE_SELESAI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Selesai magang di kartu Magang atau halaman Magang.')
 // Sent by a client from before the magang records; refused rather than dropped, so it never seems saved
 const placementFieldsGone = () => new AppError(400, 'PLACEMENT_FIELDS_GONE', 'Tempat OJT dan pembimbing diatur lewat Magang.')
-const beforeMagangStart = () => new AppError(400, 'BEFORE_MAGANG_START', 'Magang tidak bisa berakhir sebelum Mulai-nya. Pilih tanggal pada atau setelah Mulai magang.')
+export const beforeMagangStart = () => new AppError(400, 'BEFORE_MAGANG_START', 'Magang tidak bisa berakhir sebelum Mulai-nya. Pilih tanggal pada atau setelah Mulai magang.')
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
