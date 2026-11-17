@@ -774,6 +774,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
   { key: 'ojtPartner', header: 'Tempat OJT', example: '', note: 'Boleh kosong. Nama mitra persis seperti di halaman Mitra; mitranya harus sudah ada.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Boleh kosong. Nama dosen persis seperti di halaman Pegawai; dosennya harus sudah ada dan aktif.' },
+  { key: 'magangStart', header: 'Mulai magang', example: '', text: true, note: 'Boleh kosong. Untuk status Training, atau In house yang sudah selesai magang, bersama Tempat OJT dan Dosen pembimbing; ditulis TTTT-BB-HH. Untuk Training menjadi Sejak-nya.' },
   { key: 'magangEnd', header: 'Selesai magang', example: '', text: true, note: 'Boleh kosong. Hanya untuk status In house yang sudah selesai magang, bersama Tempat OJT dan Dosen pembimbing; ditulis TTTT-BB-HH, contoh 2026-10-20, dan menjadi Sejak-nya.' },
 ]
 
@@ -795,6 +796,7 @@ const RowSchema = z.object({
   label: z.string().trim().toUpperCase().min(1).optional(),
   ojtPartner: Name.optional(),
   supervisor: Name.optional(),
+  magangStart: StatusSince.optional(),
   magangEnd: StatusSince.optional(),
 })
 
@@ -848,7 +850,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const partnerIdsByName = idsByName(valid.some((v) => v.data.ojtPartner) ? await db.select({ id: partners.id, name: partners.name }).from(partners) : [])
   // Asked once, before the rows, on a check too: staff see which NIMs kasir doesn't know before they confirm
   const kasir = await kasirAccounts()
-  const targets: (StudentFields & Figures & { placement: { ojtPartnerId: string; supervisorId: string; endedOn?: string } | null })[] = []
+  const targets: (StudentFields & Figures & { placement: { ojtPartnerId: string; supervisorId: string; startedOn: string | null; endedOn?: string } | null })[] = []
   for (const { row, data } of valid) {
     if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
       extra.push({ row, column: header('cameFrom'), message: cameFromNotLower().message })
@@ -909,14 +911,27 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       extra.push({ row, column: header('statusSince'), message: 'Sejak harus sama dengan Selesai magang, atau dikosongkan.' })
       continue
     }
+    if (data.magangStart && data.status !== 'training' && !data.magangEnd) {
+      extra.push({ row, column: header('magangStart'), message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' })
+      continue
+    }
+    if (data.magangStart && data.magangEnd && data.magangStart > data.magangEnd) {
+      extra.push({ row, column: header('magangStart'), message: 'Mulai magang tidak boleh setelah Selesai magang.' })
+      continue
+    }
+    // A Training row's Sejak is its magang's Mulai: one of the two may be left out
+    if (data.magangStart && data.status === 'training' && data.statusSince && data.statusSince !== data.magangStart) {
+      extra.push({ row, column: header('statusSince'), message: 'Sejak harus sama dengan Mulai magang, atau dikosongkan.' })
+      continue
+    }
     if (isAway(data.status) && !data.statusReason) {
       extra.push({ row, column: header('statusReason'), message: STATUS_REASON_REQUIRED })
       continue
     }
     // A blank Sejak stays empty: the sheet often holds old data whose day nobody knows
-    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null,
+    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null,
       // Training keeps them on its ongoing magang, an In house row with Selesai magang on one that ended; the other statuses leave them out
-      placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId! } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, endedOn: data.magangEnd } : null })
+      placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? data.statusSince ?? null } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? null, endedOn: data.magangEnd } : null })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
   const warnings = kasir
@@ -931,9 +946,9 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       for (const id of [...new Set(targets.flatMap((t) => (t.placement ? [t.placement.supervisorId] : [])))].sort()) await assertLecturer(tx, id)
       for (const t of targets) {
         const id = await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
-        // Training: Mulai is the row's Sejak, unknown when that is empty. An ended one has no known Mulai.
+        // Mulai is the row's Mulai magang, or Sejak for Training; unknown when the sheet has neither
         const { placement } = t
-        if (placement) await insertMagang(tx, { profileId: id, supervisorId: placement.supervisorId, partnerId: placement.ojtPartnerId, startedOn: placement.endedOn ? null : t.statusSince, ...(placement.endedOn && { endedOn: placement.endedOn, endedAs: 'selesai' as const }) })
+        if (placement) await insertMagang(tx, { profileId: id, supervisorId: placement.supervisorId, partnerId: placement.ojtPartnerId, startedOn: placement.startedOn, ...(placement.endedOn && { endedOn: placement.endedOn, endedAs: 'selesai' as const }) })
       }
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
     })

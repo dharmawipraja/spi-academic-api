@@ -30,6 +30,10 @@ export const RULES: Rule[] = [
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
     select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id
     where (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> (p.study_status = 'training')::int` },
+  // Training's Sejak is the ongoing magang's Mulai; IS DISTINCT FROM, so an unknown Sejak matches an unknown Mulai
+  { name: 'a Training profile whose Sejak isn\'t its magang\'s Mulai', broken: sql`
+    select s.nim from student_profiles p join students s on s.id = p.student_id join magang m on m.student_profile_id = p.id and m.ended_as is null
+    where p.study_status = 'training' and p.status_since is distinct from m.started_on` },
   // Batalkan lulus reopens the magang a laporan ended, so it must be that student's, and still Selesai
   { name: 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai', broken: sql`
     select c.id from graduation_candidates c join magang m on m.id = c.magang_ended_id
@@ -41,9 +45,10 @@ export const RULES: Rule[] = [
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where pl.since <= m.started_on` },
   { name: 'a magang place that starts after its magang\'s ended_on', broken: sql`
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.since > m.ended_on` },
-  { name: 'a magang or place date after today or before 2000', broken: sql`
+  // The year-2000 floor is a table constraint
+  { name: 'a magang or place date after today', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id
-    where greatest(m.started_on, m.ended_on, pl.since) > (now() at time zone 'Asia/Makassar')::date or least(m.started_on, m.ended_on, pl.since) < '2000-01-01'` },
+    where greatest(m.started_on, m.ended_on, pl.since) > (now() at time zone 'Asia/Makassar')::date` },
   { name: 'a reason kept on a status that is not Cuti or Keluar', broken: sql`
     select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id where p.status_reason is not null and p.study_status not in ('cuti', 'keluar')` },
   { name: 'Lulus with no day', broken: sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'lulus' and p.status_since is null` },

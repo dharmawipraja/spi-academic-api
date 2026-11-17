@@ -10,6 +10,7 @@ import { files } from '../src/modules/files/schema.ts'
 import { magang } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
+import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
 import { tuitionLunas } from '../src/modules/graduation/status.ts'
@@ -413,14 +414,22 @@ test('a payment taken back during the upload is refused and the file is trashed'
   expect((await profile(s.profileId)).status).toBe('training')
 })
 
-test('a graduate from before wisuda records existed gets one with a laporan, and stays Lulus as they were', async () => {
+test('cancel lulus restores an unknown Training Sejak as unknown', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await send(await cookieFor(app), s.profileId)
+  expect((await cancel(s.profileId)).status).toBe(204)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: null })
+  expect(await magangOf(s.profileId)).toMatchObject([{ startedOn: null, endedOn: null, endedAs: null }])
+})
+
+test('a Lulus student without a wisuda record can\'t exist: the rule names it and a laporan is not taken for one', async () => {
   await makeRound(OPEN)
-  // Lulus, no wisuda record, biaya kuliah never filled in, and already working: the old data's shape
-  const s = await makeAnyStudent({ nim: '22FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2023-09-01', totalFee: null, alumniStatus: 'on_board', alumniSince: '2023-10-01', workplace: 'MV Sam' })
+  const s = await makeStudent({ nim: '22FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2023-09-01', totalFee: 0 })
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([expect.stringContaining('Lulus without a wisuda record')])
   const res = await send(await cookieFor(app), s.profileId)
-  expect(res.status).toBe(201)
-  expect(await res.json()).toMatchObject({ nim: '22FBS1001', status: 'belum_bayar' })
-  expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2023-09-01', alumniStatus: 'on_board' })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('NOT_STUDYING')
+  expect(await db.select().from(graduationCandidates)).toEqual([])
 })
 
 test('the database refuses Wisuda without the wisuda fee ticked', async () => {

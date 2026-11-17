@@ -203,12 +203,16 @@ test('finished demo students are Lulus with a wisuda record and a Status alumni'
   expect(await db.select().from(graduationResults)).toHaveLength(lulus.length)
 })
 
-test('seed-demo leaves every invariant passing, and each Lulus student has a selesai magang their wisuda record points to', async () => {
+test('seed-demo leaves every rule passing, and each Lulus student has a selesai magang their wisuda record points to', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+  // Every rule passes; only one that needs an active semester may be skipped
+  expect((await checkData(ownerDb)).filter((r) => r.status !== 'pass').map((r) => [r.name, r.status])).toEqual(
+    RULES.filter((r) => r.needsActiveTerm).map((r) => [r.name, 'skipped']))
   const lulus = await db.select({ id: studentProfiles.id, since: studentProfiles.statusSince, ended: graduationCandidates.magangEndedId }).from(studentProfiles)
     .innerJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.status, 'lulus'))
   expect(lulus.length).toBeGreaterThan(0)
   const ended = await db.select().from(magang).where(eq(magang.endedAs, 'selesai'))
-  expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since && m.startedOn === null))).toBe(true)
+  expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since && m.startedOn !== null))).toBe(true)
+  // Mulai is always known: the services that made the magang ask for it
+  expect((await db.select().from(magang)).every((m) => m.startedOn !== null)).toBe(true)
 })

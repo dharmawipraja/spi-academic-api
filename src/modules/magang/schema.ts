@@ -22,6 +22,9 @@ export const magang = pgTable('magang', {
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('magang_end_pair', sql`(${t.endedOn} is null) = (${t.endedAs} is null)`),
+  // The year-2000 floor catches a typo such as 0202
+  check('magang_started_floor', sql`${t.startedOn} >= '2000-01-01'`),
+  check('magang_ended_floor', sql`${t.endedOn} >= '2000-01-01'`),
   check('magang_dates_order', sql`${t.startedOn} is null or ${t.endedOn} is null or ${t.endedOn} >= ${t.startedOn}`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
@@ -37,6 +40,7 @@ export const magangPlaces = pgTable('magang_places', {
   since: date({ mode: 'string' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  check('magang_places_since_floor', sql`${t.since} >= '2000-01-01'`),
   uniqueIndex('magang_places_one_first').on(t.magangId).where(sql`${t.since} is null`),
   uniqueIndex('magang_places_one_per_day').on(t.magangId, t.since),
 ])

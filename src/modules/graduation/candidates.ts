@@ -176,8 +176,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .where(eq(studentProfiles.id, input.studentProfileId))
   if (!profile) throw studentNotFound()
-  // Already Lulus with no wisuda record: a graduate from before these records existed. The laporan gives them one.
-  if (!profile.candidate && profile.status !== 'lulus') assertMayGraduate({ ...profile, latestEndedAs: await latestEndedAs(db, input.studentProfileId) })
+  if (!profile.candidate) assertMayGraduate({ ...profile, latestEndedAs: await latestEndedAs(db, input.studentProfileId) })
   // The program is in the name: someone who continued to another program has two laporan under one NIM
   const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - ${profile.level.toUpperCase()} ${profile.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
   let result: { candidate: Candidate; replaced: string | null }
@@ -196,12 +195,10 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const [payment] = await tx.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance }).from(students).where(eq(students.id, locked.studentId)).for('share')
       // A graduate's laporan can be replaced too (the wrong PDF, or a file lost in Drive): only the file changes
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
-      if (!existing && locked.status !== 'lulus') {
-        // Read after the lock, so a Selesai magang or its Batalkan that got the lock first is seen
-        assertMayGraduate({ ...locked, ...payment, latestEndedAs: await latestEndedAs(tx, locked.id) })
-      }
+      // Read after the lock, so a Selesai magang or its Batalkan that got the lock first is seen
+      if (!existing) assertMayGraduate({ ...locked, ...payment, latestEndedAs: await latestEndedAs(tx, locked.id) })
       const today = witaDate(now)
-      let becameLulus = false
+      const becameLulus = !existing
 
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanUploadedAt: now, laporanUploadedById: actorId, updatedAt: new Date() }
       let id: string
@@ -227,14 +224,9 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
               before: { status: locked.status, statusSince: locked.statusSince }, after: { status: 'lulus', statusSince: today, magang: 'selesai' }, ip: actor.ip,
             }, tx)
           }
-          // A graduate from before wisuda records keeps no earlier Sejak: the laporan did not make them Lulus
-          const statusSinceBefore = locked.status === 'lulus' ? null : locked.statusSince
-          const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id, statusSinceBefore, magangEndedId }).returning({ id: graduationCandidates.id })
+          const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id, statusSinceBefore: locked.statusSince, magangEndedId }).returning({ id: graduationCandidates.id })
           id = row.id
-          if (locked.status !== 'lulus') {
-            await tx.update(studentProfiles).set({ status: 'lulus', statusSince: today, updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
-            becameLulus = true
-          }
+          await tx.update(studentProfiles).set({ status: 'lulus', statusSince: today, updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
         }
       }
       const [row] = await selectCandidates(tx).where(eq(graduationCandidates.id, id))
@@ -243,7 +235,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const before = existing
         ? { driveId: existing.laporanDriveId, name: existing.laporanName, status: existing.status, feePaid: existing.feePaidAt !== null }
         : becameLulus ? { studentStatus: locked.status } : undefined
-      const after = { nim: candidate.nim, driveId: uploaded.id, name: uploaded.name, status: row.c.status, feePaid: row.c.feePaidAt !== null, ...(becameLulus && { studentStatus: 'lulus' }) }
+      const after = { nim: candidate.nim, driveId: uploaded.id, name: uploaded.name, status: row.c.status, feePaid: row.c.feePaidAt !== null, ...(becameLulus ? { studentStatus: 'lulus' } : {}) }
       await recordAudit({ actorId, action: 'graduation.laporan_uploaded', entityType: 'graduation_candidate', entityId: id, before, after, ip: actor.ip }, tx)
       return { candidate, replaced: existing?.laporanDriveId ?? null }
     })

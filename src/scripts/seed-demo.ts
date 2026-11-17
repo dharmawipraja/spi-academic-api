@@ -7,7 +7,7 @@ import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../modules/graduation/schema.ts'
 import { magang } from '../modules/magang/schema.ts'
-import { insertMagang } from '../modules/magang/service.ts'
+import { startMagang } from '../modules/magang/service.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../modules/students/schema.ts'
@@ -16,6 +16,7 @@ import { continueStudent } from '../modules/students/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { witaDate } from '../lib/time.ts'
 import type { Level } from '../types.ts'
+import { seedGraduate } from './seed-graduate.ts'
 
 export const DEMO_EMAIL_DOMAIN = 'demo.local'
 export const DEMO_ROUND = 'Gelombang Demo'
@@ -77,6 +78,9 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
       await tx.delete(graduationResults).where(inArray(graduationResults.studentProfileId, profileIds))
+      // The seed's laporan audit rows, which name the wisuda record
+      const candidateIds = (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))).map((c) => c.id)
+      if (candidateIds.length) await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'graduation_candidate'), inArray(auditLogs.entityId, candidateIds)))
       await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
       await tx.delete(magang).where(inArray(magang.studentProfileId, profileIds)) // their places go with them
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
@@ -125,6 +129,12 @@ function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentS
 export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date } = {}): Promise<{ created: number }> {
   if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
   const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
+  // Made after the transaction commits: the magang service opens its own, and can't see these students before then
+  const magangLater: (() => Promise<void>)[] = []
+  const began = async (profileId: string, input: { ojtPartnerId: string; supervisorId: string; since: string }) => {
+    const r = await startMagang({ ids: [profileId] }, input, { id: null, ip: null })
+    if (r.changed !== 1) throw new Error(`Mulai magang contoh dilewati: ${JSON.stringify(r.skipped)}`)
+  }
   const created = await db.transaction(async (tx) => {
     const [real] = await tx
       .select({ id: students.id })
@@ -162,16 +172,21 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const magangRng = mulberry32(20261117)
     const magangPick = <T>(xs: readonly T[]): T => xs[Math.floor(magangRng() * xs.length)]
     const today = witaDate(new Date(now))
+    // Mulai magang and its days, from yet another sequence
+    const dateRng = mulberry32(20261118)
+    const daysBefore = (day: string, n: number) => witaDate(new Date(Date.parse(day) - n * 86_400_000))
+
     // A day after today would break the rule that a Sejak is never in the future
     const notAfterToday = (d: Date) => { const day = witaDate(d); return day > today ? today : day }
     // And its own for the kelas and No HP every student has
     const kelasRng = mulberry32(20261116)
     const kelas = new Map<string, string[]>()
     for (const year of DEMO_YEARS) for (const j of wanted) for (const level of ['d1', 'd2', 'd3'] as const) kelas.set(`${j!.id} ${level} ${year}`, await demoKelas(tx, j!.id, level, year, now))
+    const roundDeadline = witaDate(new Date(now - 120 * 86_400_000))
     const [round] = await tx
       .insert(graduationRounds)
       .values({
-        name: DEMO_ROUND, paymentDeadline: witaDate(new Date(now - 120 * 86_400_000)), paymentInstructions: 'Contoh: transfer ke rekening demo',
+        name: DEMO_ROUND, paymentDeadline: roundDeadline, paymentInstructions: 'Contoh: transfer ke rekening demo',
         ceremonyAt: new Date(now - 60 * 86_400_000), location: 'Aula Kampus (demo)', closedAt: new Date(now - 45 * 86_400_000),
       })
       .returning({ id: graduationRounds.id })
@@ -206,27 +221,27 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const draw = lulus ? gradRng() * 0.95 : 1 // the old finished-student thresholds
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
+          // Training and Lulus students start In house: their magang is made below, by the service
           const [profile] = await tx.insert(studentProfiles).values({
-            studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000, status,
-            ...(lulus
-              ? {
-                  statusSince: notAfterToday(endDate), alumniStatus, alumniSince: notAfterToday(new Date(endDate.getTime() + (30 + Math.floor(gradRng() * 150)) * 86_400_000)),
-                  workplace: alumniStatus === 'on_board' ? gradPick(DEMO_SHIPS) : alumniStatus === 'landbase' ? gradPick(DEMO_PARTNERS).name : null,
-                }
-              : {}),
+            studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000, status: status === 'training' || lulus ? 'in_house' : status,
           }).returning({ id: studentProfiles.id })
           await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
-          // An ongoing magang with no known Mulai, as an import without Sejak makes; the picks keep their old order
-          if (status === 'training') await insertMagang(tx, { profileId: profile.id, supervisorId: pick(lecturerIds), partnerId: pick(partnerIds), startedOn: null })
+          if (status === 'training') {
+            const input = { ojtPartnerId: pick(partnerIds), supervisorId: pick(lecturerIds), since: daysBefore(today, 30 + dateRng() * 90 | 0) }
+            magangLater.push(() => began(profile.id, input))
+          }
           if (lulus) {
-            // The magang the laporan ended: Selesai on their Lulus day, its Mulai unknown
-            const magangEndedId = await insertMagang(tx, { profileId: profile.id, supervisorId: magangPick(lecturerIds), partnerId: magangPick(partnerIds), startedOn: null, endedOn: notAfterToday(endDate), endedAs: 'selesai' })
-            // Not real Drive files: their "Buka di Drive" links lead nowhere
-            await tx.insert(graduationCandidates).values({
-              studentProfileId: profile.id, magangEndedId, laporanDriveId: `demo-${nim}`, laporanName: `Laporan ${nim}.pdf`, laporanUploadedAt: new Date(now - 90 * 86_400_000),
-              feePaidAt: new Date(now - 80 * 86_400_000), roundId: round.id, status: 'sudah_diwisuda',
+            const input = { ojtPartnerId: magangPick(partnerIds), supervisorId: magangPick(lecturerIds) }
+            // Lulus on the end of their program, or the day the gelombang stopped taking laporan if that came first
+            const lulusOn = notAfterToday(endDate) < roundDeadline ? notAfterToday(endDate) : roundDeadline
+            const alumni = {
+              status: alumniStatus!, since: notAfterToday(new Date(endDate.getTime() + (30 + Math.floor(gradRng() * 150)) * 86_400_000)),
+              workplace: alumniStatus === 'on_board' ? gradPick(DEMO_SHIPS) : alumniStatus === 'landbase' ? gradPick(DEMO_PARTNERS).name : null,
+            }
+            magangLater.push(async () => {
+              await began(profile.id, { ...input, since: daysBefore(lulusOn, 90) })
+              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, round: { id: round.id, paymentDeadline: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, status: 'sudah_diwisuda', feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
             })
-            await tx.insert(graduationResults).values({ roundId: round.id, studentProfileId: profile.id, outcome: 'sudah_diwisuda' })
           }
           created++
         }
@@ -234,6 +249,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     }
     return created
   })
+  for (const make of magangLater) await make()
   await seedUpgraders(db, opts.now ?? new Date())
   return { created }
 }

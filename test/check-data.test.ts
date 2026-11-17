@@ -89,6 +89,7 @@ test('a Sejak after today, or before 2000, and a Lulus with no day are broken', 
 // Every magang rule against a row that breaks it, written as the owner past the API (and within the table checks): a
 // rule only ever seen passing could be wrong. One bad row can break several rules, so each is checked on its own.
 const ONGOING = 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training'
+const SEJAK = 'a Training profile whose Sejak isn\'t its magang\'s Mulai'
 const PEMBIMBING = 'Training under a pembimbing who is not an active dosen'
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string }) => ReturnType<typeof sql>][] = [
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId}`],
@@ -98,8 +99,9 @@ const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string 
     (m) => sql`insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-09-01' from magang_places where magang_id = ${m.magangId}`],
   ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId})
     insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
-  ['a Mulai after today', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
-  ['a Mulai before 2000', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = '1999-12-31' where id = ${m.magangId}`],
+  ['a Mulai after today', 'a magang or place date after today', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
+  ['a Training Sejak that is not its Mulai', SEJAK, (m) => sql`update student_profiles set status_since = '2026-09-02' where id = ${m.profileId}`],
+  ['a Training Sejak with an unknown Mulai', SEJAK, (m) => sql`update magang set started_on = null where id = ${m.magangId}`],
   ['a wisuda record naming a magang still ongoing', 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai',
     (m) => sql`insert into graduation_candidates (student_profile_id, laporan_drive_id, laporan_name, laporan_uploaded_at, magang_ended_id) values (${m.profileId}, 'x', 'x.pdf', now(), ${m.magangId})`],
   ['the ongoing magang\'s pembimbing switched off', PEMBIMBING, (m) => sql`update users set is_active = false where id = (select supervisor_id from magang where id = ${m.magangId})`],
@@ -113,6 +115,11 @@ test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {
   expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
   await ownerDb.execute(breakIt({ profileId: s.profileId, magangId: m.id }))
   expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken', count: 1 })
+})
+
+test('a Training profile with no known Sejak and a magang with no known Mulai agree', async () => {
+  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  expect(await brokenNames()).toEqual([])
 })
 
 test('every magang rule has a broken case above', () => {

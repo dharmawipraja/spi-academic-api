@@ -12,7 +12,7 @@ const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
 // Sudah dibayar are an old file's columns, which the import ignores.
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Selesai magang']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Selesai magang']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
 // Angkatan and No HP are required: a row that leaves one blank gets a valid value here, so each test spells out only the
@@ -110,7 +110,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has no payment columns', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'Selesai magang'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'Mulai magang', 'Selesai magang'])
 })
 
 test('an old file with Total bayar and Sudah dibayar columns still imports and ignores them', async () => {
@@ -328,4 +328,58 @@ test('import refuses placement on an In house row without Selesai magang', async
     { row: 6, column: 'Sejak', message: 'Sejak harus sama dengan Selesai magang, atau dikosongkan.' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
+})
+
+test('import refuses a Training row whose Mulai magang and Sejak differ (dry run and real)', async () => {
+  await makeDosen({ name: 'I Made Sudarma' })
+  await makePartner('Hotel Mulia Bali')
+  const rows = [inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Mulai magang': '2026-08-01', Sejak: '2026-08-02' })]
+  for (const dry of [true, false]) {
+    const res = await upload(app, `/api/students/import${dry ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([header, ...filled(rows)]) })
+    expect(res.status).toBe(422)
+    expect(await errorsOf(res)).toEqual([{ row: 2, column: 'Sejak', message: 'Sejak harus sama dengan Mulai magang, atau dikosongkan.' }])
+  }
+  expect(await db.select().from(studentProfiles)).toEqual([])
+})
+
+test('import takes Mulai magang for a Training row and sets Sejak to it', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  await makePartner('Hotel Mulia Bali')
+  const place = { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma' }
+  const res = await run([
+    inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', ...place, 'Mulai magang': '2026-08-01' }),
+    inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', ...place, 'Mulai magang': '2026-08-03', Sejak: '2026-08-03' }),
+    inHouseRow('26FBS1003', { 'Status perkuliahan': 'Training', ...place, Sejak: '2026-08-05' }),
+    inHouseRow('26FBS1004', { 'Status perkuliahan': 'Training', ...place }),
+  ])
+  expect(await res.json()).toMatchObject({ imported: 4 })
+  expect([...(await ownerDb.execute(sql`select s.nim, p.status_since, m.started_on, m.supervisor_id from magang m
+    join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))]).toEqual([
+    { nim: '26FBS1001', status_since: '2026-08-01', started_on: '2026-08-01', supervisor_id: made.id },
+    { nim: '26FBS1002', status_since: '2026-08-03', started_on: '2026-08-03', supervisor_id: made.id },
+    { nim: '26FBS1003', status_since: '2026-08-05', started_on: '2026-08-05', supervisor_id: made.id },
+    { nim: '26FBS1004', status_since: null, started_on: null, supervisor_id: made.id },
+  ])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+test('import of a row back from the hotel takes an optional Mulai on or before Selesai magang', async () => {
+  await makeDosen({ name: 'I Made Sudarma' })
+  await makePartner('Hotel Mulia Bali')
+  const back = { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' }
+  const bad = await run([
+    inHouseRow('26FBS1001', { ...back, 'Mulai magang': '2026-10-21' }),
+    inHouseRow('26FBS1002', { 'Mulai magang': '2026-08-01' }),
+    inHouseRow('26FBS1003', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Mulai magang': '2026-08-01' }),
+  ])
+  expect(bad.status).toBe(422)
+  expect(await errorsOf(bad)).toEqual([
+    { row: 2, column: 'Mulai magang', message: 'Mulai magang tidak boleh setelah Selesai magang.' },
+    { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
+    { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
+  ])
+  const ok = await run([inHouseRow('26FBS1001', { ...back, 'Mulai magang': '2026-08-01' }), inHouseRow('26FBS1002', { ...back, 'Mulai magang': '2026-10-20' })])
+  expect(await ok.json()).toMatchObject({ imported: 2 })
+  expect([...(await ownerDb.execute(sql`select s.nim, m.started_on, m.ended_on from magang m join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])
+    .toEqual([{ nim: '26FBS1001', started_on: '2026-08-01', ended_on: '2026-10-20' }, { nim: '26FBS1002', started_on: '2026-10-20', ended_on: '2026-10-20' }])
 })

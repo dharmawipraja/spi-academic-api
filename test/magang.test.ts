@@ -761,3 +761,16 @@ test('an In house Sejak edited by hand after Selesai moves the magang\'s end, no
   expect(await profile(s.profileId)).toMatchObject({ statusSince: '2026-10-18' })
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-18' }])
 })
+
+test('magang dates before 2000 are refused by the table', async () => {
+  const { hotel, dosen } = await setup()
+  const s = await makeStudent({ nim: '26FBS1001', ...fbs })
+  const insert = (started: string, ended: string | null) => ownerDb.execute(sql`insert into magang (student_profile_id, supervisor_id, started_on, ended_on, ended_as)
+    values (${s.profileId}, ${dosen.id}, ${started}, ${ended}, ${ended ? 'selesai' : null})`)
+  await expect(insert('1999-12-31', null)).rejects.toMatchObject({ cause: { constraint_name: 'magang_started_floor' } })
+  await expect(insert('2000-01-01', '2000-01-01')).resolves.toBeDefined()
+  const [{ id }] = await q(sql`select id from magang`) as { id: string }[]
+  await expect(ownerDb.execute(sql`insert into magang_places (magang_id, partner_id, since) values (${id}, ${hotel.id}, '1999-12-31')`)).rejects.toMatchObject({ cause: { constraint_name: 'magang_places_since_floor' } })
+  const s2 = await makeStudent({ nim: '26FBS1002', ...fbs })
+  await expect(ownerDb.execute(sql`insert into magang (student_profile_id, supervisor_id, ended_on, ended_as) values (${s2.profileId}, ${dosen.id}, '1999-01-01', 'selesai')`)).rejects.toMatchObject({ cause: { constraint_name: 'magang_ended_floor' } })
+})
