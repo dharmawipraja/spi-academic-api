@@ -2777,12 +2777,31 @@
                   "string",
                   "null"
                 ]
+              },
+              "endedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "selesai",
+                  "berhenti",
+                  null
+                ]
+              },
+              "placeSince": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "state",
               "startedOn",
-              "endedOn"
+              "endedOn",
+              "endedAs",
+              "placeSince"
             ]
           },
           "isActive": {
@@ -11073,7 +11092,7 @@
             }
           },
           "400": {
-            "description": "Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum tempat OJT terakhir seorang mahasiswa Training dimulai (BEFORE_MAGANG_START); tidak ada yang diubah",
+            "description": "Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum tempat OJT terakhir seorang mahasiswa Training dimulai (BEFORE_MAGANG_START; details.nims berisi NIM-nya); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {

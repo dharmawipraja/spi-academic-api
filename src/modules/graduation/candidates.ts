@@ -46,7 +46,7 @@ export type Candidate = z.infer<typeof Candidate>
 const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
 const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa Training, atau In house yang magangnya sudah selesai, yang bisa diluluskan.')
-const magangRequired = (message = 'Mahasiswa ini belum menyelesaikan magang. Mulai magang dulu, atau catat Selesai magang bila ia sudah kembali dari tempat magang.') =>
+const magangRequired = (message = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Selesai magang.') =>
   new AppError(409, 'MAGANG_REQUIRED', message)
 const tuitionUnpaid = () => new AppError(409, 'TUITION_UNPAID', 'Biaya kuliah mahasiswa ini belum lunas atau belum diisi, jadi belum bisa diluluskan')
 const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
@@ -288,7 +288,7 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
         // does not reach a Lulus student, so the way through is Admin Sistem switching the dosen back on (ruling R15).
         const [m] = await tx.update(magang).set({ endedOn: null, endedAs: null, updatedAt: new Date() }).where(eq(magang.id, record.magangEndedId)).returning({ supervisorId: magang.supervisorId })
         const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId))
-        await assertLecturer(tx, m.supervisorId, `Dosen pembimbing magangnya, ${dosen.name}, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu, lalu coba lagi.`)
+        await assertLecturer(tx, m.supervisorId, `Dosen pembimbing magangnya, ${dosen.name}, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu atau memberinya peran Dosen lagi, lalu coba lagi.`)
       }
       await tx.delete(graduationCandidates).where(eq(graduationCandidates.id, record.id))
       const back = { status: record.magangEndedId ? 'training' as const : 'in_house' as const, statusSince: record.statusSinceBefore }

@@ -3,6 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { Reason, StatusSince } from '../../lib/fields.ts'
+import { AppError } from '../../lib/errors.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import type { Actor } from '../../types.ts'
@@ -15,7 +16,7 @@ import { endMagangForStatus, syncMirror } from '../magang/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { anotherActive, isAway, isFinal, mapPgError, useMulaiMagang } from './service.ts'
+import { anotherActive, beforeMagangStart, isAway, isFinal, mapPgError, useMulaiMagang } from './service.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
@@ -130,7 +131,17 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     const next = { status: body.status, statusSince: body.since ?? witaDate(new Date()), statusReason: isAway(body.status) ? body.reason! : null }
     // Out of Training to Cuti or Keluar: each magang ends as Berhenti on the status day
     const stopping = changing.filter((r) => r.status === 'training')
-    for (const r of stopping) await endMagangForStatus(tx, r.id, next.statusSince)
+    // Every student whose current place began after the day is named, not only the first; the check throws before it writes
+    const early: string[] = []
+    for (const r of stopping) {
+      try {
+        await endMagangForStatus(tx, r.id, next.statusSince)
+      } catch (err) {
+        if (!(err instanceof AppError && err.code === 'BEFORE_MAGANG_START')) throw err
+        early.push(r.nim)
+      }
+    }
+    if (early.length) throw beforeMagangStart(undefined, { nims: [...new Set(early)].sort() })
     await syncMirror(tx, stopping.map((r) => r.id))
     await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
     // A student who has left can't sign in, so the sessions they still hold end here

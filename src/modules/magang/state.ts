@@ -22,6 +22,7 @@ const latest = (column: AnyPgColumn) =>
 
 export const magangStartedOnSql: SQL<string | null> = latest(magang.startedOn)
 export const magangEndedOnSql: SQL<string | null> = latest(magang.endedOn)
+export const magangEndedAsSql: SQL<string | null> = latest(magang.endedAs)
 
 // The day the student moved to the latest magang's current place; null for its first place
 export const placeSinceSql: SQL<string | null> = sql<string | null>`(${sql`select ${magangPlaces.since} from ${magangPlaces} where ${magangPlaces.magangId} = (select ${magang.id} from ${magang} where ${magang.studentProfileId} = ${studentProfiles.id} order by ${magang.createdAt} desc limit 1) order by ${magangPlaces.since} desc nulls last limit 1`})`

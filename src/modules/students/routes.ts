@@ -63,7 +63,7 @@ const bulkApplyRoute = createRoute({
   responses: {
     200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah; yang Lulus atau Naik program, dan yang Training bila tujuannya In house (SEDANG_MAGANG), dilewati dan disebut di skipped. Training ke Cuti atau Keluar mengakhiri magangnya (Berhenti) pada tanggal status.' },
     ...authErrors,
-    400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum tempat OJT terakhir seorang mahasiswa Training dimulai (BEFORE_MAGANG_START); tidak ada yang diubah'),
+    400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum tempat OJT terakhir seorang mahasiswa Training dimulai (BEFORE_MAGANG_START; details.nims berisi NIM-nya); tidak ada yang diubah'),
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
   },

@@ -232,7 +232,7 @@ test('upload for an In house student without a finished magang answers MAGANG_RE
   for (const s of [never, stopped]) {
     const res = await send(cookie, s.profileId)
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toMatchObject({ code: 'MAGANG_REQUIRED', message: 'Mahasiswa ini belum menyelesaikan magang. Mulai magang dulu, atau catat Selesai magang bila ia sudah kembali dari tempat magang.' })
+    expect((await res.json()).error).toMatchObject({ code: 'MAGANG_REQUIRED', message: 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Selesai magang.' })
     expect((await profile(s.profileId)).status).toBe('in_house')
   }
   expect(fakeDrive.uploads).toEqual([])
@@ -357,7 +357,7 @@ test('Batalkan lulus reopens the magang only under a pembimbing who is still an 
   expect(gone.status).toBe(400)
   // Ganti pembimbing does not reach a Lulus student, so the message names the dosen and who can switch them back on (ruling R15)
   expect((await gone.json()).error).toMatchObject({
-    code: 'NOT_A_LECTURER', message: 'Dosen pembimbing magangnya, Pak Budi, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu, lalu coba lagi.',
+    code: 'NOT_A_LECTURER', message: 'Dosen pembimbing magangnya, Pak Budi, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu atau memberinya peran Dosen lagi, lalu coba lagi.',
   })
   expect((await profile(s.profileId)).status).toBe('lulus')
   expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'selesai' }])

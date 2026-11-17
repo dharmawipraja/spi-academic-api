@@ -65,7 +65,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 44 | Sudah selesai magang (In house), biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan Bisa wisuda; magangnya tetap Selesai seperti dicatat | | |
 | 45 | Training, biaya kuliah lunas, ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan Bisa wisuda, langsung masuk gelombang itu | | |
 | 46 | Training, biaya kuliah belum lunas | Unggah laporan akhir | Staf Akademik | Ditolak: biaya kuliah harus lunas dulu | | |
-| 47 | In house, belum pernah magang | Unggah laporan akhir | Staf Akademik | Ditolak: magangnya belum selesai; mulai magang dulu, atau catat Selesai magang | | |
+| 47 | In house, belum pernah magang | Unggah laporan akhir | Staf Akademik | Ditolak: belum magang; mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Selesai magang | | |
 | 48 | Cuti | Unggah laporan akhir | Staf Akademik | Ditolak, dengan alasannya | | |
 | 49 | Naik program | Unggah laporan akhir | Staf Akademik | Ditolak: program yang ditinggalkan karena Naik program tidak diluluskan | | |
 | 50 | Lulus, Bisa wisuda | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti; tetap Lulus dan Bisa wisuda, tanggal lulus tidak berubah | | |

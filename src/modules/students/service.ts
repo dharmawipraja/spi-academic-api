@@ -31,9 +31,9 @@ import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { magang } from '../magang/schema.ts'
+import { magang, magangEndEnum } from '../magang/schema.ts'
 import { endMagangForStatus, followStatusSince, insertMagang, syncMirror } from '../magang/service.ts'
-import { MagangState, magangEndedOnSql, magangStartedOnSql, magangStateSql } from '../magang/state.ts'
+import { MagangState, magangEndedAsSql, magangEndedOnSql, magangStartedOnSql, magangStateSql, placeSinceSql } from '../magang/state.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
@@ -67,9 +67,16 @@ export const StudentSummary = z.object({
   // Tempat OJT (one of the partners) and pembimbing of the latest magang, which the profile mirrors
   ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
-  // Which Magang list the entry is in (null for Cuti, Keluar, Lulus and Naik program), and its latest magang's Mulai and
-  // Selesai; each null when unknown or not there
-  magang: z.object({ state: MagangState.nullable(), startedOn: z.string().nullable(), endedOn: z.string().nullable() }),
+  // Which Magang list the entry is in (null for Cuti, Keluar, Lulus and Naik program), and its latest magang's Mulai,
+  // Selesai, how it ended, and the day its current place began (Mulai for the first place, unlike the dosen list's
+  // placeSince); each null when unknown or not there
+  magang: z.object({
+    state: MagangState.nullable(),
+    startedOn: z.string().nullable(),
+    endedOn: z.string().nullable(),
+    endedAs: z.enum(magangEndEnum.enumValues).nullable(),
+    placeSince: z.string().nullable(),
+  }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
   origin: z.object({
@@ -129,8 +136,8 @@ const useSelesaiMagang = () => new AppError(400, 'USE_SELESAI_MAGANG', 'Mahasisw
 // Sent by a client from before the magang records; refused rather than dropped, so it never seems saved
 const placementFieldsGone = () => new AppError(400, 'PLACEMENT_FIELDS_GONE', 'Tempat OJT dan pembimbing diatur lewat Magang.')
 // A day that puts a magang's dates out of order; by default an end before its current Tempat OJT began (Mulai for the first)
-export const beforeMagangStart = (message = 'Magang tidak bisa berakhir sebelum tempat OJT terakhirnya dimulai (Mulai magang, atau tanggal pindah terakhirnya). Pilih tanggal pada atau setelahnya.') =>
-  new AppError(400, 'BEFORE_MAGANG_START', message)
+export const beforeMagangStart = (message = 'Magang tidak bisa berakhir sebelum tempat OJT terakhirnya dimulai (Mulai magang, atau tanggal pindah terakhirnya). Pilih tanggal pada atau setelahnya.', details?: unknown) =>
+  new AppError(400, 'BEFORE_MAGANG_START', message, details)
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
@@ -219,6 +226,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       magangState: magangStateSql,
       magangStartedOn: magangStartedOnSql,
       magangEndedOn: magangEndedOnSql,
+      magangEndedAs: magangEndedAsSql,
+      placeSince: placeSinceSql,
       graduation: {
         status: graduationCandidates.status,
         feePaidAt: graduationCandidates.feePaidAt,
@@ -247,9 +256,9 @@ type Skipped = { roundName: string; reason: string | null }
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
-  magang: { state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn },
+  magang: { state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs as (typeof magangEndEnum.enumValues)[number] | null, placeSince: placeSince ?? magangStartedOn },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },

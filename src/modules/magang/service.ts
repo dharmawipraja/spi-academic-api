@@ -298,7 +298,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
 }
 
 const placeNotFound = () => new AppError(404, 'MAGANG_PLACE_NOT_FOUND', 'Tempat magang tidak ditemukan')
-const magangLocked = () => new AppError(409, 'MAGANG_LOCKED', 'Magang mahasiswa yang sudah Lulus tidak diubah lagi.')
+const magangLocked = () => new AppError(409, 'MAGANG_LOCKED', 'Magang mahasiswa yang sudah Lulus atau Naik program tidak diubah lagi.')
 const noEndDate = () => new AppError(400, 'NO_END_DATE', 'Tanggal selesai hanya bisa diperbaiki pada tempat terakhir dari magang yang sudah berakhir.')
 const placeDateOrder = () => new AppError(400, 'PLACE_DATE_ORDER', 'Tempat ini harus dimulai setelah tempat sebelumnya dan sebelum tempat berikutnya.')
 
