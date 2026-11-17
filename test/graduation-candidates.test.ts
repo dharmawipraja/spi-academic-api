@@ -348,14 +348,17 @@ test('Batalkan lulus is refused once the fee is ticked, the student is past Bisa
 })
 
 test('Batalkan lulus reopens the magang only under a pembimbing who is still an active dosen', async () => {
-  const place = await placement()
+  const place = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen({ name: 'Pak Budi' })).id }
   // Mulai unknown, as an import without Sejak leaves it
   const s = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', ...place })
   await send(await cookieFor(app), s.profileId)
   await db.update(users).set({ isActive: false }).where(eq(users.id, place.supervisorId))
   const gone = await cancel(s.profileId)
   expect(gone.status).toBe(400)
-  expect((await gone.json()).error).toMatchObject({ code: 'NOT_A_LECTURER', message: expect.stringContaining('Ganti pembimbing') })
+  // Ganti pembimbing does not reach a Lulus student, so the message names the dosen and who can switch them back on (ruling R15)
+  expect((await gone.json()).error).toMatchObject({
+    code: 'NOT_A_LECTURER', message: 'Dosen pembimbing magangnya, Pak Budi, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu, lalu coba lagi.',
+  })
   expect((await profile(s.profileId)).status).toBe('lulus')
   expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'selesai' }])
   expect(await db.select().from(graduationCandidates)).toHaveLength(1)

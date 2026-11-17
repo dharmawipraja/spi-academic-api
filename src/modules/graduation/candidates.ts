@@ -284,9 +284,11 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
       // The later program was started on the strength of this graduation; Lanjut program locks this row too, so the two can't cross
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, locked.id))).length) throw hasLaterProgram()
       if (record.magangEndedId) {
-        // Training again on the same terms as Mulai magang: a pembimbing who is still an active dosen
+        // Training again on the same terms as Mulai magang: a pembimbing who is still an active dosen. Ganti pembimbing
+        // does not reach a Lulus student, so the way through is Admin Sistem switching the dosen back on (ruling R15).
         const [m] = await tx.update(magang).set({ endedOn: null, endedAs: null, updatedAt: new Date() }).where(eq(magang.id, record.magangEndedId)).returning({ supervisorId: magang.supervisorId })
-        await assertLecturer(tx, m.supervisorId, 'Pembimbing magang mahasiswa ini sudah bukan dosen aktif, jadi magangnya tidak bisa dibuka lagi. Ganti pembimbingnya dulu dengan Ganti pembimbing di halaman Magang atau di kartu Magang mahasiswanya.')
+        const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId))
+        await assertLecturer(tx, m.supervisorId, `Dosen pembimbing magangnya, ${dosen.name}, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu, lalu coba lagi.`)
       }
       await tx.delete(graduationCandidates).where(eq(graduationCandidates.id, record.id))
       const back = { status: record.magangEndedId ? 'training' as const : 'in_house' as const, statusSince: record.statusSinceBefore }

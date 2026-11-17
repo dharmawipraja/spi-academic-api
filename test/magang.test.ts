@@ -10,6 +10,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { magangPlaces } from '../src/modules/magang/schema.ts'
 import { insertMagang, undoStepOf } from '../src/modules/magang/service.ts'
+import { magangEndedOnSql, magangStartedOnSql, magangStateSql, placeSinceSql } from '../src/modules/magang/state.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
@@ -214,6 +215,17 @@ test('history lists magang newest first with places', async () => {
 
 const post = async (path: string, json: unknown, cookie?: string) => call(app, 'POST', path, { cookie: cookie ?? (await cookieFor(app)), json })
 const places = (id: string) => q(sql`select t.name, pl.since from magang_places pl join magang m on m.id = pl.magang_id join partners t on t.id = pl.partner_id where m.student_profile_id = ${id} order by pl.since nulls first`)
+
+// With no join, drizzle writes a selected expression's own columns without their table, which once turned these
+// subqueries' "student_profile_id = id" into a match on magang's own id: every value came back null
+test('the latest-magang columns read right in a select from the profile alone', async () => {
+  const s = await training()
+  await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-01' })
+  await post('/api/magang/finish', { target: { ids: [s.profileId] }, on: '2026-10-20' })
+  const cols = { startedOn: magangStartedOnSql, endedOn: magangEndedOnSql, state: magangStateSql, placeSince: placeSinceSql }
+  expect(await db.select(cols).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))
+    .toEqual([{ startedOn: '2026-09-01', endedOn: '2026-10-20', state: 'menunggu_laporan', placeSince: '2026-10-01' }])
+})
 
 test('finish ends the magang as selesai and returns the student to In house on that day', async () => {
   const s = await training()
