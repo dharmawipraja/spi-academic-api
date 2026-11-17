@@ -26,7 +26,7 @@ export const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ f
 export type BulkTarget = z.infer<typeof BulkTarget>
 
 // The preview only counts, so it takes neither the reason nor the day
-export const BulkStatusPreviewBody = z.object({ target: BulkTarget, status: Status }).openapi('BulkStatusPreviewBody')
+export const BulkStatusPreviewBody = z.object({ target: BulkTarget, status: Status }).strict().openapi('BulkStatusPreviewBody')
 
 export const BulkStatusBody = BulkStatusPreviewBody.extend({
   // Why, for Cuti and Keluar; not kept for the other statuses

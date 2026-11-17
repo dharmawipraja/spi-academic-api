@@ -19,7 +19,7 @@ export const AlumniStatusBody = z.object({
   workplace: z.string().trim().min(1).max(200).nullable(),
   // The day it began; null only when the status is taken away
   since: StatusSince.nullable(),
-})
+}).strict()
   .refine((b) => (b.alumniStatus === 'landbase' || b.alumniStatus === 'on_board') === (b.workplace !== null), { message: 'Tempat kerja diisi untuk Landbase dan Onboard, dan kosong untuk Alumni', path: ['workplace'] })
   .refine((b) => (b.alumniStatus === null) === (b.since === null), { message: 'Tanggal wajib diisi', path: ['since'] })
   .openapi('AlumniStatusBody')

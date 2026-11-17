@@ -16,7 +16,7 @@ export const RoundInput = z.object({
   paymentInstructions: z.string().trim().min(1).max(2000),
   ceremonyAt: z.iso.datetime({ offset: true }).nullable(),
   location: z.string().trim().min(1).max(200).nullable(),
-}).openapi('RoundInput')
+}).strict().openapi('RoundInput')
 export type RoundInput = z.infer<typeof RoundInput>
 
 const Count = z.number().int()

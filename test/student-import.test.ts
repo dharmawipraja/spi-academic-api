@@ -152,7 +152,7 @@ test('imported students get kasir\'s figures', async () => {
   // Every NIM is in kasir, so there is no warnings key
   expect(await (await run([kasirRow('26FBS1001'), kasirRow('26FBS1002')])).json()).toEqual({ imported: 2 })
   const rows = await db.select().from(students).orderBy(asc(students.nim))
-  expect(rows.map((r) => [r.nim, r.totalFee, r.paidAmount, r.outstandingBalance, r.balanceUpdatedById])).toEqual([['26FBS1001', 20000000, 15500000, 4500000, null], ['26FBS1002', null, 300, null, null]])
+  expect(rows.map((r) => [r.nim, r.totalFee, r.paidAmount, r.outstandingBalance])).toEqual([['26FBS1001', 20000000, 15500000, 4500000], ['26FBS1002', null, 300, null]])
   expect(rows.every((r) => r.balanceUpdatedAt !== null)).toBe(true)
 })
 

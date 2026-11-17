@@ -153,9 +153,10 @@ test('upgrade with classes and no active term is refused', async () => {
   expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(1)
 })
 
-test('Lanjut program leaves the payment account as it is', async () => {
+test('Lanjut program leaves the payment account as it is, and refuses one in the body', async () => {
   const s = await d1({ totalFee: 1000, outstandingBalance: 400 })
-  const res = await lanjut(s.profileId, { totalFee: 3000 })
+  expect((await lanjut(s.profileId, { totalFee: 3000 })).status).toBe(422)
+  const res = await lanjut(s.profileId)
   expect(res.status).toBe(201)
   expect(await res.json()).toMatchObject({ totalFee: 1000, paidAmount: 600, outstandingBalance: 400 })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))

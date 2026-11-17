@@ -1181,7 +1181,8 @@
             "required": [
               "action",
               "ids"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -1211,7 +1212,8 @@
               "action",
               "ids",
               "reason"
-            ]
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -1291,7 +1293,8 @@
               "closedAt",
               "phase",
               "counts"
-            ]
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -1334,7 +1337,8 @@
           "paymentInstructions",
           "ceremonyAt",
           "location"
-        ]
+        ],
+        "additionalProperties": false
       },
       "RoundUpdated": {
         "allOf": [
@@ -1350,7 +1354,8 @@
             },
             "required": [
               "joined"
-            ]
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -1662,7 +1667,8 @@
           "target",
           "ojtPartnerId",
           "supervisorId"
-        ]
+        ],
+        "additionalProperties": false
       },
       "StudentFilter": {
         "type": "object",
@@ -1841,7 +1847,8 @@
         },
         "required": [
           "target"
-        ]
+        ],
+        "additionalProperties": false
       },
       "MagangMoveBody": {
         "type": "object",
@@ -1940,7 +1947,8 @@
         "required": [
           "target",
           "supervisorId"
-        ]
+        ],
+        "additionalProperties": false
       },
       "MagangUndoBody": {
         "type": "object",
@@ -1961,7 +1969,8 @@
         "required": [
           "ids",
           "step"
-        ]
+        ],
+        "additionalProperties": false
       },
       "MagangUndoStep": {
         "type": "string",
@@ -1991,7 +2000,8 @@
             "type": "string",
             "format": "uuid"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MyKrs": {
         "type": "object",
@@ -2304,7 +2314,8 @@
         "required": [
           "ids",
           "ojtPartnerId"
-        ]
+        ],
+        "additionalProperties": false
       },
       "PartnerPage": {
         "type": "object",
@@ -3117,7 +3128,8 @@
         "required": [
           "target",
           "status"
-        ]
+        ],
+        "additionalProperties": false
       },
       "BulkStatusResult": {
         "type": "object",
@@ -3172,7 +3184,8 @@
                 "type": "string",
                 "format": "date"
               }
-            }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -3276,7 +3289,8 @@
           "alumniStatus",
           "workplace",
           "since"
-        ]
+        ],
+        "additionalProperties": false
       },
       "ContinueStudentBody": {
         "type": "object",
@@ -3316,7 +3330,8 @@
           "jurusanId",
           "intakeYear",
           "angkatan"
-        ]
+        ],
+        "additionalProperties": false
       },
       "StudentHistory": {
         "type": "object",
@@ -7411,7 +7426,8 @@
                 },
                 "required": [
                   "reason"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -7507,7 +7523,8 @@
                 },
                 "required": [
                   "studentProfileId"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -7603,7 +7620,8 @@
                 },
                 "required": [
                   "studentProfileId"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -8006,7 +8024,8 @@
                     "minLength": 1,
                     "maxLength": 200
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           }
@@ -10634,7 +10653,8 @@
                   "level",
                   "jurusanId",
                   "phone"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -10651,7 +10671,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), tempat OJT atau dosen pembimbing untuk status selain Training (PLACEMENT_FIELDS_GONE: diatur lewat Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), tempat OJT atau dosen pembimbing untuk status selain Training (PLACEMENT_NOT_TRAINING: diatur lewat Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11347,22 +11367,9 @@
                       "null"
                     ],
                     "format": "uuid"
-                  },
-                  "ojtPartnerId": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "uuid"
-                  },
-                  "supervisorId": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "uuid"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           }
@@ -11379,7 +11386,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum tempat OJT terakhirnya dimulai, atau Sejak saja yang diubah sehingga melewati tanggal magang yang mengikutinya: Sejak Training tidak lagi sebelum pindah tempat pertamanya, atau Sejak In house, Cuti atau Keluar (hari magangnya selesai atau berhenti) sebelum tempat OJT terakhirnya dimulai (BEFORE_MAGANG_START), tempat OJT atau dosen pembimbing dikirim (PLACEMENT_FIELDS_GONE: diatur lewat Magang), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum tempat OJT terakhirnya dimulai, atau Sejak saja yang diubah sehingga melewati tanggal magang yang mengikutinya: Sejak Training tidak lagi sebelum pindah tempat pertamanya, atau Sejak In house, Cuti atau Keluar (hari magangnya selesai atau berhenti) sebelum tempat OJT terakhirnya dimulai (BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)",
             "content": {
               "application/json": {
                 "schema": {

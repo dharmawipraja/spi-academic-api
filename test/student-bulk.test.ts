@@ -27,7 +27,7 @@ test('preview and apply agree for a filter', async () => {
   const old = await makeStudent({ nim: '25FBS2001', jurusan: 'FBS', level: 'd1', intakeYear: 2025 })
   const body = { target: { filter: { intakeYear: ['2026'], level: ['d1'] } }, status: 'keluar', reason: 'Angkatan dibubarkan' }
 
-  const preview = await post('/preview', body)
+  const preview = await post('/preview', { target: body.target, status: body.status })
   expect(preview.status).toBe(200)
   expect(await preview.json()).toEqual({ total: 4, byStatus: [{ status: 'in_house', count: 3 }, { status: 'cuti', count: 1 }], changing: 4 })
 
@@ -104,7 +104,7 @@ test('Lulus students are skipped and named', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu' })
   const b = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Budi', status: 'lulus' })
   const body = { target: { ids: [a.profileId, b.profileId] }, status: 'cuti', reason: 'Sakit' }
-  expect((await (await post('/preview', body)).json()).changing).toBe(1)
+  expect((await (await post('/preview', { target: body.target, status: body.status })).json()).changing).toBe(1)
   expect(await (await post('', body)).json()).toEqual({ changed: 1, skipped: [{ nim: '25FBS1001', name: 'Budi' }] })
   expect(await statusOf(b.profileId)).toBe('lulus')
 })

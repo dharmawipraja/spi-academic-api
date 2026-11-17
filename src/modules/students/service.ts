@@ -133,8 +133,7 @@ export const placementRequired = (details?: unknown) => new AppError(400, 'PLACE
 // A magang is its own record now: Training begins with Mulai magang and ends with Selesai magang, Cuti or Keluar
 export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Training dimulai dengan Mulai magang, dari halaman Magang atau kartu Magang mahasiswa.')
 const useSelesaiMagang = () => new AppError(400, 'USE_SELESAI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Selesai magang di kartu Magang atau halaman Magang.')
-// Sent by a client from before the magang records; refused rather than dropped, so it never seems saved
-const placementFieldsGone = () => new AppError(400, 'PLACEMENT_FIELDS_GONE', 'Tempat OJT dan pembimbing diatur lewat Magang.')
+const placementNotTraining = () => new AppError(400, 'PLACEMENT_NOT_TRAINING', 'Tempat OJT dan pembimbing hanya diisi untuk status Training. Untuk status lain, pakai Mulai magang di halaman Magang.')
 // A day that puts a magang's dates out of order; by default an end before its current Tempat OJT began (Mulai for the first)
 export const beforeMagangStart = (message = 'Magang tidak bisa berakhir sebelum tempat OJT terakhirnya dimulai (Mulai magang, atau tanggal pindah terakhirnya). Pilih tanggal pada atau setelahnya.', details?: unknown) =>
   new AppError(400, 'BEFORE_MAGANG_START', message, details)
@@ -406,7 +405,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   // Tempat OJT and pembimbing are kept only on a magang: a Training student starts with one, anyone else gets one later
   // through Mulai magang
   if (status === 'training' && !(ojtPartnerId && supervisorId)) throw placementRequired()
-  if (status !== 'training' && (ojtPartnerId || supervisorId)) throw placementFieldsGone()
+  if (status !== 'training' && (ojtPartnerId || supervisorId)) throw placementNotTraining()
   const placement = ojtPartnerId && supervisorId ? { ojtPartnerId, supervisorId } : null
   const fields: StudentFields = {
     ...rest,
@@ -605,9 +604,7 @@ const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited
 const STUDENT_KEYS = ['nim', 'nik', 'gender'] as const
 
-// Tempat OJT and pembimbing are no longer fields of the student: a client that still sends them is refused
-export async function updateStudent(id: string, { ojtPartnerId, supervisorId, ...patch }: Partial<StudentFields> & { ojtPartnerId?: string | null; supervisorId?: string | null }, actor: Actor): Promise<StudentSummary> {
-  if (ojtPartnerId !== undefined || supervisorId !== undefined) throw placementFieldsGone()
+export async function updateStudent(id: string, patch: Partial<StudentFields>, actor: Actor): Promise<StudentSummary> {
   const wanted: Partial<StudentFields> = {
     ...patch,
     nim: patch.nim?.trim().toUpperCase(),

@@ -281,6 +281,13 @@
       "when": 1794919694684,
       "tag": "0039_chubby_felicia_hardy",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1794920445406,
+      "tag": "0040_remove_release_compat",
+      "breakpoints": true
     }
   ]
 }

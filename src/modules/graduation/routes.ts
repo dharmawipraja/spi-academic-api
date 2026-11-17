@@ -137,7 +137,7 @@ const removeRoute = createRoute({
   ...common,
   method: 'post',
   path: '/{id}/remove',
-  request: { params: IdParam, body: { content: json(z.object({ reason: Reason })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ reason: Reason }).strict()), required: true } },
   responses: {
     204: { description: 'Mahasiswa dikeluarkan dari wisuda' },
     ...authErrors,
@@ -166,7 +166,7 @@ const cancelRemovalRoute = createRoute({
   ...common,
   method: 'post',
   path: '/cancel-removal',
-  request: { body: { content: json(z.object({ studentProfileId: z.uuid() })), required: true } },
+  request: { body: { content: json(z.object({ studentProfileId: z.uuid() }).strict()), required: true } },
   responses: {
     204: { description: 'Keluar wisuda dibatalkan: mahasiswa kembali Bisa wisuda, di gelombang yang terbuka atau menunggu gelombang berikutnya' },
     ...authErrors,

@@ -18,15 +18,15 @@ export const MagangStartBody = z.object({
   supervisorId: z.uuid(),
   // Mulai magang, a WITA day; today when left out
   since: StatusSince.optional(),
-}).openapi('MagangStartBody')
+}).strict().openapi('MagangStartBody')
 
 export const MagangFinishBody = z.object({
   target: BulkTarget,
   // Selesai magang, a WITA day; today when left out
   on: StatusSince.optional(),
-}).openapi('MagangFinishBody')
+}).strict().openapi('MagangFinishBody')
 
-// The pembimbing stays (a new one is Ganti pembimbing, ruling R12); strict, so a client that still sends one is refused, not ignored
+// The pembimbing stays (a new one is Ganti pembimbing, ruling R12); a body that sends one is refused, like any unknown field
 export const MagangMoveBody = z.object({
   target: BulkTarget,
   // The new Tempat OJT
@@ -35,7 +35,7 @@ export const MagangMoveBody = z.object({
   on: StatusSince.optional(),
 }).strict().openapi('MagangMoveBody')
 
-export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).openapi('MagangSupervisorBody')
+export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).strict().openapi('MagangSupervisorBody')
 
 const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
 
@@ -44,11 +44,11 @@ export const SupervisedMoveBody = z.object({
   ids: Ids,
   ojtPartnerId: z.uuid(),
   on: StatusSince.optional(),
-}).openapi('SupervisedMoveBody')
+}).strict().openapi('SupervisedMoveBody')
 
 // Batalkan the last magang step of these students; `step` is the one the screen offered, so a student whose last step
 // has changed since is skipped (LANGKAH_BERUBAH)
-export const MagangUndoBody = z.object({ ids: Ids, step: MagangUndoStep }).openapi('MagangUndoBody')
+export const MagangUndoBody = z.object({ ids: Ids, step: MagangUndoStep }).strict().openapi('MagangUndoBody')
 
 // Perbaiki one place of a magang: only the fields sent change
 export const MagangPlaceFix = z.object({
@@ -60,7 +60,7 @@ export const MagangPlaceFix = z.object({
   endedOn: StatusSince.optional(),
   // The magang's pembimbing, an active dosen
   supervisorId: z.uuid().optional(),
-}).openapi('MagangPlaceFix')
+}).strict().openapi('MagangPlaceFix')
 
 const common = { tags: ['magang'], security, middleware: allow('staf_akademik') }
 

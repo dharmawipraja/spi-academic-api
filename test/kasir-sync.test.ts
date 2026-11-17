@@ -22,9 +22,8 @@ test("sync copies kasir's figures onto matching students", async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   fakeKasir.configured = true
   fakeKasir.accounts = [account('26FBS1001', 20_000_000, 5_000_000)]
-  await db.update(students).set({ balanceUpdatedById: (await createUser()).id }).where(eq(students.id, s.studentId))
   expect(await syncKasir()).toBe(true)
-  expect(await row(s.studentId)).toMatchObject({ totalFee: 20_000_000, paidAmount: 5_000_000, balanceUpdatedById: null, balanceUpdatedAt: expect.any(Date) })
+  expect(await row(s.studentId)).toMatchObject({ totalFee: 20_000_000, paidAmount: 5_000_000, balanceUpdatedAt: expect.any(Date) })
   expect(kasirSyncedAt()).toBeInstanceOf(Date)
 })
 

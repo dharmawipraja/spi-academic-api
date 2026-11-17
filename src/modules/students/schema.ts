@@ -51,8 +51,6 @@ export const students = pgTable('students', {
   outstandingBalance: bigint({ mode: 'number' }).generatedAlwaysAs(sql`"total_fee" - "paid_amount"`),
   // When the kasir sync last changed this student's figures
   balanceUpdatedAt: timestamp({ withTimezone: true }),
-  // No longer written (the sync writes null); kept only so the previous release keeps working. Drop it in a later release (ARCHITECTURE §6).
-  balanceUpdatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -76,9 +74,6 @@ export const studentProfiles = pgTable('student_profiles', {
   // SPI's own angkatan number (24, 25), typed in by Staf Akademik; not worked out from the tahun masuk. Required since
   // 2026-11-15, like the No HP (users_phone_format and the students_phone_required trigger, migration 0031).
   angkatan: integer().notNull(),
-  // Unused since 2026-11-11: SPI doesn't need the gelombang. Left in place, nullable, so the release before keeps working;
-  // drop it in a later release (ARCHITECTURE.md, Database).
-  intakeTerm: termKindEnum(),
   status: studentStatusEnum('study_status').notNull().default('in_house'),
   statusSince: date({ mode: 'string' }),
   // Why the student is on Cuti or Keluar; only read while the status is one of those two
@@ -86,9 +81,6 @@ export const studentProfiles = pgTable('student_profiles', {
   alumniStatus: alumniStatusEnum(),
   alumniSince: date({ mode: 'string' }),
   workplace: text(),
-  // Tempat OJT as free text, unused since 2026-11-12: it is now a magang place (magang_places). Left in place so the
-  // release before keeps working; drop it in a later release (ARCHITECTURE.md, Database).
-  ojtPlace: text(),
   // The entry this one continued from (Lanjut program); null when the student entered this program fresh.
   // Named by hand: drizzle-kit would name it from the TypeScript key.
   previousProfileId: uuid().unique('student_profiles_previous_profile_id_unique').references((): AnyPgColumn => studentProfiles.id),
@@ -105,7 +97,6 @@ export const studentProfiles = pgTable('student_profiles', {
 }, (t) => [
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
   check('student_profiles_angkatan_range', sql`${t.angkatan} between 1 and 999`),
-  check('student_profiles_ojt_place_trimmed', sql`${t.ojtPlace} = btrim(${t.ojtPlace}) and ${t.ojtPlace} <> ''`),
   check('student_profiles_status_reason_trimmed', sql`${t.statusReason} = btrim(${t.statusReason}) and ${t.statusReason} <> ''`),
   check('student_profiles_alumni_needs_lulus', sql`${t.alumniStatus} is null or ${t.status} = 'lulus'`),
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),

@@ -18,8 +18,8 @@ const Ids = z.array(z.uuid()).min(1).max(500).refine((ids) => new Set(ids).size 
 export { Reason }
 
 export const CandidateAction = z.discriminatedUnion('action', [
-  z.object({ action: z.enum(['tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'batalkan_wisuda', 'batalkan_tidak_ikut']), ids: Ids }),
-  z.object({ action: z.literal('tidak_ikut'), ids: Ids, reason: Reason }),
+  z.object({ action: z.enum(['tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'batalkan_wisuda', 'batalkan_tidak_ikut']), ids: Ids }).strict(),
+  z.object({ action: z.literal('tidak_ikut'), ids: Ids, reason: Reason }).strict(),
 ]).openapi('CandidateAction')
 export type CandidateAction = z.infer<typeof CandidateAction>
 

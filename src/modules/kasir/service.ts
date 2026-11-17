@@ -67,7 +67,7 @@ async function run(): Promise<boolean> {
     try {
       // One statement per student and no transaction, so it never holds one row lock while waiting for another.
       // The NIM in the WHERE: a NIM edit since the read above already took the new NIM's figures, so the old ones must not land.
-      await db.update(students).set({ ...next, balanceUpdatedAt: new Date(), balanceUpdatedById: null }).where(and(eq(students.id, s.id), eq(students.nim, s.nim)))
+      await db.update(students).set({ ...next, balanceUpdatedAt: new Date() }).where(and(eq(students.id, s.id), eq(students.nim, s.nim)))
       changed++
     } catch (err) {
       logger.error({ err, studentId: s.id }, 'kasir sync could not update a student')

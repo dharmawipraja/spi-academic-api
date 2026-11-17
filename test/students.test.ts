@@ -49,8 +49,6 @@ test('create takes the figures kasir has', async () => {
   expect(res.status).toBe(201)
   const s = await res.json()
   expect(s).toMatchObject({ nim: '26FBS1001', totalFee: 20000000, paidAmount: 15500000, outstandingBalance: 4500000, balanceUpdatedAt: expect.any(String) })
-  // Only the kasir sync's own writes are stamped as such: no staff member wrote these figures
-  expect((await studentRow(s.id)).balanceUpdatedById).toBeNull()
 })
 
 test('create without the NIM in kasir still saves, with no figures', async () => {
@@ -89,22 +87,19 @@ test('create with a NIM kasir lists twice saves without figures', async () => {
   expect(await res.json()).toMatchObject({ totalFee: null, paidAmount: null, balanceUpdatedAt: null })
 })
 
-test('payment sent in the create body is ignored', async () => {
+test('payment sent in the create body is refused', async () => {
   const res = await post(await cookieFor(app), { totalFee: 20000000, paidAmount: 15500000 })
-  expect(res.status).toBe(201)
-  expect(await res.json()).toMatchObject({ totalFee: null, paidAmount: null, outstandingBalance: null })
+  expect([res.status, (await res.json()).error.code]).toEqual([422, 'VALIDATION_ERROR'])
 })
 
-test('PATCH with totalFee changes nothing', async () => {
+test('PATCH with totalFee is refused and changes nothing', async () => {
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 1000, outstandingBalance: 400 })
-  const res = await patch(cookie, s.profileId, { totalFee: 5, paidAmount: 5, outstandingBalance: 5 })
-  expect(await res.json()).toMatchObject({ totalFee: 1000, paidAmount: 600, outstandingBalance: 400 })
+  for (const json of [{ totalFee: 5, paidAmount: 5, outstandingBalance: 5 }, { name: 'Ayu Baru', totalFee: 5, paidAmount: 5 }]) {
+    expect((await patch(cookie, s.profileId, json)).status).toBe(422)
+  }
+  expect(await studentRow(s.profileId)).toMatchObject({ totalFee: 1000, paidAmount: 600, outstandingBalance: 400 })
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))).toHaveLength(0)
-  // With another change, only that change is saved and audited
-  expect(await (await patch(cookie, s.profileId, { name: 'Ayu Baru', totalFee: 5, paidAmount: 5 })).json()).toMatchObject({ name: 'Ayu Baru', totalFee: 1000, paidAmount: 600 })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))
-  expect([log.before, log.after]).toEqual([{ name: 'Test User' }, { name: 'Ayu Baru' }])
 })
 
 test('a matched NIM can\'t move to a NIM kasir doesn\'t know', async () => {
@@ -135,7 +130,6 @@ test('a matched NIM can move to another kasir NIM and takes its figures', async 
   const res = await patch(await cookieFor(app), s.profileId, { nim: '26fbs1002' })
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ nim: '26FBS1002', totalFee: 3000, paidAmount: 700, outstandingBalance: 2300, balanceUpdatedAt: expect.any(String) })
-  expect((await studentRow(s.profileId)).balanceUpdatedById).toBeNull()
 })
 
 test('a matched NIM can\'t change while kasir is down', async () => {
@@ -196,16 +190,8 @@ test('only Staf Akademik sees and edits the students', async () => {
   expect(await (await patch(await cookieFor(app), s.profileId, { name: 'Ayu Baru' })).json()).toMatchObject({ name: 'Ayu Baru' })
 })
 
-test('an account that still holds the old Staf Keuangan role has no access', async () => {
-  const u = await createUser()
-  await db.insert(userRoles).values({ userId: u.id, role: 'staf_keuangan' })
-  const cookie = await loginAs(app, u)
-  expect((await (await call(app, 'GET', '/api/auth/me', { cookie })).json()).roles).toEqual([])
-  for (const path of ['/api/students', '/api/jurusan']) expect((await call(app, 'GET', path, { cookie })).status).toBe(403)
-  // Admin Sistem sees the account without the old role, and can no longer hand it out
+test('Staf Keuangan is not a role: an employee cannot be given it', async () => {
   const admin = await cookieFor(app, 'admin_sistem')
-  const listed = (await (await call(app, 'GET', '/api/users?pageSize=100', { cookie: admin })).json()).items.find((x: { id: string }) => x.id === u.id)
-  expect(listed.roles).toEqual([])
   expect((await call(app, 'POST', '/api/employees', { cookie: admin, json: { name: 'X', email: 'x@spi.test', roles: ['staf_keuangan'] } })).status).toBe(422)
 })
 
@@ -376,7 +362,7 @@ test('a new Training student starts with a magang at that tempat OJT, under that
   expect([unknown.status, (await unknown.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
   // Any other status gets its magang later, through Mulai magang
   const inHouse = await post(cookie, { nim: '26FBS1003', ojtPartnerId: mulia.id, supervisorId: dosen.id })
-  expect([inHouse.status, (await inHouse.json()).error.code]).toEqual([400, 'PLACEMENT_FIELDS_GONE'])
+  expect([inHouse.status, (await inHouse.json()).error.code]).toEqual([400, 'PLACEMENT_NOT_TRAINING'])
 })
 
 test('only an active dosen can be a pembimbing', async () => {

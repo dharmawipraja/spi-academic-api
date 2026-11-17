@@ -121,18 +121,6 @@ test('PATCH from training to cuti ends the magang as berhenti on the status day'
   expect((await profile(t.profileId)).status).toBe('training')
 })
 
-test('PATCH with Tempat OJT or pembimbing answers PLACEMENT_FIELDS_GONE and changes nothing', async () => {
-  const s = await makeStudent({ nim: '26FBS1001', ...fbs })
-  const { hotel, dosen } = await setup()
-  for (const json of [{ ojtPartnerId: hotel.id }, { supervisorId: dosen.id }, { name: 'Ayu', ojtPartnerId: null }]) {
-    const res = await patch(s.profileId, json)
-    expect(res.status).toBe(400)
-    expect((await res.json()).error).toEqual({ code: 'PLACEMENT_FIELDS_GONE', message: 'Tempat OJT dan pembimbing diatur lewat Magang.' })
-  }
-  expect(await profile(s.profileId)).toMatchObject({ ojtPartnerId: null, supervisorId: null })
-  expect(await db.select().from(auditLogs).where(eq(auditLogs.entityType, 'student'))).toEqual([])
-})
-
 test('bulk-status skips Training students when moving to In house, and refuses Training as a target', async () => {
   const s = await training()
   const back = await makeStudent({ nim: '26FBS1002', ...fbs, status: 'cuti' })

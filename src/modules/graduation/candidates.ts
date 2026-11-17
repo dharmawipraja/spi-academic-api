@@ -251,7 +251,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   return result.candidate
 }
 
-export const CancelLulusBody = z.object({ studentProfileId: z.uuid() })
+export const CancelLulusBody = z.object({ studentProfileId: z.uuid() }).strict()
 
 /**
  * The way back from Lulus for a laporan uploaded for the wrong student, to where they were with the Sejak they had: the
