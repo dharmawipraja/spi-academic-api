@@ -163,10 +163,10 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   const supervisors = new Set(training.map((r) => r.supervisorId))
   expect(supervisors.size).toBeGreaterThan(1)
   expect([...supervisors].every((id) => dosen.some((d) => d.id === id))).toBe(true)
-  // Each through an ongoing magang, which the profile mirrors: the demo set keeps every magang rule
+  // Each through an ongoing magang, which the profile mirrors: the demo set keeps every magang rule, a new one included
   const magangRules = RULES.filter((r) => r.name.includes('magang'))
-  expect(magangRules).toHaveLength(4)
-  expect((await checkData(ownerDb, magangRules)).filter((r) => r.status !== 'pass')).toEqual([])
+  expect(magangRules.length).toBeGreaterThan(0)
+  expect((await checkData(ownerDb, magangRules)).map((r) => [r.name, r.status])).toEqual(magangRules.map((r) => [r.name, 'pass']))
 })
 
 test('reset also clears the wisuda records of demo students', async () => {
