@@ -31,6 +31,7 @@ import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
+import { magang } from '../magang/schema.ts'
 import { endMagangForStatus, followStatusSince, insertMagang, syncMirror } from '../magang/service.ts'
 import { MagangState, magangEndedOnSql, magangStartedOnSql, magangStateSql } from '../magang/state.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
@@ -135,7 +136,7 @@ const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
   ? 'Program, jurusan dan kelas data yang sudah Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
   : 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
-const trainingInProgress = () => new AppError(409, 'TRAINING_IN_PROGRESS', 'Mahasiswa ini sedang Training. Selesaikan atau hentikan magangnya dulu, lalu lanjutkan programnya.')
+const trainingInProgress = () => new AppError(409, 'TRAINING_IN_PROGRESS', 'Catat Selesai magang dulu, lalu lanjutkan program.')
 const notContinuable = () => new AppError(409, 'NOT_CONTINUABLE', 'Lanjut program hanya untuk mahasiswa In house, Cuti atau Lulus, bukan yang Keluar atau sudah Naik program')
 const notNewestProgram = () => new AppError(409, 'NOT_NEWEST_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya. Lanjut program hanya dari data programnya yang terbaru.')
 const programOrder = () => new AppError(400, 'PROGRAM_ORDER', 'Program harus lebih tinggi dari program sebelumnya, di jurusan yang sama')
@@ -507,7 +508,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
 }
 
 const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada yang bisa dibatalkan.')
-const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya kelas kuliah, tempat OJT, dosen pembimbing atau data kelulusan), jadi tidak bisa dibatalkan.')
+const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya kelas kuliah, catatan magang atau data kelulusan), jadi tidak bisa dibatalkan.')
 
 /**
  * Batalkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
@@ -532,7 +533,9 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const locked = await lockKelas(tx, [open?.cohortId, restore ? earlier.naikFromCohortId : null])
       const used = (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
         || (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, id)).limit(1)).length
-      if (newer.status !== 'in_house' || newer.ojtPartnerId || newer.supervisorId || used) throw continueInUse()
+        // Any magang, ended too: one made by mistake goes first with Batalkan mulai magang
+        || (await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
+      if (newer.status !== 'in_house' || used) throw continueInUse()
 
       // Back into the kelas it left only while that still fits: Tahun masuk stays editable on a Naik program entry
       const left = restore && earlier.naikFromCohortId ? locked.get(earlier.naikFromCohortId) : undefined

@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -16,6 +16,8 @@ import { syncKasir } from '../kasir/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { magang } from '../magang/schema.ts'
+import { endMagangForStatus } from '../magang/service.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { assertLecturer, mapPgError } from '../students/service.ts'
 import { currentRound, lockRounds, waitingCandidates } from './rounds.ts'
@@ -43,15 +45,23 @@ export type Candidate = z.infer<typeof Candidate>
 
 const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
-const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa Training yang bisa diluluskan: semua program wajib magang')
+const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa Training, atau In house yang magangnya sudah selesai, yang bisa diluluskan.')
+const magangRequired = (message = 'Mahasiswa ini belum menyelesaikan magang. Mulai magang dulu, atau catat Selesai magang bila ia sudah kembali dari tempat magang.') =>
+  new AppError(409, 'MAGANG_REQUIRED', message)
 const tuitionUnpaid = () => new AppError(409, 'TUITION_UNPAID', 'Biaya kuliah mahasiswa ini belum lunas atau belum diisi, jadi belum bisa diluluskan')
 const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
+const laporanBeforePlace = 'Tempat magang terakhir mahasiswa ini baru dimulai setelah hari laporan diunggah, jadi magangnya belum bisa diselesaikan. Perbaiki tanggal tempat magangnya dulu.'
 const hasLaterProgram = () => new AppError(409, 'HAS_LATER_PROGRAM', 'Lulus tidak bisa dibatalkan: mahasiswa ini sudah lanjut ke program berikutnya berdasarkan kelulusan ini')
-// Syarat lulus besides the laporan itself: magang (every program has one, so the student is in Training) and biaya kuliah lunas
-function assertMayGraduate(p: { status: string; totalFee: number | null; outstandingBalance: number | null }): void {
-  if (p.status !== 'training') throw notStudying()
+// Syarat lulus besides the laporan itself: a magang (every program has one), still under way (Training: the laporan ends
+// it) or finished (In house after Selesai magang), and biaya kuliah lunas
+function assertMayGraduate(p: { status: string; totalFee: number | null; outstandingBalance: number | null; latestEndedAs: 'selesai' | 'berhenti' | null | undefined }): void {
+  if (p.status === 'in_house' && p.latestEndedAs !== 'selesai') throw magangRequired()
+  if (p.status !== 'training' && p.status !== 'in_house') throw notStudying()
   if (!tuitionLunas(p)) throw tuitionUnpaid()
 }
+// How the profile's latest magang ended: null while it is ongoing, undefined with none
+const latestEndedAs = async (tx: DbOrTx, profileId: string) =>
+  (await tx.select({ endedAs: magang.endedAs }).from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1))[0]?.endedAs
 export const alreadyGraduated = () => new AppError(409, 'ALREADY_GRADUATED', 'Mahasiswa ini sudah diwisuda')
 
 export const selectCandidates = (tx: DbOrTx = db) =>
@@ -167,7 +177,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     .where(eq(studentProfiles.id, input.studentProfileId))
   if (!profile) throw studentNotFound()
   // Already Lulus with no wisuda record: a graduate from before these records existed. The laporan gives them one.
-  if (!profile.candidate && profile.status !== 'lulus') assertMayGraduate(profile)
+  if (!profile.candidate && profile.status !== 'lulus') assertMayGraduate({ ...profile, latestEndedAs: await latestEndedAs(db, input.studentProfileId) })
   // The program is in the name: someone who continued to another program has two laporan under one NIM
   const uploaded = await drive.upload({ name: `${profile.nim} - ${profile.name} - ${profile.level.toUpperCase()} ${profile.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
   let result: { candidate: Candidate; replaced: string | null }
@@ -186,7 +196,11 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const [payment] = await tx.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance }).from(students).where(eq(students.id, locked.studentId)).for('share')
       // A graduate's laporan can be replaced too (the wrong PDF, or a file lost in Drive): only the file changes
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
-      if (!existing && locked.status !== 'lulus') assertMayGraduate({ ...locked, ...payment })
+      if (!existing && locked.status !== 'lulus') {
+        // Read after the lock, so a Selesai magang or its Batalkan that got the lock first is seen
+        assertMayGraduate({ ...locked, ...payment, latestEndedAs: await latestEndedAs(tx, locked.id) })
+      }
+      const today = witaDate(now)
       let becameLulus = false
 
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanUploadedAt: now, laporanUploadedById: actorId, updatedAt: new Date() }
@@ -196,17 +210,29 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         id = existing.id
       } else {
         const round = await currentRound(tx)
-        const roundId = round && witaDate(now) <= round.paymentDeadline ? round.id : null
+        const roundId = round && today <= round.paymentDeadline ? round.id : null
         // Someone taken out of wisuda comes back as a fresh candidate, keeping their fee tick
         const placed = { ...laporan, roundId, removedFromRoundId: null, status: 'calon' as const, reason: null }
         if (existing) {
           await tx.update(graduationCandidates).set(placed).where(eq(graduationCandidates.id, existing.id))
           id = existing.id
         } else {
-          const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id, trainingSince: locked.status === 'training' ? locked.statusSince : null }).returning({ id: graduationCandidates.id })
+          // A Training student's magang ends with the laporan, on its WITA day; one back from magang has ended already
+          let magangEndedId: string | null = null
+          if (locked.status === 'training') {
+            magangEndedId = await endMagangForStatus(tx, locked.id, today, 'selesai', laporanBeforePlace) ?? null
+            if (!magangEndedId) throw magangRequired('Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diselesaikan dengan laporan akhir. Data magangnya perlu diperbaiki dulu.')
+            await recordAudit({
+              actorId, action: 'magang.finished', entityType: 'student', entityId: locked.id,
+              before: { status: locked.status, statusSince: locked.statusSince }, after: { status: 'lulus', statusSince: today, magang: 'selesai' }, ip: actor.ip,
+            }, tx)
+          }
+          // A graduate from before wisuda records keeps no earlier Sejak: the laporan did not make them Lulus
+          const statusSinceBefore = locked.status === 'lulus' ? null : locked.statusSince
+          const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id, statusSinceBefore, magangEndedId }).returning({ id: graduationCandidates.id })
           id = row.id
           if (locked.status !== 'lulus') {
-            await tx.update(studentProfiles).set({ status: 'lulus', statusSince: witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
+            await tx.update(studentProfiles).set({ status: 'lulus', statusSince: today, updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
             becameLulus = true
           }
         }
@@ -235,15 +261,19 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
 
 export const CancelLulusBody = z.object({ studentProfileId: z.uuid() })
 
-/** The way back from Lulus for a laporan uploaded for the wrong student: back to Training, where every Lulus student came from; drops the wisuda record and trashes the laporan. */
-export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor: Actor, now = new Date()): Promise<void> {
+/**
+ * The way back from Lulus for a laporan uploaded for the wrong student, to where they were with the Sejak they had: the
+ * magang the laporan ended reopens and they are Training again, or, back from magang before it, In house again. The
+ * wisuda record goes and the laporan is trashed.
+ */
+export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor: Actor): Promise<void> {
   let driveId: string
   try {
     driveId = await db.transaction(async (tx) => {
       // The rounds lock first, in the same order as closing a round
       await lockRounds(tx)
       const [locked] = await tx
-        .select({ id: studentProfiles.id, status: studentProfiles.status, alumniStatus: studentProfiles.alumniStatus, ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId })
+        .select({ id: studentProfiles.id, status: studentProfiles.status, alumniStatus: studentProfiles.alumniStatus })
         .from(studentProfiles)
         .where(eq(studentProfiles.id, input.studentProfileId))
         .for('no key update')
@@ -253,13 +283,15 @@ export async function cancelLulus(input: z.infer<typeof CancelLulusBody>, actor:
       if (locked.status !== 'lulus' || !record || record.status !== 'calon' || record.feePaidAt || locked.alumniStatus) throw lulusLocked()
       // The later program was started on the strength of this graduation; Lanjut program locks this row too, so the two can't cross
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, locked.id))).length) throw hasLaterProgram()
-      // Back to Training on the same terms as any other way in: a tempat OJT, and a pembimbing who is still an active dosen
-      if (!locked.ojtPartnerId || !locked.supervisorId) throw new AppError(400, 'PLACEMENT_REQUIRED', 'Mahasiswa ini belum punya tempat OJT dan dosen pembimbing. Isi keduanya dulu di data mahasiswa.')
-      await assertLecturer(tx, locked.supervisorId, 'Dosen pembimbing mahasiswa ini sudah tidak aktif. Ganti pembimbingnya dulu di data mahasiswa.')
+      if (record.magangEndedId) {
+        // Training again on the same terms as Mulai magang: a pembimbing who is still an active dosen
+        const [m] = await tx.update(magang).set({ endedOn: null, endedAs: null, updatedAt: new Date() }).where(eq(magang.id, record.magangEndedId)).returning({ supervisorId: magang.supervisorId })
+        await assertLecturer(tx, m.supervisorId, 'Pembimbing magang mahasiswa ini sudah bukan dosen aktif, jadi magangnya tidak bisa dibuka lagi. Ganti pembimbingnya dulu dengan Ganti pembimbing di halaman Magang atau di kartu Magang mahasiswanya.')
+      }
       await tx.delete(graduationCandidates).where(eq(graduationCandidates.id, record.id))
-      // With the day Training began, as it was before the laporan; today only for a record that never kept it
-      await tx.update(studentProfiles).set({ status: 'training', statusSince: record.trainingSince ?? witaDate(now), updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
-      await recordAudit({ actorId: actor.id, action: 'student.lulus_cancelled', entityType: 'student', entityId: locked.id, before: { status: 'lulus', laporanDriveId: record.laporanDriveId, laporanName: record.laporanName }, after: { status: 'training' }, ip: actor.ip }, tx)
+      const back = { status: record.magangEndedId ? 'training' as const : 'in_house' as const, statusSince: record.statusSinceBefore }
+      await tx.update(studentProfiles).set({ ...back, updatedAt: new Date() }).where(eq(studentProfiles.id, locked.id))
+      await recordAudit({ actorId: actor.id, action: 'student.lulus_cancelled', entityType: 'student', entityId: locked.id, before: { status: 'lulus', laporanDriveId: record.laporanDriveId, laporanName: record.laporanName }, after: back, ip: actor.ip }, tx)
       return record.laporanDriveId
     })
   } catch (err) {

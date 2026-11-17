@@ -27,11 +27,11 @@ export const RULES: Rule[] = [
     join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
   { name: 'Training without a tempat OJT or a pembimbing', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and (p.ojt_partner_id is null or p.supervisor_id is null)` },
-  // A magang is its own record (spec 2026-11-17 §4). Only this direction for now: Unggah laporan still makes a Training
-  // student Lulus with the magang left ongoing, until the upload ends it as Selesai.
-  { name: 'Training without exactly one ongoing magang', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id
-    where p.study_status = 'training' and (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> 1` },
+  // A magang is its own record (spec 2026-11-17 §4): Training if and only if one is ongoing (magang_one_ongoing allows
+  // at most one), since every way out of Training ends it (Selesai magang, Cuti or Keluar, the laporan akhir)
+  { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
+    select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id
+    where (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> (p.study_status = 'training')::int` },
   { name: 'a magang without exactly one first place', broken: sql`
     select m.id from magang m where (select count(*) from magang_places pl where pl.magang_id = m.id and pl.since is null) <> 1` },
   // Places are ordered by their own day, so only the first one, which starts on the magang's Mulai, needs this

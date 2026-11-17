@@ -13,8 +13,9 @@ import type { Level } from '../src/types.ts'
 
 export type State =
   | 'in_house' | 'training' | 'training_moved' | 'returned' | 'training_round_open' | 'training_unpaid' | 'cuti' | 'keluar'
-  // cuti_from_training: Training, then Cuti, which stopped the magang (Berhenti); returned_naik: returned, then Lanjut program
-  | 'cuti_from_training' | 'returned_naik'
+  // cuti_from_training: Training, then Cuti, which stopped the magang (Berhenti); returned_naik: returned, then Lanjut program;
+  // lulus_from_returned: returned, then the laporan (Lulus, Bisa wisuda)
+  | 'cuti_from_training' | 'returned_naik' | 'lulus_from_returned'
   | 'lulus_bisa' | 'lulus_bisa_paid' | 'lulus_wisuda' | 'lulus_tidak_ikut' | 'lulus_keluar_wisuda' | 'lulus_landbase'
   | 'round_future_ceremony' | 'round_calon_left' | 'round_ready' | 'round_with_tidak_ikut' | 'lulus_closed_round'
   | 'lulus_paid_tuition_unpaid' | 'round_ready_tuition_unpaid'
@@ -94,10 +95,11 @@ export const ROWS: Row[] = [
   { situasi: 'Lulus', aksi: 'Perbaiki tempat OJT', oleh: STAF, hasil: 'Ditolak: magang mahasiswa yang sudah Lulus tidak diubah lagi', source: 'MW17§5', state: 'lulus_bisa', action: { do: 'perbaiki_magang' }, allowed: false, answer: 'MAGANG_LOCKED' },
 
   // Syarat lulus: the laporan akhir
-  { situasi: 'Training, biaya kuliah lunas, belum ada gelombang terbuka', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Menjadi Lulus dan Bisa wisuda; menunggu gelombang berikutnya', source: 'TS§3.2, TS§4, O12, WD', state: 'training', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'calon', inRound: false, fee: false } },
+  { situasi: 'Training, biaya kuliah lunas, belum ada gelombang terbuka', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Menjadi Lulus dan Bisa wisuda; magangnya Selesai pada hari itu; menunggu gelombang berikutnya', source: 'TS§3.2, TS§4, O12, WD, MW17§5', state: 'training', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'calon', inRound: false, fee: false, magang: 'selesai:Hotel A' } },
+  { situasi: 'Sudah selesai magang (In house), biaya kuliah lunas', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Menjadi Lulus dan Bisa wisuda; magangnya tetap Selesai seperti dicatat', source: 'MW17§5', state: 'returned', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'calon', magang: 'selesai:Hotel A' } },
   { situasi: 'Training, biaya kuliah lunas, ada gelombang terbuka', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Menjadi Lulus dan Bisa wisuda, langsung masuk gelombang itu', source: 'TS§3.2, WD', state: 'training_round_open', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'calon', inRound: true, fee: false } },
   { situasi: 'Training, biaya kuliah belum lunas', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Ditolak: biaya kuliah harus lunas dulu', source: 'O12', state: 'training_unpaid', action: { do: 'upload' }, allowed: false, answer: 'TUITION_UNPAID' },
-  { situasi: 'In house', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Ditolak: hanya mahasiswa Training yang bisa Lulus', source: 'O12', state: 'in_house', action: { do: 'upload' }, allowed: false, answer: 'NOT_STUDYING' },
+  { situasi: 'In house, belum pernah magang', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Ditolak: magangnya belum selesai; mulai magang dulu, atau catat Selesai magang', source: 'MW17§5', state: 'in_house', action: { do: 'upload' }, allowed: false, answer: 'MAGANG_REQUIRED' },
   { situasi: 'Cuti', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Ditolak, dengan alasannya', source: 'TS§4', state: 'cuti', action: { do: 'upload' }, allowed: false, answer: 'NOT_STUDYING' },
   { situasi: 'Naik program', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Ditolak: program yang ditinggalkan karena Naik program tidak diluluskan', source: 'L15', state: 'naik', action: { do: 'upload' }, allowed: false, answer: 'NOT_STUDYING' },
   { situasi: 'Lulus, Bisa wisuda', aksi: 'Unggah laporan akhir lagi (ganti file)', oleh: STAF, hasil: 'Laporan diganti; tetap Lulus dan Bisa wisuda, tanggal lulus tidak berubah', source: 'TS§4', state: 'lulus_bisa', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'calon' } },
@@ -106,7 +108,8 @@ export const ROWS: Row[] = [
   { situasi: 'Lulus, gelombangnya sudah ditutup (Sudah diwisuda)', aksi: 'Unggah laporan akhir lagi (ganti file)', oleh: STAF, hasil: 'Laporan diganti; tetap Sudah diwisuda', source: 'R2 (replaces WD§6, which refused it)', state: 'lulus_closed_round', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'sudah_diwisuda' } },
 
   // Batalkan lulus
-  { situasi: 'Lulus, Bisa wisuda, biaya wisuda belum dicentang, tanpa status alumni', aksi: 'Batalkan lulus', oleh: STAF, hasil: 'Kembali Training; data wisuda dihapus, laporan ke tempat sampah Drive', source: 'TS§4 lets staff choose In house or Training; O12 (only Training becomes Lulus) implies Training: to confirm', state: 'lulus_bisa', action: { do: 'batalkan_lulus' }, allowed: true, to: { study: 'training', wisuda: null } },
+  { situasi: 'Lulus dari Training, Bisa wisuda, biaya wisuda belum dicentang, tanpa status alumni', aksi: 'Batalkan lulus', oleh: STAF, hasil: 'Kembali Training dengan tanggal sejaknya semula; magang yang diselesaikan laporan dibuka lagi; data wisuda dihapus, laporan ke tempat sampah Drive', source: 'MW17§5', state: 'lulus_bisa', action: { do: 'batalkan_lulus' }, allowed: true, to: { study: 'training', wisuda: null, magang: 'ongoing:Hotel A' } },
+  { situasi: 'Lulus setelah selesai magang (In house), Bisa wisuda, biaya wisuda belum dicentang', aksi: 'Batalkan lulus', oleh: STAF, hasil: 'Kembali In house dengan tanggal sejaknya semula; magangnya tetap Selesai; data wisuda dihapus, laporan ke tempat sampah Drive', source: 'MW17§5', state: 'lulus_from_returned', action: { do: 'batalkan_lulus' }, allowed: true, to: { study: 'in_house', wisuda: null, magang: 'selesai:Hotel A' } },
   { situasi: 'Lulus, biaya wisuda sudah dicentang', aksi: 'Batalkan lulus', oleh: STAF, hasil: 'Ditolak', source: 'TS§4', state: 'lulus_bisa_paid', action: { do: 'batalkan_lulus' }, allowed: false, answer: 'LULUS_LOCKED' },
   { situasi: 'Lulus, sudah punya status alumni (Landbase)', aksi: 'Batalkan lulus', oleh: STAF, hasil: 'Ditolak', source: 'TS§4', state: 'lulus_landbase', action: { do: 'batalkan_lulus' }, allowed: false, answer: 'LULUS_LOCKED' },
   { situasi: 'Lulus, Wisuda', aksi: 'Batalkan lulus', oleh: STAF, hasil: 'Ditolak: hanya selama Bisa wisuda', source: 'TS§4', state: 'lulus_wisuda', action: { do: 'batalkan_lulus' }, allowed: false, answer: 'LULUS_LOCKED' },
@@ -141,7 +144,7 @@ export const ROWS: Row[] = [
   { situasi: 'In house D1', aksi: 'Lanjut program ke D2', oleh: STAF, hasil: 'Data baru D2 In house dengan NIM yang sama; data D1 menjadi Naik program dan keluar dari kelasnya', source: 'L15', state: 'in_house', action: { do: 'lanjut_program' }, allowed: true, to: { study: 'naik_program', profiles: 2, kelas: null } },
   { situasi: 'Cuti D1', aksi: 'Lanjut program ke D2', oleh: STAF, hasil: 'Data baru D2 In house; data D1 menjadi Naik program, alasan cuti dihapus', source: 'L15', state: 'cuti', action: { do: 'lanjut_program' }, allowed: true, to: { study: 'naik_program', reason: null, profiles: 2 } },
   { situasi: 'Lulus D1', aksi: 'Lanjut program ke D2', oleh: STAF, hasil: 'Data baru D2 dengan NIM yang sama; data D1 tetap Lulus', source: 'O12, L15', state: 'lulus_bisa', action: { do: 'lanjut_program' }, allowed: true, to: { study: 'lulus', profiles: 2 } },
-  { situasi: 'Training', aksi: 'Lanjut program', oleh: STAF, hasil: 'Ditolak: selesaikan atau hentikan magang dulu', source: 'L15', state: 'training', action: { do: 'lanjut_program' }, allowed: false, answer: 'TRAINING_IN_PROGRESS' },
+  { situasi: 'Training', aksi: 'Lanjut program', oleh: STAF, hasil: 'Ditolak: catat Selesai magang dulu', source: 'L15, MW17§5', state: 'training', action: { do: 'lanjut_program' }, allowed: false, answer: 'TRAINING_IN_PROGRESS' },
   { situasi: 'Keluar', aksi: 'Lanjut program', oleh: STAF, hasil: 'Ditolak', source: 'L15', state: 'keluar', action: { do: 'lanjut_program' }, allowed: false, answer: 'NOT_CONTINUABLE' },
   { situasi: 'In house D1', aksi: 'Lanjut program ke D1', oleh: STAF, hasil: 'Ditolak: program baru harus lebih tinggi', source: 'L15', state: 'in_house', action: { do: 'lanjut_program', level: 'd1' }, allowed: false, answer: 'PROGRAM_ORDER' },
   { situasi: 'In house D1 FBS', aksi: 'Lanjut program ke D2 HK', oleh: STAF, hasil: 'Ditolak: program baru harus di jurusan yang sama', source: 'L15', state: 'in_house', action: { do: 'lanjut_program', jurusan: 'HK' }, allowed: false, answer: 'PROGRAM_ORDER' },

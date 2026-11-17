@@ -63,7 +63,7 @@ async function build(state: State): Promise<Ctx> {
   })
   if (state === 'cuti' || state === 'keluar') await ownerDb.execute(sql`update student_profiles set status_reason = 'Alasan awal' where id = ${s.profileId}`)
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
-  if (state.startsWith('returned')) await ok(call(app, 'POST', '/api/magang/finish', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'selesai magang')
+  if (state.startsWith('returned') || state === 'lulus_from_returned') await ok(call(app, 'POST', '/api/magang/finish', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'selesai magang')
   if (state === 'returned_naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
   if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')

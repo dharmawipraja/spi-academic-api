@@ -57,14 +57,18 @@ export async function insertMagang(tx: DbOrTx, m: {
   return row.id
 }
 
-/** A Training student going Cuti or Keluar: the ongoing magang ends as Berhenti on the status day */
-export async function endMagangForStatus(tx: DbOrTx, profileId: string, on: string): Promise<void> {
-  // A day before Mulai fails magang_dates_order, which mapPgError answers as BEFORE_MAGANG_START; a day before the
-  // current place began is the same refusal, which only this check can make (the place is in another table)
-  const [late] = await tx.select({ since: sql<string | null>`max(${magangPlaces.since})` }).from(magangPlaces).innerJoin(magang, eq(magang.id, magangPlaces.magangId))
+/**
+ * A Training student leaving Training ends the ongoing magang on the new status day: as Berhenti for Cuti or Keluar, as
+ * Selesai for the laporan akhir (Lulus). A day before its current place began (Mulai for the first) is refused, with
+ * `early` as the message when given. Returns the ended magang's id, or undefined when none was ongoing.
+ */
+export async function endMagangForStatus(tx: DbOrTx, profileId: string, on: string, endedAs: 'selesai' | 'berhenti' = 'berhenti', early?: string): Promise<string | undefined> {
+  // Checked here rather than left to magang_dates_order: a later place's day is in another table, and not every caller maps the error
+  const [late] = await tx.select({ start: sql<string | null>`coalesce(max(${magangPlaces.since}), max(${magang.startedOn}))` }).from(magangPlaces).innerJoin(magang, eq(magang.id, magangPlaces.magangId))
     .where(and(eq(magang.studentProfileId, profileId), isNull(magang.endedAs)))
-  if (late?.since && on < late.since) throw beforeMagangStart()
-  await tx.update(magang).set({ endedOn: on, endedAs: 'berhenti', updatedAt: new Date() }).where(and(eq(magang.studentProfileId, profileId), isNull(magang.endedAs)))
+  if (late?.start && on < late.start) throw beforeMagangStart(early)
+  const [ended] = await tx.update(magang).set({ endedOn: on, endedAs, updatedAt: new Date() }).where(and(eq(magang.studentProfileId, profileId), isNull(magang.endedAs))).returning({ id: magang.id })
+  return ended?.id
 }
 
 /**

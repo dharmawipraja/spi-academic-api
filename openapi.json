@@ -7491,10 +7491,10 @@
         },
         "responses": {
           "204": {
-            "description": "Mahasiswa kembali ke Training, data wisudanya dihapus dan laporannya dibuang dari Drive"
+            "description": "Mahasiswa kembali ke tempatnya semula dengan tanggal sejaknya: Training dengan magang yang dibuka lagi, atau In house bila magangnya sudah selesai sebelum laporan. Data wisudanya dihapus dan laporannya dibuang dari Drive"
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Pembimbing magang yang dibuka lagi sudah bukan dosen aktif (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7698,7 +7698,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Magangnya akan berakhir sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7738,7 +7738,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa ini sudah diwisuda, statusnya bukan Training (NOT_STUDYING), atau biaya kuliahnya belum lunas (TUITION_UNPAID)",
+            "description": "Mahasiswa ini sudah diwisuda, statusnya bukan Training atau In house (NOT_STUDYING), magangnya belum selesai (MAGANG_REQUIRED), atau biaya kuliahnya belum lunas (TUITION_UNPAID)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11659,7 +11659,7 @@
             }
           },
           "409": {
-            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya kelas kuliah, tempat OJT, dosen pembimbing atau data kelulusan (CONTINUE_IN_USE)",
+            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya kelas kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE)",
             "content": {
               "application/json": {
                 "schema": {

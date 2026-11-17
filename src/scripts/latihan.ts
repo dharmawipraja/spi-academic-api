@@ -158,8 +158,9 @@ async function seedScenario(db: Db) {
   const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', paymentDeadline: '2026-11-05', paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date('2026-11-12T02:00:00Z'), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
   const graduate = async (s: S, wisuda: { fee?: boolean; status?: 'calon' | 'wisuda' | 'sudah_diwisuda'; roundId: string; alumni?: boolean }) => {
     const id = await student({ ...s, status: 'lulus', place: 0, since: s.since ?? '2026-10-20', alumniSince: wisuda.alumni ? '2025-12-11' : undefined })
-    // A made-up Drive file: "Buka di Drive" won't open for these seeded graduates
-    await db.insert(graduationCandidates).values({ studentProfileId: id, laporanDriveId: `latihan-${s.nim}`, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`, laporanUploadedAt: new Date(`${s.since ?? '2026-10-20'}T02:00:00Z`), roundId: wisuda.roundId, status: wisuda.status ?? 'calon', feePaidAt: wisuda.fee || wisuda.status ? new Date('2026-11-01T02:00:00Z') : null })
+    // A made-up Drive file: "Buka di Drive" won't open for these seeded graduates. The laporan ended their magang, as an
+    // upload does, so Batalkan lulus takes them back to Training.
+    await db.insert(graduationCandidates).values({ studentProfileId: id, magangEndedId: sql`(select id from magang where student_profile_id = ${id})`, laporanDriveId: `latihan-${s.nim}`, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`, laporanUploadedAt: new Date(`${s.since ?? '2026-10-20'}T02:00:00Z`), roundId: wisuda.roundId, status: wisuda.status ?? 'calon', feePaidAt: wisuda.fee || wisuda.status ? new Date('2026-11-01T02:00:00Z') : null })
     if (wisuda.alumni) await db.insert(graduationResults).values({ roundId: wisuda.roundId, studentProfileId: id, outcome: 'sudah_diwisuda' })
   }
   await graduate({ nim: '25FBP1001', name: 'Yoga Pradana', gender: 'l', code: 'FBP', year: 2025 }, { roundId: round.id })

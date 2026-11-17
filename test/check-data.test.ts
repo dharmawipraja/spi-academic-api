@@ -2,10 +2,10 @@ import { sql } from 'drizzle-orm'
 import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { RULES } from '../src/db/invariants.ts'
+import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
-import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 const brokenNames = async () => (await runCheck(db, () => {})).results.filter((r) => r.status === 'broken').map((r) => r.name)
@@ -84,4 +84,34 @@ test('a Sejak after today, or before 2000, and a Lulus with no day are broken', 
   await ownerDb.execute(sql`truncate student_profiles cascade`)
   await makeStudent({ nim: '26FBS1004', jurusan: 'FBS', level: 'd1', status: 'lulus' })
   expect(await brokenNames()).toContain('Lulus with no day')
+})
+
+// Every magang rule against a row that breaks it, written as the owner past the API (and within the table checks): a
+// rule only ever seen passing could be wrong. One bad row can break several rules, so each is checked on its own.
+const ONGOING = 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training'
+const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string }) => ReturnType<typeof sql>][] = [
+  ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId}`],
+  ['an ongoing magang on an In house profile', ONGOING, (m) => sql`update student_profiles set study_status = 'in_house' where id = ${m.profileId}`],
+  ['a magang with no first place', 'a magang without exactly one first place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
+  ['a later place on Mulai', 'a magang place after the first that starts on or before its magang\'s Mulai',
+    (m) => sql`insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-09-01' from magang_places where magang_id = ${m.magangId}`],
+  ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId})
+    insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
+  ['a mirror with no Tempat OJT', 'a profile\'s Tempat OJT or pembimbing that differs from its latest magang (or is set with no magang)', (m) => sql`update student_profiles set ojt_partner_id = null where id = ${m.profileId}`],
+  ['a Mulai after today', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
+  ['a Mulai before 2000', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = '1999-12-31' where id = ${m.magangId}`],
+]
+
+test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {
+  const rule = RULES.filter((r) => r.name === name)
+  expect(rule).toHaveLength(1)
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  const [m] = [...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[]
+  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+  await ownerDb.execute(breakIt({ profileId: s.profileId, magangId: m.id }))
+  expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken', count: 1 })
+})
+
+test('every magang rule has a broken case above', () => {
+  expect(RULES.filter((r) => r.name.includes('magang')).map((r) => r.name).sort()).toEqual([...new Set(MAGANG_BREAKS.map(([, name]) => name))].sort())
 })

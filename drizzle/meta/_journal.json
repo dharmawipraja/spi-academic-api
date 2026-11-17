@@ -260,6 +260,13 @@
       "when": 1794901460585,
       "tag": "0036_lame_hannibal_king",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1794906035025,
+      "tag": "0037_long_black_queen",
+      "breakpoints": true
     }
   ]
 }

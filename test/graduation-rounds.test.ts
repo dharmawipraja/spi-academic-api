@@ -6,7 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { graduationCandidates } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { listRounds, updateRound } from '../src/modules/graduation/rounds.ts'
-import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -85,7 +85,8 @@ test.each(['pimpinan', 'admin_sistem', 'mahasiswa'] as const)('%s cannot see rou
 
 test('moving the deadline later brings in students who uploaded after the old one', async () => {
   const round = await makeRound({ paymentDeadline: '2027-03-31' })
-  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
+  // Training with its magang, which the laporan ends
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   const staff = await createUser({ roles: ['staf_akademik'] })
   const actor = { id: staff.id, ip: null }
   const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2027-04-02T02:00:00Z'))

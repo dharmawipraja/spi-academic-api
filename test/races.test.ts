@@ -3,6 +3,7 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
+import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
@@ -11,6 +12,20 @@ const N = Number(process.env.RACE_N ?? 4)
 // Each round builds its own students, so a long run (RACE_N=30) needs more than vitest's 5 s
 const TIMEOUT = 10_000 + N * 2_000
 const count = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))].length
+const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+const upload = (cookie: string, profileId: string) => {
+  const body = new FormData()
+  body.set('studentProfileId', profileId)
+  body.set('file', new File([PDF], 'laporan.pdf'))
+  return app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
+}
+// The upload reads kasir and sends the file to Drive before its transaction, so the other request waits a little longer
+// each round (0 to 8 ms) to let either one lock the student first
+const after = <T>(i: number, run: () => Promise<T>) => new Promise<T>((done) => setTimeout(() => done(run()), (i % 5) * 2))
+// The student is Lulus and their one magang ended as Selesai
+const lulusAfterSelesai = (profileId: string) => count(sql`select 1 from student_profiles p join magang m on m.student_profile_id = p.id
+  where p.id = ${profileId} and p.study_status = 'lulus' and m.ended_as = 'selesai' and (select count(*) from magang o where o.student_profile_id = p.id) = 1`)
 const underInactiveDosen = sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and not exists (
   select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)`
 
@@ -97,5 +112,40 @@ test(`Buat kelas kuliah during Aktifkan semester never answers "Belum ada semest
       call(app, 'POST', `/api/terms/${i % 2 ? now.id : next.id}/activate`, { cookie: two }),
     ])
     expect([gen.status, act.status], await gen.clone().text()).toEqual([200, 200])
+  }
+}, TIMEOUT)
+
+test(`Selesai magang and Unggah laporan akhir on one Training student leave one consistent outcome (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (let i = 0; i < N; i++) {
+    const s = await makeStudent({ nim: `26FBS8${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...placed })
+    const [finish, up] = await Promise.all([
+      after(i, () => call(app, 'POST', '/api/magang/finish', { cookie: one, json: { target: { ids: [s.profileId] } } })),
+      upload(two, s.profileId),
+    ])
+    // Selesai first: the laporan takes the returned student; the laporan first: Selesai skips a student no longer Training
+    expect([finish.status, up.status], `${await finish.clone().text()} ${await up.clone().text()}`).toEqual([200, 201])
+    expect(await lulusAfterSelesai(s.profileId)).toBe(1)
+    expect(await broken()).toEqual([])
+  }
+}, TIMEOUT)
+
+test(`Batalkan selesai magang and Unggah laporan akhir on one returned student never leave Lulus with an ongoing magang (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (let i = 0; i < N; i++) {
+    const s = await makeStudent({ nim: `26FBS9${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...placed })
+    expect((await (await call(app, 'POST', '/api/magang/finish', { cookie: one, json: { target: { ids: [s.profileId] } } })).json()).changed).toBe(1)
+    const [undo, up] = await Promise.all([
+      after(i, () => call(app, 'POST', '/api/magang/undo', { cookie: one, json: { ids: [s.profileId], step: 'selesai' } })),
+      upload(two, s.profileId),
+    ])
+    // Batalkan first: Training again, and the laporan ends the reopened magang; the laporan first: the undo is a stale step
+    expect([undo.status, up.status], `${await undo.clone().text()} ${await up.clone().text()}`).toEqual([200, 201])
+    expect(await lulusAfterSelesai(s.profileId)).toBe(1)
+    expect(await broken()).toEqual([])
   }
 }, TIMEOUT)
