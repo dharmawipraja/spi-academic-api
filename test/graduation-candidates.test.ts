@@ -7,7 +7,7 @@ import { users } from '../src/modules/auth/schema.ts'
 import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
-import { magang } from '../src/modules/magang/schema.ts'
+import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
@@ -276,6 +276,23 @@ test('upload refuses a Training student whose current place begins after the upl
   // Both were refused on the first look, so no file reached Drive
   expect(fakeDrive.uploads).toEqual([])
   expect(fakeDrive.trashed).toEqual([])
+})
+
+// The same magang refusals again after the lock: the first look passed, then the magang changed while the file went to Drive
+test('a magang that ends, or a place that begins after the upload day, while the laporan goes to Drive is refused and the file is trashed', async () => {
+  const actor = await staffActor()
+  const uploadOn = new Date('2026-04-15T03:00:00Z')
+  const ended = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
+  fakeDrive.onUpload = async () => { await ownerDb.update(magang).set({ endedOn: '2026-03-01', endedAs: 'berhenti' }).where(eq(magang.studentProfileId, ended.profileId)) }
+  await expect(uploadLaporan({ studentProfileId: ended.profileId, file: pdf() }, actor, uploadOn)).rejects.toMatchObject({ status: 409, code: 'MAGANG_REQUIRED' })
+  const moved = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
+  const [m] = await magangOf(moved.profileId)
+  const later = await makePartner('Hotel B')
+  fakeDrive.onUpload = async () => { await ownerDb.insert(magangPlaces).values({ magangId: m.id, partnerId: later.id, since: '2026-05-01' }) }
+  await expect(uploadLaporan({ studentProfileId: moved.profileId, file: pdf() }, actor, uploadOn)).rejects.toMatchObject({ status: 400, code: 'BEFORE_MAGANG_START' })
+  expect(fakeDrive.trashed).toEqual(['drive-1', 'drive-2'])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  for (const s of [ended, moved]) expect((await profile(s.profileId)).status).toBe('training')
 })
 
 test('a student set to Cuti during the upload is refused and the file is trashed', async () => {
