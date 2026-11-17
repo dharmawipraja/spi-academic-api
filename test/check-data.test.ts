@@ -89,6 +89,7 @@ test('a Sejak after today, or before 2000, and a Lulus with no day are broken', 
 // Every magang rule against a row that breaks it, written as the owner past the API (and within the table checks): a
 // rule only ever seen passing could be wrong. One bad row can break several rules, so each is checked on its own.
 const ONGOING = 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training'
+const PEMBIMBING = 'Training under a pembimbing who is not an active dosen'
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string }) => ReturnType<typeof sql>][] = [
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId}`],
   ['an ongoing magang on an In house profile', ONGOING, (m) => sql`update student_profiles set study_status = 'in_house' where id = ${m.profileId}`],
@@ -97,11 +98,11 @@ const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string 
     (m) => sql`insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-09-01' from magang_places where magang_id = ${m.magangId}`],
   ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId})
     insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
-  ['a mirror with no Tempat OJT', 'a profile\'s Tempat OJT or pembimbing that differs from its latest magang (or is set with no magang)', (m) => sql`update student_profiles set ojt_partner_id = null where id = ${m.profileId}`],
   ['a Mulai after today', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
   ['a Mulai before 2000', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = '1999-12-31' where id = ${m.magangId}`],
   ['a wisuda record naming a magang still ongoing', 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai',
     (m) => sql`insert into graduation_candidates (student_profile_id, laporan_drive_id, laporan_name, laporan_uploaded_at, magang_ended_id) values (${m.profileId}, 'x', 'x.pdf', now(), ${m.magangId})`],
+  ['the ongoing magang\'s pembimbing switched off', PEMBIMBING, (m) => sql`update users set is_active = false where id = (select supervisor_id from magang where id = ${m.magangId})`],
 ]
 
 test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {
@@ -115,5 +116,5 @@ test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {
 })
 
 test('every magang rule has a broken case above', () => {
-  expect(RULES.filter((r) => r.name.includes('magang')).map((r) => r.name).sort()).toEqual([...new Set(MAGANG_BREAKS.map(([, name]) => name))].sort())
+  expect(RULES.filter((r) => r.name.includes('magang') || r.name === PEMBIMBING).map((r) => r.name).sort()).toEqual([...new Set(MAGANG_BREAKS.map(([, name]) => name))].sort())
 })

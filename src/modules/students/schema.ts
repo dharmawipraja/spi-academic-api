@@ -4,7 +4,6 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
-import { partners } from '../partners/schema.ts'
 import { termKindEnum } from '../terms/schema.ts'
 
 // Status perkuliahan. Lulus is never set by hand: it follows from the laporan akhir (graduation/candidates.ts). Neither is
@@ -87,13 +86,9 @@ export const studentProfiles = pgTable('student_profiles', {
   alumniStatus: alumniStatusEnum(),
   alumniSince: date({ mode: 'string' }),
   workplace: text(),
-  // Tempat OJT as free text, unused since 2026-11-12: it is now one of the partners (ojtPartnerId). Left in place so the
+  // Tempat OJT as free text, unused since 2026-11-12: it is now a magang place (magang_places). Left in place so the
   // release before keeps working; drop it in a later release (ARCHITECTURE.md, Database).
   ojtPlace: text(),
-  // Tempat OJT: the partner (mitra) the student trains at
-  ojtPartnerId: uuid().references(() => partners.id, { onDelete: 'set null' }),
-  // Dosen pembimbing: a user with the dosen role, checked in the service
-  supervisorId: uuid().references(() => users.id, { onDelete: 'set null' }),
   // The entry this one continued from (Lanjut program); null when the student entered this program fresh.
   // Named by hand: drizzle-kit would name it from the TypeScript key.
   previousProfileId: uuid().unique('student_profiles_previous_profile_id_unique').references((): AnyPgColumn => studentProfiles.id),

@@ -8,7 +8,7 @@ import { graduationCandidates, graduationResults } from '../src/modules/graduati
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
 import { magang } from '../src/modules/magang/schema.ts'
-import { syncMirror, undoStepOf } from '../src/modules/magang/service.ts'
+import { undoStepOf } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
@@ -367,10 +367,10 @@ test('Batalkan lulus reopens the magang only under a pembimbing who is still an 
   // The graduate's magang gets another pembimbing (written directly here), and the cancel goes through
   const next = await makeDosen({ name: 'Bu Sari' })
   await db.update(magang).set({ supervisorId: next.id }).where(eq(magang.studentProfileId, s.profileId))
-  await syncMirror(db, [s.profileId])
   expect((await cancel(s.profileId)).status).toBe(204)
   // Training's Sejak is its Mulai, still unknown: no day is made up
-  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: null, supervisorId: next.id })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: null })
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: null, supervisorId: next.id }])
 })
 
 test('Batalkan lulus is refused when the person already studies another program', async () => {

@@ -12,7 +12,8 @@ import { users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
-import { endMagangForStatus, syncMirror } from '../magang/service.ts'
+import { latestMagang } from '../magang/schema.ts'
+import { endMagangForStatus } from '../magang/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -70,8 +71,6 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
-      ojtPartnerId: studentProfiles.ojtPartnerId,
-      supervisorId: studentProfiles.supervisorId,
       jurusanId: studentProfiles.jurusanId,
       level: studentProfiles.level,
     })
@@ -80,6 +79,7 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .where(where)
     .orderBy(asc(studentProfiles.id))
   return lock ? q.for('no key update', { of: studentProfiles }) : q
@@ -142,7 +142,6 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
       }
     }
     if (early.length) throw beforeMagangStart(undefined, { nims: [...new Set(early)].sort() })
-    await syncMirror(tx, stopping.map((r) => r.id))
     await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
     // A student who has left can't sign in, so the sessions they still hold end here
     if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)

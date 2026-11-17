@@ -1,4 +1,4 @@
-// Tempat OJT and pembimbing as the lists and the dosen read them: the profile mirrors its latest magang. Mulai magang
+// Tempat OJT and pembimbing as the lists and the dosen read them: read from the latest magang (latest_magang). Mulai magang
 // and the other magang actions are in magang.test.ts.
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'

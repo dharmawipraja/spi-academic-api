@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, date, index, pgEnum, pgTable, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { check, date, index, pgEnum, pgTable, pgView, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
@@ -7,8 +7,7 @@ import { studentProfiles } from '../students/schema.ts'
 // How a magang ended: Selesai (back from the hotel) or Berhenti (Cuti or Keluar during it). A move is a new place, not an end.
 export const magangEndEnum = pgEnum('magang_end', ['selesai', 'berhenti'])
 
-// One per magang of a program entry. The latest one is mirrored into student_profiles.ojt_partner_id and supervisor_id,
-// which only the magang service writes (syncMirror), so the lists, filters and exports read the profile as before.
+// One per magang of a program entry. The latest one (latest_magang below) is the student's Tempat OJT and pembimbing.
 export const magang = pgTable('magang', {
   id: uuid().primaryKey().defaultRandom(),
   studentProfileId: uuid().notNull().references(() => studentProfiles.id, { onDelete: 'restrict' }),
@@ -24,7 +23,7 @@ export const magang = pgTable('magang', {
 }, (t) => [
   check('magang_end_pair', sql`(${t.endedOn} is null) = (${t.endedAs} is null)`),
   check('magang_dates_order', sql`${t.startedOn} is null or ${t.endedOn} is null or ${t.endedOn} >= ${t.startedOn}`),
-  // The latest magang of a profile, read per row by the list, facets, sorts and syncMirror
+  // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
   uniqueIndex('magang_one_ongoing').on(t.studentProfileId).where(sql`${t.endedAs} is null`),
 ])
@@ -41,3 +40,24 @@ export const magangPlaces = pgTable('magang_places', {
   uniqueIndex('magang_places_one_first').on(t.magangId).where(sql`${t.since} is null`),
   uniqueIndex('magang_places_one_per_day').on(t.magangId, t.since),
 ])
+
+// One row per program entry with any magang: its latest magang and that magang's current place. The lists, filters,
+// sorts, exports and the dosen's page read Tempat OJT and pembimbing here; queries join it by name, never as a subquery.
+// Its columns are typed by hand: drizzle's casing cache files columns selected from two tables under the view's one
+// name, so a query-builder view returns undefined names for whichever table it reads second.
+export const latestMagang = pgView('latest_magang', {
+  magangId: uuid().notNull(),
+  studentProfileId: uuid().notNull(),
+  supervisorId: uuid().notNull(),
+  // The current place: the latest one by its day
+  partnerId: uuid().notNull(),
+  // The day the student moved to the current place, or Mulai for the first
+  placeSince: date({ mode: 'string' }),
+  startedOn: date({ mode: 'string' }),
+  endedOn: date({ mode: 'string' }),
+  endedAs: magangEndEnum(),
+}).as(sql`select distinct on (${magang.studentProfileId}) ${magang.id} as magang_id, ${magang.studentProfileId} as student_profile_id,
+  ${magang.supervisorId} as supervisor_id, ${magangPlaces.partnerId} as partner_id, coalesce(${magangPlaces.since}, ${magang.startedOn}) as place_since,
+  ${magang.startedOn} as started_on, ${magang.endedOn} as ended_on, ${magang.endedAs} as ended_as
+  from ${magang} join ${magangPlaces} on ${magangPlaces.magangId} = ${magang.id}
+  order by ${magang.studentProfileId}, ${magang.createdAt} desc, ${magangPlaces.since} desc nulls last`)

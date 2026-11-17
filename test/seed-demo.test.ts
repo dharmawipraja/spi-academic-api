@@ -12,7 +12,7 @@ import { cohortMemberships, studentProfiles, students } from '../src/modules/stu
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
-import { magang } from '../src/modules/magang/schema.ts'
+import { latestMagang, magang } from '../src/modules/magang/schema.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 
@@ -148,7 +148,8 @@ test('still seeds in a month with no cohort in Training', async () => {
 
 test('every Training student gets a demo dosen as pembimbing and a tempat OJT', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ status: studentProfiles.status, ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId }).from(studentProfiles)
+  const rows = await db.select({ status: studentProfiles.status, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles)
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
   const training = rows.filter((r) => r.status === 'training')
   expect(training.length).toBeGreaterThan(0)
   expect(training.every((r) => r.ojtPartnerId && r.supervisorId)).toBe(true)
@@ -165,7 +166,7 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   const supervisors = new Set(training.map((r) => r.supervisorId))
   expect(supervisors.size).toBeGreaterThan(1)
   expect([...supervisors].every((id) => dosen.some((d) => d.id === id))).toBe(true)
-  // Each through an ongoing magang, which the profile mirrors: the demo set keeps every magang rule, a new one included
+  // Each through an ongoing magang: the demo set keeps every magang rule, a new one included
   const magangRules = RULES.filter((r) => r.name.includes('magang'))
   expect(magangRules.length).toBeGreaterThan(0)
   expect((await checkData(ownerDb, magangRules)).map((r) => [r.name, r.status])).toEqual(magangRules.map((r) => [r.name, 'pass']))

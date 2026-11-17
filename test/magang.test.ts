@@ -1,6 +1,6 @@
 // Magang as its own record (spec 2026-11-17 §4–5): Mulai magang starts one, a status change out of Training ends it,
 // and the Magang lists read it; Selesai, Pindah, Ganti pembimbing, Perbaiki and Batalkan the last step change it.
-import { eq, sql } from 'drizzle-orm'
+import { eq, getTableColumns, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -8,9 +8,9 @@ import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
-import { magangPlaces } from '../src/modules/magang/schema.ts'
+import { latestMagang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { insertMagang, undoStepOf } from '../src/modules/magang/service.ts'
-import { magangEndedOnSql, magangStartedOnSql, magangStateSql, placeSinceSql } from '../src/modules/magang/state.ts'
+import { magangStateSql } from '../src/modules/magang/state.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
@@ -18,12 +18,14 @@ const app = createApp()
 const fbs = { jurusan: 'FBS', level: 'd1' as const }
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
-const profile = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
+// The profile with the Tempat OJT and pembimbing the lists read (latest_magang)
+const profile = async (id: string) => (await db.select({ ...getTableColumns(studentProfiles), ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId })
+  .from(studentProfiles).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, id)))[0]
 const magangOf = (id: string) => q(sql`select started_on, ended_on, ended_as, supervisor_id, since_before from magang where student_profile_id = ${id} order by created_at`)
 const start = async (body: unknown, cookie?: string) => call(app, 'POST', '/api/magang/start', { cookie: cookie ?? (await cookieFor(app)), json: body })
 const setup = async () => ({ hotel: await makePartner('Hotel A'), dosen: await makeDosen({ name: 'Bu Sari' }) })
 
-test('start creates an ongoing magang, Training since the given day, mirror set', async () => {
+test('start creates an ongoing magang, Training since the given day, with its place and pembimbing', async () => {
   const { hotel, dosen } = await setup()
   const s = await makeStudent({ nim: '26FBS1001', ...fbs, statusSince: '2026-08-01' })
   const res = await start({ target: { ids: [s.profileId] }, ojtPartnerId: hotel.id, supervisorId: dosen.id, since: '2026-11-01' })
@@ -229,14 +231,29 @@ test('history lists magang newest first with places', async () => {
 const post = async (path: string, json: unknown, cookie?: string) => call(app, 'POST', path, { cookie: cookie ?? (await cookieFor(app)), json })
 const places = (id: string) => q(sql`select t.name, pl.since from magang_places pl join magang m on m.id = pl.magang_id join partners t on t.id = pl.partner_id where m.student_profile_id = ${id} order by pl.since nulls first`)
 
-// With no join, drizzle writes a selected expression's own columns without their table, which once turned these
-// subqueries' "student_profile_id = id" into a match on magang's own id: every value came back null
-test('the latest-magang columns read right in a select from the profile alone', async () => {
+test('the student summary reads Tempat OJT and pembimbing from the latest magang, with no copy on the profile', async () => {
+  expect(await q(sql`select column_name from information_schema.columns where table_name = 'student_profiles' and column_name in ('ojt_partner_id', 'supervisor_id')`)).toEqual([])
+  const { hotel, dosen } = await setup()
+  const placed = { ...fbs, status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: dosen.id }
+  const moved = await makeStudent({ nim: '26FBS1001', ...placed })
+  const back = await makeStudent({ nim: '26FBS1002', ...placed })
+  const b = await makePartner('Hotel B')
+  expect((await post('/api/magang/move', { target: { ids: [moved.profileId, back.profileId] }, ojtPartnerId: b.id, on: '2026-10-01' })).status).toBe(200)
+  expect((await post('/api/magang/finish', { target: { ids: [back.profileId] }, on: '2026-10-20' })).status).toBe(200)
+  const summary = async (id: string) => (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()
+  const atB = { ojtPartner: { id: b.id, name: 'Hotel B' }, supervisor: { id: dosen.id, name: 'Bu Sari' } }
+  expect(await summary(moved.profileId)).toMatchObject({ status: 'training', ...atB })
+  // Back from magang: the last place stays on the summary
+  expect(await summary(back.profileId)).toMatchObject({ status: 'in_house', ...atB, magang: { endedAs: 'selesai' } })
+})
+
+// Drizzle once wrote an inline subquery's columns without their table, and every value came back null: the view is joined by name
+test('the latest-magang columns read right through the view', async () => {
   const s = await training()
   await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-01' })
   await post('/api/magang/finish', { target: { ids: [s.profileId] }, on: '2026-10-20' })
-  const cols = { startedOn: magangStartedOnSql, endedOn: magangEndedOnSql, state: magangStateSql, placeSince: placeSinceSql }
-  expect(await db.select(cols).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))
+  const cols = { startedOn: latestMagang.startedOn, endedOn: latestMagang.endedOn, state: magangStateSql, placeSince: latestMagang.placeSince }
+  expect(await db.select(cols).from(studentProfiles).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, s.profileId)))
     .toEqual([{ startedOn: '2026-09-01', endedOn: '2026-10-20', state: 'menunggu_laporan', placeSince: '2026-10-01' }])
 })
 
@@ -296,7 +313,7 @@ test('finish refuses a day before Mulai', async () => {
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.finished'))).toEqual([])
 })
 
-test('move adds a place, keeps Training and its sejak, mirror follows', async () => {
+test('move adds a place, keeps Training and its sejak, and the new place is the current one', async () => {
   const s = await training()
   const b = await makePartner('Hotel B')
   const res = await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: b.id, on: '2026-10-10' })
@@ -372,7 +389,7 @@ test('dosen moves only own Training students and gets no name of another dosen\'
   expect(list.items).toMatchObject([{ id: mine.profileId, startedOn: '2026-09-01', placeSince: '2026-10-10' }])
 })
 
-test('changeSupervisor updates the ongoing magang and the mirror', async () => {
+test('changeSupervisor updates the ongoing magang in place', async () => {
   const s = await training()
   const sari = await makeDosen({ name: 'Pak Budi' })
   const res = await post('/api/magang/supervisor', { target: { ids: [s.profileId] }, supervisorId: sari.id })
@@ -432,7 +449,7 @@ test('undo mulai deletes the magang and restores In house with its earlier sejak
   expect((await history(s.profileId)).magangUndo).toBeNull()
 })
 
-test('undo mulai of a second magang leaves the first as the latest, mirror included', async () => {
+test('undo mulai of a second magang leaves the first as the latest, its place and pembimbing included', async () => {
   const s = await training()
   const { ojtPartnerId: hotelA, supervisorId: sari } = await profile(s.profileId)
   const target = { ids: [s.profileId] }
@@ -667,7 +684,7 @@ test('fix of the day a magang stopped moves the Cuti sejak it began with', async
   expect((await history(s.profileId)).magangUndo).toBe('berhenti')
 })
 
-test('fix changes Tempat OJT and pembimbing with the mirror, and writes nothing when nothing changes', async () => {
+test('fix changes Tempat OJT and pembimbing, and writes nothing when nothing changes', async () => {
   const s = await training()
   const [first] = await placeIds(s.profileId)
   const b = await makePartner('Hotel B')

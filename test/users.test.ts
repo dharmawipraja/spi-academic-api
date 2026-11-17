@@ -6,9 +6,8 @@ import { users } from '../src/modules/auth/schema.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import type { UserSummary } from '../src/modules/users/service.ts'
 import { seedAdmin } from '../src/scripts/seed-admin.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
 import { magang } from '../src/modules/magang/schema.ts'
-import { insertMagang, syncMirror } from '../src/modules/magang/service.ts'
+import { insertMagang } from '../src/modules/magang/service.ts'
 import { call, createUser, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
@@ -154,9 +153,8 @@ test('a dosen who still supervises students in magang cannot be deactivated or l
   expect((await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['dosen', 'staf_akademik'] } })).status).toBe(200)
   // Once the students have another pembimbing, the account can go
   const next = await makeDosen()
-  // Ganti pembimbing, written directly: the ongoing magang and the profiles that mirror them
+  // Ganti pembimbing, written directly on the ongoing magang
   await db.update(magang).set({ supervisorId: next.id }).where(and(eq(magang.supervisorId, dosen.id), isNull(magang.endedAs)))
-  await syncMirror(db, (await db.select({ id: studentProfiles.id }).from(studentProfiles)).map((p) => p.id))
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
   expect(a.profileId).toBeTruthy()
 })

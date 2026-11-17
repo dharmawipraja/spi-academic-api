@@ -17,7 +17,7 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
-import { insertMagang, syncMirror } from '../modules/magang/service.ts'
+import { insertMagang } from '../modules/magang/service.ts'
 import type { Role } from '../types.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
@@ -127,10 +127,7 @@ async function seedScenario(db: Db) {
       const done = s.status === 'lulus' || s.ended
       const magangId = await insertMagang(db, { profileId: p.id, supervisorId: dosen[s.place % dosen.length], partnerId: mitra[s.place].id, startedOn: done ? null : s.since ?? null, ...(done && { endedOn: s.since!, endedAs: 'selesai' as const }) })
       // Moved once: a second place from that day
-      if (s.movedTo) {
-        await db.insert(schema.magangPlaces).values({ magangId, partnerId: mitra[s.movedTo.place].id, since: s.movedTo.on })
-        await syncMirror(db, [p.id])
-      }
+      if (s.movedTo) await db.insert(schema.magangPlaces).values({ magangId, partnerId: mitra[s.movedTo.place].id, since: s.movedTo.on })
     }
     return p.id
   }
@@ -192,7 +189,7 @@ async function selfCheck(db: Db) {
   if (broken.length) throw new Error(`Latihan data breaks: ${broken.map((r) => r.name).join('; ')}`)
   const count = async (q: ReturnType<typeof sql>) => Number(([...(await db.execute(q))][0] as { n: unknown }).n)
   const needs: [string, ReturnType<typeof sql>, number][] = [
-    ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where p.study_status = 'in_house' and p.ojt_partner_id is null`, 8],
+    ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where p.study_status = 'in_house' and not exists (select 1 from magang g where g.student_profile_id = p.id)`, 8],
     ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and s.paid_amount = s.total_fee`, 2],
     ['Training, belum lunas', sql`select count(*) as n from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and s.paid_amount < s.total_fee`, 1],
     ['Bisa wisuda, biaya wisuda belum dibayar, in the open gelombang', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is null`, 2],

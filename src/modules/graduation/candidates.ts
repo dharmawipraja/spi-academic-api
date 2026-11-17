@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { asc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -16,7 +16,7 @@ import { syncKasir } from '../kasir/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { magang } from '../magang/schema.ts'
+import { latestMagang, magang } from '../magang/schema.ts'
 import { endMagangForStatus } from '../magang/service.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { assertLecturer, mapPgError } from '../students/service.ts'
@@ -61,7 +61,7 @@ function assertMayGraduate(p: { status: string; totalFee: number | null; outstan
 }
 // How the profile's latest magang ended: null while it is ongoing, undefined with none
 const latestEndedAs = async (tx: DbOrTx, profileId: string) =>
-  (await tx.select({ endedAs: magang.endedAs }).from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1))[0]?.endedAs
+  (await tx.select({ endedAs: latestMagang.endedAs }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId)))[0]?.endedAs
 export const alreadyGraduated = () => new AppError(409, 'ALREADY_GRADUATED', 'Mahasiswa ini sudah diwisuda')
 
 export const selectCandidates = (tx: DbOrTx = db) =>

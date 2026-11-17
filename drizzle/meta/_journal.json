@@ -267,6 +267,13 @@
       "when": 1794906035025,
       "tag": "0037_long_black_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1794918087277,
+      "tag": "0038_stormy_frightful_four",
+      "breakpoints": true
     }
   ]
 }

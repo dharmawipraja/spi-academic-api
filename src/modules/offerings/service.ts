@@ -13,6 +13,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { magang } from '../magang/schema.ts'
 import { cohortMemberships, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { Term, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
@@ -414,9 +415,9 @@ export async function listLecturers(q: { search?: string; page: number; pageSize
     term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
   )
   const [{ total }] = await db.select({ total: count() }).from(users).where(where)
-  // Training profiles whose pembimbing this is (the profile mirrors the latest magang's)
+  // Training students this dosen supervises: their ongoing magang
   // (its own sql inside the parentheses, so drizzle keeps users.id qualified in a select with no join)
-  const supervising = sql<number>`(${sql`select count(*) from ${studentProfiles} where ${studentProfiles.supervisorId} = ${users.id} and ${studentProfiles.status} = 'training'`})`.mapWith(Number)
+  const supervising = sql<number>`(${sql`select count(*) from ${magang} where ${magang.supervisorId} = ${users.id} and ${magang.endedAs} is null`})`.mapWith(Number)
   const items = await db.select({ id: users.id, name: users.name, email: users.email, supervising }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items, page: q.page, pageSize: q.pageSize, total }
 }

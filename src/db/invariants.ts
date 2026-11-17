@@ -25,8 +25,6 @@ export const RULES: Rule[] = [
   { name: 'a round result that disagrees with the candidate (diwisuda in the results, something else now)', broken: sql`
     select s.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
     join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
-  { name: 'Training without a tempat OJT or a pembimbing', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and (p.ojt_partner_id is null or p.supervisor_id is null)` },
   // A magang is its own record (spec 2026-11-17 §4): Training if and only if one is ongoing (magang_one_ongoing allows
   // at most one), since every way out of Training ends it (Selesai magang, Cuti or Keluar, the laporan akhir)
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
@@ -43,12 +41,6 @@ export const RULES: Rule[] = [
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where pl.since <= m.started_on` },
   { name: 'a magang place that starts after its magang\'s ended_on', broken: sql`
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.since > m.ended_on` },
-  // The profile's two columns mirror the latest magang and its current place, so the lists can keep reading them
-  { name: 'a profile\'s Tempat OJT or pembimbing that differs from its latest magang (or is set with no magang)', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id
-    left join lateral (select m.id, m.supervisor_id from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) m on true
-    left join lateral (select pl.partner_id from magang_places pl where pl.magang_id = m.id order by pl.since desc nulls last limit 1) pl on true
-    where p.supervisor_id is distinct from m.supervisor_id or p.ojt_partner_id is distinct from pl.partner_id` },
   { name: 'a magang or place date after today or before 2000', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id
     where greatest(m.started_on, m.ended_on, pl.since) > (now() at time zone 'Asia/Makassar')::date or least(m.started_on, m.ended_on, pl.since) < '2000-01-01'` },
@@ -62,9 +54,11 @@ export const RULES: Rule[] = [
       or p.alumni_since > (now() at time zone 'Asia/Makassar')::date or p.alumni_since < '2000-01-01'` },
   { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
     select student_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by student_id having count(*) > 1` },
+  // The pembimbing is the ongoing magang's
   { name: 'Training under a pembimbing who is not an active dosen', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and not exists (
-      select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)` },
+    select s.nim from student_profiles p join students s on s.id = p.student_id join magang m on m.student_profile_id = p.id and m.ended_as is null
+    where p.study_status = 'training' and not exists (
+      select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)` },
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
     join students s on s.id = p.student_id

@@ -12,7 +12,7 @@ import type { BulkTarget } from '../students/bulk.ts'
 import { studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforeMagangStart, isAway, isFinal, mapPgError } from '../students/service.ts'
-import { magang, magangPlaces } from './schema.ts'
+import { latestMagang, magang, magangPlaces } from './schema.ts'
 import type { MagangUndoStep } from './state.ts'
 
 // Why a student a bulk magang action reached was left as they were
@@ -30,19 +30,8 @@ export type MagangBulkResult = z.infer<typeof MagangBulkResult>
 const skip = (rows: { nim: string; name: string }[], reason: MagangSkip['reason']): MagangSkip[] =>
   [...new Map(rows.map((r) => [r.nim, { nim: r.nim, name: r.name, reason }])).values()]
 
-/** Sets each profile's Tempat OJT and pembimbing from its latest magang (the current place), or null without one */
-export async function syncMirror(tx: DbOrTx, profileIds: string[]): Promise<void> {
-  if (!profileIds.length) return
-  const latest = sql`(select ${magang.id} from ${magang} where ${magang.studentProfileId} = ${studentProfiles.id} order by ${magang.createdAt} desc limit 1)`
-  // updated_at stays: the mirror follows a magang write, whose caller audits the student
-  await tx.update(studentProfiles).set({
-    supervisorId: sql`(select ${magang.supervisorId} from ${magang} where ${magang.id} = ${latest})`,
-    ojtPartnerId: sql`(select ${magangPlaces.partnerId} from ${magangPlaces} where ${magangPlaces.magangId} = ${latest} order by ${magangPlaces.since} desc nulls last limit 1)`,
-  }).where(inArray(studentProfiles.id, profileIds))
-}
-
 /**
- * The one way a magang is made: the magang, its first place and the mirror. Status and audit stay with the caller.
+ * The one way a magang is made: the magang and its first place. Status and audit stay with the caller.
  * Returns the magang's id.
  */
 export async function insertMagang(tx: DbOrTx, m: {
@@ -53,7 +42,6 @@ export async function insertMagang(tx: DbOrTx, m: {
     studentProfileId: m.profileId, supervisorId: m.supervisorId, startedOn: m.startedOn, endedOn: m.endedOn, endedAs: m.endedAs, sinceBefore: m.sinceBefore,
   }).returning({ id: magang.id })
   await tx.insert(magangPlaces).values({ magangId: row.id, partnerId: m.partnerId })
-  await syncMirror(tx, [m.profileId])
   return row.id
 }
 
@@ -157,9 +145,11 @@ export async function moveMagang(
   try {
     return await db.transaction(async (tx) => {
       await assertPartner(tx, input.ojtPartnerId)
-      const scope = supervisorOf ? and(eq(studentProfiles.supervisorId, supervisorOf), eq(studentProfiles.status, 'training')) : undefined
-      const rows = await targets(target, tx, true, scope)
-      const current = await ongoingOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
+      const scope = supervisorOf ? and(eq(latestMagang.supervisorId, supervisorOf), eq(studentProfiles.status, 'training')) : undefined
+      const locked = await targets(target, tx, true, scope)
+      const current = await ongoingOf(tx, locked.filter((r) => r.status === 'training').map((r) => r.id))
+      // The scope read the pembimbing as it was before the lock; a Ganti pembimbing that went first shows only here
+      const rows = supervisorOf ? locked.filter((r) => current.get(r.id)?.supervisorId === supervisorOf) : locked
       const skipped: MagangSkip[] = skip(rows.filter((r) => !current.has(r.id)), 'TIDAK_SEDANG_MAGANG')
       const moving = []
       const same = [], early = []
@@ -179,7 +169,6 @@ export async function moveMagang(
           before: { ojtPartnerId: c.partnerId }, after: { ojtPartnerId: input.ojtPartnerId, since: on }, ip: actor.ip,
         }, tx)
       }
-      await syncMirror(tx, moving.map((r) => r.id))
       return { changed: moving.length, skipped }
     })
   } catch (err) {
@@ -202,7 +191,6 @@ export async function changeSupervisor(target: BulkTarget, input: { supervisorId
           before: { supervisorId: current.get(r.id)!.supervisorId }, after: { supervisorId: input.supervisorId }, ip: actor.ip,
         }, tx)
       }
-      await syncMirror(tx, changing.map((r) => r.id))
       return { changed: changing.length, skipped: skip(rows.filter((r) => !current.has(r.id)), 'TIDAK_SEDANG_MAGANG') }
     })
   } catch (err) {
@@ -270,6 +258,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         const last = await lastStep(tx, r.id)
         if (last?.step !== input.step) { stale.push(r); continue }
         const { p, m } = last
+        const [place] = await tx.select({ partnerId: latestMagang.partnerId }).from(latestMagang).where(eq(latestMagang.studentProfileId, r.id))
         if (last.step === 'mulai') await tx.delete(magang).where(eq(magang.id, m.id))
         else if (last.step === 'pindah') {
           const [newest] = await tx.select({ id: magangPlaces.id }).from(magangPlaces).where(eq(magangPlaces.magangId, m.id)).orderBy(sql`${magangPlaces.since} desc nulls last`).limit(1)
@@ -285,11 +274,10 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         if (back) await tx.update(studentProfiles).set({ ...back, updatedAt: new Date() }).where(eq(studentProfiles.id, r.id))
         await recordAudit({
           actorId: actor.id, action: 'magang.undone', entityType: 'student', entityId: r.id,
-          before: { ...p, ojtPartnerId: r.ojtPartnerId, supervisorId: r.supervisorId }, after: { step: last.step, ...back }, ip: actor.ip,
+          before: { ...p, ojtPartnerId: place.partnerId, supervisorId: m.supervisorId }, after: { step: last.step, ...back }, ip: actor.ip,
         }, tx)
         changed.push(r.id)
       }
-      await syncMirror(tx, changed)
       return { changed: changed.length, skipped: skip(stale, 'LANGKAH_BERUBAH') }
     })
   } catch (err) {
@@ -354,7 +342,6 @@ export async function fixMagangPlace(placeId: string, patch: PlaceFix, actor: Ac
       if (supervisorId || (from && first) || endedOn) {
         await tx.update(magang).set({ ...(supervisorId && { supervisorId }), ...(from && first && { startedOn: from }), ...(endedOn && { endedOn }), updatedAt: new Date() }).where(eq(magang.id, m.id))
       }
-      if (ojtPartnerId || supervisorId) await syncMirror(tx, [owner.profileId])
 
       // Training's Sejak is the ongoing magang's Mulai; In house, Cuti or Keluar began on the latest magang's end while it still says so
       let statusSince: string | undefined

@@ -1,4 +1,4 @@
-import { and, asc, count, eq, exists, ilike, inArray, or } from 'drizzle-orm'
+import { and, asc, count, eq, exists, ilike, inArray, isNull, or } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -11,7 +11,7 @@ import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
-import { studentProfiles } from '../students/schema.ts'
+import { magang } from '../magang/schema.ts'
 
 export const UserSummary = z
   .object({
@@ -113,7 +113,8 @@ export async function listUsers(q: { search?: string; role?: Role; isActive?: bo
 // A dosen who still supervises students in magang can't be switched off or lose the role: those students would be left
 // with a pembimbing who can no longer act, and no filter would show it
 async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
-  const [{ n }] = await tx.select({ n: count() }).from(studentProfiles).where(and(eq(studentProfiles.supervisorId, id), eq(studentProfiles.status, 'training')))
+  // Their ongoing magang: a student is Training while one is
+  const [{ n }] = await tx.select({ n: count() }).from(magang).where(and(eq(magang.supervisorId, id), isNull(magang.endedAs)))
   if (n) throw new AppError(409, 'STILL_SUPERVISING', `Dosen ini masih membimbing ${n} mahasiswa Training. Ganti pembimbing mereka dulu di halaman Magang.`)
 }
 

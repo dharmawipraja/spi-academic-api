@@ -154,7 +154,7 @@ async function snap(c: Ctx): Promise<Snap> {
     (select coalesce(g.ended_as::text, 'ongoing') || ':' || (select t.name from magang_places pl join partners t on t.id = pl.partner_id where pl.magang_id = g.id order by pl.since desc nulls last limit 1)
       from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1) as magang,
     (select count(*)::int from magang_places pl where pl.magang_id = (select g.id from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1)) as places
-    from student_profiles p left join partners m on m.id = p.ojt_partner_id left join graduation_candidates c on c.student_profile_id = p.id where p.id = ${c.profileId}`)
+    from student_profiles p left join latest_magang lm on lm.student_profile_id = p.id left join partners m on m.id = lm.partner_id left join graduation_candidates c on c.student_profile_id = p.id where p.id = ${c.profileId}`)
   return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number, kelas: p.kelas as string | null, classes: p.classes as string, magang: p.magang as string | null, places: p.places as number }
 }
 const audits = async () => (await q(sql`select count(*)::int as n from audit_logs`))[0].n as number

@@ -31,9 +31,9 @@ import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { magang, magangEndEnum } from '../magang/schema.ts'
-import { endMagangForStatus, followStatusSince, insertMagang, syncMirror } from '../magang/service.ts'
-import { MagangState, magangEndedAsSql, magangEndedOnSql, magangStartedOnSql, magangStateSql, placeSinceSql } from '../magang/state.ts'
+import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
+import { endMagangForStatus, followStatusSince, insertMagang } from '../magang/service.ts'
+import { MagangState, magangStateSql } from '../magang/state.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
@@ -64,12 +64,12 @@ export const StudentSummary = z.object({
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
-  // Tempat OJT (one of the partners) and pembimbing of the latest magang, which the profile mirrors
+  // Tempat OJT (the current place) and pembimbing of the latest magang (latestMagang)
   ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   // Which Magang list the entry is in (null for Cuti, Keluar, Lulus and Naik program), and its latest magang's Mulai,
-  // Selesai, how it ended, and the day its current place began (Mulai for the first place, unlike the dosen list's
-  // placeSince); each null when unknown or not there
+  // Selesai, how it ended, and the day its current place began (Mulai for the first place); each null when unknown or
+  // not there
   magang: z.object({
     state: MagangState.nullable(),
     startedOn: z.string().nullable(),
@@ -224,10 +224,10 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
       magangState: magangStateSql,
-      magangStartedOn: magangStartedOnSql,
-      magangEndedOn: magangEndedOnSql,
-      magangEndedAs: magangEndedAsSql,
-      placeSince: placeSinceSql,
+      magangStartedOn: latestMagang.startedOn,
+      magangEndedOn: latestMagang.endedOn,
+      magangEndedAs: latestMagang.endedAs,
+      placeSince: latestMagang.placeSince,
       graduation: {
         status: graduationCandidates.status,
         feePaidAt: graduationCandidates.feePaidAt,
@@ -247,8 +247,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(previousProfile, eq(previousProfile.id, studentProfiles.previousProfileId))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
-    .leftJoin(partners, eq(partners.id, studentProfiles.ojtPartnerId))
-    .leftJoin(supervisorUser, eq(supervisorUser.id, studentProfiles.supervisorId))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
+    .leftJoin(supervisorUser, eq(supervisorUser.id, latestMagang.supervisorId))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .leftJoin(graduationRounds, eq(graduationRounds.id, graduationCandidates.roundId))
 
@@ -258,7 +259,7 @@ export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
 const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
-  magang: { state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs as (typeof magangEndEnum.enumValues)[number] | null, placeSince: placeSince ?? magangStartedOn },
+  magang: { state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
@@ -728,10 +729,7 @@ export async function updateStudent(id: string, { ojtPartnerId, supervisorId, ..
 
       // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the new status's day
       const stopsMagang = keys.includes('status') && profile.status === 'training'
-      if (stopsMagang) {
-        await endMagangForStatus(tx, id, next.statusSince!)
-        await syncMirror(tx, [id])
-      }
+      if (stopsMagang) await endMagangForStatus(tx, id, next.statusSince!)
       // Only the Sejak changed: the magang day it stands for moves with it (ruling R8)
       if (keys.includes('statusSince') && !keys.includes('status')) await followStatusSince(tx, id, profile.status, current.statusSince, next.statusSince!)
 

@@ -26,8 +26,9 @@ const after = <T>(i: number, run: () => Promise<T>) => new Promise<T>((done) => 
 // The student is Lulus and their one magang ended as Selesai
 const lulusAfterSelesai = (profileId: string) => count(sql`select 1 from student_profiles p join magang m on m.student_profile_id = p.id
   where p.id = ${profileId} and p.study_status = 'lulus' and m.ended_as = 'selesai' and (select count(*) from magang o where o.student_profile_id = p.id) = 1`)
-const underInactiveDosen = sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and not exists (
-  select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = p.supervisor_id and u.is_active)`
+// The pembimbing is the ongoing magang's
+const underInactiveDosen = sql`select s.nim from student_profiles p join students s on s.id = p.student_id join magang m on m.student_profile_id = p.id and m.ended_as is null
+  where p.study_status = 'training' and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)`
 
 test(`magang never starts under a dosen who is switched off or loses the role at that moment (x${N})`, async () => {
   const staff = await cookieFor(app)
@@ -147,5 +148,25 @@ test(`Batalkan selesai magang and Unggah laporan akhir on one returned student n
     expect([undo.status, up.status], `${await undo.clone().text()} ${await up.clone().text()}`).toEqual([200, 201])
     expect(await lulusAfterSelesai(s.profileId)).toBe(1)
     expect(await broken()).toEqual([])
+  }
+}, TIMEOUT)
+
+// The dosen's Pindah tempat reads who supervises the student from the magang, not from the student's locked row: a
+// Ganti pembimbing that commits while the move waits for that lock must still keep the old dosen out
+test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to another dosen at that moment (x${N})`, async () => {
+  const staff = await cookieFor(app)
+  const [hotel, next] = [await makePartner('Hotel A'), await makePartner('Hotel B')]
+  for (let i = 0; i < N; i++) {
+    const [from, to] = [await makeDosen({ name: `Dosen C${i}` }), await makeDosen({ name: `Dosen D${i}` })]
+    const s = await makeStudent({ nim: `26FBS6${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: hotel.id, supervisorId: from.id })
+    const dosen = await loginAs(app, from)
+    const [move, change] = await Promise.all([
+      call(app, 'POST', '/api/me/supervised-students/move', { cookie: dosen, json: { ids: [s.profileId], ojtPartnerId: next.id } }),
+      after(i, () => call(app, 'POST', '/api/magang/supervisor', { cookie: staff, json: { target: { ids: [s.profileId] }, supervisorId: to.id } })),
+    ])
+    expect([move.status, change.status], `${await move.clone().text()} ${await change.clone().text()}`).toEqual([200, 200])
+    // Whichever went first, the move never comes after the student had another pembimbing
+    expect(await count(sql`select 1 from audit_logs m join audit_logs g on g.entity_id = m.entity_id
+      where m.entity_id = ${s.profileId} and m.action = 'magang.moved' and g.action = 'magang.supervisor_changed' and m.id > g.id`)).toBe(0)
   }
 }, TIMEOUT)
