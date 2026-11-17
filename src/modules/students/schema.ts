@@ -4,7 +4,6 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
-import { termKindEnum } from '../terms/schema.ts'
 
 // Status perkuliahan. Lulus is never set by hand: it follows from the laporan akhir (graduation/candidates.ts). Neither is
 // Naik program: an entry closes with it when the student continues to a higher program before Lulus (Lanjut program).
