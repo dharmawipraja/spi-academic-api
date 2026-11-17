@@ -534,22 +534,6 @@ test('undo skips a student whose reopened magang would be under a dosen no longe
   expect(await undone()).toMatchObject([{ entityId: fine.profileId }])
 })
 
-test('undo berhenti skips a student whose other program entry is In house, Training or Cuti (PROGRAM_LAIN_AKTIF), and undoes the rest', async () => {
-  const k = await training()
-  const c = await training('26FBS1002')
-  await patch(k.profileId, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-05' })
-  await patch(c.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
-  // Written directly: the API gives nobody a studying entry beside a Keluar one, but the table allows it
-  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', userId: k.userId })
-  expect(await (await undo([k.profileId, c.profileId], 'berhenti')).json()).toEqual({
-    changed: 1, changedIds: [c.profileId], skipped: [{ id: k.profileId, nim: '26FBS1001', name: 'Test User', reason: 'PROGRAM_LAIN_AKTIF' }],
-  })
-  expect(await profile(k.profileId)).toMatchObject({ status: 'keluar', statusReason: 'Pindah' })
-  expect((await magangOf(k.profileId))[0].ended_as).toBe('berhenti')
-  expect(await profile(c.profileId)).toMatchObject({ status: 'training' })
-  expect(await undone()).toMatchObject([{ entityId: c.profileId }])
-})
-
 test('every bulk magang result names the ids it changed and each skipped student\'s id', async () => {
   const { hotel, dosen } = await setup()
   const a = await makeStudent({ nim: '26FBS1001', ...fbs, statusSince: '2026-08-01' })

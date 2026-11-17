@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -10,7 +10,7 @@ import { userRoles } from '../auth/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
-import { CURRENT_STATUSES, studentProfiles } from '../students/schema.ts'
+import { studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforeMagangStart, isAway, isFinal, mapPgError } from '../students/service.ts'
 import { latestMagang, magang, magangPlaces } from './schema.ts'
@@ -22,7 +22,7 @@ export const MagangSkip = z.object({
   id: z.string(),
   nim: z.string(),
   name: z.string(),
-  reason: z.enum(['BUKAN_IN_HOUSE', 'TIDAK_SEDANG_MAGANG', 'TANGGAL_PINDAH', 'TEMPAT_SAMA', 'TANGGAL_SELESAI', 'LANGKAH_BERUBAH', 'PEMBIMBING_TIDAK_AKTIF', 'PROGRAM_LAIN_AKTIF']),
+  reason: z.enum(['BUKAN_IN_HOUSE', 'TIDAK_SEDANG_MAGANG', 'TANGGAL_PINDAH', 'TEMPAT_SAMA', 'TANGGAL_SELESAI', 'LANGKAH_BERUBAH', 'PEMBIMBING_TIDAK_AKTIF']),
 })
 export type MagangSkip = z.infer<typeof MagangSkip>
 
@@ -250,7 +250,7 @@ export async function undoStepOf(tx: DbOrTx, profileId: string): Promise<MagangU
 /**
  * Batalkan the last magang step, for each student whose last step is still `step`, so a bulk Mulai or Selesai is undone
  * on the same students ("Urungkan"). Anyone whose last step is another (or none) is skipped and named, and so is anyone
- * a reopened magang would put under a dosen no longer active, or in Training beside another studying program entry.
+ * a reopened magang would put under a dosen no longer active.
  */
 export async function undoMagangStep(input: { ids: string[]; step: MagangUndoStep }, actor: Actor): Promise<MagangBulkResult> {
   try {
@@ -271,12 +271,6 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
             skipped.push(...skip([r], 'PEMBIMBING_TIDAK_AKTIF'))
             continue
           }
-        }
-        // Back from Keluar, Training must not stand beside another studying entry (student_profiles_one_studying)
-        if (last.step === 'berhenti' && p.status === 'keluar') {
-          const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles)
-            .where(and(eq(studentProfiles.studentId, r.studentId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, r.id)))
-          if (other) { skipped.push(...skip([r], 'PROGRAM_LAIN_AKTIF')); continue }
         }
         const [place] = await tx.select({ id: magangPlaces.id, partnerId: magangPlaces.partnerId, since: magangPlaces.since }).from(magangPlaces)
           .where(eq(magangPlaces.magangId, m.id)).orderBy(sql`${magangPlaces.since} desc nulls last`).limit(1)

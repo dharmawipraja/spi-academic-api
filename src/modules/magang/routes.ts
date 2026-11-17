@@ -122,9 +122,9 @@ const undoRoute = createRoute({
   path: '/undo',
   request: { body: { content: json(MagangUndoBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), pembimbing magang yang dibuka lagi bukan dosen aktif (PEMBIMBING_TIDAK_AKTIF), atau kembali dari Keluar padahal data lain mahasiswa itu berstatus In house, Training atau Cuti (PROGRAM_LAIN_AKTIF)' },
+    200: { content: json(MagangBulkResult), description: 'Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), atau pembimbing magang yang dibuka lagi bukan dosen aktif (PEMBIMBING_TIDAK_AKTIF)' },
     ...authErrors,
-    409: errors('Bersamaan dengan pembatalan ini, data lain mahasiswa itu menjadi In house, Training atau Cuti (ANOTHER_PROFILE_ACTIVE); tidak ada yang diubah'),
+    409: errors('Kembali Training dari Keluar padahal data lain mahasiswa itu berstatus In house, Training atau Cuti (ANOTHER_PROFILE_ACTIVE); tidak ada yang diubah'),
     422: errors('Data tidak valid'),
   },
 })
