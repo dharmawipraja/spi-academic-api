@@ -340,7 +340,9 @@ export async function fixMagangPlace(placeId: string, patch: PlaceFix, actor: Ac
       // The last place starts on or before the magang's end; before Mulai would also fail magang_dates_order
       const end = endedOn ?? m.endedOn
       const start = from ?? startOf(place)
-      if (last && end && start && end < start) throw beforeMagangStart()
+      if (last && end && start && end < start) {
+        throw from !== undefined ? beforeMagangStart('Tempat ini tidak bisa dimulai setelah magangnya berakhir. Pilih tanggal pada atau sebelum tanggal selesainya.') : beforeMagangStart()
+      }
 
       if (ojtPartnerId || (from && !first)) {
         await tx.update(magangPlaces).set({ ...(ojtPartnerId && { partnerId: ojtPartnerId }), ...(from && !first && { since: from }) }).where(eq(magangPlaces.id, placeId))

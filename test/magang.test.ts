@@ -563,7 +563,8 @@ test('fix keeps each place between its neighbours and the magang\'s end', async 
   expect(await errorOf(await fix(b, { from: '2026-10-20' }))).toEqual([400, 'PLACE_DATE_ORDER'])
   expect(await errorOf(await fix(a, { from: '2026-10-10' }))).toEqual([400, 'PLACE_DATE_ORDER'])
   // The last place can't start after the magang ended, nor the magang end before it started
-  expect(await errorOf(await fix(c, { from: '2026-10-31' }))).toEqual([400, 'BEFORE_MAGANG_START'])
+  const late = await fix(c, { from: '2026-10-31' })
+  expect(await late.json()).toMatchObject({ error: { code: 'BEFORE_MAGANG_START', message: expect.stringContaining('sebelum tanggal selesainya') } })
   const early = await fix(c, { endedOn: '2026-10-19' })
   expect(await early.json()).toMatchObject({ error: { code: 'BEFORE_MAGANG_START', message: expect.stringContaining('tempat OJT terakhirnya') } })
   // Only the last place carries the end
