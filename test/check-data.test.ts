@@ -100,6 +100,8 @@ const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string 
   ['a mirror with no Tempat OJT', 'a profile\'s Tempat OJT or pembimbing that differs from its latest magang (or is set with no magang)', (m) => sql`update student_profiles set ojt_partner_id = null where id = ${m.profileId}`],
   ['a Mulai after today', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
   ['a Mulai before 2000', 'a magang or place date after today or before 2000', (m) => sql`update magang set started_on = '1999-12-31' where id = ${m.magangId}`],
+  ['a wisuda record naming a magang still ongoing', 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai',
+    (m) => sql`insert into graduation_candidates (student_profile_id, laporan_drive_id, laporan_name, laporan_uploaded_at, magang_ended_id) values (${m.profileId}, 'x', 'x.pdf', now(), ${m.magangId})`],
 ]
 
 test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {

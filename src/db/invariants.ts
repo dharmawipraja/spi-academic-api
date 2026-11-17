@@ -32,6 +32,10 @@ export const RULES: Rule[] = [
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
     select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id
     where (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> (p.study_status = 'training')::int` },
+  // Batalkan lulus reopens the magang a laporan ended, so it must be that student's, and still Selesai
+  { name: 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai', broken: sql`
+    select c.id from graduation_candidates c join magang m on m.id = c.magang_ended_id
+    where m.student_profile_id <> c.student_profile_id or m.ended_as is distinct from 'selesai'` },
   { name: 'a magang without exactly one first place', broken: sql`
     select m.id from magang m where (select count(*) from magang_places pl where pl.magang_id = m.id and pl.since is null) <> 1` },
   // Places are ordered by their own day, so only the first one, which starts on the magang's Mulai, needs this
