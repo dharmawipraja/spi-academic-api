@@ -107,7 +107,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return post('/api/magang/finish', { target: { ids }, ...(r() < 0.3 ? { on: '2026-01-10' } : {}) }) }],
       // Now and then a day on or before the current place's start, or the place the student is at already
       [6, 'move-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
-        return post('/api/magang/move', { target: { ids }, ojtPartnerId: pick([partner, partner2])!.id, ...(r() < 0.5 ? { on: pick(['2026-01-10', '2026-02-01', '2026-03-01'])! } : {}), ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+        return post('/api/magang/move', { target: { ids }, ojtPartnerId: pick([partner, partner2])!.id, ...(r() < 0.5 ? { on: pick(['2026-01-10', '2026-02-01', '2026-03-01'])! } : {}) }) }],
       // Batalkan the last magang step: mostly the one the student page offers, now and then a stale one, with other students mixed in
       [6, 'undo-magang', async () => { const s = pick(await students()); if (!s) return
         const offered = ((await (await call(app, 'GET', `/api/students/${s.id}/history`, { cookie })).json()) as { magangUndo: string | null }).magangUndo

@@ -1883,16 +1883,13 @@
           "on": {
             "type": "string",
             "format": "date"
-          },
-          "supervisorId": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "required": [
           "target",
           "ojtPartnerId"
-        ]
+        ],
+        "additionalProperties": false
       },
       "MagangSupervisorBody": {
         "type": "object",
@@ -9104,7 +9101,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa Training pindah ke tempat OJT baru pada hari itu dan tetap Training; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)",
+            "description": "Mahasiswa Training pindah ke tempat OJT baru pada hari itu dan tetap Training dengan pembimbing yang sama; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9114,7 +9111,7 @@
             }
           },
           "400": {
-            "description": "Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)",
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
             "content": {
               "application/json": {
                 "schema": {

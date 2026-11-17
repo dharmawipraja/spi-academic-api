@@ -26,15 +26,14 @@ export const MagangFinishBody = z.object({
   on: StatusSince.optional(),
 }).openapi('MagangFinishBody')
 
+// The pembimbing stays (a new one is Ganti pembimbing, ruling R12); strict, so a client that still sends one is refused, not ignored
 export const MagangMoveBody = z.object({
   target: BulkTarget,
   // The new Tempat OJT
   ojtPartnerId: z.uuid(),
   // The day of the move, after the current place's start; today when left out
   on: StatusSince.optional(),
-  // A new pembimbing with the move; an active dosen
-  supervisorId: z.uuid().optional(),
-}).openapi('MagangMoveBody')
+}).strict().openapi('MagangMoveBody')
 
 export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).openapi('MagangSupervisorBody')
 
@@ -97,8 +96,7 @@ const moveRoute = createRoute({
   path: '/move',
   request: { body: { content: json(MagangMoveBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training pindah ke tempat OJT baru pada hari itu dan tetap Training; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)' },
-    400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training pindah ke tempat OJT baru pada hari itu dan tetap Training dengan pembimbing yang sama; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)' },
     ...authErrors,
     404: errors('Mitra (tempat OJT) tidak ditemukan'),
     422: errors('Data tidak valid'),

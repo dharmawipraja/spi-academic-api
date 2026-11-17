@@ -4,6 +4,7 @@ import { eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
@@ -269,11 +270,11 @@ test('move adds a place, keeps Training and its sejak, mirror follows', async ()
   expect((await magangOf(s.profileId))[0].ended_as).toBeNull()
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.moved'))
   expect(log).toMatchObject({ entityType: 'student', entityId: s.profileId })
-  // A second move, with a new pembimbing
-  const sari = await makeDosen({ name: 'Pak Budi' })
+  // A second move, under the same pembimbing
+  const { supervisorId } = await profile(s.profileId)
   const a = (await q(sql`select id from partners where name = 'Hotel A'`))[0].id as string
-  expect(await (await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: a, on: '2026-10-20', supervisorId: sari.id })).json()).toEqual({ changed: 1, skipped: [] })
-  expect(await profile(s.profileId)).toMatchObject({ ojtPartnerId: a, supervisorId: sari.id })
+  expect(await (await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: a, on: '2026-10-20' })).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await profile(s.profileId)).toMatchObject({ ojtPartnerId: a, supervisorId })
 })
 
 test('move refuses a date not after the current place', async () => {
@@ -292,7 +293,7 @@ test('move refuses a date not after the current place', async () => {
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.moved'))).toHaveLength(1)
 })
 
-test('move skips the same Tempat OJT, and refuses an unknown one and a pembimbing who is not a dosen', async () => {
+test('move skips the same Tempat OJT, and refuses an unknown one and a pembimbing sent with it', async () => {
   const s = await training()
   const a = (await q(sql`select id from partners where name = 'Hotel A'`))[0].id as string
   const target = { ids: [s.profileId] }
@@ -300,9 +301,11 @@ test('move skips the same Tempat OJT, and refuses an unknown one and a pembimbin
   const unknown = await post('/api/magang/move', { target, ojtPartnerId: crypto.randomUUID() })
   expect([unknown.status, (await unknown.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
   const b = await makePartner('Hotel B')
-  const off = await post('/api/magang/move', { target, ojtPartnerId: b.id, on: '2026-10-10', supervisorId: (await makeDosen({ isActive: false })).id })
-  expect([off.status, (await off.json()).error.code]).toEqual([400, 'NOT_A_LECTURER'])
+  // A new pembimbing is Ganti pembimbing, never part of a move (ruling R12), so Batalkan pindah undoes one step
+  const withDosen = await post('/api/magang/move', { target, ojtPartnerId: b.id, on: '2026-10-10', supervisorId: (await makeDosen({ name: 'Pak Budi' })).id })
+  expect([withDosen.status, (await withDosen.json()).error.code]).toEqual([422, 'VALIDATION_ERROR'])
   expect(await places(s.profileId)).toHaveLength(1)
+  expect((await magangOf(s.profileId))[0].supervisor_id).toBe((await profile(s.profileId)).supervisorId)
 })
 
 test('dosen moves only own Training students and gets no name of another dosen\'s student', async () => {
@@ -409,13 +412,13 @@ test('undo mulai of a second magang leaves the first as the latest, mirror inclu
 
 test('undo pindah restores the previous place', async () => {
   const s = await training()
-  const { ojtPartnerId: hotelA } = await profile(s.profileId)
+  const { ojtPartnerId: hotelA, supervisorId: sari } = await profile(s.profileId)
   const b = await makePartner('Hotel B')
   await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: b.id, on: '2026-10-10' })
   expect((await history(s.profileId)).magangUndo).toBe('pindah')
   expect(await (await undo([s.profileId], 'pindah')).json()).toEqual({ changed: 1, skipped: [] })
   expect(await places(s.profileId)).toEqual([{ name: 'Hotel A', since: null }])
-  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotelA })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotelA, supervisorId: sari })
   expect((await magangOf(s.profileId))[0].ended_as).toBeNull()
   expect(await undone()).toMatchObject([{ entityId: s.profileId, after: expect.objectContaining({ step: 'pindah' }) }])
   // One place left: its undo is Batalkan mulai magang
@@ -429,6 +432,29 @@ test('undo selesai reopens and returns to Training', async () => {
   expect(await magangOf(s.profileId)).toMatchObject([{ started_on: '2026-09-01', ended_on: null, ended_as: null }])
   expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01' })
   expect(await undone()).toMatchObject([{ entityId: s.profileId, after: expect.objectContaining({ step: 'selesai' }) }])
+})
+
+test('undo selesai is no longer offered once another status followed it (ruling R13)', async () => {
+  const s = await training()
+  await post('/api/magang/finish', { target: { ids: [s.profileId] }, on: '2026-10-20' })
+  expect((await history(s.profileId)).magangUndo).toBe('selesai')
+  await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-25' })
+  await patch(s.profileId, { status: 'in_house', statusSince: '2026-11-01' })
+  expect(await undoStepOf(db, s.profileId)).toBeNull()
+  expect((await history(s.profileId)).magangUndo).toBeNull()
+  expect(await (await undo([s.profileId], 'selesai')).json()).toEqual({ changed: 0, skipped: [{ nim: '26FBS1001', name: 'Test User', reason: 'LANGKAH_BERUBAH' }] })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-11-01' })
+  expect((await magangOf(s.profileId))[0].ended_as).toBe('selesai')
+  expect(await undone()).toEqual([])
+})
+
+test('the place-date rule finds a later place on or before its magang\'s Mulai', async () => {
+  const s = await training()
+  const rule = RULES.filter((r) => r.name === 'a magang place after the first that starts on or before its magang\'s Mulai')
+  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+  const [{ id }] = await q(sql`select id from magang where student_profile_id = ${s.profileId}`)
+  await ownerDb.execute(sql`insert into magang_places (magang_id, partner_id, since) values (${id}, ${(await makePartner('Hotel B')).id}, '2026-09-01')`)
+  expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken', count: 1 })
 })
 
 test('undo selesai refuses a pembimbing who is no longer an active dosen, and changes nothing', async () => {

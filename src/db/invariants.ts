@@ -34,6 +34,9 @@ export const RULES: Rule[] = [
     where p.study_status = 'training' and (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> 1` },
   { name: 'a magang without exactly one first place', broken: sql`
     select m.id from magang m where (select count(*) from magang_places pl where pl.magang_id = m.id and pl.since is null) <> 1` },
+  // Places are ordered by their own day, so only the first one, which starts on the magang's Mulai, needs this
+  { name: 'a magang place after the first that starts on or before its magang\'s Mulai', broken: sql`
+    select pl.id from magang_places pl join magang m on m.id = pl.magang_id where pl.since <= m.started_on` },
   { name: 'a magang place that starts after its magang\'s ended_on', broken: sql`
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.since > m.ended_on` },
   // The profile's two columns mirror the latest magang and its current place, so the lists can keep reading them

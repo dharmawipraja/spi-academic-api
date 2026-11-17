@@ -141,18 +141,18 @@ export async function finishMagang(target: BulkTarget, input: { on?: string }, a
 }
 
 /**
- * Pindah tempat: a new place from `on` (today when left out), optionally under a new pembimbing; the student stays Training.
+ * Pindah tempat: a new place from `on` (today when left out); the student stays Training under the same pembimbing, so
+ * Batalkan pindah undoes exactly one step (a new pembimbing is Ganti pembimbing, ruling R12).
  * With `supervisorOf`, only that dosen's Training students are in scope and the rest are dropped without a word, so a dosen
  * is never told another dosen's student's NIM or name.
  */
 export async function moveMagang(
-  target: BulkTarget, input: { ojtPartnerId: string; on?: string; supervisorId?: string }, actor: Actor, supervisorOf?: string,
+  target: BulkTarget, input: { ojtPartnerId: string; on?: string }, actor: Actor, supervisorOf?: string,
 ): Promise<MagangBulkResult> {
   const on = input.on ?? witaDate(new Date())
   try {
     return await db.transaction(async (tx) => {
       await assertPartner(tx, input.ojtPartnerId)
-      if (input.supervisorId) await assertLecturer(tx, input.supervisorId)
       const scope = supervisorOf ? and(eq(studentProfiles.supervisorId, supervisorOf), eq(studentProfiles.status, 'training')) : undefined
       const rows = await targets(target, tx, true, scope)
       const current = await ongoingOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
@@ -170,11 +170,9 @@ export async function moveMagang(
       for (const r of moving) {
         const c = current.get(r.id)!
         await tx.insert(magangPlaces).values({ magangId: c.id, partnerId: input.ojtPartnerId, since: on })
-        if (input.supervisorId) await tx.update(magang).set({ supervisorId: input.supervisorId, updatedAt: new Date() }).where(eq(magang.id, c.id))
         await recordAudit({
           actorId: actor.id, action: 'magang.moved', entityType: 'student', entityId: r.id,
-          before: { ojtPartnerId: c.partnerId, supervisorId: c.supervisorId },
-          after: { ojtPartnerId: input.ojtPartnerId, supervisorId: input.supervisorId ?? c.supervisorId, since: on }, ip: actor.ip,
+          before: { ojtPartnerId: c.partnerId }, after: { ojtPartnerId: input.ojtPartnerId, since: on }, ip: actor.ip,
         }, tx)
       }
       await syncMirror(tx, moving.map((r) => r.id))
@@ -241,9 +239,10 @@ async function lastStep(tx: DbOrTx, profileId: string) {
   if (!m.endedAs) {
     const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(magangPlaces).where(eq(magangPlaces.magangId, m.id))
     step = n > 1 ? 'pindah' : 'mulai'
-  } else if (m.endedAs === 'selesai') step = p.status === 'in_house' ? 'selesai' : null
-  // Only while the student is still in the Cuti or Keluar the magang stopped with
-  else step = isAway(p.status) && p.statusSince === m.endedOn ? 'berhenti' : null
+  // An ended magang's end is the last step only while the student is still in the status it began, from that day
+  } else if (p.statusSince !== m.endedOn) step = null
+  else if (m.endedAs === 'selesai') step = p.status === 'in_house' ? 'selesai' : null
+  else step = isAway(p.status) ? 'berhenti' : null
   return step ? { step, p, m } : null
 }
 
