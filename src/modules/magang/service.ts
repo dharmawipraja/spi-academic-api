@@ -207,8 +207,9 @@ export async function changeSupervisor(target: BulkTarget, input: { supervisorId
 }
 
 /**
- * A Sejak edited by hand moves the magang day it stands for, so the two never disagree (ruling R8): Training's Sejak is
- * the ongoing magang's Mulai, and a Cuti or Keluar's is the day the latest magang stopped (Berhenti), while they match.
+ * A Sejak edited by hand moves the magang day it stands for, so the two never disagree (rulings R8, R14): Training's
+ * Sejak is the ongoing magang's Mulai; an In house's is the day the latest magang ended Selesai, and a Cuti or Keluar's
+ * the day it stopped (Berhenti), while they match.
  */
 export async function followStatusSince(tx: DbOrTx, profileId: string, status: StudentStatus, was: string | null, to: string): Promise<void> {
   const [m] = await tx.select({ id: magang.id, endedAs: magang.endedAs, endedOn: magang.endedOn }).from(magang)
@@ -219,7 +220,7 @@ export async function followStatusSince(tx: DbOrTx, profileId: string, status: S
   if (status === 'training' && !m.endedAs) {
     if (moves.first && to >= moves.first) throw beforeMagangStart('Sejak Training adalah Mulai magang, jadi harus sebelum tanggal pindah tempat pertamanya.')
     await tx.update(magang).set({ startedOn: to, updatedAt: new Date() }).where(eq(magang.id, m.id))
-  } else if (isAway(status) && m.endedAs === 'berhenti' && m.endedOn === was) {
+  } else if (m.endedOn === was && (isAway(status) ? m.endedAs === 'berhenti' : status === 'in_house' && m.endedAs === 'selesai')) {
     // Before Mulai fails magang_dates_order (mapPgError); before a later place began only this check sees
     if (moves.last && to < moves.last) throw beforeMagangStart()
     await tx.update(magang).set({ endedOn: to, updatedAt: new Date() }).where(eq(magang.id, m.id))

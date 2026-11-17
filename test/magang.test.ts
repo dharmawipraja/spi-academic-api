@@ -692,3 +692,19 @@ test('a Cuti Sejak edited by hand moves the day the magang stopped, not before t
   expect((await patch(s.profileId, { statusSince: '2026-10-26' })).status).toBe(200)
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-15' }])
 })
+
+test('an In house Sejak edited by hand after Selesai moves the magang\'s end, not before the current place began (ruling R14)', async () => {
+  const s = await training()
+  const target = { ids: [s.profileId] }
+  await post('/api/magang/move', { target, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
+  await post('/api/magang/finish', { target, on: '2026-10-20' })
+  expect((await patch(s.profileId, { statusSince: '2026-10-18' })).status).toBe(200)
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-18', ended_as: 'selesai' }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-18' })
+  expect((await history(s.profileId)).magangUndo).toBe('selesai')
+  const early = await patch(s.profileId, { statusSince: '2026-10-05' })
+  expect(early.status).toBe(400)
+  expect((await early.json()).error).toMatchObject({ code: 'BEFORE_MAGANG_START', message: expect.stringContaining('tempat OJT terakhirnya') })
+  expect(await profile(s.profileId)).toMatchObject({ statusSince: '2026-10-18' })
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-18' }])
+})
