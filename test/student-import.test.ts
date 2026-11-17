@@ -5,12 +5,13 @@ import { db } from '../src/db/client.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, readXlsx, sheetFile, upload } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { checkData } from '../src/db/invariants.ts'
 
 const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
 // Sudah dibayar are an old file's columns, which the import ignores.
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Selesai magang']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
 // Angkatan and No HP are required: a row that leaves one blank gets a valid value here, so each test spells out only the
@@ -108,7 +109,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has no payment columns', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'Selesai magang'])
 })
 
 test('an old file with Total bayar and Sudah dibayar columns still imports and ignores them', async () => {
@@ -282,4 +283,47 @@ test('import refuses an existing NIM with the Lanjut program hint, and reads Asa
   expect(await ok.json()).toMatchObject({ imported: 3 })
   const got = await db.select({ nim: students.nim, from: studentProfiles.cameFromLevel }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))
   expect(got.filter((g) => g.nim.startsWith('26')).map((g) => g.from)).toEqual(['d1', null, null])
+})
+
+// A row by header name, so the test names only the cells it is about
+const named = (cells: Record<string, string | number>): Row => header.map((h) => cells[h] ?? '')
+const inHouseRow = (nim: string, cells: Record<string, string | number> = {}) => named({ NIM: nim, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', ...cells })
+
+test('import creates a selesai magang for an In house row with Selesai magang', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  const mulia = await makePartner('Hotel Mulia Bali')
+  const res = await run([
+    inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' }),
+    inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', Sejak: '2026-08-01' }),
+  ])
+  expect(await res.json()).toMatchObject({ imported: 2 })
+  expect([...(await ownerDb.execute(sql`select s.nim, p.study_status, p.status_since, m.started_on, m.ended_on, m.ended_as, m.supervisor_id, pl.partner_id
+    from magang m join magang_places pl on pl.magang_id = m.id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])
+    .toEqual([
+      { nim: '26FBS1001', study_status: 'in_house', status_since: '2026-10-20', started_on: null, ended_on: '2026-10-20', ended_as: 'selesai', supervisor_id: made.id, partner_id: mulia.id },
+      { nim: '26FBS1002', study_status: 'training', status_since: '2026-08-01', started_on: '2026-08-01', ended_on: null, ended_as: null, supervisor_id: made.id, partner_id: mulia.id },
+    ])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+test('import refuses placement on an In house row without Selesai magang', async () => {
+  await makeDosen({ name: 'I Made Sudarma' })
+  await makePartner('Hotel Mulia Bali')
+  const res = await run([
+    inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali' }),
+    inHouseRow('26FBS1002', { 'Dosen pembimbing': 'I Made Sudarma' }),
+    inHouseRow('26FBS1003', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Selesai magang': '2026-10-20' }),
+    inHouseRow('26FBS1004', { 'Selesai magang': '2026-10-20' }),
+    inHouseRow('26FBS1005', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20', Sejak: '2026-10-01' }),
+  ])
+  expect(res.status).toBe(422)
+  const placement = 'Tempat OJT dan pembimbing hanya diisi untuk status Training, atau bersama Selesai magang.'
+  expect(await errorsOf(res)).toEqual([
+    { row: 2, column: 'Status perkuliahan', message: placement },
+    { row: 3, column: 'Status perkuliahan', message: placement },
+    { row: 4, column: 'Selesai magang', message: 'Selesai magang hanya untuk status In house.' },
+    { row: 5, column: 'Selesai magang', message: 'Selesai magang perlu Tempat OJT dan Dosen pembimbing.' },
+    { row: 6, column: 'Sejak', message: 'Sejak harus sama dengan Selesai magang, atau dikosongkan.' },
+  ])
+  expect(await db.select().from(studentProfiles)).toEqual([])
 })

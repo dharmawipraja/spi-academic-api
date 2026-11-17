@@ -242,7 +242,7 @@ export const ClassOfferingDetail = ClassOffering.extend({
 }).openapi('ClassOfferingDetail')
 export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
 
-export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable() }).openapi('LecturerOption')
+export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int() }).openapi('LecturerOption')
 
 const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
 const hhmm = (t: string) => t.slice(0, 5)
@@ -414,6 +414,9 @@ export async function listLecturers(q: { search?: string; page: number; pageSize
     term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
   )
   const [{ total }] = await db.select({ total: count() }).from(users).where(where)
-  const items = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  // Training profiles whose pembimbing this is (the profile mirrors the latest magang's)
+  // (its own sql inside the parentheses, so drizzle keeps users.id qualified in a select with no join)
+  const supervising = sql<number>`(${sql`select count(*) from ${studentProfiles} where ${studentProfiles.supervisorId} = ${users.id} and ${studentProfiles.status} = 'training'`})`.mapWith(Number)
+  const items = await db.select({ id: users.id, name: users.name, email: users.email, supervising }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items, page: q.page, pageSize: q.pageSize, total }
 }

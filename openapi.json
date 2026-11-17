@@ -1554,12 +1554,16 @@
               "string",
               "null"
             ]
+          },
+          "supervising": {
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "name",
-          "email"
+          "email",
+          "supervising"
         ]
       },
       "MagangBulkResult": {

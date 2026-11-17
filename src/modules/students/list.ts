@@ -187,6 +187,8 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'cohort', header: 'Kelas', example: '' },
   { key: 'ojtPartner', header: 'Tempat OJT', example: '' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
+  { key: 'magangStart', header: 'Mulai magang', example: '' },
+  { key: 'magangEnd', header: 'Selesai magang', example: '' },
 ]
 
 function originText({ kind, fromLevel, fromStatus }: StudentSummary['origin']) {
@@ -225,5 +227,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     cohort: s.cohort?.name ?? '',
     ojtPartner: s.ojtPartner?.name ?? '',
     supervisor: s.supervisor?.name ?? '',
+    magangStart: s.magang.startedOn ?? '',
+    magangEnd: s.magang.endedOn ?? '',
   })))
 }

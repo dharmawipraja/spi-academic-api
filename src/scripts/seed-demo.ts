@@ -158,6 +158,12 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     // And its own for the graduates, so every other value stays as it was
     const gradRng = mulberry32(20261112)
     const gradPick = <T>(xs: readonly T[]): T => xs[Math.floor(gradRng() * xs.length)]
+    // And its own for the graduates' magang
+    const magangRng = mulberry32(20261117)
+    const magangPick = <T>(xs: readonly T[]): T => xs[Math.floor(magangRng() * xs.length)]
+    const today = witaDate(new Date(now))
+    // A day after today would break the rule that a Sejak is never in the future
+    const notAfterToday = (d: Date) => { const day = witaDate(d); return day > today ? today : day }
     // And its own for the kelas and No HP every student has
     const kelasRng = mulberry32(20261116)
     const kelas = new Map<string, string[]>()
@@ -204,7 +210,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
             studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000, status,
             ...(lulus
               ? {
-                  statusSince: witaDate(endDate), alumniStatus, alumniSince: witaDate(new Date(endDate.getTime() + (30 + Math.floor(gradRng() * 150)) * 86_400_000)),
+                  statusSince: notAfterToday(endDate), alumniStatus, alumniSince: notAfterToday(new Date(endDate.getTime() + (30 + Math.floor(gradRng() * 150)) * 86_400_000)),
                   workplace: alumniStatus === 'on_board' ? gradPick(DEMO_SHIPS) : alumniStatus === 'landbase' ? gradPick(DEMO_PARTNERS).name : null,
                 }
               : {}),
@@ -213,9 +219,11 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           // An ongoing magang with no known Mulai, as an import without Sejak makes; the picks keep their old order
           if (status === 'training') await insertMagang(tx, { profileId: profile.id, supervisorId: pick(lecturerIds), partnerId: pick(partnerIds), startedOn: null })
           if (lulus) {
+            // The magang the laporan ended: Selesai on their Lulus day, its Mulai unknown
+            const magangEndedId = await insertMagang(tx, { profileId: profile.id, supervisorId: magangPick(lecturerIds), partnerId: magangPick(partnerIds), startedOn: null, endedOn: notAfterToday(endDate), endedAs: 'selesai' })
             // Not real Drive files: their "Buka di Drive" links lead nowhere
             await tx.insert(graduationCandidates).values({
-              studentProfileId: profile.id, laporanDriveId: `demo-${nim}`, laporanName: `Laporan ${nim}.pdf`, laporanUploadedAt: new Date(now - 90 * 86_400_000),
+              studentProfileId: profile.id, magangEndedId, laporanDriveId: `demo-${nim}`, laporanName: `Laporan ${nim}.pdf`, laporanUploadedAt: new Date(now - 90 * 86_400_000),
               feePaidAt: new Date(now - 80 * 86_400_000), roundId: round.id, status: 'sudah_diwisuda',
             })
             await tx.insert(graduationResults).values({ roundId: round.id, studentProfileId: profile.id, outcome: 'sudah_diwisuda' })

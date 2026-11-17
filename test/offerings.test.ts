@@ -5,10 +5,11 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
+import { insertMagang } from '../src/modules/magang/service.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohorts: { cohortId: string; semester: number }[]) =>
@@ -230,7 +231,7 @@ test('the lecturer picker lists active dosen only, for staf_akademik', async () 
   await makeDosen({ name: 'Bu Rina', isActive: false })
   await createUser({ name: 'Budi', roles: ['pimpinan'] })
   const res = await call(app, 'GET', '/api/lecturers?search=an', { cookie })
-  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String) }])
+  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String), supervising: 0 }])
   expect((await call(app, 'GET', '/api/lecturers', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
 })
 
@@ -263,4 +264,20 @@ test('Buat kelas kuliah waits for an active semester, so a run never guesses whi
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('NO_ACTIVE_TERM')
   expect(await db.select().from(classOfferings)).toHaveLength(0)
+})
+
+test('lecturers list counts Training students supervised', async () => {
+  const cookie = await cookieFor(app)
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  await makeDosen({ name: 'Bu Rina' })
+  const hotel = await makePartner('Hotel A')
+  for (const [nim, status] of [['26FBS1001', 'training'], ['26FBS1002', 'training'], ['26FBS1003', 'in_house']] as const) {
+    const { profileId } = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status })
+    if (status === 'training') await insertMagang(db, { profileId, supervisorId: andi.id, partnerId: hotel.id, startedOn: null })
+  }
+  // An ended magang's last pembimbing is not a Training one
+  const done = await makeStudent({ nim: '26FBS1004', jurusan: 'FBS', level: 'd1', status: 'in_house' })
+  await insertMagang(db, { profileId: done.profileId, supervisorId: andi.id, partnerId: hotel.id, startedOn: null, endedOn: '2026-10-01', endedAs: 'selesai' })
+  const items = (await (await call(app, 'GET', '/api/lecturers', { cookie })).json()).items
+  expect(items.map((i: { name: string; supervising: number }) => [i.name, i.supervising])).toEqual([['Bu Rina', 0], ['Pak Andi', 2]])
 })

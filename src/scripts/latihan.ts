@@ -17,7 +17,7 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
-import { insertMagang } from '../modules/magang/service.ts'
+import { insertMagang, syncMirror } from '../modules/magang/service.ts'
 import type { Role } from '../types.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
@@ -109,7 +109,7 @@ async function seedScenario(db: Db) {
   await kelasLama('FBS', 2026, 'd2')
   let phones = 0
 
-  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; status?: 'in_house' | 'training' | 'cuti' | 'lulus'; reason?: string; paid?: number; place?: number; since?: string; alumniSince?: string }
+  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; status?: 'in_house' | 'training' | 'cuti' | 'lulus'; reason?: string; paid?: number; place?: number; since?: string; alumniSince?: string; ended?: boolean; movedTo?: { place: number; on: string } }
   const student = async (s: S) => {
     // Made-up numbers, one per student
     const [u] = await db.insert(users).values({ name: s.name, email: null, phone: `0812000${String(++phones).padStart(5, '0')}`, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
@@ -122,9 +122,15 @@ async function seedScenario(db: Db) {
     }).returning({ id: studentProfiles.id })
     await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year) })
     // A Training student is out on a magang since their Sejak; a graduate's magang ended as Selesai on their Lulus day
+    // An In house student back from the hotel (ended) is in Menunggu laporan; their Sejak is the day it ended
     if (s.place !== undefined) {
-      const lulus = s.status === 'lulus'
-      await insertMagang(db, { profileId: p.id, supervisorId: dosen[s.place % dosen.length], partnerId: mitra[s.place].id, startedOn: lulus ? null : s.since ?? null, ...(lulus && { endedOn: s.since!, endedAs: 'selesai' as const }) })
+      const done = s.status === 'lulus' || s.ended
+      const magangId = await insertMagang(db, { profileId: p.id, supervisorId: dosen[s.place % dosen.length], partnerId: mitra[s.place].id, startedOn: done ? null : s.since ?? null, ...(done && { endedOn: s.since!, endedAs: 'selesai' as const }) })
+      // Moved once: a second place from that day
+      if (s.movedTo) {
+        await db.insert(schema.magangPlaces).values({ magangId, partnerId: mitra[s.movedTo.place].id, since: s.movedTo.on })
+        await syncMirror(db, [p.id])
+      }
     }
     return p.id
   }
@@ -153,6 +159,11 @@ async function seedScenario(db: Db) {
   await student({ nim: '25FBS1002', name: 'Intan Ayu Lestari', gender: 'p', code: 'FBS', year: 2025, status: 'training', place: 1, since: '2026-08-01' })
   await student({ nim: '25HK1001', name: 'Fajar Nugroho', gender: 'l', code: 'HK', year: 2025, status: 'training', place: 2, since: '2026-08-01' })
   await student({ nim: '25HK1002', name: 'Maria Fransiska', gender: 'p', code: 'HK', year: 2025, status: 'training', place: 3, paid: 15_000_000, since: '2026-08-01' })
+
+  // Training that has moved once, and two In house students back from the hotel (Menunggu laporan; one still owes biaya kuliah)
+  await student({ nim: '25FBS1003', name: 'Laksmi Pertiwi', gender: 'p', code: 'FBS', year: 2025, status: 'training', place: 0, since: '2026-08-01', movedTo: { place: 1, on: '2026-09-15' } })
+  await student({ nim: '25FBS1004', name: 'Oka Mahardika', gender: 'l', code: 'FBS', year: 2025, place: 2, since: '2026-11-03', ended: true })
+  await student({ nim: '25HK1003', name: 'Tari Handayani', gender: 'p', code: 'HK', year: 2025, place: 3, paid: 15_000_000, since: '2026-11-10', ended: true })
 
   // A gelombang whose ceremony has passed: settle everyone, then close it
   const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', paymentDeadline: '2026-11-05', paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date('2026-11-12T02:00:00Z'), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
@@ -188,6 +199,11 @@ async function selfCheck(db: Db) {
     ['Bisa wisuda, biaya wisuda sudah dibayar', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is not null`, 2],
     ['Open gelombang whose ceremony has passed (Tutup gelombang)', sql`select count(*) as n from graduation_rounds where closed_at is null and ceremony_at < now()`, 1],
     ['Alumni from a closed gelombang (Landbase)', sql`select count(*) as n from student_profiles where alumni_status = 'alumni'`, 2],
+    ['Belum magang (In house, no magang or an old one that was not Selesai)', sql`select count(*) as n from student_profiles p where p.study_status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'selesai'`, 8],
+    ['Sedang magang (Training)', sql`select count(*) as n from student_profiles p where p.study_status = 'training'`, 5],
+    ['Menunggu laporan (In house, magang Selesai)', sql`select count(*) as n from student_profiles p where p.study_status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'selesai'`, 2],
+    ['Training who has moved once (Pindah tempat done, Batalkan pindah)', sql`select count(*) as n from magang m where m.ended_as is null and (select count(*) from magang_places pl where pl.magang_id = m.id) = 2`, 1],
+    ['Training with a known Mulai', sql`select count(*) as n from magang m where m.ended_as is null and m.started_on is not null`, 4],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],
   ]

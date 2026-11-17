@@ -133,7 +133,7 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing'])
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'Mulai magang', 'Selesai magang'])
   expect(rows.slice(1).map((r) => [...r.slice(0, 10), ...r.slice(16, 20)])).toEqual([
     ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
     ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
@@ -171,7 +171,7 @@ test('the Dosen pembimbing filter shows who each dosen supervises', async () => 
   expect(r.items[0].supervisor).toEqual({ id: made.id, name: 'I Made Sudarma' })
   expect(counts((await list(`?supervisor=${made.id}&jurusan=HK`)).facets.supervisor)).toEqual({ none: 1, [made.id]: 1, [ketut.id]: 1 })
   const rows = await readXlsx(await call(app, 'GET', `/api/students/export?supervisor=${made.id}`, { cookie }))
-  expect(rows.slice(1).map((row) => row.at(-1))).toEqual(['I Made Sudarma', 'I Made Sudarma'])
+  expect(rows.slice(1).map((row) => row.at(-3))).toEqual(['I Made Sudarma', 'I Made Sudarma'])
 })
 
 test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last, either way', async () => {
@@ -332,4 +332,14 @@ test('overpaid counts as lunas, paid without a total as belum diisi, and only wh
   const r = await list('?jurusan=FBS')
   expect(r.totals).toEqual({ lunas: 2, belumLunas: 1, belumDiisi: 1, outstanding: 300 })
   expect((await list('?jurusan=FBS&payment=lunas')).total).toBe(2)
+})
+
+test('export has Mulai magang and Selesai magang', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  const ubud = await makePartner('Ubud Garden Resort')
+  await insertMagang(db, { profileId: await idOf('26FBS1002'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-08-01' })
+  await insertMagang(db, { profileId: await idOf('26FBS1001'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-09-01', endedAs: 'selesai' })
+  const [head, ...rows] = await readXlsx(await call(app, 'GET', '/api/students/export?search=26FBS100', { cookie }))
+  expect(head.slice(-4)).toEqual(['Tempat OJT', 'Dosen pembimbing', 'Mulai magang', 'Selesai magang'])
+  expect(rows.map((r) => [r[0], ...r.slice(-2)])).toEqual([['26FBS1001', '2026-05-01', '2026-09-01'], ['26FBS1002', '2026-08-01', '']])
 })

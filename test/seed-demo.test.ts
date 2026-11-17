@@ -12,6 +12,7 @@ import { cohortMemberships, studentProfiles, students } from '../src/modules/stu
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
+import { magang } from '../src/modules/magang/schema.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 
@@ -156,7 +157,8 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   expect(new Set(mitra.map((p) => p.type))).toEqual(new Set(['hotel', 'restaurant']))
   expect(mitra.every((p) => p.endDate > p.startDate && p.mouDriveId === null)).toBe(true)
   expect(training.every((r) => mitra.some((p) => p.id === r.ojtPartnerId))).toBe(true)
-  expect(rows.filter((r) => r.status !== 'training').every((r) => r.ojtPartnerId === null && r.supervisorId === null)).toBe(true)
+  // Only a Lulus student keeps one besides: the magang the laporan ended
+  expect(rows.filter((r) => r.status !== 'training' && r.status !== 'lulus').every((r) => r.ojtPartnerId === null && r.supervisorId === null)).toBe(true)
   const dosen = await db.select({ id: users.id, email: users.email }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
   expect(dosen.length).toBeGreaterThan(1)
   expect(dosen.every((d) => /^dosen\d{2}@demo\.local$/.test(d.email!))).toBe(true)
@@ -198,4 +200,14 @@ test('finished demo students are Lulus with a wisuda record and a Status alumni'
   expect(round).toMatchObject({ name: DEMO_ROUND })
   expect(round.closedAt).not.toBeNull()
   expect(await db.select().from(graduationResults)).toHaveLength(lulus.length)
+})
+
+test('seed-demo leaves every invariant passing, and each Lulus student has a selesai magang their wisuda record points to', async () => {
+  await seedDemo(ownerDb, { now: NOW })
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+  const lulus = await db.select({ id: studentProfiles.id, since: studentProfiles.statusSince, ended: graduationCandidates.magangEndedId }).from(studentProfiles)
+    .innerJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.status, 'lulus'))
+  expect(lulus.length).toBeGreaterThan(0)
+  const ended = await db.select().from(magang).where(eq(magang.endedAs, 'selesai'))
+  expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since && m.startedOn === null))).toBe(true)
 })
