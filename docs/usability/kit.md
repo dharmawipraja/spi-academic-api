@@ -1,6 +1,6 @@
 # Staff usability session kit
 
-Three Staf Akademik each try twelve real tasks on a practice copy of the system while you watch, before version 1 is released. Before that, a one-hour premortem with the same staff. Only staff can show where a screen confuses them or where a rule doesn't match how SPI works. The automated tests can't, because they check the code against our own reading of the rules.
+Three Staf Akademik each try thirteen real tasks on a practice copy of the system while you watch, before version 1 is released. Before that, a one-hour premortem with the same staff. Only staff can show where a screen confuses them or where a rule doesn't match how SPI works. The automated tests can't, because they check the code against our own reading of the rules.
 
 You run the sessions. This kit has the setup, the premortem, the tasks (in Bahasa Indonesia, for participants) and what to watch for.
 
@@ -84,6 +84,8 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 
 > **Tugas 4.** Rizky Ramadhan sudah menyerahkan laporan akhir yang disetujui (file `laporan-akhir-contoh.pdf` di desktop). Catat bahwa dia lulus.
 
+> **Tugas 4b.** Fajar Nugroho sudah kembali dari hotel dan masih ikut kuliah. Catat.
+
 > **Tugas 5.** Ternyata laporan tadi milik mahasiswa lain, bukan milik Rizky. Perbaiki data Rizky.
 
 > **Tugas 6.** Maria Fransiska juga menyerahkan laporan akhirnya (file yang sama). Catat bahwa dia lulus.
@@ -105,9 +107,10 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 | Task | Done when | Watch for |
 |---|---|---|
 | 1 | 26FBS1009 is in the list with Sisa Rp 15.000.000 (the figures come from the fake kasir, not from them), and her page (Simpan opens it) shows kelas A | On the Tambah page: after they type the NIM, does the name appear from kasir, and do they notice? Do they look for a place to type the amount, and do they find the figures on her page? Whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan; if Simpan finds a problem, whether they use the list at the top of the page |
-| 2 | All three are Training at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its In house tab, or go through the students' pages one by one? On a student's page, Ubah status perkuliahan offers Training only once the Magang card has a tempat OJT and pembimbing, and points to the Magang page |
+| 2 | All three are in the Sedang magang list (Training) at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its Belum magang list, or go through the students' pages one by one? Do they pick all three and fill in Mulai, tempat and pembimbing once? On a student's page, Ubah status perkuliahan doesn't offer Training; it points to Mulai magang on the Magang card |
 | 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find Ubah status perkuliahan on each student's page, and "Sejak" in that dialog? Do they know Keluar needs a reason? |
-| 4 | Rizky is Lulus and Bisa wisuda | Where do they look: Unggah laporan akhir on his page, or the Wisuda page? |
+| 4 | Rizky is Lulus and Bisa wisuda | Where do they look: Unggah laporan akhir on his page (he is Sedang magang, Training), or the Wisuda page? |
+| 4b | Fajar is In house and in the Menunggu laporan list (his magang is Selesai, with a date). Staff then add him to this semester's kelas kuliah on the Kelas Kuliah page | Do they find Selesai magang (Magang page, or the Magang card on his page) rather than Ubah status perkuliahan? Do they remember he needs a kelas kuliah again, and where to add him? Do they understand Menunggu laporan is not a status of its own |
 | 5 | Rizky is back in Training, the wisuda record is gone | Do they find "Batalkan lulus…", a small link under the Perkuliahan buttons on his page? Do they understand what it does? |
 | 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next? Do they look on the Pembayaran card on her page, and do they understand that the amount is corrected in kasir, not here? |
 | 7 | Yoga and Nanda paid; Yoga, Agung, Citra Wisuda; Nanda Tidak ikut with a reason | Ticking several at once; the difference between paid and Wisuda |
