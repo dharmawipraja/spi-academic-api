@@ -1,6 +1,6 @@
 # The checks `pnpm check` runs on the laptop (typecheck, tests, dependency audit), plus a build of the production image,
-# on every push and pull request. With the Coolify secrets set, a push to main is deployed only after they pass
-# (deploy/README.md, CI and deploys).
+# on every push and pull request. They never deploy: that's Coolify's Deploy button, pressed by hand
+# (deploy/README.md, Releasing).
 name: CI
 
 on:
@@ -49,21 +49,3 @@ jobs:
       - run: pnpm check
       - name: Build the production image
         run: docker build --build-arg APP_VERSION=${{ github.sha }} --tag academic-api:ci .
-
-  deploy:
-    needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Ask Coolify to deploy
-        env:
-          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        run: |
-          if [ -z "$COOLIFY_WEBHOOK" ] || [ -z "$COOLIFY_TOKEN" ]; then
-            echo "COOLIFY_WEBHOOK and COOLIFY_TOKEN are not set, so Coolify deploys on push by itself (deploy/README.md, CI and deploys)."
-            exit 0
-          fi
-          # Coolify's deploy webhook takes POST (a GET answers 405)
-          curl --fail-with-body --silent --show-error --max-time 60 --request POST --header "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_WEBHOOK"

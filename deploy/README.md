@@ -1,6 +1,6 @@
 # Production deploy
 
-Production runs on a Hostinger VPS that came with Coolify installed. Coolify builds from GitHub on every push to `main`, gets the HTTPS certificate, and runs the backups. Everything lives in one Coolify project as three resources:
+Production runs on a Hostinger VPS that came with Coolify installed. Coolify builds from GitHub's `main` when someone presses Deploy (pushing alone deploys nothing), gets the HTTPS certificate, and runs the backups. Everything lives in one Coolify project as three resources:
 
 | Resource | Coolify type | Built from | Reachable from |
 |---|---|---|---|
@@ -47,7 +47,7 @@ Ubuntu installs security updates on its own (`systemctl status unattended-upgrad
 
 ### 2. Connect GitHub
 
-In Coolify → Sources, add a GitHub App and install it on `spi-academic-api` and `spi-academic-web`. A push to `main` in either repo then deploys that repo's resource.
+In Coolify → Sources, add a GitHub App and install it on `spi-academic-api` and `spi-academic-web`. Each resource below has **Auto Deploy** turned off, so a push to `main` doesn't deploy by itself (see [Releasing](#releasing)).
 
 ### 3. The database
 
@@ -80,7 +80,7 @@ New resource → your GitHub App → `spi-academic-api`, branch `main`, build pa
 
   The rest have working defaults. `APP_VERSION` comes from the deployed commit.
 - Under **Persistent Storage**, open the `uploads` volume and add a backup schedule like the database's (`0 18 * * *`, S3, 14 days).
-- Under Advanced, set **Images to keep** to 5.
+- Under Advanced, set **Images to keep** to 5 and turn off **Auto Deploy**.
 
 Deploy. The log should show the backup, then `Migrations applied`, then a healthy `api`. Then find the API container's name in the server's terminal (Coolify → Servers → Terminal):
 
@@ -97,7 +97,7 @@ New resource → `spi-academic-web`, branch `main`, build pack **Dockerfile**, e
 - `API_UPSTREAM`: the container name from step 4 plus `:3000`, for example `api-abc123:3000`.
 - `PROXY_SECRET`: the same value as on the API. The API only takes the visitor's address from requests that carry it, so another container on the server can't fake one. The web container won't start without these two.
 - `VITE_SENTRY_DSN`: the browser's Sentry DSN, marked as a build variable. Leave it out to keep Sentry off.
-- Under Advanced, set **Images to keep** to 5.
+- Under Advanced, set **Images to keep** to 5 and turn off **Auto Deploy**.
 
 Deploy, then open `https://<domain>/api/health`. It should answer `{"status":"ok","version":"<commit>"}`.
 
@@ -181,12 +181,16 @@ A free Gmail account sends up to about 500 emails a day, far more than new emplo
 
 ## Releasing
 
+Auto Deploy is off on both resources, so a push to `main` deploys nothing. Deploying is a separate step, done by hand:
+
 1. Run `pnpm check` in each repo you changed. For the API that's the typecheck, the tests and `pnpm audit --prod --audit-level high`; for the web it's the tests, the build and the same audit.
-2. Push `main`. GitHub Actions runs the same checks (see [CI and deploys](#ci-and-deploys)), and the repo's resource is deployed.
+2. Push `main`. GitHub Actions runs the same checks (see [CI and deploys](#ci-and-deploys)). Wait until they pass, because the Deploy button doesn't look at them.
+3. In Coolify, press **Deploy** on the repo's resource. It builds the latest commit on `main`.
 
 Keep in mind:
 
-- When a change needs both repos (say the web reads a new API field), push the API first and wait for its deploy to finish, then push the web.
+- Deploy ships everything pushed to `main` since the last deploy, so check what that is first.
+- When a change needs both repos (say the web reads a new API field), deploy the API first and wait for its deploy to finish, then deploy the web. A release section below may give a different order.
 - The API restarts during its deploy, so expect a few seconds of errors. Release outside class hours.
 - `https://<domain>/api/health` shows the deployed commit.
 - Coolify only passes changed environment variables to the containers on the next deploy, so redeploy after changing one.
@@ -194,17 +198,9 @@ Keep in mind:
 
 ### CI and deploys
 
-Each repo has `.github/workflows/ci.yml`. On every push and pull request it runs `pnpm check` (the API's tests get their own Postgres 18), the web's lint, and a build of the production image. Its result shows next to the commit on GitHub.
+Each repo has `.github/workflows/ci.yml`. On every push and pull request it runs `pnpm check` (the API's tests get their own Postgres 18), the web's lint, and a build of the production image. Its result shows next to the commit on GitHub. It never deploys. Production changes only when someone presses Deploy in Coolify (see [Releasing](#releasing)).
 
-Until the two secrets below are set, Coolify deploys every push to `main` by itself, at the same time as the checks run, so a red check doesn't stop the deploy. To deploy only what passed, do steps 1 and 2 once, then steps 3 to 5 for each resource (API and web):
-
-1. Coolify → Settings → Advanced → **API and MCP**: set **API access** to Enabled and save. It's off on a self-hosted Coolify.
-2. Coolify → Keys & Tokens → API Tokens → **New token**. Under Permissions, tick **Deploy** and untick **read**, so the token can do nothing else. One token can serve both resources. It's a password: keep it out of chats and repos.
-3. In the resource's **Webhooks** tab, copy the **Deploy webhook URL**. It looks like `https://coolify.<domain>/api/v1/deploy?uuid=...&force=false`.
-4. In GitHub, in the resource's repo → Settings → Secrets and variables → Actions, add `COOLIFY_TOKEN` (the token) and `COOLIFY_WEBHOOK` (the URL).
-5. In the resource's Advanced settings in Coolify, turn off **Auto Deploy**. Otherwise every push deploys twice. Then push a small change and check that the deploy starts once, after the checks.
-
-From then on, the `deploy` job calls the webhook only after the checks pass. A push that fails them leaves production as it is. To deploy by hand anyway, press Deploy on the resource in Coolify.
+Keep **Auto Deploy** off on both resources (Advanced settings in Coolify). With it on, every push to `main` deploys straight away, while the checks are still running, so a push that fails them still ships.
 
 The web's workflow can run on the laptop with [act](https://github.com/nektos/act): `act push -W .github/workflows/ci.yml -j check -P ubuntu-latest=catthehacker/ubuntu:act-latest --network bridge`. Leave out `--network bridge` and, on a Mac, the install fails on network errors. The API's job doesn't run this way on a Mac: its tests need Postgres on `localhost:5432`.
 
@@ -213,12 +209,12 @@ The web's workflow can run on the laptop with [act](https://github.com/nektos/ac
 The deployment's log in Coolify names the step that failed.
 
 - **`backup` failed:** usually `DATABASE_OWNER_URL` is wrong or the server's disk is full. Fix that, then press Redeploy.
-- **`migrate` failed:** usually data that a new database rule refuses. Each release below lists a query that finds such rows before deploying. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release and push: the older code's migrations are already applied, so its deploy goes through.
+- **`migrate` failed:** usually data that a new database rule refuses. Each release below lists a query that finds such rows before deploying. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release, push `main` and press Deploy: the older code's migrations are already applied, so its deploy goes through.
 
 ## Rolling back
 
 - Web: the resource's Rollback tab lists the last 5 images. Pick the one before the bad release. It takes seconds and builds nothing.
-- API: `git revert` the bad commit and push `main`. That's a normal deploy: backup, migrate, then the API.
+- API: `git revert` the bad commit, push `main` and press Deploy. That's a normal deploy: backup, migrate, then the API.
 
 Neither one undoes the database. Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). If a migration damaged data, revert first, then restore the pre-deploy dump taken just before the bad release (see [Restore](#restore)). In that order, the restore's migrate step runs the reverted code's migrations, so the bad one isn't applied again. Anything saved after that dump is lost.
 

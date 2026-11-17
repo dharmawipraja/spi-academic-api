@@ -1,4 +1,4 @@
-# Production, deployed by Coolify on every push to main (deploy/README.md). The database is Coolify's own PostgreSQL
+# Production, deployed by Coolify from main when Deploy is pressed (deploy/README.md). The database is Coolify's own PostgreSQL
 # resource and the web app is academic-web's resource, whose Caddy passes /api here over Coolify's Docker network.
 # Nothing below has a published port or a domain, so none of it is public.
 #
