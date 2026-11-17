@@ -53,9 +53,9 @@ test('start skips and names students who are not In house', async () => {
   expect(await res.json()).toEqual({ changed: 1, skipped: [{ nim: '26FBS1002', name: 'Budi', reason: 'BUKAN_IN_HOUSE' }] })
   expect(await profile(onLeave.profileId)).toMatchObject({ status: 'cuti', ojtPartnerId: null, supervisorId: null })
   expect(await magangOf(onLeave.profileId)).toEqual([])
-  // A filter reaches every match the same way
+  // A filter reaches every match the same way, the Magang page's Belum magang list included
   const b = await makeStudent({ nim: '26FBS1003', ...fbs })
-  expect(await (await start({ target: { filter: { status: ['in_house'] } }, ojtPartnerId: hotel.id, supervisorId: dosen.id })).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await (await start({ target: { filter: { magang: ['belum'] } }, ojtPartnerId: hotel.id, supervisorId: dosen.id })).json()).toEqual({ changed: 1, skipped: [] })
   expect((await profile(b.profileId)).status).toBe('training')
 })
 
@@ -152,20 +152,24 @@ test('magang facet ignores Lulus and Naik program entries', async () => {
   const out = await makeStudent({ nim: '26FBS1002', ...fbs, status: 'training', statusSince: '2026-10-01', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   const back = await makeStudent({ nim: '26FBS1003', ...fbs, statusSince: '2026-11-01' })
   await insertMagang(db, { profileId: back.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'selesai' })
-  // A graduate's magang is done, and a Naik program entry is history: neither is in any Magang list
+  // A graduate's magang is done, and a Naik program entry is history: neither is in any Magang list. Each student's
+  // current D2 entry is, as a fresh In house.
   const lulus = await makeStudent({ nim: '25FBS1001', ...fbs, status: 'lulus', statusSince: '2026-10-20' })
   await insertMagang(db, { profileId: lulus.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-07-01', endedOn: '2026-10-20', endedAs: 'selesai' })
-  await makeStudent({ nim: '25FBS1002', ...fbs, status: 'naik_program' })
+  const afterLulus = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: lulus.userId })
+  const naik = await makeStudent({ nim: '25FBS1002', ...fbs, status: 'naik_program' })
+  const afterNaik = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd2', userId: naik.userId })
   const cookie = await cookieFor(app)
   const list = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()) as { items: { id: string }[]; facets: { magang: unknown } }
   const ids = async (query: string) => (await list(query)).items.map((s) => s.id)
 
-  expect(await ids('magang=belum')).toEqual([fresh.profileId])
-  expect(await ids('magang=belum&status=in_house&status=lulus&status=naik_program')).toEqual([fresh.profileId])
+  const belum = [afterLulus.profileId, afterNaik.profileId, fresh.profileId]
+  expect(await ids('magang=belum')).toEqual(belum)
+  expect(await ids('magang=belum&status=in_house&status=lulus&status=naik_program')).toEqual(belum)
   expect(await ids('magang=sedang')).toEqual([out.profileId])
   // Back from the hotel with a selesai magang: waiting for the laporan
   expect(await ids('magang=menunggu_laporan')).toEqual([back.profileId])
-  expect((await list('')).facets.magang).toEqual([{ value: 'belum', count: 1 }, { value: 'sedang', count: 1 }, { value: 'menunggu_laporan', count: 1 }])
+  expect((await list('')).facets.magang).toEqual([{ value: 'belum', count: 3 }, { value: 'sedang', count: 1 }, { value: 'menunggu_laporan', count: 1 }])
   expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01' })
 
   // Mulai and Selesai magang sort with the unknown last, both ways
