@@ -63,6 +63,8 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/magang/finish', label: 'Selesai magang', roles: STAF, source: 'MW17' },
   { op: 'POST /api/magang/move', label: 'Pindah tempat magang', roles: STAF, source: 'MW17' },
   { op: 'POST /api/magang/supervisor', label: 'Ganti dosen pembimbing', roles: STAF, source: 'MW17' },
+  { op: 'POST /api/magang/undo', label: 'Batalkan langkah magang terakhir', roles: STAF, source: 'MW17' },
+  { op: 'PATCH /api/magang/places/{id}', label: 'Perbaiki data magang', roles: STAF, source: 'MW17' },
   { op: 'POST /api/me/supervised-students/move', label: 'Dosen memindahkan tempat magang mahasiswa bimbingannya', roles: ['dosen'], source: 'M, MW17' },
 
   { op: 'POST /api/graduation-candidates', label: 'Unggah laporan akhir (menjadi Lulus)', roles: STAF, source: 'D5, P1' },

@@ -1,13 +1,14 @@
 // Magang as its own record (spec 2026-11-17 §4–5): Mulai magang starts one, a status change out of Training ends it,
-// and the Magang lists read it. Selesai, Pindah, Ganti pembimbing and the undo steps follow in later tasks.
+// and the Magang lists read it; Selesai, Pindah, Ganti pembimbing, Perbaiki and Batalkan the last step change it.
 import { eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
 import { magangPlaces } from '../src/modules/magang/schema.ts'
-import { insertMagang } from '../src/modules/magang/service.ts'
+import { insertMagang, undoStepOf } from '../src/modules/magang/service.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
@@ -195,7 +196,8 @@ test('history lists magang newest first with places', async () => {
   const res = await call(app, 'GET', `/api/students/${s.profileId}/history`, { cookie: await cookieFor(app) })
   expect(res.status).toBe(200)
   const h = await res.json()
-  expect(h.magangUndo).toBeNull()
+  // The ongoing magang's newest step is the move
+  expect(h.magangUndo).toBe('pindah')
   const sari = { id: dosen.id, name: 'Bu Sari' }
   expect(h.magang).toEqual([
     {
@@ -365,4 +367,301 @@ test('Cuti dated before the current place began is refused like before Mulai', a
   const res = await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-09-15' })
   expect([res.status, (await res.json()).error.code]).toEqual([400, 'BEFORE_MAGANG_START'])
   expect((await profile(s.profileId)).status).toBe('training')
+})
+
+// Batalkan the last magang step (spec §5) and Perbaiki data magang
+const undo = (ids: string[], step: string) => post('/api/magang/undo', { ids, step })
+const fix = async (placeId: string, json: unknown) => call(app, 'PATCH', `/api/magang/places/${placeId}`, { cookie: await cookieFor(app), json })
+const placeIds = async (id: string) => (await q(sql`select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.student_profile_id = ${id} order by m.created_at, pl.since nulls first`)).map((r) => r.id as string)
+const undone = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.undone'))
+const fixed = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.fixed'))
+const history = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}/history`, { cookie: await cookieFor(app) })).json()) as { magangUndo: string | null }
+const errorOf = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
+
+test('undo mulai deletes the magang and restores In house with its earlier sejak', async () => {
+  const { hotel, dosen } = await setup()
+  const s = await makeStudent({ nim: '26FBS1001', ...fbs, statusSince: '2026-08-01' })
+  await start({ target: { ids: [s.profileId] }, ojtPartnerId: hotel.id, supervisorId: dosen.id, since: '2026-11-01' })
+  const res = await undo([s.profileId], 'mulai')
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({ changed: 1, skipped: [] })
+  expect(await magangOf(s.profileId)).toEqual([])
+  expect(await q(sql`select count(*)::int as n from magang_places`)).toEqual([{ n: 0 }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-08-01', ojtPartnerId: null, supervisorId: null })
+  const [log] = await undone()
+  expect(log).toMatchObject({ entityType: 'student', entityId: s.profileId, after: expect.objectContaining({ step: 'mulai' }) })
+  expect((await history(s.profileId)).magangUndo).toBeNull()
+})
+
+test('undo mulai of a second magang leaves the first as the latest, mirror included', async () => {
+  const s = await training()
+  const { ojtPartnerId: hotelA, supervisorId: sari } = await profile(s.profileId)
+  const target = { ids: [s.profileId] }
+  await post('/api/magang/finish', { target, on: '2026-10-01' })
+  const b = await makePartner('Hotel B')
+  await start({ target, ojtPartnerId: b.id, supervisorId: (await makeDosen({ name: 'Pak Budi' })).id, since: '2026-10-15' })
+  expect(await (await undo([s.profileId], 'mulai')).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-01', ended_as: 'selesai' }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-01', ojtPartnerId: hotelA, supervisorId: sari })
+  // Back in Menunggu laporan, and the step to undo now is the Selesai
+  expect((await history(s.profileId)).magangUndo).toBe('selesai')
+})
+
+test('undo pindah restores the previous place', async () => {
+  const s = await training()
+  const { ojtPartnerId: hotelA } = await profile(s.profileId)
+  const b = await makePartner('Hotel B')
+  await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: b.id, on: '2026-10-10' })
+  expect((await history(s.profileId)).magangUndo).toBe('pindah')
+  expect(await (await undo([s.profileId], 'pindah')).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await places(s.profileId)).toEqual([{ name: 'Hotel A', since: null }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotelA })
+  expect((await magangOf(s.profileId))[0].ended_as).toBeNull()
+  expect(await undone()).toMatchObject([{ entityId: s.profileId, after: expect.objectContaining({ step: 'pindah' }) }])
+  // One place left: its undo is Batalkan mulai magang
+  expect((await history(s.profileId)).magangUndo).toBe('mulai')
+})
+
+test('undo selesai reopens and returns to Training', async () => {
+  const s = await training()
+  await post('/api/magang/finish', { target: { ids: [s.profileId] }, on: '2026-10-20' })
+  expect(await (await undo([s.profileId], 'selesai')).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await magangOf(s.profileId)).toMatchObject([{ started_on: '2026-09-01', ended_on: null, ended_as: null }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01' })
+  expect(await undone()).toMatchObject([{ entityId: s.profileId, after: expect.objectContaining({ step: 'selesai' }) }])
+})
+
+test('undo selesai refuses a pembimbing who is no longer an active dosen, and changes nothing', async () => {
+  const s = await training()
+  await post('/api/magang/finish', { target: { ids: [s.profileId] }, on: '2026-10-20' })
+  await db.update(users).set({ isActive: false }).where(eq(users.id, (await profile(s.profileId)).supervisorId!))
+  expect(await errorOf(await undo([s.profileId], 'selesai'))).toEqual([400, 'NOT_A_LECTURER'])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
+  expect((await magangOf(s.profileId))[0].ended_as).toBe('selesai')
+  expect(await undone()).toEqual([])
+})
+
+test('undo berhenti reopens from Cuti', async () => {
+  const s = await training()
+  await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
+  expect((await history(s.profileId)).magangUndo).toBe('berhenti')
+  expect(await (await undo([s.profileId], 'berhenti')).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await magangOf(s.profileId)).toMatchObject([{ started_on: '2026-09-01', ended_on: null, ended_as: null }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01', statusReason: null })
+  // The reason is kept in the audit row, the one place it is left
+  expect(await undone()).toMatchObject([{ entityId: s.profileId, before: expect.objectContaining({ status: 'cuti', statusReason: 'Sakit' }), after: expect.objectContaining({ step: 'berhenti' }) }])
+  // From Keluar too, and the student can sign in again
+  const k = await training('26FBS1002')
+  await patch(k.profileId, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-05' })
+  expect(await (await undo([k.profileId], 'berhenti')).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await profile(k.profileId)).toMatchObject({ status: 'training', statusReason: null })
+  await loginAs(app, k)
+})
+
+test('undo skips a student whose last step differs with LANGKAH_BERUBAH and changes nothing for them', async () => {
+  const s = await training()
+  const fresh = await makeStudent({ nim: '26FBS1002', ...fbs, name: 'Budi', statusSince: '2026-08-01' })
+  // A Cuti after the magang stopped, then another status day: the Berhenti is no longer the last thing that happened
+  const later = await training('26FBS1003')
+  await patch(later.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
+  await patch(later.profileId, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-07' })
+  const before = await Promise.all([s, fresh, later].map((x) => profile(x.profileId)))
+  const res = await undo([s.profileId, fresh.profileId, later.profileId], 'selesai')
+  expect(await res.json()).toEqual({ changed: 0, skipped: expect.arrayContaining([
+    { nim: '26FBS1001', name: 'Test User', reason: 'LANGKAH_BERUBAH' }, { nim: '26FBS1002', name: 'Budi', reason: 'LANGKAH_BERUBAH' }, { nim: '26FBS1003', name: 'Test User', reason: 'LANGKAH_BERUBAH' },
+  ]) })
+  expect(await Promise.all([s, fresh, later].map((x) => profile(x.profileId)))).toEqual(before)
+  expect((await magangOf(s.profileId))[0].ended_as).toBeNull()
+  expect(await undone()).toEqual([])
+  expect((await history(later.profileId)).magangUndo).toBeNull()
+  // The right step for one, a stale one for the other: only the first changes
+  expect(await (await undo([s.profileId, fresh.profileId], 'mulai')).json()).toEqual({ changed: 1, skipped: [{ nim: '26FBS1002', name: 'Budi', reason: 'LANGKAH_BERUBAH' }] })
+})
+
+test('undo of a bulk Mulai returns every listed student to In house', async () => {
+  const { hotel, dosen } = await setup()
+  const all = [
+    await makeStudent({ nim: '26FBS1001', ...fbs, statusSince: '2026-07-01' }),
+    await makeStudent({ nim: '26FBS1002', ...fbs, statusSince: '2026-08-01' }),
+    await makeStudent({ nim: '26FBS1003', ...fbs }),
+  ]
+  const ids = all.map((s) => s.profileId)
+  expect(await (await start({ target: { ids }, ojtPartnerId: hotel.id, supervisorId: dosen.id, since: '2026-11-01' })).json()).toEqual({ changed: 3, skipped: [] })
+  // "Urungkan" on the toast sends the same students back
+  expect(await (await undo(ids, 'mulai')).json()).toEqual({ changed: 3, skipped: [] })
+  expect(await Promise.all(ids.map(async (id) => (({ status, statusSince, ojtPartnerId }) => ({ status, statusSince, ojtPartnerId }))(await profile(id))))).toEqual([
+    { status: 'in_house', statusSince: '2026-07-01', ojtPartnerId: null },
+    { status: 'in_house', statusSince: '2026-08-01', ojtPartnerId: null },
+    { status: 'in_house', statusSince: null, ojtPartnerId: null },
+  ])
+  expect(await q(sql`select count(*)::int as n from magang`)).toEqual([{ n: 0 }])
+  expect(await undone()).toHaveLength(3)
+})
+
+test('undo answers null step for Lulus', async () => {
+  const { hotel, dosen } = await setup()
+  const lulus = await makeStudent({ nim: '25FBS1001', ...fbs, status: 'lulus', statusSince: '2026-10-20' })
+  await insertMagang(db, { profileId: lulus.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-07-01', endedOn: '2026-10-20', endedAs: 'selesai' })
+  expect(await undoStepOf(db, lulus.profileId)).toBeNull()
+  expect((await history(lulus.profileId)).magangUndo).toBeNull()
+  for (const step of ['mulai', 'pindah', 'selesai', 'berhenti']) {
+    expect(await (await undo([lulus.profileId], step)).json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Test User', reason: 'LANGKAH_BERUBAH' }] })
+  }
+  expect(await magangOf(lulus.profileId)).toMatchObject([{ ended_as: 'selesai' }])
+  // Nor for an entry a later program grew from
+  const naik = await makeStudent({ nim: '25FBS1002', ...fbs, status: 'naik_program', statusSince: '2026-10-20' })
+  await insertMagang(db, { profileId: naik.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-07-01', endedOn: '2026-10-20', endedAs: 'selesai' })
+  expect(await undoStepOf(db, naik.profileId)).toBeNull()
+  expect(await undone()).toEqual([])
+})
+
+test('history.magangUndo matches undoStepOf', async () => {
+  const b = await makePartner('Hotel B')
+  const none = await makeStudent({ nim: '26FBS1001', ...fbs })
+  const started = await training('26FBS1002')
+  const moved = await training('26FBS1003')
+  await post('/api/magang/move', { target: { ids: [moved.profileId] }, ojtPartnerId: b.id, on: '2026-10-10' })
+  const back = await training('26FBS1004')
+  await post('/api/magang/finish', { target: { ids: [back.profileId] }, on: '2026-10-10' })
+  const away = await training('26FBS1005')
+  await patch(away.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
+  const cases: [string, string | null][] = [[none.profileId, null], [started.profileId, 'mulai'], [moved.profileId, 'pindah'], [back.profileId, 'selesai'], [away.profileId, 'berhenti']]
+  for (const [id, step] of cases) {
+    expect(await undoStepOf(db, id)).toBe(step)
+    expect((await history(id)).magangUndo).toBe(step)
+  }
+})
+
+test('fix moves Training sejak with the first place\'s from', async () => {
+  const s = await training()
+  const [first] = await placeIds(s.profileId)
+  const res = await fix(first, { from: '2026-08-25' })
+  expect(res.status).toBe(204)
+  expect((await magangOf(s.profileId))[0].started_on).toBe('2026-08-25')
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-08-25' })
+  expect(await fixed()).toMatchObject([{ entityType: 'student', entityId: s.profileId }])
+})
+
+test('fix refuses endedOn on an ongoing magang', async () => {
+  const s = await training()
+  const [first] = await placeIds(s.profileId)
+  expect(await errorOf(await fix(first, { endedOn: '2026-10-01' }))).toEqual([400, 'NO_END_DATE'])
+  expect((await magangOf(s.profileId))[0]).toMatchObject({ ended_on: null, ended_as: null })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01' })
+  expect(await fixed()).toEqual([])
+})
+
+test('fix keeps each place between its neighbours and the magang\'s end', async () => {
+  const s = await training()
+  const target = { ids: [s.profileId] }
+  await post('/api/magang/move', { target, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
+  await post('/api/magang/move', { target, ojtPartnerId: (await makePartner('Hotel C')).id, on: '2026-10-20' })
+  await post('/api/magang/finish', { target, on: '2026-10-30' })
+  const [a, b, c] = await placeIds(s.profileId)
+  // A place starts after the one before it and before the one after it: an equal day is refused too, never a 500
+  expect(await errorOf(await fix(b, { from: '2026-09-01' }))).toEqual([400, 'PLACE_DATE_ORDER'])
+  expect(await errorOf(await fix(b, { from: '2026-10-20' }))).toEqual([400, 'PLACE_DATE_ORDER'])
+  expect(await errorOf(await fix(a, { from: '2026-10-10' }))).toEqual([400, 'PLACE_DATE_ORDER'])
+  // The last place can't start after the magang ended, nor the magang end before it started
+  expect(await errorOf(await fix(c, { from: '2026-10-31' }))).toEqual([400, 'BEFORE_MAGANG_START'])
+  const early = await fix(c, { endedOn: '2026-10-19' })
+  expect(await early.json()).toMatchObject({ error: { code: 'BEFORE_MAGANG_START', message: expect.stringContaining('tempat OJT terakhirnya') } })
+  // Only the last place carries the end
+  expect(await errorOf(await fix(b, { endedOn: '2026-10-25' }))).toEqual([400, 'NO_END_DATE'])
+  expect(await places(s.profileId)).toEqual([{ name: 'Hotel A', since: null }, { name: 'Hotel B', since: '2026-10-10' }, { name: 'Hotel C', since: '2026-10-20' }])
+  expect(await magangOf(s.profileId)).toMatchObject([{ started_on: '2026-09-01', ended_on: '2026-10-30' }])
+  expect(await fixed()).toEqual([])
+  // Inside the bounds, and In house's sejak follows the Selesai it began with
+  expect((await fix(b, { from: '2026-10-11' })).status).toBe(204)
+  expect((await fix(c, { from: '2026-10-30' })).status).toBe(204)
+  expect((await fix(c, { endedOn: '2026-11-02' })).status).toBe(204)
+  expect(await places(s.profileId)).toEqual([{ name: 'Hotel A', since: null }, { name: 'Hotel B', since: '2026-10-11' }, { name: 'Hotel C', since: '2026-10-30' }])
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-11-02', ended_as: 'selesai' }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-11-02' })
+  expect(await fixed()).toHaveLength(3)
+})
+
+test('fix of an earlier magang leaves the newer one\'s Training sejak alone', async () => {
+  const s = await training()
+  const target = { ids: [s.profileId] }
+  await post('/api/magang/finish', { target, on: '2026-10-01' })
+  const { ojtPartnerId, supervisorId } = await profile(s.profileId)
+  await start({ target, ojtPartnerId, supervisorId, since: '2026-10-15' })
+  const [first] = await placeIds(s.profileId)
+  expect((await fix(first, { from: '2026-08-20' })).status).toBe(204)
+  expect(await magangOf(s.profileId)).toMatchObject([{ started_on: '2026-08-20', ended_on: '2026-10-01' }, { started_on: '2026-10-15', ended_on: null }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-10-15' })
+})
+
+test('fix of the day a magang stopped moves the Cuti sejak it began with', async () => {
+  const s = await training()
+  await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
+  const [first] = await placeIds(s.profileId)
+  expect((await fix(first, { endedOn: '2026-10-07' })).status).toBe(204)
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-07', ended_as: 'berhenti' }])
+  expect(await profile(s.profileId)).toMatchObject({ status: 'cuti', statusSince: '2026-10-07' })
+  // So Batalkan berhenti magang is still on offer
+  expect((await history(s.profileId)).magangUndo).toBe('berhenti')
+})
+
+test('fix changes Tempat OJT and pembimbing with the mirror, and writes nothing when nothing changes', async () => {
+  const s = await training()
+  const [first] = await placeIds(s.profileId)
+  const b = await makePartner('Hotel B')
+  const budi = await makeDosen({ name: 'Pak Budi' })
+  expect((await fix(first, { ojtPartnerId: b.id, supervisorId: budi.id })).status).toBe(204)
+  expect(await places(s.profileId)).toEqual([{ name: 'Hotel B', since: null }])
+  expect((await magangOf(s.profileId))[0].supervisor_id).toBe(budi.id)
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01', ojtPartnerId: b.id, supervisorId: budi.id })
+  expect(await fixed()).toHaveLength(1)
+  expect((await fix(first, { ojtPartnerId: b.id, from: '2026-09-01' })).status).toBe(204)
+  expect(await fixed()).toHaveLength(1)
+  expect(await errorOf(await fix(first, { ojtPartnerId: crypto.randomUUID() }))).toEqual([404, 'PARTNER_NOT_FOUND'])
+  expect(await errorOf(await fix(first, { supervisorId: (await makeDosen({ isActive: false })).id }))).toEqual([400, 'NOT_A_LECTURER'])
+  expect(await errorOf(await fix(crypto.randomUUID(), { from: '2026-09-02' }))).toEqual([404, 'MAGANG_PLACE_NOT_FOUND'])
+  expect(await errorOf(await fix(first, { from: tomorrow }))).toEqual([422, 'VALIDATION_ERROR'])
+})
+
+test('fix is refused once the student is Lulus', async () => {
+  const { hotel, dosen } = await setup()
+  const lulus = await makeStudent({ nim: '25FBS1001', ...fbs, status: 'lulus', statusSince: '2026-10-20' })
+  await insertMagang(db, { profileId: lulus.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-07-01', endedOn: '2026-10-20', endedAs: 'selesai' })
+  const [first] = await placeIds(lulus.profileId)
+  const res = await fix(first, { from: '2026-07-02' })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error).toEqual({ code: 'MAGANG_LOCKED', message: 'Magang mahasiswa yang sudah Lulus tidak diubah lagi.' })
+  expect(await magangOf(lulus.profileId)).toMatchObject([{ started_on: '2026-07-01' }])
+  expect(await fixed()).toEqual([])
+})
+
+// Ruling R8: a Sejak edited by hand moves the magang date it stands for
+test('a Training Sejak edited by hand moves Mulai, and may not reach the first move', async () => {
+  const s = await training()
+  expect((await patch(s.profileId, { statusSince: '2026-08-20' })).status).toBe(200)
+  expect((await magangOf(s.profileId))[0].started_on).toBe('2026-08-20')
+  await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
+  const late = await patch(s.profileId, { statusSince: '2026-10-10' })
+  expect(late.status).toBe(400)
+  expect((await late.json()).error).toMatchObject({ code: 'BEFORE_MAGANG_START', message: expect.stringContaining('pindah tempat') })
+  expect(await profile(s.profileId)).toMatchObject({ statusSince: '2026-08-20' })
+  expect((await magangOf(s.profileId))[0].started_on).toBe('2026-08-20')
+  expect((await patch(s.profileId, { statusSince: '2026-10-09' })).status).toBe(200)
+  expect((await magangOf(s.profileId))[0].started_on).toBe('2026-10-09')
+})
+
+test('a Cuti Sejak edited by hand moves the day the magang stopped, not before the current place began', async () => {
+  const s = await training()
+  await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
+  await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-20' })
+  expect((await patch(s.profileId, { statusSince: '2026-10-15' })).status).toBe(200)
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-15', ended_as: 'berhenti' }])
+  expect((await history(s.profileId)).magangUndo).toBe('berhenti')
+  const early = await patch(s.profileId, { statusSince: '2026-10-05' })
+  expect(early.status).toBe(400)
+  expect((await early.json()).error).toMatchObject({ code: 'BEFORE_MAGANG_START', message: expect.stringContaining('tempat OJT terakhirnya') })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'cuti', statusSince: '2026-10-15' })
+  // A Keluar after the Cuti is a later step: its Sejak leaves the magang as it ended
+  await patch(s.profileId, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-25' })
+  expect((await patch(s.profileId, { statusSince: '2026-10-26' })).status).toBe(200)
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-15' }])
 })

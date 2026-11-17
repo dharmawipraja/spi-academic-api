@@ -1586,7 +1586,8 @@
                     "TIDAK_SEDANG_MAGANG",
                     "TANGGAL_PINDAH",
                     "TEMPAT_SAMA",
-                    "TANGGAL_SELESAI"
+                    "TANGGAL_SELESAI",
+                    "LANGKAH_BERUBAH"
                   ]
                 }
               },
@@ -1939,6 +1940,57 @@
           "target",
           "supervisorId"
         ]
+      },
+      "MagangUndoBody": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 2000
+          },
+          "step": {
+            "$ref": "#/components/schemas/MagangUndoStep"
+          }
+        },
+        "required": [
+          "ids",
+          "step"
+        ]
+      },
+      "MagangUndoStep": {
+        "type": "string",
+        "enum": [
+          "mulai",
+          "pindah",
+          "selesai",
+          "berhenti"
+        ]
+      },
+      "MagangPlaceFix": {
+        "type": "object",
+        "properties": {
+          "ojtPartnerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "endedOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "supervisorId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "MyKrs": {
         "type": "object",
@@ -3496,16 +3548,16 @@
             }
           },
           "magangUndo": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "mulai",
-              "pindah",
-              "selesai",
-              "berhenti",
-              null
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MagangUndoStep"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             ]
           }
         },
@@ -9188,6 +9240,178 @@
         }
       }
     },
+    "/api/magang/undo": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagangUndoBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Langkah magang terakhir dibatalkan: mulai (magangnya dihapus, kembali In house dengan sejak sebelumnya), pindah (tempat terbaru dihapus), selesai atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Mahasiswa yang langkah terakhirnya lain dilewati dan disebut di skipped (LANGKAH_BERUBAH)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagangBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Pembimbing magang yang dibuka lagi bukan dosen aktif (NOT_A_LECTURER); tidak ada yang diubah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/places/{id}": {
+      "patch": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagangPlaceFix"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Data magang diperbaiki; tanggal status yang bersumber dari tanggal itu ikut berubah"
+          },
+          "400": {
+            "description": "Tanggal tempat tidak setelah tempat sebelumnya atau tidak sebelum tempat berikutnya (PLACE_DATE_ORDER), magang berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START), tanggal selesai pada tempat yang tidak punya (NO_END_DATE), atau pembimbing bukan dosen aktif (NOT_A_LECTURER)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tempat magang atau mitra (tempat OJT) tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/krs": {
       "get": {
         "tags": [
@@ -10848,7 +11072,7 @@
             }
           },
           "400": {
-            "description": "Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum Mulai magang seorang mahasiswa Training (BEFORE_MAGANG_START); tidak ada yang diubah",
+            "description": "Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum tempat OJT terakhir seorang mahasiswa Training dimulai (BEFORE_MAGANG_START); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -11135,7 +11359,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum Mulai magang (BEFORE_MAGANG_START), tempat OJT atau dosen pembimbing dikirim (PLACEMENT_FIELDS_GONE: diatur lewat Magang), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum tempat OJT terakhirnya dimulai, atau Sejak saja yang diubah sehingga melewati tanggal magang yang mengikutinya: Sejak Training tidak lagi sebelum pindah tempat pertamanya, atau Sejak Cuti/Keluar (hari magangnya berhenti) sebelum tempat OJT terakhirnya dimulai (BEFORE_MAGANG_START), tempat OJT atau dosen pembimbing dikirim (PLACEMENT_FIELDS_GONE: diatur lewat Magang), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)",
             "content": {
               "application/json": {
                 "schema": {

@@ -31,7 +31,7 @@ import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { endMagangForStatus, insertMagang, syncMirror } from '../magang/service.ts'
+import { endMagangForStatus, followStatusSince, insertMagang, syncMirror } from '../magang/service.ts'
 import { MagangState, magangEndedOnSql, magangStartedOnSql, magangStateSql } from '../magang/state.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -127,7 +127,9 @@ export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Statu
 const useSelesaiMagang = () => new AppError(400, 'USE_SELESAI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Selesai magang di kartu Magang atau halaman Magang.')
 // Sent by a client from before the magang records; refused rather than dropped, so it never seems saved
 const placementFieldsGone = () => new AppError(400, 'PLACEMENT_FIELDS_GONE', 'Tempat OJT dan pembimbing diatur lewat Magang.')
-export const beforeMagangStart = () => new AppError(400, 'BEFORE_MAGANG_START', 'Magang tidak bisa berakhir sebelum Mulai-nya. Pilih tanggal pada atau setelah Mulai magang.')
+// A day that puts a magang's dates out of order; by default an end before its current Tempat OJT began (Mulai for the first)
+export const beforeMagangStart = (message = 'Magang tidak bisa berakhir sebelum tempat OJT terakhirnya dimulai (Mulai magang, atau tanggal pindah terakhirnya). Pilih tanggal pada atau setelahnya.') =>
+  new AppError(400, 'BEFORE_MAGANG_START', message)
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
@@ -718,6 +720,8 @@ export async function updateStudent(id: string, { ojtPartnerId, supervisorId, ..
         await endMagangForStatus(tx, id, next.statusSince!)
         await syncMirror(tx, [id])
       }
+      // Only the Sejak changed: the magang day it stands for moves with it (ruling R8)
+      if (keys.includes('statusSince') && !keys.includes('status')) await followStatusSince(tx, id, profile.status, current.statusSince, next.statusSince!)
 
       const studentKeys = keys.filter((k) => (STUDENT_KEYS as readonly string[]).includes(k))
       if (studentKeys.length) {

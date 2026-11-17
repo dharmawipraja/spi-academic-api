@@ -58,6 +58,8 @@ export type AuditAction =
   | 'magang.finished'
   | 'magang.moved'
   | 'magang.supervisor_changed'
+  | 'magang.undone'
+  | 'magang.fixed'
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'

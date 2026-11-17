@@ -61,6 +61,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     }
     const kelasOf = (jurusanId: string, level: string) => kelas.filter((k) => k.jurusanId === jurusanId && k.level === level)
     const partner = await makePartner(`Hotel ${seed}`)
+    // A second Tempat OJT, so Pindah tempat (and Batalkan pindah) can happen
+    const partner2 = await makePartner(`Hotel ${seed} B`)
     const post = (path: string, json?: unknown) => call(app, 'POST', path, { cookie, json })
     const patch = (path: string, json: unknown) => call(app, 'PATCH', path, { cookie, json })
     let n = 0
@@ -105,7 +107,18 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return post('/api/magang/finish', { target: { ids }, ...(r() < 0.3 ? { on: '2026-01-10' } : {}) }) }],
       // Now and then a day on or before the current place's start, or the place the student is at already
       [6, 'move-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
-        return post('/api/magang/move', { target: { ids }, ojtPartnerId: partner.id, ...(r() < 0.5 ? { on: pick(['2026-01-10', '2026-02-01', '2026-03-01'])! } : {}), ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+        return post('/api/magang/move', { target: { ids }, ojtPartnerId: pick([partner, partner2])!.id, ...(r() < 0.5 ? { on: pick(['2026-01-10', '2026-02-01', '2026-03-01'])! } : {}), ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+      // Batalkan the last magang step: mostly the one the student page offers, now and then a stale one, with other students mixed in
+      [6, 'undo-magang', async () => { const s = pick(await students()); if (!s) return
+        const offered = ((await (await call(app, 'GET', `/api/students/${s.id}/history`, { cookie })).json()) as { magangUndo: string | null }).magangUndo
+        const step = offered && r() < 0.8 ? offered : pick(['mulai', 'pindah', 'selesai', 'berhenti'])!
+        return post('/api/magang/undo', { ids: [...new Set([s.id, ...some(await students()).map((o) => o.id)])], step }) }],
+      // Perbaiki one place: its Tempat OJT or start, or its magang's end or pembimbing; dates now and then out of order
+      [5, 'fix-magang', async () => {
+        const place = pick(await q(sql`select pl.id from magang_places pl join magang m on m.id = pl.magang_id join student_profiles p on p.id = m.student_profile_id
+          join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)); if (!place) return
+        const day = pick(['2026-01-10', '2026-02-01', '2026-03-01', '2026-03-02'])!
+        return patch(`/api/magang/places/${place.id}`, pick([{ ojtPartnerId: pick([partner, partner2])!.id }, { from: day }, { endedOn: day }, { supervisorId: pick([dosen1, dosen2])!.id }])!) }],
       [4, 'change-supervisor', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/supervisor', { target: { ids }, supervisorId: pick([dosen1, dosen2])!.id }) }],
       // A form from before the magang records still sends Tempat OJT or pembimbing: refused, nothing changes
@@ -197,6 +210,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
     if ((await q(sql`select 1 from audit_logs where action = 'student.continue_cancelled' limit 1`)).length) reached.add('continue-cancelled')
+    for (const x of await q(sql`select distinct coalesce('undone-' || (after->>'step'), 'magang-fixed') as k from audit_logs where action in ('magang.undone', 'magang.fixed')`)) reached.add(x.k)
     // Tahun masuk changed on an entry after a later program grew from it
     if ((await q(sql`select 1 from audit_logs u join audit_logs c on c.action = 'student.continued' and c.before->>'profileId' = u.entity_id and c.id < u.id
       where u.action = 'student.updated' and u.after ? 'intakeYear' limit 1`)).length) reached.add('intake-year-after-lanjut')

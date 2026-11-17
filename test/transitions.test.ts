@@ -46,7 +46,7 @@ async function build(state: State): Promise<Ctx> {
   // A Mulai the move and finish rows can go before
   const placed = { ojtPartnerId: partnerA.id, supervisorId: own.id, statusSince: '2026-09-01' }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
-  const studying = state === 'returned' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
+  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -63,7 +63,9 @@ async function build(state: State): Promise<Ctx> {
   })
   if (state === 'cuti' || state === 'keluar') await ownerDb.execute(sql`update student_profiles set status_reason = 'Alasan awal' where id = ${s.profileId}`)
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
-  if (state === 'returned') await ok(call(app, 'POST', '/api/magang/finish', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'selesai magang')
+  if (state.startsWith('returned')) await ok(call(app, 'POST', '/api/magang/finish', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'selesai magang')
+  if (state === 'returned_naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
+  if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
   if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
   if (state === 'training_round_open') ctx.roundId = (await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: FUTURE })).id
   if (kelas) {
@@ -123,6 +125,11 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'pindah_tempat': return post('/api/magang/move', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, ...(a.on ? { on: '2026-08-01' } : {}) })
     case 'ganti_pembimbing': return post('/api/magang/supervisor', { target: { ids: [c.profileId] }, supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id })
     case 'pindah_by_dosen': return call(app, 'POST', '/api/me/supervised-students/move', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: { ids: [c.profileId], ojtPartnerId: c.partnerB } })
+    case 'batalkan_magang': return post('/api/magang/undo', { ids: [c.profileId], step: a.step })
+    case 'perbaiki_magang': {
+      const [place] = await q(sql`select pl.id from magang_places pl join magang g on g.id = pl.magang_id where g.student_profile_id = ${c.profileId} order by g.created_at desc, pl.since desc nulls last limit 1`)
+      return call(app, 'PATCH', `/api/magang/places/${place.id}`, { cookie: c.staf, json: { ojtPartnerId: c.partnerB } })
+    }
     case 'upload': return upload(c.staf, c.profileId)
     case 'batalkan_lulus': return post('/api/graduation-candidates/cancel-lulus', { studentProfileId: c.profileId })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) })

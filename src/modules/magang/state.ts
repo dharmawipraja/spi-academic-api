@@ -10,6 +10,10 @@ export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan'] as const
 export const MagangState = z.enum(MAGANG_STATES).openapi('MagangState')
 export type MagangState = z.infer<typeof MagangState>
 
+// The last magang step Batalkan can undo: Batalkan mulai magang, pindah, selesai magang or berhenti magang
+export const MagangUndoStep = z.enum(['mulai', 'pindah', 'selesai', 'berhenti']).openapi('MagangUndoStep')
+export type MagangUndoStep = z.infer<typeof MagangUndoStep>
+
 // A column of the profile's latest magang; the query around it selects from (or updates) student_profiles, unaliased
 const latest = (column: AnyPgColumn) =>
   sql<string | null>`(select ${column} from ${magang} where ${magang.studentProfileId} = ${studentProfiles.id} order by ${magang.createdAt} desc limit 1)`

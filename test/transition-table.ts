@@ -13,6 +13,8 @@ import type { Level } from '../src/types.ts'
 
 export type State =
   | 'in_house' | 'training' | 'training_moved' | 'returned' | 'training_round_open' | 'training_unpaid' | 'cuti' | 'keluar'
+  // cuti_from_training: Training, then Cuti, which stopped the magang (Berhenti); returned_naik: returned, then Lanjut program
+  | 'cuti_from_training' | 'returned_naik'
   | 'lulus_bisa' | 'lulus_bisa_paid' | 'lulus_wisuda' | 'lulus_tidak_ikut' | 'lulus_keluar_wisuda' | 'lulus_landbase'
   | 'round_future_ceremony' | 'round_calon_left' | 'round_ready' | 'round_with_tidak_ikut' | 'lulus_closed_round'
   | 'lulus_paid_tuition_unpaid' | 'round_ready_tuition_unpaid'
@@ -24,6 +26,7 @@ export type State =
 export type Action =
   | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean }
   | { do: 'mulai_magang' } | { do: 'selesai_magang'; on?: 'before_move' } | { do: 'pindah_tempat'; on?: 'before_start' } | { do: 'ganti_pembimbing' } | { do: 'pindah_by_dosen'; whose: 'own' | 'other' } | { do: 'upload' } | { do: 'batalkan_lulus' }
+  | { do: 'batalkan_magang'; step: 'mulai' | 'pindah' | 'selesai' | 'berhenti' } | { do: 'perbaiki_magang' }
   | { do: 'wisuda'; action: 'tandai_bayar' | 'tetapkan_wisuda' | 'batalkan_wisuda' | 'tidak_ikut' | 'batalkan_tidak_ikut' }
   | { do: 'keluarkan' } | { do: 'batal_keluar_wisuda' } | { do: 'tutup' }
   | { do: 'alumni'; to: 'landbase' | null; tomorrow?: boolean } | { do: 'batalkan_lanjut' } | { do: 'lanjut_program'; level?: Level; jurusan?: 'FBS' | 'HK' } | { do: 'ubah_program' }
@@ -80,6 +83,15 @@ export const ROWS: Row[] = [
   { situasi: 'Training, dibimbing dosen ini', aksi: 'Pindah tempat', oleh: 'Dosen pembimbingnya', hasil: 'Tetap Training; tempat OJT berganti dari hari itu', source: 'M, MW17§5', state: 'training', action: { do: 'pindah_by_dosen', whose: 'own' }, allowed: true, to: { study: 'training', ojt: 'Hotel B', magang: 'ongoing:Hotel B', places: 2 } },
   { situasi: 'Training, dibimbing dosen lain', aksi: 'Pindah tempat', oleh: 'Dosen lain', hasil: 'Tidak berubah dan tidak menyebut mahasiswanya: dosen hanya bisa memindahkan mahasiswa bimbingannya', source: 'M, MW17§5', state: 'training', action: { do: 'pindah_by_dosen', whose: 'other' }, allowed: false, answer: 'skipped' },
   { situasi: 'In house yang magangnya sudah selesai, pembimbing terakhirnya dosen ini', aksi: 'Pindah tempat', oleh: 'Dosen pembimbingnya', hasil: 'Tidak berubah: dosen hanya memindahkan mahasiswa Training', source: 'M, MW17§5', state: 'returned', action: { do: 'pindah_by_dosen', whose: 'own' }, allowed: false, answer: 'skipped' },
+  { situasi: 'Training', aksi: 'Batalkan mulai magang', oleh: STAF, hasil: 'Magangnya dihapus; kembali In house dengan tanggal sejak sebelum Mulai', source: 'MW17§5', state: 'training', action: { do: 'batalkan_magang', step: 'mulai' }, allowed: true, to: { study: 'in_house', ojt: null, magang: null, places: 0 } },
+  { situasi: 'Training sudah pindah ke Hotel B', aksi: 'Batalkan pindah', oleh: STAF, hasil: 'Tempat terbarunya dihapus; tetap Training di tempat sebelumnya', source: 'MW17§5', state: 'training_moved', action: { do: 'batalkan_magang', step: 'pindah' }, allowed: true, to: { study: 'training', ojt: 'Hotel A', magang: 'ongoing:Hotel A', places: 1 } },
+  { situasi: 'Sudah selesai magang (In house)', aksi: 'Batalkan selesai magang', oleh: STAF, hasil: 'Magangnya dibuka lagi; kembali Training sejak Mulai magang', source: 'MW17§5', state: 'returned', action: { do: 'batalkan_magang', step: 'selesai' }, allowed: true, to: { study: 'training', ojt: 'Hotel A', magang: 'ongoing:Hotel A', places: 1 } },
+  { situasi: 'Cuti, dan Cuti itu menghentikan magangnya', aksi: 'Batalkan berhenti magang', oleh: STAF, hasil: 'Magangnya dibuka lagi; kembali Training sejak Mulai magang, alasan cuti dihapus', source: 'MW17§5', state: 'cuti_from_training', action: { do: 'batalkan_magang', step: 'berhenti' }, allowed: true, to: { study: 'training', reason: null, ojt: 'Hotel A', magang: 'ongoing:Hotel A' } },
+  { situasi: 'Sudah selesai magang (In house)', aksi: 'Batalkan mulai magang (layar yang belum diperbarui)', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: langkah magang terakhirnya sudah bukan Mulai', source: 'MW17§5', state: 'returned', action: { do: 'batalkan_magang', step: 'mulai' }, allowed: false, answer: 'skipped:LANGKAH_BERUBAH' },
+  { situasi: 'Lulus', aksi: 'Batalkan selesai magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: magang mahasiswa Lulus tidak dibatalkan; jalan kembalinya Batalkan lulus', source: 'MW17§5', state: 'lulus_bisa', action: { do: 'batalkan_magang', step: 'selesai' }, allowed: false, answer: 'skipped:LANGKAH_BERUBAH' },
+  { situasi: 'Sudah selesai magang, lalu Lanjut program', aksi: 'Batalkan selesai magang (data lama)', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: program berikutnya sudah dimulai', source: 'MW17§5, L15', state: 'returned_naik', action: { do: 'batalkan_magang', step: 'selesai' }, allowed: false, answer: 'skipped:LANGKAH_BERUBAH' },
+  { situasi: 'Training', aksi: 'Perbaiki tempat OJT', oleh: STAF, hasil: 'Tempat OJT diganti di catatan yang sama, tanpa baris riwayat baru; status tetap', source: 'MW17§5', state: 'training', action: { do: 'perbaiki_magang' }, allowed: true, to: { study: 'training', ojt: 'Hotel B', magang: 'ongoing:Hotel B', places: 1 } },
+  { situasi: 'Lulus', aksi: 'Perbaiki tempat OJT', oleh: STAF, hasil: 'Ditolak: magang mahasiswa yang sudah Lulus tidak diubah lagi', source: 'MW17§5', state: 'lulus_bisa', action: { do: 'perbaiki_magang' }, allowed: false, answer: 'MAGANG_LOCKED' },
 
   // Syarat lulus: the laporan akhir
   { situasi: 'Training, biaya kuliah lunas, belum ada gelombang terbuka', aksi: 'Unggah laporan akhir', oleh: STAF, hasil: 'Menjadi Lulus dan Bisa wisuda; menunggu gelombang berikutnya', source: 'TS§3.2, TS§4, O12, WD', state: 'training', action: { do: 'upload' }, allowed: true, to: { study: 'lulus', wisuda: 'calon', inRound: false, fee: false } },

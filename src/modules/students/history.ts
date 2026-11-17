@@ -9,6 +9,8 @@ import { cohortName } from '../cohorts/service.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { magang, magangEndEnum, magangPlaces } from '../magang/schema.ts'
+import { undoStepOf } from '../magang/service.ts'
+import { MagangUndoStep } from '../magang/state.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { terms } from '../terms/schema.ts'
@@ -48,8 +50,8 @@ export const StudentHistory = z.object({
     supervisor: z.object({ id: z.string(), name: z.string() }),
     places: z.array(z.object({ id: z.string(), partner: z.object({ id: z.string(), name: z.string() }), from: z.string().nullable(), to: z.string().nullable() })),
   })),
-  // The last magang step Batalkan can undo; null until that action exists
-  magangUndo: z.enum(['mulai', 'pindah', 'selesai', 'berhenti']).nullable(),
+  // The last magang step Batalkan can undo on this entry (POST /api/magang/undo), or null
+  magangUndo: MagangUndoStep.nullable(),
 }).openapi('StudentHistory')
 export type StudentHistory = z.infer<typeof StudentHistory>
 
@@ -106,5 +108,5 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     return { ...m, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.since ?? m.startedOn, to: own[i + 1]?.since ?? m.endedOn })) }
   })
 
-  return { programs: chain.map(({ previousProfileId: _, ...p }) => p), classes, magang: withPlaces, magangUndo: null }
+  return { programs: chain.map(({ previousProfileId: _, ...p }) => p), classes, magang: withPlaces, magangUndo: await undoStepOf(db, id) }
 }
