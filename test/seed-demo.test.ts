@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { RULES, checkData } from '../src/db/invariants.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
@@ -162,6 +163,10 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   const supervisors = new Set(training.map((r) => r.supervisorId))
   expect(supervisors.size).toBeGreaterThan(1)
   expect([...supervisors].every((id) => dosen.some((d) => d.id === id))).toBe(true)
+  // Each through an ongoing magang, which the profile mirrors: the demo set keeps every magang rule
+  const magangRules = RULES.filter((r) => r.name.includes('magang'))
+  expect(magangRules).toHaveLength(4)
+  expect((await checkData(ownerDb, magangRules)).filter((r) => r.status !== 'pass')).toEqual([])
 })
 
 test('reset also clears the wisuda records of demo students', async () => {

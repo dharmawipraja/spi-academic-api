@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -7,6 +7,8 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import type { UserSummary } from '../src/modules/users/service.ts'
 import { seedAdmin } from '../src/scripts/seed-admin.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
+import { magang } from '../src/modules/magang/schema.ts'
+import { insertMagang, syncMirror } from '../src/modules/magang/service.ts'
 import { call, createUser, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
 
 const app = createApp()
@@ -136,8 +138,9 @@ test('a dosen who still supervises students in magang cannot be deactivated or l
   const hotel = await makePartner()
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: hotel.id, supervisorId: dosen.id })
-  // A student who is not in magang yet does not hold the dosen back
-  await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', supervisorId: dosen.id })
+  // A student whose magang under this dosen has ended does not hold the dosen back
+  const stopped = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  await insertMagang(db, { profileId: stopped.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-08-01', endedOn: '2026-09-01', endedAs: 'berhenti' })
   for (const res of [
     await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } }),
     await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['staf_akademik'] } }),
@@ -151,7 +154,9 @@ test('a dosen who still supervises students in magang cannot be deactivated or l
   expect((await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['dosen', 'staf_akademik'] } })).status).toBe(200)
   // Once the students have another pembimbing, the account can go
   const next = await makeDosen()
-  await db.update(studentProfiles).set({ supervisorId: next.id }).where(eq(studentProfiles.supervisorId, dosen.id))
+  // Ganti pembimbing, written directly: the ongoing magang and the profiles that mirror them
+  await db.update(magang).set({ supervisorId: next.id }).where(and(eq(magang.supervisorId, dosen.id), isNull(magang.endedAs)))
+  await syncMirror(db, (await db.select({ id: studentProfiles.id }).from(studentProfiles)).map((p) => p.id))
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
   expect(a.profileId).toBeTruthy()
 })

@@ -359,36 +359,36 @@ test('the database holds Angkatan and No HP as the form and the API do', async (
   expect((await db.select({ phone: users.phone }).from(users).where(eq(users.id, staff.id)))[0].phone).toBeNull()
 })
 
-test('a student keeps a tempat OJT and an active dosen as pembimbing, and both can be cleared', async () => {
+test('a new Training student starts with a magang at that tempat OJT, under that pembimbing, from its Sejak', async () => {
   const cookie = await cookieFor(app)
   const dosen = await makeDosen({ name: 'I Made Sudarma' })
   const mulia = await makePartner('Hotel Mulia Bali')
-  const res = await post(cookie, { ojtPartnerId: mulia.id, supervisorId: dosen.id })
+  const res = await post(cookie, { status: 'training', statusSince: '2026-09-01', ojtPartnerId: mulia.id, supervisorId: dosen.id })
   expect(res.status).toBe(201)
   const s = await res.json()
-  expect(s).toMatchObject({ ojtPartner: { id: mulia.id, name: 'Hotel Mulia Bali' }, supervisor: { id: dosen.id, name: 'I Made Sudarma' } })
+  expect(s).toMatchObject({ ojtPartner: { id: mulia.id, name: 'Hotel Mulia Bali' }, supervisor: { id: dosen.id, name: 'I Made Sudarma' }, magang: { state: 'sedang', startedOn: '2026-09-01', endedOn: null } })
+  expect([...(await ownerDb.execute(sql`select m.started_on, m.ended_as, m.supervisor_id, pl.partner_id from magang m join magang_places pl on pl.magang_id = m.id where m.student_profile_id = ${s.id}`))])
+    .toEqual([{ started_on: '2026-09-01', ended_as: null, supervisor_id: dosen.id, partner_id: mulia.id }])
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(log.after).toMatchObject({ ojtPartnerId: mulia.id, supervisorId: dosen.id })
-  // The tempat OJT is picked from the partners: an unknown one is refused, on a new student and on an edit
-  const unknown = '0b7e5f7e-2f6a-4c2b-9a51-3c1f0f6a9d10'
-  for (const res of [await post(cookie, { nim: '26FBS1002', ojtPartnerId: unknown }), await patch(cookie, s.id, { ojtPartnerId: unknown })]) {
-    expect([res.status, (await res.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
-  }
-  expect((await patch(cookie, s.id, { ojtPartnerId: 'Hotel Mulia Bali' })).status).toBe(422)
-  expect(await (await patch(cookie, s.id, { ojtPartnerId: null, supervisorId: null })).json()).toMatchObject({ ojtPartner: null, supervisor: null })
+  expect(log.after).toMatchObject({ status: 'training', ojtPartnerId: mulia.id, supervisorId: dosen.id })
+  // The tempat OJT is picked from the partners
+  const unknown = await post(cookie, { nim: '26FBS1002', status: 'training', ojtPartnerId: '0b7e5f7e-2f6a-4c2b-9a51-3c1f0f6a9d10', supervisorId: dosen.id })
+  expect([unknown.status, (await unknown.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
+  // Any other status gets its magang later, through Mulai magang
+  const inHouse = await post(cookie, { nim: '26FBS1003', ojtPartnerId: mulia.id, supervisorId: dosen.id })
+  expect([inHouse.status, (await inHouse.json()).error.code]).toEqual([400, 'PLACEMENT_FIELDS_GONE'])
 })
 
 test('only an active dosen can be a pembimbing', async () => {
   const cookie = await cookieFor(app)
   const staff = await createUser({ roles: ['staf_akademik'] })
   const gone = await makeDosen({ isActive: false })
+  const ojtPartnerId = (await makePartner()).id
   for (const supervisorId of [staff.id, gone.id, crypto.randomUUID()]) {
-    const res = await post(cookie, { supervisorId })
+    const res = await post(cookie, { status: 'training', ojtPartnerId, supervisorId })
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('NOT_A_LECTURER')
   }
-  const s = await (await post(cookie)).json()
-  expect((await (await patch(cookie, s.id, { supervisorId: staff.id })).json()).error.code).toBe('NOT_A_LECTURER')
 })
 
 test('a status carries the day it began: today for a new student, the day of each change after', async () => {
@@ -455,22 +455,17 @@ test('the day a status began can be given with the change and corrected later, b
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'STATUS_LOCKED'])
 })
 
-test('Training needs a tempat OJT and a pembimbing, on a new student and on a status change', async () => {
+test('Training needs a tempat OJT and a pembimbing on a new student, and a status change never makes one Training', async () => {
   const cookie = await cookieFor(app)
   const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
   for (const over of [{}, { ojtPartnerId: placement.ojtPartnerId }, { supervisorId: placement.supervisorId }]) {
     const res = await post(cookie, { status: 'training', ...over })
     expect([res.status, (await res.json()).error.code]).toEqual([400, 'PLACEMENT_REQUIRED'])
   }
-  expect((await post(cookie, { status: 'training', ...placement })).status).toBe(201)
-
-  const { id } = await (await post(cookie, { nim: '26FBS1002' })).json()
-  expect((await (await patch(cookie, id, { status: 'training' })).json()).error.code).toBe('PLACEMENT_REQUIRED')
-  expect((await (await patch(cookie, id, { status: 'training', ojtPartnerId: placement.ojtPartnerId })).json()).error.code).toBe('PLACEMENT_REQUIRED')
-  expect(await (await patch(cookie, id, { status: 'training', ...placement })).json()).toMatchObject({ status: 'training' })
-  // Coming back from Cuti with both still in place needs nothing more
-  await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })
-  expect((await (await patch(cookie, id, { status: 'training' })).json()).status).toBe('training')
+  const { id } = await (await post(cookie, { status: 'training', ...placement })).json()
+  // Back from Cuti, a student starts a new magang with Mulai magang rather than a status change
+  expect((await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })).status).toBe(200)
+  expect((await (await patch(cookie, id, { status: 'training' })).json()).error.code).toBe('USE_MULAI_MAGANG')
 })
 
 test('a student who is Keluar cannot sign in, by email or NIM, until they are back', async () => {
@@ -496,32 +491,6 @@ test('someone who finished one program and left another can still sign in', asyn
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
   await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: s.userId, status: 'keluar' })
   expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: '24FBS1001', password: s.password } })).status).toBe(200)
-})
-
-test('a Training student cannot have the tempat OJT or the pembimbing emptied through the form', async () => {
-  const cookie = await cookieFor(app)
-  const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
-  const { id } = await (await post(cookie, { status: 'training', ...placement })).json()
-  for (const json of [{ ojtPartnerId: null }, { supervisorId: null }, { ojtPartnerId: null, supervisorId: null }]) {
-    const res = await patch(cookie, id, json)
-    expect([res.status, (await res.json()).error.code]).toEqual([400, 'PLACEMENT_REQUIRED'])
-  }
-  // A graduate keeps the record of where they trained
-  const lulus = await makeStudent({ nim: '25FBS1009', jurusan: 'FBS', level: 'd1', status: 'lulus', ...placement })
-  expect((await (await patch(cookie, lulus.profileId, { supervisorId: null })).json()).error.code).toBe('PLACEMENT_REQUIRED')
-  // Leaving Training and emptying them in one save is fine, and so is changing the place
-  expect((await patch(cookie, id, { ojtPartnerId: (await makePartner('Hotel B')).id })).status).toBe(200)
-  expect(await (await patch(cookie, id, { status: 'in_house', ojtPartnerId: null, supervisorId: null })).json()).toMatchObject({ status: 'in_house', ojtPartner: null, supervisor: null })
-})
-
-test('magang cannot start under a pembimbing whose account has been deactivated', async () => {
-  const cookie = await cookieFor(app)
-  const gone = await makeDosen({ name: 'Pak Pensiun' })
-  const { id } = await (await post(cookie, { ojtPartnerId: (await makePartner()).id, supervisorId: gone.id })).json()
-  await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id))
-  const res = await patch(cookie, id, { status: 'training' })
-  expect([res.status, (await res.json()).error.code]).toEqual([400, 'NOT_A_LECTURER'])
-  expect((await patch(cookie, id, { status: 'training', supervisorId: (await makeDosen()).id })).status).toBe(200)
 })
 
 test('what a graduate finished is locked: program and jurusan cannot be changed on a Lulus record', async () => {

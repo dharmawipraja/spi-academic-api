@@ -54,6 +54,7 @@ export type AuditAction =
   | 'graduation.laporan_uploaded'
   | 'student.lulus_cancelled'
   | 'student.alumni_updated'
+  | 'magang.started'
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'

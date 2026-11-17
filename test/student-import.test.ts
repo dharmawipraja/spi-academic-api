@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, readXlsx, sheetFile, upload } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
@@ -203,6 +203,9 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
   expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toMatchObject({ imported: 2 })
   const rows = await db.select({ ojtPartnerId: studentProfiles.ojtPartnerId, supervisorId: studentProfiles.supervisorId }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))
   expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
+  // The Training row's magang: its Mulai is the row's Sejak, unknown here because Sejak is empty
+  expect([...(await ownerDb.execute(sql`select m.started_on, m.ended_as, m.supervisor_id, pl.partner_id from magang m join magang_places pl on pl.magang_id = m.id`))])
+    .toEqual([{ started_on: null, ended_as: null, supervisor_id: made.id, partner_id: mulia.id }])
 })
 
 test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async () => {

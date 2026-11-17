@@ -7,7 +7,7 @@ import { ROWS } from './transition-table.ts'
 import type { Action } from './transition-table.ts'
 
 const SECTION: Record<Action['do'], string> = {
-  status: 'Status perkuliahan', mulai_magang: 'Magang', ojt_by_dosen: 'Magang', upload: 'Lulus (syarat lulus: laporan akhir)', batalkan_lulus: 'Batalkan lulus',
+  status: 'Status perkuliahan', mulai_magang: 'Magang', upload: 'Lulus (syarat lulus: laporan akhir)', batalkan_lulus: 'Batalkan lulus',
   wisuda: 'Status wisuda', keluarkan: 'Status wisuda', batal_keluar_wisuda: 'Status wisuda', tutup: 'Tutup gelombang', alumni: 'Status alumni',
   lanjut_program: 'Program', batalkan_lanjut: 'Program', ubah_program: 'Program', pindah_kelas: 'Kelas dan kelas kuliah', buat_kelas_kuliah: 'Kelas dan kelas kuliah',
 }

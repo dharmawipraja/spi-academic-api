@@ -27,6 +27,22 @@ export const RULES: Rule[] = [
     join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
   { name: 'Training without a tempat OJT or a pembimbing', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and (p.ojt_partner_id is null or p.supervisor_id is null)` },
+  // A magang is its own record (spec 2026-11-17 §4). Only this direction for now: Unggah laporan still makes a Training
+  // student Lulus with the magang left ongoing, until the upload ends it as Selesai.
+  { name: 'Training without exactly one ongoing magang', broken: sql`
+    select s.nim from student_profiles p join students s on s.id = p.student_id
+    where p.study_status = 'training' and (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> 1` },
+  { name: 'a magang without exactly one first place', broken: sql`
+    select m.id from magang m where (select count(*) from magang_places pl where pl.magang_id = m.id and pl.since is null) <> 1` },
+  // The profile's two columns mirror the latest magang and its current place, so the lists can keep reading them
+  { name: 'a profile\'s Tempat OJT or pembimbing that differs from its latest magang (or is set with no magang)', broken: sql`
+    select s.nim from student_profiles p join students s on s.id = p.student_id
+    left join lateral (select m.id, m.supervisor_id from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) m on true
+    left join lateral (select pl.partner_id from magang_places pl where pl.magang_id = m.id order by pl.since desc nulls last limit 1) pl on true
+    where p.supervisor_id is distinct from m.supervisor_id or p.ojt_partner_id is distinct from pl.partner_id` },
+  { name: 'a magang or place date after today or before 2000', broken: sql`
+    select m.id from magang m left join magang_places pl on pl.magang_id = m.id
+    where greatest(m.started_on, m.ended_on, pl.since) > (now() at time zone 'Asia/Makassar')::date or least(m.started_on, m.ended_on, pl.since) < '2000-01-01'` },
   { name: 'a reason kept on a status that is not Cuti or Keluar', broken: sql`
     select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id where p.status_reason is not null and p.study_status not in ('cuti', 'keluar')` },
   { name: 'Lulus with no day', broken: sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'lulus' and p.status_since is null` },

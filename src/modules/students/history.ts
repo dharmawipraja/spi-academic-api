@@ -1,13 +1,16 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { LEVELS } from '../../types.ts'
+import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { magang, magangEndEnum, magangPlaces } from '../magang/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { partners } from '../partners/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { studentProfiles, studentStatusEnum } from './schema.ts'
 
@@ -35,6 +38,18 @@ export const StudentHistory = z.object({
     course: z.object({ code: z.string(), name: z.string() }),
     kelas: z.string().nullable(),
   })),
+  // This entry's magang, newest first; each place oldest first, from the day it began (the magang's Mulai for the first,
+  // null when unknown) to the next place's day or the magang's Selesai
+  magang: z.array(z.object({
+    id: z.string(),
+    endedAs: z.enum(magangEndEnum.enumValues).nullable(),
+    startedOn: z.string().nullable(),
+    endedOn: z.string().nullable(),
+    supervisor: z.object({ id: z.string(), name: z.string() }),
+    places: z.array(z.object({ id: z.string(), partner: z.object({ id: z.string(), name: z.string() }), from: z.string().nullable(), to: z.string().nullable() })),
+  })),
+  // The last magang step Batalkan can undo; null until that action exists
+  magangUndo: z.enum(['mulai', 'pindah', 'selesai', 'berhenti']).nullable(),
 }).openapi('StudentHistory')
 export type StudentHistory = z.infer<typeof StudentHistory>
 
@@ -72,5 +87,24 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .map(({ cohort, ...r }) => ({ ...r, level: levelOf.get(r.profileId)!, kelas: cohortName(cohort) }))
     .sort((a, b) => b.term.academicYear - a.term.academicYear || (a.term.kind === b.term.kind ? 0 : a.term.kind === 'genap' ? -1 : 1))
 
-  return { programs: chain.map(({ previousProfileId: _, ...p }) => p), classes }
+  const records = await db
+    .select({ id: magang.id, endedAs: magang.endedAs, startedOn: magang.startedOn, endedOn: magang.endedOn, supervisor: { id: users.id, name: users.name } })
+    .from(magang)
+    .innerJoin(users, eq(users.id, magang.supervisorId))
+    .where(eq(magang.studentProfileId, id))
+    .orderBy(desc(magang.createdAt))
+  const places = records.length
+    ? await db
+      .select({ id: magangPlaces.id, magangId: magangPlaces.magangId, partner: { id: partners.id, name: partners.name }, since: magangPlaces.since })
+      .from(magangPlaces)
+      .innerJoin(partners, eq(partners.id, magangPlaces.partnerId))
+      .where(inArray(magangPlaces.magangId, records.map((m) => m.id)))
+      .orderBy(sql`${magangPlaces.since} asc nulls first`)
+    : []
+  const withPlaces = records.map((m) => {
+    const own = places.filter((p) => p.magangId === m.id)
+    return { ...m, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.since ?? m.startedOn, to: own[i + 1]?.since ?? m.endedOn })) }
+  })
+
+  return { programs: chain.map(({ previousProfileId: _, ...p }) => p), classes, magang: withPlaces, magangUndo: null }
 }

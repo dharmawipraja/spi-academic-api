@@ -18,23 +18,20 @@ test(`magang never starts under a dosen who is switched off or loses the role at
   const staff = await cookieFor(app)
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const hotel = await makePartner()
+  const start = (profileId: string, supervisorId: string) =>
+    call(app, 'POST', '/api/magang/start', { cookie: staff, json: { target: { ids: [profileId] }, ojtPartnerId: hotel.id, supervisorId } })
   for (let i = 0; i < N; i++) {
+    // Mulai magang while the dosen is switched off
     const off = await makeDosen({ name: `Dosen A${i}` })
-    const a = await makeStudent({ nim: `26FBS10${i}1`, jurusan: 'FBS', level: 'd1', ojtPartnerId: hotel.id, supervisorId: off.id })
-    const one = await Promise.all([
-      call(app, 'PATCH', `/api/students/${a.profileId}`, { cookie: staff, json: { status: 'training' } }),
-      call(app, 'PATCH', `/api/users/${off.id}`, { cookie: admin, json: { isActive: false } }),
-    ])
-    // Mulai magang for several students, while the dosen role is taken away
+    const a = await makeStudent({ nim: `26FBS10${i}1`, jurusan: 'FBS', level: 'd1' })
+    const one = await Promise.all([start(a.profileId, off.id), call(app, 'PATCH', `/api/users/${off.id}`, { cookie: admin, json: { isActive: false } })])
+    // ...and while the dosen role is taken away
     const demoted = await makeDosen({ name: `Dosen B${i}` })
     const b = await makeStudent({ nim: `26FBS10${i}2`, jurusan: 'FBS', level: 'd1' })
-    const two = await Promise.all([
-      call(app, 'POST', '/api/students/bulk-placement', { cookie: staff, json: { target: { ids: [b.profileId] }, ojtPartnerId: hotel.id, supervisorId: demoted.id, startTraining: true } }),
-      call(app, 'PUT', `/api/users/${demoted.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }),
-    ])
+    const two = await Promise.all([start(b.profileId, demoted.id), call(app, 'PUT', `/api/users/${demoted.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } })])
     for (const r of [...one, ...two]) expect(r.status, await r.clone().text()).toBeLessThan(500)
-    // Exactly one of each pair wins
-    expect(one.map((r) => r.status).filter((c) => c === 200)).toHaveLength(1)
+    // Exactly one of each pair wins: the magang starts and the dosen stays, or the dosen goes and the magang is refused
+    for (const pair of [one, two]) expect(pair.map((r) => r.status).filter((c) => c === 200), await pair[0].clone().text()).toHaveLength(1)
   }
   expect(await count(underInactiveDosen)).toBe(0)
 }, TIMEOUT)

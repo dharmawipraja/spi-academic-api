@@ -3,10 +3,9 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { users } from '../src/modules/auth/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, loginAs, makeStudent } from './helpers.ts'
 
 const app = createApp()
 let cookie: string
@@ -130,22 +129,12 @@ test('Cuti and Keluar need a reason; it is kept with the day given, and dropped 
   for (const s of [a, b]) expect(await rowOf(s.profileId)).toMatchObject({ status: 'in_house', statusReason: null, statusSince: witaDate(new Date()) })
 })
 
-test('Training in bulk is only for students who already have a tempat OJT and a pembimbing', async () => {
-  const dosen = await makeDosen()
-  const hotel = await makePartner()
-  const placed = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti', ojtPartnerId: hotel.id, supervisorId: dosen.id })
-  const half = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', ojtPartnerId: hotel.id })
-  const none = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1' })
-  const res = await post('', { target: { ids: [placed.profileId, half.profileId, none.profileId] }, status: 'training' })
-  expect(res.status).toBe(400)
-  const err = (await res.json()).error
-  expect(err.code).toBe('PLACEMENT_REQUIRED')
-  expect(err.details).toEqual({ nims: ['26FBS1002', '26FBS1003'] })
-  expect(await statusOf(placed.profileId)).toBe('cuti')
+test('Training is never set in bulk: Mulai magang starts it, and nobody changes', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  const res = await post('', { target: { ids: [s.profileId] }, status: 'training' })
+  expect([res.status, (await res.json()).error.code]).toEqual([400, 'USE_MULAI_MAGANG'])
+  expect(await statusOf(s.profileId)).toBe('cuti')
   expect(await audits()).toHaveLength(0)
-  // A student coming back from Cuti with both in place returns to Training
-  expect(await (await post('', { target: { ids: [placed.profileId] }, status: 'training' })).json()).toEqual({ changed: 1, skipped: [] })
-  expect(await statusOf(placed.profileId)).toBe('training')
 })
 
 test('students set to Keluar in bulk are signed out', async () => {
@@ -165,15 +154,4 @@ test('a person who continued to another program: their Lulus row is skipped and 
   expect([await statusOf(d1.profileId), await statusOf(d2.profileId), await statusOf(other.profileId)]).toEqual(['lulus', 'cuti', 'cuti'])
   // The same through a filter that matches both rows of the person
   expect(await (await post('', { target: { filter: { search: '25FBS1001' } }, status: 'in_house' })).json()).toEqual({ changed: 1, skipped: [{ nim: '25FBS1001', name: 'Ayu' }] })
-})
-
-test('Training in bulk needs a pembimbing who is still an active dosen', async () => {
-  const gone = await makeDosen({ name: 'Pak Pensiun' })
-  const hotel = await makePartner()
-  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti', ojtPartnerId: hotel.id, supervisorId: gone.id })
-  await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id))
-  const res = await post('', { target: { ids: [s.profileId] }, status: 'training' })
-  expect(res.status).toBe(400)
-  expect((await res.json()).error).toMatchObject({ code: 'NOT_A_LECTURER', details: { nims: ['26FBS1001'] } })
-  expect(await statusOf(s.profileId)).toBe('cuti')
 })

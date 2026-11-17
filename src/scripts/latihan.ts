@@ -17,6 +17,7 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
+import { insertMagang } from '../modules/magang/service.ts'
 import type { Role } from '../types.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
@@ -116,11 +117,15 @@ async function seedScenario(db: Db) {
     const [p] = await db.insert(studentProfiles).values({
       studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000,
       status: s.status ?? 'in_house', statusReason: s.reason ?? null, statusSince: s.since ?? null,
-      ...(s.place !== undefined ? { ojtPartnerId: mitra[s.place].id, supervisorId: dosen[s.place % dosen.length] } : {}),
       // Set here, not by a later update: a changed row with no audit row would break a rule
       ...(s.alumniSince ? { alumniStatus: 'alumni' as const, alumniSince: s.alumniSince } : {}),
     }).returning({ id: studentProfiles.id })
     await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year) })
+    // A Training student is out on a magang since their Sejak; a graduate's magang ended as Selesai on their Lulus day
+    if (s.place !== undefined) {
+      const lulus = s.status === 'lulus'
+      await insertMagang(db, { profileId: p.id, supervisorId: dosen[s.place % dosen.length], partnerId: mitra[s.place].id, startedOn: lulus ? null : s.since ?? null, ...(lulus && { endedOn: s.since!, endedAs: 'selesai' as const }) })
+    }
     return p.id
   }
 

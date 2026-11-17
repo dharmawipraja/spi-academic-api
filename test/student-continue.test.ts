@@ -9,7 +9,7 @@ import { cohortMemberships, studentProfiles, students } from '../src/modules/stu
 import { witaDate } from '../src/lib/time.ts'
 import type { Role } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
@@ -362,7 +362,8 @@ test('cancel refused once the new program is in use', async () => {
   await refused(await cancel(withClass.id), 409, 'CONTINUE_IN_USE')
   const b = await d1({ nim: '25FBS1002' })
   const placed = await (await lanjut(b.profileId)).json()
-  await db.update(studentProfiles).set({ ojtPartnerId: (await makePartner('Hotel A')).id }).where(eq(studentProfiles.id, placed.id))
+  const started = await call(app, 'POST', '/api/magang/start', { cookie: await cookieFor(app), json: { target: { ids: [placed.id] }, ojtPartnerId: (await makePartner('Hotel A')).id, supervisorId: (await makeDosen()).id } })
+  expect((await started.json()).changed).toBe(1)
   await refused(await cancel(placed.id), 409, 'CONTINUE_IN_USE')
   const c = await d1({ nim: '25FBS1003' })
   const cuti = await (await lanjut(c.profileId)).json()

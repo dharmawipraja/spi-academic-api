@@ -1,4 +1,5 @@
 import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { FacetCount } from '../../lib/pagination.ts'
@@ -12,17 +13,18 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { graduationCandidates } from '../graduation/schema.ts'
 import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../graduation/status.ts'
+import { MAGANG_STATES, magangEndedOnSql, magangStartedOnSql, magangStateSql } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
 import { NO_SUPERVISOR, PAYMENTS, originOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
 
-export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt'])
+export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt', 'magangStartedOn', 'magangEndedOn'])
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'magang'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -48,10 +50,13 @@ const SORT_COLUMNS = {
   supervisor: [supervisorUser.name],
   balance: [students.outstandingBalance],
   balanceUpdatedAt: [students.balanceUpdatedAt],
+  // The latest magang's Mulai and Selesai
+  magangStartedOn: [magangStartedOnSql],
+  magangEndedOn: [magangEndedOnSql],
 }
 
 // Often empty, so the filled rows lead in both directions
-const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'supervisor']
+const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'supervisor', 'magangStartedOn', 'magangEndedOn']
 
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>
@@ -88,7 +93,7 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets'][
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, allJurusan] = await Promise.all([
+  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, magang, allJurusan] = await Promise.all([
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
@@ -99,6 +104,8 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'wisuda', wisudaStatusSql),
     facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
     facetCounts(f, 'origin', originOf),
+    // Its null group (no list) is left out by withZeros, as wisuda's is
+    facetCounts(f, 'magang', magangStateSql as SQL<string>),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])
   return {
@@ -113,6 +120,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     wisuda: withZeros(WISUDA_STATUSES, wisuda),
     alumni: withZeros(alumniStatusEnum.enumValues, alumni),
     origin: withZeros(['baru', 'lanjut'], origin),
+    magang: withZeros(MAGANG_STATES, magang),
   }
 }
 

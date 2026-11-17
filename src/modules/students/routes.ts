@@ -9,9 +9,7 @@ import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { MANUAL_STATUSES, genderEnum } from './schema.ts'
-import {
-  BulkPlacementBody, BulkPlacementResult, BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, SupervisedPlacementBody, applyBulkPlacement, applyBulkStatus, previewBulkStatus,
-} from './bulk.ts'
+import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
@@ -63,9 +61,9 @@ const bulkApplyRoute = createRoute({
   path: '/bulk-status',
   request: { body: { content: json(BulkStatusBody), required: true } },
   responses: {
-    200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah' },
+    200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah; yang Lulus atau Naik program, dan yang Training bila tujuannya In house (SEDANG_MAGANG), dilewati dan disebut di skipped. Training ke Cuti atau Keluar mengakhiri magangnya (Berhenti) pada tanggal status.' },
     ...authErrors,
-    400: errors('Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum Mulai magang seorang mahasiswa Training (BEFORE_MAGANG_START); tidak ada yang diubah'),
     409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
   },
@@ -86,40 +84,11 @@ const alumniStatusRoute = createRoute({
   },
 })
 
-// Registered before /{id}
-const bulkPlacementRoute = createRoute({
-  ...common,
-  middleware: allow('staf_akademik'),
-  method: 'post',
-  path: '/bulk-placement',
-  request: { body: { content: json(BulkPlacementBody), required: true } },
-  responses: {
-    200: { content: json(BulkPlacementResult), description: 'Tempat OJT dan/atau dosen pembimbing diatur; dengan startTraining, mahasiswa In house juga menjadi Training (yang lain dilewati)' },
-    400: errors('Dosen pembimbing bukan dosen aktif'),
-    ...authErrors,
-    404: errors('Mitra (tempat OJT) tidak ditemukan'),
-    422: errors('Data tidak valid'),
-  },
-})
-
 const supervisedRoute = createRoute({
   tags: ['me'], security, middleware: allow('dosen'),
   method: 'get',
   path: '/supervised-students',
   responses: { 200: { content: json(SupervisedStudents), description: 'Mahasiswa bimbingan dosen yang berstatus Training' }, ...authErrors },
-})
-
-const supervisedPlacementRoute = createRoute({
-  tags: ['me'], security, middleware: allow('dosen'),
-  method: 'post',
-  path: '/supervised-students/bulk-placement',
-  request: { body: { content: json(SupervisedPlacementBody), required: true } },
-  responses: {
-    200: { content: json(BulkPlacementResult), description: 'Tempat OJT diatur; mahasiswa yang bukan bimbingan dosen ini atau tidak berstatus Training dilewati' },
-    ...authErrors,
-    404: errors('Mitra (tempat OJT) tidak ditemukan'),
-    422: errors('Data tidak valid'),
-  },
 })
 
 const Fields = {
@@ -142,6 +111,8 @@ const Fields = {
   email: Email.nullable(),
   phone: Phone,
   cohortId: z.uuid().nullable(),
+  // Only for a new Training student, who starts with this magang. An edit that sends either is refused
+  // (PLACEMENT_FIELDS_GONE): they are kept so a client from before the magang records is told, not silently ignored.
   ojtPartnerId: z.uuid().nullable(),
   supervisorId: z.uuid().nullable(),
 }
@@ -170,7 +141,7 @@ const createStudentRoute = createRoute({
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), tempat OJT atau dosen pembimbing untuk status selain Training (PLACEMENT_FIELDS_GONE: diatur lewat Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
     ...authErrors,
     404: errors('Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
     409: errors('NIM, NIK (milik mahasiswa lain; pesannya menyebut namanya dan menunjuk Lanjut program) atau email sudah digunakan'),
@@ -215,9 +186,9 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum Mulai magang (BEFORE_MAGANG_START), tempat OJT atau dosen pembimbing dikirim (PLACEMENT_FIELDS_GONE: diatur lewat Magang), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
-    404: errors('Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
+    404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
     409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya kelas kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
     422: errors('Data tidak valid'),
   },
@@ -269,10 +240,6 @@ export const studentRoutes = createRouter()
   .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))
-  .openapi(bulkPlacementRoute, async (c) => {
-    const { target, ...placement } = c.req.valid('json')
-    return c.json(await applyBulkPlacement(target, placement, actorOf(c)), 200)
-  })
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))
@@ -291,7 +258,3 @@ export const studentRoutes = createRouter()
 
 export const studentMeRoutes = createRouter()
   .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))
-  .openapi(supervisedPlacementRoute, async (c) => {
-    const { ids, ojtPartnerId } = c.req.valid('json')
-    return c.json(await applyBulkPlacement({ ids }, { ojtPartnerId }, actorOf(c), c.get('user').id), 200)
-  })

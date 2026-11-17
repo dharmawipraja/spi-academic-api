@@ -8,6 +8,7 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/students/schema.ts'
@@ -135,6 +136,7 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
 // With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
 // payment stay as they are), and made from these options the first time.
+// A Training student given both ojtPartnerId and supervisorId gets an ongoing magang from statusSince; otherwise the two are ignored.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
   gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
@@ -161,8 +163,6 @@ export async function makeStudent(opts: {
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       angkatan: (opts.intakeYear ?? cohort?.intakeYear ?? 2026) % 100,
       status: opts.status ?? 'in_house',
-      ojtPartnerId: opts.ojtPartnerId,
-      supervisorId: opts.supervisorId,
       statusSince: opts.statusSince,
       alumniStatus: opts.alumniStatus,
       // A Status alumni always has a day, and Landbase and Onboard a workplace (database checks)
@@ -171,6 +171,9 @@ export async function makeStudent(opts: {
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
+  if (opts.status === 'training' && opts.ojtPartnerId && opts.supervisorId) {
+    await insertMagang(db, { profileId: profile.id, supervisorId: opts.supervisorId, partnerId: opts.ojtPartnerId, startedOn: opts.statusSince ?? null })
+  }
   return { userId: user.id, studentId, profileId: profile.id, email: user.email, password: user.password }
 }
 

@@ -7,6 +7,8 @@ import { users } from '../src/modules/auth/schema.ts'
 import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
+import { magang } from '../src/modules/magang/schema.ts'
+import { syncMirror } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
@@ -281,9 +283,10 @@ test('Batalkan lulus needs a tempat OJT and a pembimbing who is still an active 
   expect(await db.select().from(graduationCandidates)).toHaveLength(2)
   expect(fakeDrive.trashed).toEqual([])
 
-  // Staff give the graduate another pembimbing in the form, and the cancel goes through
+  // The graduate's magang gets another pembimbing (written directly here), and the cancel goes through
   const next = await makeDosen({ name: 'Bu Sari' })
-  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { supervisorId: next.id } })).status).toBe(200)
+  await db.update(magang).set({ supervisorId: next.id }).where(eq(magang.studentProfileId, s.profileId))
+  await syncMirror(db, [s.profileId])
   expect((await cancel(s.profileId)).status).toBe(204)
   // A record that never kept the Training day goes back dated today
   expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: witaDate(new Date()), supervisorId: next.id })

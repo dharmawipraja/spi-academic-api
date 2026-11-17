@@ -6,6 +6,7 @@ import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_STATUSES, wisudaStatusSql } from '../graduation/status.ts'
+import { MagangState, magangStateSql } from '../magang/state.ts'
 import { alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
@@ -33,6 +34,8 @@ export const StudentFilter = z.object({
   wisuda: z.array(Wisuda).optional(),
   alumni: z.array(Alumni).optional(),
   origin: z.array(Origin).optional(),
+  // The Magang lists; Cuti, Keluar, Lulus and Naik program entries are in none
+  magang: z.array(MagangState).optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -49,9 +52,10 @@ export const StudentFilterQuery = z.object({
   wisuda: many(Wisuda),
   alumni: many(Alumni),
   origin: many(Origin),
+  magang: many(MagangState),
 })
 
-export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin'
+export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id) and users (on users.id = students.user_id)
 export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
@@ -75,6 +79,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const wisuda = pick('wisuda')
   const alumni = pick('alumni')
   const origin = pick('origin')
+  const magang = pick('magang')
   return and(
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
@@ -89,6 +94,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     wisuda ? inArray(wisudaStatusSql, wisuda) : undefined,
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
     origin ? inArray(originOf, origin) : undefined,
+    magang ? inArray(magangStateSql, magang) : undefined,
   )
 }
 

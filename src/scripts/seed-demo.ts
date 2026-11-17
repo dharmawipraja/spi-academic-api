@@ -6,6 +6,8 @@ import { cohorts } from '../modules/cohorts/schema.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../modules/graduation/schema.ts'
+import { magang } from '../modules/magang/schema.ts'
+import { insertMagang } from '../modules/magang/service.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, studentProfiles, students } from '../modules/students/schema.ts'
@@ -60,9 +62,6 @@ const demoLecturerEmail = like(users.email, `dosen%@${DEMO_EMAIL_DOMAIN}`)
 
 export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Promise<{ removed: number }> {
   return db.transaction(async (tx) => {
-    // Demo partners have no email to mark them, only their names. Production never has them (seedDemo refuses there),
-    // so a real partner that happens to share a name is left alone.
-    if (opts.nodeEnv !== 'production') await tx.delete(partners).where(inArray(partners.name, DEMO_PARTNERS.map((p) => p.name)))
     const demo = await tx
       .select({ profileId: studentProfiles.id, studentId: students.id, userId: users.id })
       .from(studentProfiles)
@@ -79,16 +78,22 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
       await tx.delete(graduationResults).where(inArray(graduationResults.studentProfileId, profileIds))
       await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
+      await tx.delete(magang).where(inArray(magang.studentProfileId, profileIds)) // their places go with them
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
       await tx.delete(students).where(inArray(students.id, demo.map((d) => d.studentId)))
     }
-    // Only after the demo students' records and results that point at it; like the partners, never in production
-    if (opts.nodeEnv !== 'production') await tx.delete(graduationRounds).where(eq(graduationRounds.name, DEMO_ROUND))
+    // Only after the demo students' magang, records and results that point at them. Demo partners have no email to mark
+    // them, only their names; neither they nor the round are in production (seedDemo refuses there), so a real one that
+    // happens to share a name is left alone.
+    if (opts.nodeEnv !== 'production') {
+      await tx.delete(partners).where(inArray(partners.name, DEMO_PARTNERS.map((p) => p.name)))
+      await tx.delete(graduationRounds).where(eq(graduationRounds.name, DEMO_ROUND))
+    }
     if (!userIds.length) return { removed: 0 }
     // A demo dosen someone put on a class would otherwise block the delete
     if (lecturerIds.length) await tx.delete(offeringLecturers).where(inArray(offeringLecturers.userId, lecturerIds))
     await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'user'), inArray(auditLogs.entityId, userIds)))
-    await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade; real students they supervised keep no pembimbing
+    await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade; a real magang under a demo dosen stops the reset
     return { removed: new Set(demo.map((d) => d.studentId)).size } // students, not program entries
   })
 }
@@ -197,7 +202,6 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           const [profile] = await tx.insert(studentProfiles).values({
             studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000, status,
-            ...(status === 'training' ? { supervisorId: pick(lecturerIds), ojtPartnerId: pick(partnerIds) } : {}),
             ...(lulus
               ? {
                   statusSince: witaDate(endDate), alumniStatus, alumniSince: witaDate(new Date(endDate.getTime() + (30 + Math.floor(gradRng() * 150)) * 86_400_000)),
@@ -206,6 +210,8 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
               : {}),
           }).returning({ id: studentProfiles.id })
           await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
+          // An ongoing magang with no known Mulai, as an import without Sejak makes; the picks keep their old order
+          if (status === 'training') await insertMagang(tx, { profileId: profile.id, supervisorId: pick(lecturerIds), partnerId: pick(partnerIds), startedOn: null })
           if (lulus) {
             // Not real Drive files: their "Buka di Drive" links lead nowhere
             await tx.insert(graduationCandidates).values({

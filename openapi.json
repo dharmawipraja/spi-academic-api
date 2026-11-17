@@ -1562,6 +1562,236 @@
           "email"
         ]
       },
+      "MagangBulkResult": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nim": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "BUKAN_IN_HOUSE",
+                    "TIDAK_SEDANG_MAGANG",
+                    "TANGGAL_PINDAH",
+                    "TEMPAT_SAMA",
+                    "TANGGAL_SELESAI"
+                  ]
+                }
+              },
+              "required": [
+                "nim",
+                "name",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "changed",
+          "skipped"
+        ]
+      },
+      "MagangStartBody": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 2000
+                  }
+                },
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "$ref": "#/components/schemas/StudentFilter"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "ojtPartnerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "supervisorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "target",
+          "ojtPartnerId",
+          "supervisorId"
+        ]
+      },
+      "StudentFilter": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "intakeYear": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\d{4}$"
+            }
+          },
+          "level": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "d1",
+                "d2",
+                "d3"
+              ]
+            }
+          },
+          "jurusan": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          "status": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "in_house",
+                "training",
+                "cuti",
+                "keluar",
+                "lulus",
+                "naik_program"
+              ]
+            }
+          },
+          "payment": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "lunas",
+                "belum",
+                "belum_diisi"
+              ]
+            }
+          },
+          "gender": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "l",
+                "p"
+              ]
+            }
+          },
+          "supervisor": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ]
+            }
+          },
+          "wisuda": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "bisa_wisuda",
+                "wisuda",
+                "tidak_ikut",
+                "keluar_wisuda"
+              ]
+            }
+          },
+          "alumni": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "alumni",
+                "landbase",
+                "on_board"
+              ]
+            }
+          },
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "baru",
+                "lanjut"
+              ]
+            }
+          },
+          "magang": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MagangState"
+            }
+          }
+        }
+      },
+      "MagangState": {
+        "type": "string",
+        "enum": [
+          "belum",
+          "sedang",
+          "menunggu_laporan"
+        ]
+      },
       "MyKrs": {
         "type": "object",
         "properties": {
@@ -1835,42 +2065,6 @@
           "items"
         ]
       },
-      "BulkPlacementResult": {
-        "type": "object",
-        "properties": {
-          "changed": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "changed"
-        ]
-      },
-      "SupervisedPlacementBody": {
-        "type": "object",
-        "properties": {
-          "ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "minItems": 1,
-            "maxItems": 2000
-          },
-          "ojtPartnerId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "ids",
-          "ojtPartnerId"
-        ]
-      },
       "PartnerPage": {
         "type": "object",
         "properties": {
@@ -2103,6 +2297,12 @@
                 "items": {
                   "$ref": "#/components/schemas/FacetCount"
                 }
+              },
+              "magang": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
               }
             },
             "required": [
@@ -2115,7 +2315,8 @@
               "supervisor",
               "wisuda",
               "alumni",
-              "origin"
+              "origin",
+              "magang"
             ]
           }
         },
@@ -2306,6 +2507,41 @@
             "required": [
               "id",
               "name"
+            ]
+          },
+          "magang": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/MagangState"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "startedOn": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "endedOn": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "startedOn",
+              "endedOn"
             ]
           },
           "isActive": {
@@ -2512,6 +2748,7 @@
           "cohort",
           "ojtPartner",
           "supervisor",
+          "magang",
           "isActive",
           "origin",
           "hasLaterProgram",
@@ -2622,125 +2859,6 @@
           "status"
         ]
       },
-      "StudentFilter": {
-        "type": "object",
-        "properties": {
-          "search": {
-            "type": "string",
-            "maxLength": 200
-          },
-          "intakeYear": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^\\d{4}$"
-            }
-          },
-          "level": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "d1",
-                "d2",
-                "d3"
-              ]
-            }
-          },
-          "jurusan": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 20
-            }
-          },
-          "status": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "in_house",
-                "training",
-                "cuti",
-                "keluar",
-                "lulus",
-                "naik_program"
-              ]
-            }
-          },
-          "payment": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "lunas",
-                "belum",
-                "belum_diisi"
-              ]
-            }
-          },
-          "gender": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "l",
-                "p"
-              ]
-            }
-          },
-          "supervisor": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "none"
-                  ]
-                }
-              ]
-            }
-          },
-          "wisuda": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "bisa_wisuda",
-                "wisuda",
-                "tidak_ikut",
-                "keluar_wisuda"
-              ]
-            }
-          },
-          "alumni": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "alumni",
-                "landbase",
-                "on_board"
-              ]
-            }
-          },
-          "origin": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "baru",
-                "lanjut"
-              ]
-            }
-          }
-        }
-      },
       "BulkStatusResult": {
         "type": "object",
         "properties": {
@@ -2757,6 +2875,12 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "SEDANG_MAGANG"
+                  ]
                 }
               },
               "required": [
@@ -2892,69 +3016,6 @@
           "alumniStatus",
           "workplace",
           "since"
-        ]
-      },
-      "BulkPlacementBody": {
-        "type": "object",
-        "properties": {
-          "target": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "ids": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "minItems": 1,
-                    "maxItems": 2000
-                  }
-                },
-                "required": [
-                  "ids"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "filter": {
-                    "$ref": "#/components/schemas/StudentFilter"
-                  }
-                },
-                "required": [
-                  "filter"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "ojtPartnerId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "supervisorId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "startTraining": {
-            "type": "boolean"
-          },
-          "since": {
-            "type": "string",
-            "format": "date"
-          }
-        },
-        "required": [
-          "target"
         ]
       },
       "ContinueStudentBody": {
@@ -3144,11 +3205,127 @@
                 "kelas"
               ]
             }
+          },
+          "magang": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "endedAs": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "selesai",
+                    "berhenti",
+                    null
+                  ]
+                },
+                "startedOn": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "endedOn": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "supervisor": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                },
+                "places": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "partner": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      "from": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "to": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "partner",
+                      "from",
+                      "to"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "endedAs",
+                "startedOn",
+                "endedOn",
+                "supervisor",
+                "places"
+              ]
+            }
+          },
+          "magangUndo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mulai",
+              "pindah",
+              "selesai",
+              "berhenti",
+              null
+            ]
           }
         },
         "required": [
           "programs",
-          "classes"
+          "classes",
+          "magang",
+          "magangUndo"
         ]
       },
       "TermPage": {
@@ -8507,6 +8684,90 @@
         }
       }
     },
+    "/api/magang/start": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagangStartBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mahasiswa In house mulai magang dan menjadi Training sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagangBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mitra (tempat OJT) tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/krs": {
       "get": {
         "tags": [
@@ -8672,90 +8933,6 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/me/supervised-students/bulk-placement": {
-      "post": {
-        "tags": [
-          "me"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SupervisedPlacementBody"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Tempat OJT diatur; mahasiswa yang bukan bimbingan dosen ini atau tidak berstatus Training dilewati",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BulkPlacementResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mitra (tempat OJT) tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -9466,6 +9643,17 @@
           },
           {
             "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/MagangState"
+              }
+            },
+            "required": false,
+            "name": "magang",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "nim",
@@ -9479,7 +9667,9 @@
                 "ojtPartner",
                 "supervisor",
                 "balance",
-                "balanceUpdatedAt"
+                "balanceUpdatedAt",
+                "magangStartedOn",
+                "magangEndedOn"
               ]
             },
             "required": false,
@@ -9713,7 +9903,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), tempat OJT atau dosen pembimbing untuk status selain Training (PLACEMENT_FIELDS_GONE: diatur lewat Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9957,6 +10147,17 @@
           },
           {
             "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/MagangState"
+              }
+            },
+            "required": false,
+            "name": "magang",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "nim",
@@ -9970,7 +10171,9 @@
                 "ojtPartner",
                 "supervisor",
                 "balance",
-                "balanceUpdatedAt"
+                "balanceUpdatedAt",
+                "magangStartedOn",
+                "magangEndedOn"
               ]
             },
             "required": false,
@@ -10131,7 +10334,7 @@
         },
         "responses": {
           "200": {
-            "description": "Status mahasiswa diubah",
+            "description": "Status mahasiswa diubah; yang Lulus atau Naik program, dan yang Training bila tujuannya In house (SEDANG_MAGANG), dilewati dan disebut di skipped. Training ke Cuti atau Keluar mengakhiri magangnya (Berhenti) pada tanggal status.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10141,7 +10344,7 @@
             }
           },
           "400": {
-            "description": "Ada mahasiswa yang akan menjadi Training tanpa tempat OJT atau dosen pembimbing (PLACEMENT_REQUIRED); details.nims berisi NIM-nya dan tidak ada yang diubah",
+            "description": "Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum Mulai magang seorang mahasiswa Training (BEFORE_MAGANG_START); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -10256,90 +10459,6 @@
           },
           "409": {
             "description": "Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup (ALUMNI_LOCKED); details.nims berisi NIM-nya dan tidak ada yang diubah",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/students/bulk-placement": {
-      "post": {
-        "tags": [
-          "students"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BulkPlacementBody"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Tempat OJT dan/atau dosen pembimbing diatur; dengan startTraining, mahasiswa In house juga menjadi Training (yang lain dilewati)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BulkPlacementResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Dosen pembimbing bukan dosen aktif",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mitra (tempat OJT) tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -10512,7 +10631,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum Mulai magang (BEFORE_MAGANG_START), tempat OJT atau dosen pembimbing dikirim (PLACEMENT_FIELDS_GONE: diatur lewat Magang), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10542,7 +10661,7 @@
             }
           },
           "404": {
-            "description": "Mahasiswa, jurusan, kelas atau mitra (tempat OJT) tidak ditemukan",
+            "description": "Mahasiswa, jurusan atau kelas tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {

@@ -31,6 +31,8 @@ import { terms } from '../terms/schema.ts'
 import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
+import { endMagangForStatus, insertMagang, syncMirror } from '../magang/service.ts'
+import { MagangState, magangEndedOnSql, magangStartedOnSql, magangStateSql } from '../magang/state.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
@@ -61,9 +63,12 @@ export const StudentSummary = z.object({
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
-  // Tempat OJT: one of the partners (mitra)
+  // Tempat OJT (one of the partners) and pembimbing of the latest magang, which the profile mirrors
   ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
+  // Which Magang list the entry is in (null for Cuti, Keluar, Lulus and Naik program), and its latest magang's Mulai and
+  // Selesai; each null when unknown or not there
+  magang: z.object({ state: MagangState.nullable(), startedOn: z.string().nullable(), endedOn: z.string().nullable() }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
   origin: z.object({
@@ -117,10 +122,12 @@ const STATUS_REASON_REQUIRED = 'Alasan wajib diisi untuk status Cuti dan Keluar'
 const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', STATUS_REASON_REQUIRED)
 export const PLACEMENT_REQUIRED = 'Status Training perlu tempat OJT dan dosen pembimbing'
 export const placementRequired = (details?: unknown) => new AppError(400, 'PLACEMENT_REQUIRED', `${PLACEMENT_REQUIRED}. Isi keduanya, atau pakai Mulai magang di halaman Magang.`, details)
-// Same code as above, so a screen treats both alike; the words say which rule it was
-export const placementKept = (details?: unknown) => new AppError(400, 'PLACEMENT_REQUIRED', 'Tempat OJT dan dosen pembimbing tidak bisa dikosongkan selama mahasiswa Training atau sudah Lulus', details)
-// The magang record stays once it has begun: Batalkan lulus sends a graduate back to Training, which needs both again
-export const keepsPlacement = (status: StudentStatus): boolean => status === 'training' || status === 'lulus'
+// A magang is its own record now: Training begins with Mulai magang and ends with Selesai magang, Cuti or Keluar
+export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Training dimulai dengan Mulai magang, dari halaman Magang atau kartu Magang mahasiswa.')
+const useSelesaiMagang = () => new AppError(400, 'USE_SELESAI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Selesai magang di kartu Magang atau halaman Magang.')
+// Sent by a client from before the magang records; refused rather than dropped, so it never seems saved
+const placementFieldsGone = () => new AppError(400, 'PLACEMENT_FIELDS_GONE', 'Tempat OJT dan pembimbing diatur lewat Magang.')
+const beforeMagangStart = () => new AppError(400, 'BEFORE_MAGANG_START', 'Magang tidak bisa berakhir sebelum Mulai-nya. Pilih tanggal pada atau setelah Mulai magang.')
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
@@ -159,6 +166,7 @@ export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
   if (code === '23514' && constraint === 'student_profiles_came_from_lower') return cameFromNotLower()
   if (code === '23514' && constraint === 'student_profiles_came_from_alone') return cameFromContinued()
+  if (code === '23514' && constraint === 'magang_dates_order') return beforeMagangStart()
   if (code !== '23505') return err
   if (constraint === 'users_email_unique') return emailTaken()
   if (constraint === 'students_nim_unique') return nimTaken()
@@ -205,6 +213,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
+      magangState: magangStateSql,
+      magangStartedOn: magangStartedOnSql,
+      magangEndedOn: magangEndedOnSql,
       graduation: {
         status: graduationCandidates.status,
         feePaidAt: graduationCandidates.feePaidAt,
@@ -233,8 +244,9 @@ type Skipped = { roundName: string; reason: string | null }
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
+  magang: { state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
@@ -299,8 +311,6 @@ type StudentFields = {
   email: string | null
   phone: string | null
   cohortId: string | null
-  ojtPartnerId: string | null
-  supervisorId: string | null
 }
 
 const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, jurusanCode: jurusan.code }
@@ -340,8 +350,6 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
       status: s.status,
       statusSince: s.statusSince,
       statusReason: s.statusReason,
-      ojtPartnerId: s.ojtPartnerId,
-      supervisorId: s.supervisorId,
     })
     .returning({ id: studentProfiles.id })
   if (s.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: s.cohortId })
@@ -379,21 +387,24 @@ async function lockProgram(tx: DbOrTx, s: { jurusanId: string; level: Level; int
 }
 
 export async function createStudent(input: StudentInput, actor: Actor): Promise<StudentSummary> {
-  const status = input.status ?? 'in_house'
-  if (isAway(status) && !input.statusReason) throw statusReasonRequired()
-  if (status === 'training' && !(input.ojtPartnerId && input.supervisorId)) throw placementRequired()
+  const { ojtPartnerId, supervisorId, ...rest } = input
+  const status = rest.status ?? 'in_house'
+  if (isAway(status) && !rest.statusReason) throw statusReasonRequired()
+  // Tempat OJT and pembimbing are kept only on a magang: a Training student starts with one, anyone else gets one later
+  // through Mulai magang
+  if (status === 'training' && !(ojtPartnerId && supervisorId)) throw placementRequired()
+  if (status !== 'training' && (ojtPartnerId || supervisorId)) throw placementFieldsGone()
+  const placement = ojtPartnerId && supervisorId ? { ojtPartnerId, supervisorId } : null
   const fields: StudentFields = {
-    ...input,
-    nim: input.nim.trim().toUpperCase(),
-    nik: input.nik ?? null,
-    cameFromLevel: input.cameFromLevel ?? null,
+    ...rest,
+    nim: rest.nim.trim().toUpperCase(),
+    nik: rest.nik ?? null,
+    cameFromLevel: rest.cameFromLevel ?? null,
     status,
-    statusSince: input.statusSince ?? witaDate(new Date()),
-    statusReason: isAway(status) ? input.statusReason! : null,
-    email: input.email ? normalizeEmail(input.email) : null,
-    cohortId: input.cohortId ?? null,
-    ojtPartnerId: input.ojtPartnerId ?? null,
-    supervisorId: input.supervisorId ?? null,
+    statusSince: rest.statusSince ?? witaDate(new Date()),
+    statusReason: isAway(status) ? rest.statusReason! : null,
+    email: rest.email ? normalizeEmail(rest.email) : null,
+    cohortId: rest.cohortId ?? null,
   }
   // Asked before the transaction; a NIM kasir doesn't have, or kasir being down, saves the student without figures
   const kasir = await lookupKasir(fields.nim)
@@ -401,8 +412,10 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   try {
     return await db.transaction(async (tx) => {
       await lockProgram(tx, fields)
-      if (fields.ojtPartnerId) await assertPartner(tx, fields.ojtPartnerId)
-      if (fields.supervisorId) await assertLecturer(tx, fields.supervisorId)
+      if (placement) {
+        await assertPartner(tx, placement.ojtPartnerId)
+        await assertLecturer(tx, placement.supervisorId)
+      }
       const holder = (col: typeof students.nim | typeof students.nik, v: string) =>
         tx.select({ name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId)).where(eq(col, v)).then((r) => r[0])
       const taken = await holder(students.nim, fields.nim)
@@ -411,7 +424,8 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
       const nikHolder = fields.nik ? await holder(students.nik, fields.nik) : undefined
       if (nikHolder) throw nikTaken(nikHolder.name)
       const id = await insertStudent(tx, { ...fields, ...figures, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
-      await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
+      if (placement) await insertMagang(tx, { profileId: id, supervisorId: placement.supervisorId, partnerId: placement.ojtPartnerId, startedOn: fields.statusSince })
+      await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: { ...fields, ...placement }, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
   } catch (err) {
@@ -576,7 +590,9 @@ const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited
 const STUDENT_KEYS = ['nim', 'nik', 'gender'] as const
 
-export async function updateStudent(id: string, patch: Partial<StudentFields>, actor: Actor): Promise<StudentSummary> {
+// Tempat OJT and pembimbing are no longer fields of the student: a client that still sends them is refused
+export async function updateStudent(id: string, { ojtPartnerId, supervisorId, ...patch }: Partial<StudentFields> & { ojtPartnerId?: string | null; supervisorId?: string | null }, actor: Actor): Promise<StudentSummary> {
+  if (ojtPartnerId !== undefined || supervisorId !== undefined) throw placementFieldsGone()
   const wanted: Partial<StudentFields> = {
     ...patch,
     nim: patch.nim?.trim().toUpperCase(),
@@ -617,8 +633,6 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         email: user.email,
         phone: user.phone,
         cohortId: open?.cohortId ?? null,
-        ojtPartnerId: profile.ojtPartnerId,
-        supervisorId: profile.supervisorId,
       }
       // A change into Cuti or Keluar needs its reason; any other status drops the reason. A new status begins today unless a day is given.
       const status = wanted.status ?? current.status
@@ -631,6 +645,9 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
       if (keys.includes('nim')) assertNimMovable(student.paidAmount)
       if (isFinal(profile.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(profile.status)
+      // Training is entered with Mulai magang and left for In house with Selesai magang; Cuti and Keluar end the magang (below)
+      if (keys.includes('status') && status === 'training') throw useMulaiMagang()
+      if (keys.includes('status') && profile.status === 'training' && status === 'in_house') throw useSelesaiMagang()
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang
       // on it. A Naik program entry is history the next program grew from, and it never sits in a kelas.
       const lockedKeys: (keyof StudentFields)[] = profile.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : profile.status === 'lulus' ? ['level', 'jurusanId'] : []
@@ -684,13 +701,6 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
       }
-      if (keys.includes('ojtPartnerId') && next.ojtPartnerId) await assertPartner(tx, next.ojtPartnerId)
-      // Training needs a tempat OJT and a pembimbing to start, and neither can be emptied while it lasts or after Lulus
-      const startsTraining = keys.includes('status') && next.status === 'training'
-      if (startsTraining && !(next.ojtPartnerId && next.supervisorId)) throw placementRequired()
-      if (keepsPlacement(next.status) && ((keys.includes('ojtPartnerId') && !next.ojtPartnerId) || (keys.includes('supervisorId') && !next.supervisorId))) throw placementKept()
-      // The pembimbing is checked again when magang starts: the dosen may have left since being picked
-      if (next.supervisorId && (keys.includes('supervisorId') || startsTraining)) await assertLecturer(tx, next.supervisorId)
       if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
         const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.studentId, profile.studentId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
         if (other) throw anotherActive()
@@ -700,6 +710,13 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         if (next.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: id, cohortId: next.cohortId })
         moved = await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null)
+      }
+
+      // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the new status's day
+      const stopsMagang = keys.includes('status') && profile.status === 'training'
+      if (stopsMagang) {
+        await endMagangForStatus(tx, id, next.statusSince!)
+        await syncMirror(tx, [id])
       }
 
       const studentKeys = keys.filter((k) => (STUDENT_KEYS as readonly string[]).includes(k))
@@ -716,7 +733,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined } : {}) }
+      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
@@ -815,7 +832,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const partnerIdsByName = idsByName(valid.some((v) => v.data.ojtPartner) ? await db.select({ id: partners.id, name: partners.name }).from(partners) : [])
   // Asked once, before the rows, on a check too: staff see which NIMs kasir doesn't know before they confirm
   const kasir = await kasirAccounts()
-  const targets: (StudentFields & Figures)[] = []
+  const targets: (StudentFields & Figures & { placement: { ojtPartnerId: string; supervisorId: string } | null })[] = []
   for (const { row, data } of valid) {
     if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
       extra.push({ row, column: header('cameFrom'), message: cameFromNotLower().message })
@@ -864,7 +881,9 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     // A blank Sejak stays empty: the sheet often holds old data whose day nobody knows
-    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null, ojtPartnerId, supervisorId })
+    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null,
+      // Only Training keeps them, on its magang; on the other statuses they are left out
+      placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId! } : null })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
   const warnings = kasir
@@ -876,8 +895,12 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   try {
     await db.transaction(async (tx) => {
       // The dosen were looked up before this transaction: one switched off since then must not get a student
-      for (const id of [...new Set(targets.flatMap((t) => (t.supervisorId ? [t.supervisorId] : [])))].sort()) await assertLecturer(tx, id)
-      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      for (const id of [...new Set(targets.flatMap((t) => (t.placement ? [t.placement.supervisorId] : [])))].sort()) await assertLecturer(tx, id)
+      for (const t of targets) {
+        const id = await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+        // Mulai is the row's Sejak, unknown when that is empty
+        if (t.placement) await insertMagang(tx, { profileId: id, supervisorId: t.placement.supervisorId, partnerId: t.placement.ojtPartnerId, startedOn: t.statusSince })
+      }
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
     })
   } catch (err) {

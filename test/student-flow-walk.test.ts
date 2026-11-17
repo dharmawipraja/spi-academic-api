@@ -73,7 +73,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
 
     const actions: [number, string, () => Promise<Response | undefined>][] = [
       // Angkatan and No HP are required: now and then one is left out, and the API refuses the student. Most new students
-      // are in kasir already.
+      // are in kasir already. A Training one comes with its magang (Tempat OJT and pembimbing); any other is refused with them.
       [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; const nim = `W${seed}X${++n}`
         if (r() < 0.6) fakeKasir.accounts.push({ nim, name: `W${seed}-${n}`, totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 })
         return post('/api/students', {
@@ -94,11 +94,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return post(`/api/class-offerings/${o.id}/enrollments`, { studentProfileId: s.id }) }],
       [3, 'dosen-off-on', async () => call(app, 'PATCH', `/api/users/${dosen2.id}`, { cookie: admin, json: { isActive: r() < 0.5 } })],
       [8, 'status', async () => { const s = pick(await students()); if (!s) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!
-        return patch(`/api/students/${s.id}`, { status: st, ...(r() < 0.8 ? { statusReason: reason() || undefined } : {}), ...(r() < 0.3 ? { statusSince: '2026-01-15' } : {}), ...(r() < 0.4 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+        // Training is refused (Mulai magang starts it), as is In house from Training (Selesai magang); Cuti and Keluar end a magang
+        return patch(`/api/students/${s.id}`, { status: st, ...(r() < 0.8 ? { statusReason: reason() || undefined } : {}), ...(r() < 0.3 ? { statusSince: '2026-01-15' } : {}) }) }],
       [3, 'date-or-reason-only', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { statusSince: '2025-12-01' } : { statusReason: 'Alasan baru' }) }],
+      // Now and then from an earlier day, so a Cuti dated 2026-01-15 would end the magang before it began
       [10, 'mulai-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
-        return post('/api/students/bulk-placement', { target: { ids }, ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id, startTraining: true }) }],
-      [3, 'clear-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: null }) }],
+        return post('/api/magang/start', { target: { ids }, ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id, ...(r() < 0.3 ? { since: '2026-02-01' } : {}) }) }],
+      // A form from before the magang records still sends Tempat OJT or pembimbing: refused, nothing changes
+      [3, 'stale-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: dosen1.id }) }],
       // Kasir changes a student's figures, lunas half the time (paid up or overpaid; else part paid, no total yet, or the NIM
       // gone), and the sync copies them
       [10, 'kasir', async () => { const s = pick(await students()); if (!s) return

@@ -3,6 +3,7 @@ import { createApp } from '../src/app.ts'
 import { eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { insertMagang } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
@@ -33,6 +34,12 @@ const list = async (qs = '') => {
   return res.json()
 }
 const counts = (facet: { value: string; count: number }[]) => Object.fromEntries(facet.map((f) => [f.value, f.count]))
+const idOf = async (nim: string) => (await db.select({ id: studentProfiles.id }).from(studentProfiles).where(byNim(nim)))[0].id
+// Mulai magang for the In house students holding these NIMs
+const mulai = async (supervisorId: string, ojtPartnerId: string, ...nims: string[]) => {
+  const res = await call(app, 'POST', '/api/magang/start', { cookie, json: { target: { ids: await Promise.all(nims.map(idOf)) }, ojtPartnerId, supervisorId } })
+  expect(await res.json()).toEqual({ changed: nims.length, skipped: [] })
+}
 
 test('counts for one filter follow every other filter and the search', async () => {
   const d1 = await list('?level=d1')
@@ -151,8 +158,9 @@ test('only Staf Akademik reads one student', async () => {
 test('the Dosen pembimbing filter shows who each dosen supervises', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const ketut = await makeDosen({ name: 'Ketut Ardana' })
-  await db.update(studentProfiles).set({ supervisorId: made.id }).where(byNim('26FBS1001', '26HK1001'))
-  await db.update(studentProfiles).set({ supervisorId: ketut.id }).where(byNim('25HK2001'))
+  const hotel = await makePartner()
+  await mulai(made.id, hotel.id, '26FBS1001', '26HK1001')
+  await mulai(ketut.id, hotel.id, '25HK2001')
   expect((await list()).facets.supervisor).toEqual([
     { value: 'none', label: 'Belum ada', count: 3 },
     { value: made.id, label: 'I Made Sudarma', count: 2 },
@@ -171,8 +179,9 @@ test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last,
   const ketut = await makeDosen({ name: 'Ketut Ardana' })
   const ubud = await makePartner('Ubud Garden Resort')
   const kuta = await makePartner('Kuta Harbour Hotel')
-  await db.update(studentProfiles).set({ supervisorId: ketut.id, ojtPartnerId: ubud.id }).where(byNim('26FBS1002'))
-  await db.update(studentProfiles).set({ supervisorId: made.id, ojtPartnerId: kuta.id }).where(byNim('26HK1002'))
+  // Budi is Training already: his magang, written as an import would
+  await insertMagang(db, { profileId: await idOf('26FBS1002'), supervisorId: ketut.id, partnerId: ubud.id, startedOn: null })
+  await mulai(made.id, kuta.id, '26HK1002')
   const firstThree = async (qs: string) => (await list(qs)).items.slice(0, 3).map((s: { nim: string }) => s.nim)
   expect(await firstThree('?sort=supervisor')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
   expect(await firstThree('?sort=supervisor&dir=desc')).toEqual(['26FBS1002', '26HK1002', '25FBS2001'])
