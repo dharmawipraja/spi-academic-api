@@ -25,6 +25,9 @@ export type State =
   | 'round_future_ceremony' | 'round_calon_left' | 'round_ready' | 'round_with_tidak_ikut' | 'lulus_closed_round'
   | 'lulus_paid_tuition_unpaid' | 'round_ready_tuition_unpaid'
   | 'kelas_with_classes' | 'kelas_with_classes_no_term' | 'kelas_no_classes' | 'kelas_no_classes_no_term'
+  // kelas_returned: in kelas A, Mulai magang, then Buat kelas kuliah for A (a Training student isn't put in), then Kembali;
+  // back_from_cuti: Cuti, then In house from today (no magang)
+  | 'kelas_returned' | 'back_from_cuti'
   // naik: D1 upgraded to D2 before Lulus (the row runs on D1; ctx.newProfileId is D2); lulus_continued: a Lulus D1 with a D2 entry;
   // naik_kelas: as naik, from kelas A; naik_d2_*: as naik, and the D2 has since joined a kelas with classes, started magang, or gone Cuti
   | 'naik' | 'lulus_continued' | 'naik_kelas' | 'naik_d2_classes' | 'naik_d2_ojt' | 'naik_d2_cuti'
@@ -45,6 +48,8 @@ export type Action =
   | { do: 'keluarkan' } | { do: 'batal_keluar_wisuda' } | { do: 'tutup' }
   | { do: 'alumni'; to: 'landbase' | null; tomorrow?: boolean } | { do: 'batalkan_lanjut' } | { do: 'lanjut_program'; level?: Level; jurusan?: 'FBS' | 'HK' } | { do: 'ubah_program' }
   | { do: 'pindah_kelas' } | { do: 'buat_kelas_kuliah' }
+  // Tambah ke kelas kuliah semester ini (POST /api/students/{id}/kelas-classes)
+  | { do: 'kelas_classes' }
 
 // What can be read off a student afterwards; only the fields named are compared
 // kelas: the open kelas's label; classes: the labels of the kelas whose kelas kuliah the student is in
@@ -96,6 +101,7 @@ export const ROWS: Row[] = [
   { situasi: 'Menunggu laporan (sudah kembali dari tempat magang)', aksi: 'Kembali dari tempat magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: sudah kembali', source: 'MW18§5.2', state: 'returned', action: { do: 'kembali_magang' }, allowed: false, answer: 'skipped:TIDAK_SEDANG_MAGANG' },
   { situasi: 'Menunggu laporan (sudah kembali dari tempat magang)', aksi: 'Mulai magang di tempat lain', oleh: STAF, hasil: 'Menjadi Training lagi dengan magang baru; magang yang sudah berakhir tetap tercatat', source: 'MW18§5.2 (M-1)', state: 'returned', action: { do: 'mulai_magang' }, allowed: true, to: { study: 'training', ojt: 'Hotel B', magang: 'ongoing:Hotel B', places: 1 } },
   { situasi: 'Menunggu laporan (sudah kembali dari tempat magang hari ini)', aksi: 'Mulai magang bertanggal sebelum hari kembali', oleh: STAF, hasil: 'Dilewati dan disebut di hasil dengan tanggal berakhirnya magang sebelumnya; mahasiswa lain tetap mulai', source: 'MW18§5.1 (M-18)', state: 'returned', action: { do: 'mulai_magang', since: '2026-09-15' }, allowed: false, answer: 'skipped:BEFORE_PREVIOUS_MAGANG' },
+  { situasi: 'In house sejak hari ini (kembali dari Cuti), belum pernah magang', aksi: 'Mulai magang bertanggal sebelum hari itu', oleh: STAF, hasil: 'Dilewati dan disebut di hasil dengan tanggal status sekarang; mahasiswa lain tetap mulai', source: 'MW18§5.2 (ruling R7)', state: 'back_from_cuti', action: { do: 'mulai_magang', since: '2026-09-15' }, allowed: false, answer: 'skipped:PERIOD_DATE' },
   { situasi: 'Training', aksi: 'Pindah tempat ke Hotel B', oleh: STAF, hasil: 'Tetap Training dan magang yang sama; tempat baru dari hari itu', source: 'MW17§5', state: 'training', action: { do: 'pindah_tempat' }, allowed: true, to: { study: 'training', ojt: 'Hotel B', magang: 'ongoing:Hotel B', places: 2 } },
   { situasi: 'Training', aksi: 'Pindah tempat bertanggal sebelum Mulai', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: tanggal pindah harus setelah awal tempat sekarang', source: 'MW17§5', state: 'training', action: { do: 'pindah_tempat', on: 'before_start' }, allowed: false, answer: 'skipped:TANGGAL_PINDAH' },
   { situasi: 'Training sudah pindah ke Hotel B', aksi: 'Pindah tempat ke Hotel B', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: sudah di tempat itu', source: 'MW17§5', state: 'training_moved', action: { do: 'pindah_tempat' }, allowed: false, answer: 'skipped:TEMPAT_SAMA' },
@@ -199,4 +205,8 @@ export const ROWS: Row[] = [
   { situasi: 'In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif', aksi: 'Pindah ke kelas B', oleh: STAF, hasil: 'Ditolak: aktifkan semester dulu, agar kelas kuliahnya ikut pindah dengan benar', source: 'Q1', state: 'kelas_with_classes_no_term', action: { do: 'pindah_kelas' }, allowed: false, answer: 'NO_ACTIVE_TERM' },
   { situasi: 'In house di kelas A, kelas kuliahnya belum dibuat', aksi: 'Buat kelas kuliah untuk kelas A', oleh: STAF, hasil: 'Kelas kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya', source: 'D5', state: 'kelas_no_classes', action: { do: 'buat_kelas_kuliah' }, allowed: true, to: { kelas: 'A', classes: 'A' } },
   { situasi: 'In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif', aksi: 'Buat kelas kuliah untuk kelas A', oleh: STAF, hasil: 'Ditolak: aktifkan semester dulu', source: 'Q1', state: 'kelas_no_classes_no_term', action: { do: 'buat_kelas_kuliah' }, allowed: false, answer: 'NO_ACTIVE_TERM' },
+  { situasi: 'In house di kelas A, baru kembali dari tempat magang, belum ikut kelas kuliah kelas A semester ini', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Masuk ke kelas kuliah kelas A semester aktif yang belum diikutinya', source: 'MW18§5.5 (W-16)', state: 'kelas_returned', action: { do: 'kelas_classes' }, allowed: true, to: { study: 'in_house', kelas: 'A', classes: 'A' } },
+  { situasi: 'Training', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Ditolak: hanya mahasiswa In house; catat Kembali dari tempat magang dulu', source: 'MW18§5.5 (W-16)', state: 'training', action: { do: 'kelas_classes' }, allowed: false, answer: 'NOT_IN_HOUSE' },
+  { situasi: 'In house tanpa kelas', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Ditolak: pilih kelasnya dulu', source: 'MW18§5.5 (W-16)', state: 'in_house', action: { do: 'kelas_classes' }, allowed: false, answer: 'NO_KELAS' },
+  { situasi: 'In house di kelas A, tidak ada semester aktif', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Ditolak: aktifkan semester dulu', source: 'MW18§5.5 (W-16), Q1', state: 'kelas_no_classes_no_term', action: { do: 'kelas_classes' }, allowed: false, answer: 'NO_ACTIVE_TERM' },
 ]

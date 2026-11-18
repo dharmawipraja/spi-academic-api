@@ -35,12 +35,15 @@ export const magangPlaces = pgTable('magang_places', {
   id: uuid().primaryKey().defaultRandom(),
   magangId: uuid().notNull().references(() => magang.id, { onDelete: 'cascade' }),
   partnerId: uuid().notNull().references(() => partners.id, { onDelete: 'restrict' }),
-  // The day the student started here; null only on the first place of an imported magang (src/db/invariants.ts)
+  // The day the student started here; null only on the first place of an imported magang (magang_places_one_undated
+  // below, and src/db/invariants.ts for the rest)
   startedOn: date({ mode: 'string' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('magang_places_started_floor', sql`${t.startedOn} >= '2000-01-01'`),
   uniqueIndex('magang_places_one_per_day').on(t.magangId, t.startedOn),
+  // The unique day above lets NULLs repeat: at most one undated place per magang
+  uniqueIndex('magang_places_one_undated').on(t.magangId).where(sql`${t.startedOn} is null`),
 ])
 
 // One row per program entry with any magang: its latest magang and that magang's current place. The lists, filters,

@@ -599,9 +599,9 @@ const notInHouse = (status: StudentStatus) => new AppError(400, 'NOT_IN_HOUSE', 
 const noKelas = () => new AppError(400, 'NO_KELAS', 'Mahasiswa ini belum punya kelas. Pilih kelasnya dulu di halaman mahasiswa, lalu coba lagi.')
 
 /**
- * Tambah ke kelas kuliah semester ini (W-16): an In house student joins the kelas kuliah of their kelas that they aren't
- * in yet, from the active semester on, as a kelas move does. For a student back from the tempat magang with classes
- * left. Returns how many were added: none the second time.
+ * Tambah ke kelas kuliah semester ini (W-16): an In house student joins the active semester's kelas kuliah of their kelas
+ * whose course they don't hold that semester yet. For a student back from the tempat magang with classes left. Returns
+ * how many were added: none the second time.
  */
 export async function addKelasClasses(id: string, actor: Actor): Promise<{ added: number }> {
   return db.transaction(async (tx) => {
@@ -613,10 +613,18 @@ export async function addKelasClasses(id: string, actor: Actor): Promise<{ added
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
     if (!open) throw noKelas()
     await lockKelas(tx, [open.cohortId])
-    if (!(await lockActiveTerm(tx))) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu coba lagi.')
-    const { joined } = await moveClasses(tx, id, null, open.cohortId)
-    if (joined) await recordAudit({ actorId: actor.id, action: 'student.classes_added', entityType: 'student', entityId: id, after: { cohortId: open.cohortId, added: joined }, ip: actor.ip }, tx)
-    return { added: joined }
+    const active = await lockActiveTerm(tx)
+    if (!active) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu coba lagi.')
+    const inTerm = eq(classOfferings.termId, active.id)
+    const held = new Set((await tx.select({ courseId: classOfferings.courseId }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+      .where(and(eq(enrollments.studentProfileId, id), inTerm))).map((r) => r.courseId))
+    const join = (await tx.select({ id: classOfferings.id, courseId: classOfferings.courseId }).from(classOfferings).where(and(inTerm, eq(classOfferings.cohortId, open.cohortId))))
+      .filter((o) => !held.has(o.courseId))
+    if (join.length) {
+      await tx.insert(enrollments).values(join.map((o) => ({ studentProfileId: id, offeringId: o.id })))
+      await recordAudit({ actorId: actor.id, action: 'student.classes_added', entityType: 'student', entityId: id, after: { cohortId: open.cohortId, termId: active.id, added: join.length }, ip: actor.ip }, tx)
+    }
+    return { added: join.length }
   })
 }
 

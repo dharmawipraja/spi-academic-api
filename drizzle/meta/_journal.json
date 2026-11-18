@@ -302,6 +302,13 @@
       "when": 1794978316039,
       "tag": "0042_magang_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1794981036623,
+      "tag": "0043_magang_places_one_undated",
+      "breakpoints": true
     }
   ]
 }

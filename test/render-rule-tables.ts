@@ -9,7 +9,7 @@ import type { Action } from './transition-table.ts'
 const SECTION: Record<Action['do'], string> = {
   status: 'Status perkuliahan', sejak: 'Status perkuliahan', perbaiki_status: 'Status perkuliahan', mulai_magang: 'Magang', kembali_magang: 'Magang', pindah_tempat: 'Magang', ganti_pembimbing: 'Magang', pindah_by_dosen: 'Magang', urungkan_magang: 'Magang', perbaiki_magang: 'Magang', upload: 'Lulus (syarat lulus: laporan akhir)', batalkan_lulus: 'Batalkan lulus',
   wisuda: 'Status wisuda', keluarkan: 'Status wisuda', batal_keluar_wisuda: 'Status wisuda', tutup: 'Tutup gelombang', alumni: 'Status alumni',
-  lanjut_program: 'Program', batalkan_lanjut: 'Program', ubah_program: 'Program', pindah_kelas: 'Kelas dan kelas kuliah', buat_kelas_kuliah: 'Kelas dan kelas kuliah',
+  lanjut_program: 'Program', batalkan_lanjut: 'Program', ubah_program: 'Program', pindah_kelas: 'Kelas dan kelas kuliah', buat_kelas_kuliah: 'Kelas dan kelas kuliah', kelas_classes: 'Kelas dan kelas kuliah',
 }
 const ROLE: Record<string, string> = { admin_sistem: 'Admin Sistem', staf_akademik: 'Staf Akademik', dosen: 'Dosen', pimpinan: 'Pimpinan', mahasiswa: 'Mahasiswa', calon_mahasiswa: 'Calon mahasiswa' }
 const cell = (s: string) => s.replace(/\|/g, '/')

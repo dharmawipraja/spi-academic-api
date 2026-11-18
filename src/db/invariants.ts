@@ -52,7 +52,8 @@ export const RULES: Rule[] = [
   { name: 'a period a magang\'s end began that does not start on that magang\'s end day', broken: sql`
     select sp.id from status_periods sp join magang m on m.id = sp.magang_id where sp.status <> 'training' and sp.started_on is distinct from m.ended_on` },
   { name: 'a magang with no place', broken: sql`select m.id from magang m where not exists (select 1 from magang_places pl where pl.magang_id = m.id)` },
-  // Only the import may leave Mulai unknown (Global Constraints): the place it made, the magang's first-made one
+  // Only the import may leave Mulai unknown (Global Constraints): the place it made, the magang's first-made one. The
+  // database allows one undated place per magang (magang_places_one_undated); which one, and on which magang, is held here.
   { name: 'a magang place with no day that is not the first place of an imported magang', broken: sql`
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id
     where pl.started_on is null and (not m.from_import or exists (select 1 from magang_places o where o.magang_id = pl.magang_id and (o.created_at, o.id) < (pl.created_at, pl.id)))` },

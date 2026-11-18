@@ -1063,10 +1063,9 @@ test('every place has a start except the first of an imported magang', async () 
   const imported = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   const [importedMagang] = await magangIds(imported.profileId)
   expect(await brokenRule(RULE)).toBe('pass')
-  // A second undated place is never the first
-  await ownerDb.execute(sql`insert into magang_places (magang_id, partner_id, started_on) values (${importedMagang}, ${(await makePartner('Hotel B')).id}, null)`)
-  expect(await brokenRule(RULE)).toBe('broken')
-  await ownerDb.execute(sql`delete from magang_places where magang_id = ${importedMagang} and partner_id <> ${hotel.id}`)
+  // A second undated place is refused by the database
+  await expect(ownerDb.execute(sql`insert into magang_places (magang_id, partner_id, started_on) values (${importedMagang}, ${(await makePartner('Hotel B')).id}, null)`))
+    .rejects.toMatchObject({ cause: { code: '23505', constraint_name: 'magang_places_one_undated' } })
   expect(await brokenRule(RULE)).toBe('pass')
   // And a magang the app made has every day
   const s = await training('26FBS1002')
@@ -1192,15 +1191,17 @@ test('kelas-classes adds a returned student to this term\'s classes of their kel
   const { hotel, dosen } = await setup()
   const s = await makeStudent({ nim: '26FBS1001', cohortId: kelas.id, statusSince: '2026-08-01' })
   await start({ target: { ids: [s.profileId] }, ojtPartnerId: hotel.id, supervisorId: dosen.id, since: '2026-09-01' }, cookie)
-  // Buat kelas kuliah while the student is away: a Training student isn't put in classes
-  expect((await post('/api/class-offerings/generate', { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] }, cookie)).status).toBe(200)
+  // Buat kelas kuliah while the student is away, for this semester and one made ahead: a Training student isn't put in classes
+  const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  for (const t of [term, next]) expect((await post('/api/class-offerings/generate', { termId: t.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] }, cookie)).status).toBe(200)
   const add = () => post(`/api/students/${s.profileId}/kelas-classes`, undefined, cookie)
-  const enrolled = async () => (await q(sql`select count(*)::int as n from enrollments where student_profile_id = ${s.profileId}`))[0].n
+  const enrolled = async (termId = term.id) => (await q(sql`select count(*)::int as n from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.term_id = ${termId}`))[0].n
   const away = await add()
   expect([away.status, (await away.json()).error]).toEqual([400, { code: 'NOT_IN_HOUSE', message: 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.' }])
   await back([s.profileId], '2026-10-20')
   expect(await (await add()).json()).toEqual({ added: 2 })
-  expect(await enrolled()).toBe(2)
+  // This semester's only: the semester made ahead is left to Buat kelas kuliah
+  expect([await enrolled(), await enrolled(next.id)]).toEqual([2, 0])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.classes_added'))).toMatchObject([{ entityId: s.profileId, after: { added: 2 } }])
   // Once: a second press adds nothing and records nothing
   expect(await (await add()).json()).toEqual({ added: 0 })

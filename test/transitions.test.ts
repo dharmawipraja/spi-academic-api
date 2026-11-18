@@ -46,7 +46,7 @@ async function build(state: State): Promise<Ctx> {
   // In house first, then a Mulai the move and finish rows can go before, as staff record it
   const placed = { statusSince: '2026-08-01' }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
-  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training')
+  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_returned'
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -58,7 +58,7 @@ async function build(state: State): Promise<Ctx> {
     ...base,
     ...(kelas ? { cohortId: kelas.a.id } : {}),
     ...(studying ? placed : {}),
-    ...(state === 'cuti' ? { status: 'cuti' as const } : state === 'keluar' || state === 'keluar_d2_studying' ? { status: 'keluar' as const } : {}),
+    ...(state === 'cuti' || state === 'back_from_cuti' ? { status: 'cuti' as const } : state === 'keluar' || state === 'keluar_d2_studying' ? { status: 'keluar' as const } : {}),
     ...(state === 'imported_training' ? { status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: partnerA.id, supervisorId: own.id } : {}),
     ...(state === 'training_unpaid' ? { outstandingBalance: 500 } : {}),
   })
@@ -67,6 +67,7 @@ async function build(state: State): Promise<Ctx> {
   if (state.startsWith('returned') || state === 'lulus_from_returned') await ok(call(app, 'POST', '/api/magang/return', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'kembali dari tempat magang')
   if (state === 'returned_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state === 'returned_naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
+  if (state === 'back_from_cuti') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'in_house' } }), 'kembali dari cuti')
   if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
   if (state === 'keluar_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
   if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
@@ -75,6 +76,11 @@ async function build(state: State): Promise<Ctx> {
     Object.assign(ctx, { termId: kelas.term.id, kelasA: kelas.a.id, kelasB: kelas.b.id })
     const gen = (cohortId: string) => ok(call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: kelas.term.id, cohorts: [{ cohortId, semester: 1 }] } }), 'buat kelas kuliah')
     if (state.startsWith('kelas_with_classes')) for (const k of [kelas.a, kelas.b]) await gen(k.id)
+    // Kelas A's classes are made while the student is away, so they aren't put in; then they come back
+    if (state === 'kelas_returned') {
+      await gen(kelas.a.id)
+      await ok(call(app, 'POST', '/api/magang/return', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'kembali dari tempat magang')
+    }
     if (state.endsWith('_no_term')) await ok(call(app, 'POST', `/api/terms/${kelas.term.id}/deactivate`, { cookie: staf }), 'nonaktifkan')
   }
   // Upgraded the way staff do it: Lanjut program on the In house D1
@@ -154,6 +160,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'ubah_program': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { level: 'd2' } })
     case 'pindah_kelas': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { cohortId: c.kelasB } })
     case 'buat_kelas_kuliah': return post('/api/class-offerings/generate', { termId: c.termId, cohorts: [{ cohortId: c.kelasA, semester: 1 }] })
+    case 'kelas_classes': return post(`/api/students/${c.profileId}/kelas-classes`)
   }
 }
 

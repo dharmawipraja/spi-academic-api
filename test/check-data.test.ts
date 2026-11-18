@@ -134,7 +134,7 @@ const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string;
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId}`],
   ['a running magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
   ['a magang with no place', 'a magang with no place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
-  ['a second undated place', UNDATED, (m) => sql`insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, null from magang_places where magang_id = ${m.magangId}`],
+  ['an undated place made after the dated first one', UNDATED, (m) => sql`insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, null from magang_places where magang_id = ${m.magangId}`],
   ['an undated first place on a magang the app made', UNDATED, (m) => sql`with made as (update magang set from_import = false where id = ${m.magangId}) update magang_places set started_on = null where magang_id = ${m.magangId}`],
   ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId})
     insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
@@ -162,6 +162,13 @@ test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {
   expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
   await ownerDb.execute(breakIt({ profileId: s.profileId, magangId: m.id, otherId: other.profileId }))
   expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken', count: 1 })
+})
+
+test('the database refuses a second undated place in one magang', async () => {
+  // Made as the import makes it: the first place has no day
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  await expect(ownerDb.execute(sql`insert into magang_places (magang_id, partner_id, started_on) select pl.magang_id, pl.partner_id, null from magang_places pl
+    join magang m on m.id = pl.magang_id where m.student_profile_id = ${s.profileId}`)).rejects.toMatchObject({ cause: { code: '23505', constraint_name: 'magang_places_one_undated' } })
 })
 
 test('a Training profile with no known Sejak and a magang with no known Mulai agree', async () => {
