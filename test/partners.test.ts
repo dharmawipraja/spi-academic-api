@@ -151,5 +151,5 @@ test('two saves of the same name at the same instant leave one Mitra and a 409, 
   const lost = res.find((r) => r.status === 409)!
   expect((await lost.json()).error).toMatchObject({ code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
   // Past the service's check, the database itself refuses (the same index the race lands on)
-  await expect(db.insert(partners).values({ ...mulia, name: 'HOTEL KUTA' })).rejects.toMatchObject({ cause: { constraint_name: 'partners_name_unique' } })
+  await expect(db.insert(partners).values({ name: 'HOTEL KUTA', type: 'hotel', startDate: '2026-01-01', endDate: '2027-12-31' })).rejects.toMatchObject({ cause: { constraint_name: 'partners_name_unique' } })
 })
