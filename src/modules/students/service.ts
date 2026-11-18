@@ -31,7 +31,7 @@ import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
-import { endMagangForStatus, insertMagang } from '../magang/service.ts'
+import { endMagangForStatus, insertMagang, lulusUndoName } from '../magang/service.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
 import { addPeriod, currentPeriod, firstPeriod, fixPeriod, periodsOf, removeLatestPeriod } from './periods.ts'
 import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
@@ -103,9 +103,10 @@ export const StudentSummary = z.object({
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
 
-const statusLocked = (status: StudentStatus) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
+// `undo` names the Urungkan that takes back a Lulus: the step that made it
+const statusLocked = (status: StudentStatus, undo: string) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
   ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
-  : 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Pakai Urungkan unggah laporan bila laporan akhirnya salah unggah.')
+  : `Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai ${undo} dulu.`)
 const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
@@ -677,7 +678,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // Again under the row lock: a sync may have matched the student since the check above, and none can until this commits.
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
       if (keys.includes('nim')) assertNimMovable(student.paidAmount)
-      if (isFinal(cur.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(cur.status)
+      if (isFinal(cur.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(cur.status, await lulusUndoName(tx, id))
       // Training is entered with Mulai magang and left for In house with Kembali dari tempat magang; Cuti and Keluar end the magang (below)
       if (keys.includes('status') && status === 'training') throw useMulaiMagang()
       if (keys.includes('status') && cur.status === 'training' && status === 'in_house') throw useKembaliMagang()

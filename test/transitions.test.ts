@@ -61,7 +61,7 @@ async function build(state: State): Promise<Ctx> {
     ...(kelas ? { cohortId: kelas.a.id } : {}),
     ...(studying ? placed : {}),
     ...(state === 'cuti' || state === 'back_from_cuti' ? { status: 'cuti' as const } : state === 'keluar' || state === 'keluar_d2_studying' ? { status: 'keluar' as const } : {}),
-    ...(state === 'imported_training' ? { status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: partnerA.id, supervisorId: own.id } : {}),
+    ...(state === 'imported_training' || state === 'imported_training_moved' ? { status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: partnerA.id, supervisorId: own.id } : {}),
     ...(state === 'training_unpaid' || waitsForLunas ? { outstandingBalance: 500 } : {}),
   })
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
@@ -72,7 +72,7 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'back_from_cuti') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'in_house' } }), 'kembali dari cuti')
   if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
   if (state === 'keluar_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
-  if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
+  if (state === 'training_moved' || state === 'imported_training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
   if (state === 'training_round_open') ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
   // The laporan before lunas (the upload records Kembali), then kasir's copy shows lunas and a gelombang is open, then Luluskan
   if (waitsForLunas) await ok(upload(staf, s.profileId), 'unggah laporan')
@@ -198,8 +198,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [a.stale ? crypto.randomUUID() : c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
     // The audit row the latest wisuda action on the student returned (closing and Koreksi kehadiran have no Urungkan)
     case 'urungkan_wisuda': {
-      const [log] = await q(sql`select id from audit_logs where entity_type = 'wisuda_record' and entity_id = ${c.candidateId!}
-        and action not in ('graduation.attendance_recorded', 'graduation.attendance_fixed') order by id desc limit 1`)
+      const [log] = a.stale
+        ? await q(sql`select id from audit_logs where action = 'student.lulus' and entity_id = ${c.profileId} order by id desc limit 1`)
+        : await q(sql`select id from audit_logs where entity_type = 'wisuda_record' and entity_id = ${c.candidateId!}
+          and action not in ('graduation.attendance_recorded', 'graduation.attendance_fixed') order by id desc limit 1`)
       return post('/api/graduation-candidates/undo', { auditIds: [String(log.id)] })
     }
     case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`, { hadir: a.hadir ? [c.candidateId] : [] })

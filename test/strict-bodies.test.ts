@@ -46,7 +46,7 @@ for (const [label, method, path, body, role] of cases()) {
   })
 }
 
-test('a student PATCH with Tempat OJT or pembimbing answers 422 and changes nothing', async () => {
+test('a student PATCH with Tempat magang or dosen pembimbing answers 422 and changes nothing', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   const cookie = await cookieFor(app)
   for (const json of [{ ojtPartnerId: id }, { supervisorId: id }, { name: 'Ayu', ojtPartnerId: null }]) {

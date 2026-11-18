@@ -85,7 +85,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
 
     const actions: [number, string, () => Promise<Response | undefined>][] = [
       // Angkatan and No HP are required: now and then one is left out, and the API refuses the student. Most new students
-      // are in kasir already. A Training one comes with its magang (Tempat OJT and pembimbing); any other is refused with them.
+      // are in kasir already. The form takes no Tempat magang or dosen pembimbing (422), and a Training one is refused
+      // (USE_MULAI_MAGANG): Training starts with Mulai magang.
       [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; const nim = `W${seed}X${++n}`
         if (r() < 0.6) fakeKasir.accounts.push({ nim, name: `W${seed}-${n}`, totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 })
         return post('/api/students', {
@@ -136,7 +137,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [3, 'kelas-classes', async () => { const s = pick(await students()); if (!s) return; return post(`/api/students/${s.id}/kelas-classes`) }],
       [4, 'change-supervisor', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/supervisor', { target: { ids }, supervisorId: pick([dosen1, dosen2])!.id }) }],
-      // A form from before the magang records still sends Tempat OJT or pembimbing: refused, nothing changes
+      // A form from before the magang records still sends Tempat magang or dosen pembimbing: refused, nothing changes
       [3, 'stale-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: dosen1.id }) }],
       // Kasir changes a student's figures, lunas half the time (paid up or overpaid; else part paid, no total yet, or the NIM
       // gone), and the sync copies them
@@ -198,7 +199,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const jur = sensible ? s.jurusan_id : pick([fbs, hk])!
         return post(`/api/students/${s.id}/continue`, { level, jurusanId: jur, intakeYear: 2026,
           ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 27 }) }) }],
-      // Batalkan lanjut program: mostly on an In house entry that came through Lanjut program, now and then on any entry
+      // Urungkan lanjut program: mostly on an In house entry that came through Lanjut program, now and then on any entry
       [4, 'cancel-continue', async () => { const all = await students(); const continued = all.filter((s) => s.previous_profile_id && (s.status === 'in_house' || r() < 0.2))
         const s = pick(continued.length && r() < 0.85 ? continued : all); if (!s) return
         return post(`/api/students/${s.id}/cancel-continue`) }],
@@ -217,7 +218,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const rows = Array.from({ length: 1 + int(3) }, () => { const level = pick([...LEVELS])!; const code = pick(['FBS', 'HK'])!; const st = pick(['In house', 'In house', 'Training', 'Cuti', 'Keluar'])!; const i = ++n
           const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': 2026, Program: level.toUpperCase(), Jurusan: code,
             'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '',
-            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat OJT': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
+            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat magang': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
           return STUDENT_COLUMNS.map((c) => byHeader[c.header] ?? '') })
         return upload(app, '/api/students/import', { cookie, file: await sheetFile([STUDENT_COLUMNS.map((c) => c.header), ...rows]) }) }],
       [4, 'bulk-status', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!

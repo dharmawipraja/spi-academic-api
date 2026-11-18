@@ -116,10 +116,11 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  * What the audit reader (Admin Sistem, who has no access to student or wisuda data) doesn't see of each entity type's
  * rows. It fails closed: a type missing here shows no before or after at all, so a new one is private until listed.
  *
- * Whether biaya kuliah was lunas is not hidden (ruling R16): every Lulus means it was, and the order of the rows (a laporan
- * with or without a Lulus after it, a Tidak ikut that Koreksi made Hadir) tells it, so hiding one field of it would only
- * pretend. Hidden are the amounts, the wisuda fee tick and the filters that tell it, the reasons, the NIK, the phone and
- * the laporan file.
+ * Payment facts are hidden wherever hiding works (ruling R16): the amounts, the wisuda fee tick, and the download filters
+ * that would tell who owes today (payment, the wisuda word). Whether biaya kuliah was lunas at a step is shown on the rows
+ * of that step (the upload's outcome, a Lulus, Koreksi's Tidak ikut to Hadir): every Lulus means it was, and the order of
+ * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone and the
+ * laporan file are hidden too.
  */
 const HIDDEN: Record<string, readonly string[]> = {
   student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
@@ -129,8 +130,8 @@ const HIDDEN: Record<string, readonly string[]> = {
   graduation_round: [],
   user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [], partner: [],
 }
-// A wisuda word (Belum bayar, Terdaftar) tells the fee tick, and with a search, whose
-const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['wisuda'], graduation_round: ['word', 'search'] }
+// Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
+const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
 
 export async function listAuditLogs(q: {
   action?: string

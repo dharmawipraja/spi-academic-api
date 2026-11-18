@@ -1038,6 +1038,8 @@ test('Perbaiki is refused once the student is Lulus', async () => {
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
   const res = await fix((await placeIds(uploaded.profileId))[0], { startedOn: '2026-08-02' })
   expect([res.status, (await res.json()).error]).toEqual([409, { code: 'MAGANG_LOCKED', message: 'Mahasiswa ini sudah Lulus, jadi magangnya tidak diubah lagi. Urungkan unggah laporan dulu bila magangnya perlu diperbaiki.' }])
+  // So does the status form's refusal
+  expect((await (await patch(uploaded.profileId, { status: 'cuti', statusReason: 'Sakit' })).json()).error).toEqual({ code: 'STATUS_LOCKED', message: 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai Urungkan unggah laporan dulu.' })
 })
 
 // One owner per date (spec §4): Training's day is the magang's Mulai, so it is fixed there, and moves the period with it

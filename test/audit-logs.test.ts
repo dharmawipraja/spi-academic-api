@@ -78,7 +78,7 @@ test('student rows in the listing leave out the amounts, the NIK, the phone and 
   expect(page.items.filter((i: { action: string }) => i.action === 'student.updated').map((i: { after: unknown }) => i.after)).toContainEqual(expect.objectContaining({ status: 'cuti' }))
 })
 
-test('a download row in the listing leaves out the wisuda filter, which next to a NIM would tell whose wisuda fee is ticked', async () => {
+test('a download row in the listing leaves out the payment and wisuda filters, which next to a NIM would tell who still owes', async () => {
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
   await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id } })
@@ -87,8 +87,7 @@ test('a download row in the listing leaves out the wisuda filter, which next to 
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const page = await (await call(app, 'GET', '/api/audit-logs?action=student.exported', { cookie: admin })).json()
   expect(page.items).toHaveLength(1)
-  // Whether biaya kuliah is lunas is not hidden (see the policy test below), so the payment filter shows
-  expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'] } })
+  expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001' } })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
   expect(stored.after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'], wisuda: ['terdaftar'] } })
 })
@@ -149,10 +148,9 @@ test('a row of an entity type the listing does not know shows no before or after
   ])
 })
 
-// The policy (ruling R16): whether biaya kuliah was lunas can't be hidden from Admin Sistem, because every Lulus means it
-// was, and the order of the rows (a laporan with or without a Lulus after it) shows it. So the listing doesn't pretend:
-// the rows that tell it show as they are. What stays hidden is what no row needs to show: the amounts, the wisuda fee tick
-// and the filters that tell it, the reasons, the NIK, the phone and the laporan file.
+// The policy (ruling R16): payment facts are hidden wherever hiding works (amounts, the wisuda fee tick, the download
+// filters that tell who owes today). Whether biaya kuliah was lunas at a step can't be hidden, because every Lulus means it
+// was and the order of the rows shows it, so the rows of that step show it as they are rather than pretend.
 test('the rows that tell whether biaya kuliah was lunas show it as it is, consistently', async () => {
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const id = crypto.randomUUID()

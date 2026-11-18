@@ -489,7 +489,7 @@ test('the preview says what will happen', async () => {
   expect((await profileOf(owes.profileId)).status).toBe('training')
 })
 
-// Ported from graduation-candidates.test.ts (the upload and Batalkan lulus moved here)
+// Ported from graduation-candidates.test.ts (the upload and Urungkan lulus moved here)
 
 test('uploading again replaces the laporan: file only, and the day it came in stays', async () => {
   await makeRound(OPEN)

@@ -151,7 +151,7 @@ test('still seeds in a month with no cohort in Training', async () => {
   expect(created).toBeGreaterThanOrEqual(110)
 })
 
-test('every Training student gets a demo dosen as pembimbing and a tempat OJT', async () => {
+test('every Training student gets a demo dosen as pembimbing and a Tempat magang', async () => {
   await seedDemo(ownerDb, { now: NOW })
   const rows = await db.select({ status: currentPeriods.status, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
@@ -159,7 +159,7 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
   const training = rows.filter((r) => r.status === 'training')
   expect(training.length).toBeGreaterThan(0)
   expect(training.every((r) => r.ojtPartnerId && r.supervisorId)).toBe(true)
-  // The tempat OJT is one of the demo partners, which are hotels and restaurants with an MoU term
+  // The Tempat magang is one of the demo partners, which are hotels and restaurants with an MoU term
   const mitra = await db.select().from(partners)
   expect(new Set(mitra.map((p) => p.type))).toEqual(new Set(['hotel', 'restaurant']))
   expect(mitra.every((p) => p.endDate > p.startDate && p.mouDriveId === null)).toBe(true)

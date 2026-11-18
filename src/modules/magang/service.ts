@@ -37,7 +37,7 @@ const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'trainin
       : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
 
 /** The Urungkan that takes back this entry's Lulus: the step that made it (ruling R15) */
-async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
+export async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
   const [r] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
   return r?.via === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'
 }

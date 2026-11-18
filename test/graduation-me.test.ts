@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -78,6 +78,9 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   // Cuti after the laporan came in: the laporan is still theirs to see; only before any laporan is there nothing
   expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { status: 'cuti', statusReason: 'Sakit' } })).status).toBe(200)
   expect(await mine(s.cookie)).toEqual(waiting)
+  // An entry left for a later program never shows: the new one has no laporan yet
+  expect((await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: await cookieFor(app), json: await lanjutBody({ level: 'd2' }) })).status).toBe(201)
+  expect(await mine(s.cookie)).toBeNull()
 })
 
 test('a Batal wisuda student is told so, with the reason', async () => {
