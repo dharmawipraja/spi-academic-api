@@ -15,9 +15,9 @@ import type { StudentSummary } from './service.ts'
 // The view lives in schema.ts, where drizzle-kit sees it
 export { currentPeriods }
 
-export type Period = { id: string; seq: number; status: StudentStatus; startedOn: string | null; reason: string | null }
+export type Period = { id: string; seq: number; status: StudentStatus; startedOn: string | null; reason: string | null; magangId: string | null }
 
-const columns = { id: statusPeriods.id, seq: statusPeriods.seq, status: statusPeriods.status, startedOn: statusPeriods.startedOn, reason: statusPeriods.reason }
+const columns = { id: statusPeriods.id, seq: statusPeriods.seq, status: statusPeriods.status, startedOn: statusPeriods.startedOn, reason: statusPeriods.reason, magangId: statusPeriods.magangId }
 const FLOOR = '2000-01-01'
 
 // Names both ends, so staff know which day to pick; `to` null means today
@@ -45,12 +45,12 @@ export async function firstPeriod(tx: DbOrTx, profileId: string, studentId: stri
 }
 
 /**
- * A new current period from `startedOn`, which may be the current one's day but not earlier, and not after today.
- * `magangId` names the magang whose Mulai or end began it.
+ * A new current period from `startedOn`, which may be the current one's day but not earlier, and not after `today` (the
+ * WITA day of a `now` the caller was given). `magangId` names the magang whose Mulai or end began it.
  */
-export async function addPeriod(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magangId?: string | null }): Promise<Period> {
+export async function addPeriod(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magangId?: string | null }, today = witaDate(new Date())): Promise<Period> {
   const [cur] = await tx.select({ ...columns, studentId: statusPeriods.studentId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
-  if (p.startedOn < (cur.startedOn ?? FLOOR) || p.startedOn > witaDate(new Date())) throw periodDate(cur.startedOn, null)
+  if (p.startedOn < (cur.startedOn ?? FLOOR) || p.startedOn > today) throw periodDate(cur.startedOn, null)
   // The old one first: one current period per entry, and one studying entry per student
   await tx.update(statusPeriods).set({ current: false }).where(eq(statusPeriods.id, cur.id))
   const [row] = await tx.insert(statusPeriods)
@@ -97,7 +97,7 @@ export function fixRefusal(p: Row, before: { status: StudentStatus } | undefined
  * moves that magang's end with it. Returns what changed, or null when nothing did.
  */
 export async function fixPeriod(tx: DbOrTx, profileId: string, periodId: string, fix: { startedOn?: string; reason?: string }) {
-  const [p] = await tx.select({ ...columns, magangId: statusPeriods.magangId }).from(statusPeriods).where(and(eq(statusPeriods.id, periodId), eq(statusPeriods.studentProfileId, profileId)))
+  const [p] = await tx.select(columns).from(statusPeriods).where(and(eq(statusPeriods.id, periodId), eq(statusPeriods.studentProfileId, profileId)))
   if (!p) throw periodNotFound()
   const [before] = await tx.select({ status: statusPeriods.status }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.seq, p.seq - 1)))
   const refused = fixRefusal(p, before, await currentPeriod(tx, profileId))

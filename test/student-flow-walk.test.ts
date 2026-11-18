@@ -134,14 +134,20 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const figures = pick([{ totalFee: 1000, paidAmount: 1000 }, { totalFee: 1000, paidAmount: 1000 }, { totalFee: 1000, paidAmount: 250 }, { totalFee: 1000, paidAmount: 1500 }, { totalFee: 0, paidAmount: 300 }, null])
         fakeKasir.accounts = [...fakeKasir.accounts.filter((a) => a.nim !== s.nim), ...(figures ? [{ nim: s.nim, name: 'Kasir', ...figures }] : [])]
         return new Response(null, { status: (await syncKasir()) ? 200 : 503 }) }],
+      // Now and then with a Tanggal kembali, which a Training student's current place may have begun after
       [14, 'upload', async () => { const s = pick(await students()); if (!s) return
         const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'laporan.pdf'))
-        return app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
-      // Mostly a Lulus student, so both ways back (Training with the magang reopened, or In house) are reached
-      [3, 'cancel-lulus', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus') : all); if (!s) return
-        return post('/api/graduation-candidates/cancel-lulus', { studentProfileId: s.id }) }],
-      [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, paymentDeadline: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: pick([null, PAST, FUTURE]), location: null })],
-      [2, 'move-deadline', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { paymentDeadline: r() < 0.5 ? '2099-06-30' : '2020-06-30' }) }],
+        if (r() < 0.3) body.set('returnedOn', pick(['2026-02-01', '2026-03-01'])!)
+        return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
+      [5, 'luluskan', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
+        return post('/api/magang/luluskan', { target: { ids } }) }],
+      // Mostly a Lulus or In house student, so every way back (Training with the magang reopened, In house, Menunggu lunas) is reached
+      [3, 'urungkan-laporan', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus' || x.status === 'in_house') : all); if (!s) return
+        return post('/api/magang/laporan/undo', { studentProfileId: s.id }) }],
+      [3, 'urungkan-lulus', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus') : all); if (!s) return
+        return post('/api/magang/lulus/undo', { studentProfileId: s.id }) }],
+      [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, registrationClosesOn: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: pick([null, PAST, FUTURE]), location: null })],
+      [2, 'move-deadline', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { registrationClosesOn: r() < 0.5 ? '2099-06-30' : '2020-06-30' }) }],
       [2, 'set-ceremony', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: pick([null, PAST, FUTURE]) }) }],
       [16, 'wisuda-action', async () => { const ids = some(await cands()).map((c) => c.id); if (!ids.length) return
         const action = pick(['tandai_bayar', 'tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'tetapkan_wisuda', 'batalkan_wisuda', 'tidak_ikut', 'batalkan_tidak_ikut'])!

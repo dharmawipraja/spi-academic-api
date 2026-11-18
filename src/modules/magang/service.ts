@@ -251,7 +251,8 @@ async function lastStep(tx: DbOrTx, profileId: string) {
   // An ended magang's end is the last step only while the current period is the one that end began, and not an entry's
   // first period (an imported row back from magang), which has no Training period to go back to
   } else if (p.magangId !== m.id || p.seq === 1) step = null
-  else if (m.endedAs === 'kembali') step = p.status === 'in_house' ? 'kembali' : null
+  // With its laporan in, the laporan is the later step (Urungkan unggah laporan)
+  else if (m.endedAs === 'kembali') step = p.status === 'in_house' && !m.laporanDriveId ? 'kembali' : null
   else step = isAway(p.status) ? 'berhenti' : null
   return step ? { step, p, m } : null
 }
@@ -336,6 +337,7 @@ const placeDateOrder = (after: string | null | undefined, before: string | null 
   `Pilih tanggal ${[after && `setelah ${day(after)}`, before && `sebelum ${day(before)}`].filter(Boolean).join(' dan ')}: tempat magang berurutan menurut tanggal mulainya.`)
 const placeAfterEnd = (end: string) => new AppError(400, 'PLACE_DATE_ORDER', `Magang ini berakhir ${day(end)}. Pilih tanggal pada atau sebelum itu, atau perbaiki tanggal berakhirnya dulu.`)
 const samePlace = (side: 'sebelum' | 'sesudah') => new AppError(400, 'TEMPAT_SAMA', `Tempat magang ini sama dengan tempat ${side}nya. Bila pindahnya salah, pakai Urungkan pindah.`)
+const laporanBeforeEnd = (on: string) => new AppError(400, 'LAPORAN_BEFORE_END', `Laporan akhirnya diterima ${day(on)}. Pilih tanggal kembali pada atau sebelum itu.`)
 const notADosen = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
 
 /**
@@ -432,6 +434,7 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
       }
       const last = places.at(-1)!
       if (endedOn && last.startedOn && endedOn < last.startedOn) throw beforePlaceStart({ ...last, startedOn: last.startedOn }, 'yang terakhir')
+      if (endedOn && m.laporanReceivedOn && endedOn > m.laporanReceivedOn) throw laporanBeforeEnd(m.laporanReceivedOn)
       await tx.update(magang).set({ ...(supervisorId && { supervisorId }), ...(endedOn && { endedOn }), updatedAt: new Date() }).where(eq(magang.id, m.id))
       const periods = endedOn ? await movePeriod(tx, m.id, 'end', endedOn) : []
       await recordAudit({

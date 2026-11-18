@@ -121,12 +121,13 @@ const PEMBIMBING = 'Training under a pembimbing who is not an active dosen'
 const SAME_PLACE = 'two consecutive places of one magang at the same Tempat magang'
 const UNDATED = 'a magang place with no day that is not the first place of an imported magang'
 const OVERLAP = 'a magang that starts before the previous magang of its entry ended'
+const LULUS_LAPORAN = 'Lulus whose latest magang has no laporan akhir'
 // Every magang and dosen pembimbing rule, by name: each needs a broken case below
 const MAGANG_RULES = [
-  ONGOING, TRAINING_DAY, END_DAY, PEMBIMBING, SAME_PLACE, UNDATED, OVERLAP,
+  ONGOING, TRAINING_DAY, END_DAY, PEMBIMBING, SAME_PLACE, UNDATED, OVERLAP, LULUS_LAPORAN,
   'a magang with no place',
   'a magang place that starts after its magang\'s ended_on',
-  'a magang or place date after today',
+  'a magang, place or laporan date after today',
 ]
 // The base: a Training student made as the import makes one (from_import), Mulai 1 Sep 2026. `otherId` is a second
 // student, In house with no magang, for the rules that reach across profiles.
@@ -138,7 +139,11 @@ const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string;
   ['an undated first place on a magang the app made', UNDATED, (m) => sql`with made as (update magang set from_import = false where id = ${m.magangId}) update magang_places set started_on = null where magang_id = ${m.magangId}`],
   ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId})
     insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
-  ['a place after today', 'a magang or place date after today', (m) => sql`update magang_places set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where magang_id = ${m.magangId}`],
+  ['a place after today', 'a magang, place or laporan date after today', (m) => sql`update magang_places set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where magang_id = ${m.magangId}`],
+  ['a laporan received after today', 'a magang, place or laporan date after today', (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali',
+    laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
+  ['Lulus on a magang back without its laporan', LULUS_LAPORAN, (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId})
+    update status_periods set status = 'lulus' where student_profile_id = ${m.profileId} and current`],
   ['a Training Sejak that is not its first place\'s day', TRAINING_DAY, (m) => sql`update status_periods set started_on = '2026-09-02' where student_profile_id = ${m.profileId} and current`],
   ['a Training Sejak with an unknown Mulai', TRAINING_DAY, (m) => sql`update magang_places set started_on = null where magang_id = ${m.magangId}`],
   ['a Training period with no magang', TRAINING_DAY, (m) => sql`update status_periods set magang_id = null where student_profile_id = ${m.profileId} and current`],
@@ -169,6 +174,22 @@ test('the database refuses a second undated place in one magang', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   await expect(ownerDb.execute(sql`insert into magang_places (magang_id, partner_id, started_on) select pl.magang_id, pl.partner_id, null from magang_places pl
     join magang m on m.id = pl.magang_id where m.student_profile_id = ${s.profileId}`)).rejects.toMatchObject({ cause: { code: '23505', constraint_name: 'magang_places_one_undated' } })
+})
+
+// The laporan's own rules are table checks: a laporan whole or absent, only on a magang back from Kembali, not before
+// that end, and "ended by the laporan" only with one. The invariant on Kembali is kept for the nightly run.
+test('the database keeps the laporan whole, on a magang back from Kembali, not before its end', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  const laporan = sql`laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = '2026-10-05'`
+  const cases: [ReturnType<typeof sql>, string][] = [
+    [sql`update magang set ${laporan} where student_profile_id = ${s.profileId}`, 'magang_laporan_kembali'],
+    [sql`update magang set ended_on = '2026-10-01', ended_as = 'berhenti', ${laporan} where student_profile_id = ${s.profileId}`, 'magang_laporan_kembali'],
+    [sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', laporan_drive_id = 'drive-x' where student_profile_id = ${s.profileId}`, 'magang_laporan_whole'],
+    [sql`update magang set ended_on = '2026-10-10', ended_as = 'kembali', ${laporan} where student_profile_id = ${s.profileId}`, 'magang_laporan_after_end'],
+    [sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', ended_by_laporan = true where student_profile_id = ${s.profileId}`, 'magang_ended_by_laporan'],
+  ]
+  for (const [statement, constraint] of cases) await expect(ownerDb.execute(statement), constraint).rejects.toMatchObject({ cause: { code: '23514', constraint_name: constraint } })
+  expect((await checkData(ownerDb, RULES.filter((r) => r.name === 'a laporan akhir on a magang that did not end Kembali')))[0].status).toBe('pass')
 })
 
 test('a Training profile with no known Sejak and a magang with no known Mulai agree', async () => {

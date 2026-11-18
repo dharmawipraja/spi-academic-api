@@ -5,8 +5,9 @@ import { currentPeriods } from '../students/schema.ts'
 import { latestMagang } from './schema.ts'
 
 // The Magang page's lists, worked out from the latest magang and the current period: Belum magang (In house with no
-// magang, or the latest ended Berhenti), Sedang magang (Training) and Menunggu laporan (In house, the latest ended Kembali)
-export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan'] as const
+// magang, or the latest ended Berhenti), Sedang magang (Training), Menunggu laporan (In house, the latest ended Kembali)
+// and Menunggu lunas (as Menunggu laporan, with the laporan in: waiting for biaya kuliah lunas and Luluskan)
+export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan', 'menunggu_lunas'] as const
 export const MagangState = z.enum(MAGANG_STATES).openapi('MagangState')
 export type MagangState = z.infer<typeof MagangState>
 
@@ -18,4 +19,5 @@ export type MagangUndoStep = z.infer<typeof MagangUndoStep>
 // because a bound value would break a GROUP BY on it (as wisudaStatusSql). The query joins currentPeriods and latestMagang (filter.ts).
 export const magangStateSql: SQL<string | null> = sql<string | null>`case ${currentPeriods.status}
   when 'training' then 'sedang'
-  when 'in_house' then case when ${latestMagang.endedAs} = 'kembali' then 'menunggu_laporan' else 'belum' end end`
+  when 'in_house' then case when ${latestMagang.endedAs} is distinct from 'kembali' then 'belum'
+    when ${latestMagang.laporanDriveId} is null then 'menunggu_laporan' else 'menunggu_lunas' end end`

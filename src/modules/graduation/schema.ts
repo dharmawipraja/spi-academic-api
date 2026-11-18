@@ -13,8 +13,8 @@ export const roundOutcomeEnum = pgEnum('graduation_outcome', ['sudah_diwisuda', 
 export const graduationRounds = pgTable('graduation_rounds', {
   id: uuid().primaryKey().defaultRandom(),
   name: text().notNull().unique(),
-  // A WITA calendar date: the round takes new students until the end of this day
-  paymentDeadline: date({ mode: 'string' }).notNull(),
+  // Pendaftaran tutup, a WITA day: a laporan received on or before it joins this gelombang; students see it as the pay-by date
+  registrationClosesOn: date({ mode: 'string' }).notNull(),
   // Shown to students under "Bayar biaya wisuda": amount, bank account
   paymentInstructions: text().notNull(),
   ceremonyAt: timestamp({ withTimezone: true }),
@@ -26,15 +26,11 @@ export const graduationRounds = pgTable('graduation_rounds', {
   uniqueIndex('graduation_rounds_one_open').on(sql`(true)`).where(sql`${t.closedAt} is null`),
 ])
 
-// One per student profile (NIM): the laporan, the fee tick and where the student stands. The fee tick carries over rounds.
+// One per Lulus program entry: the fee tick and where the student stands (the laporan is on the magang). The fee tick
+// carries over rounds.
 export const graduationCandidates = pgTable('graduation_candidates', {
   id: uuid().primaryKey().defaultRandom(),
   studentProfileId: uuid().notNull().unique().references(() => studentProfiles.id, { onDelete: 'restrict' }),
-  // The laporan lives in Google Drive; only what finds it is kept here
-  laporanDriveId: text().notNull(),
-  laporanName: text().notNull(),
-  laporanUploadedAt: timestamp({ withTimezone: true }).notNull(),
-  laporanUploadedById: uuid().references(() => users.id, { onDelete: 'set null' }),
   feePaidAt: timestamp({ withTimezone: true }),
   feePaidById: uuid().references(() => users.id, { onDelete: 'set null' }),
   // Null: waiting for the next round (calon), or taken out of wisuda (dikeluarkan)

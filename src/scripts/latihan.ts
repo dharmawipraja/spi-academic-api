@@ -197,10 +197,10 @@ async function seedScenario(db: Db) {
   await kembali(tari, 7)
 
   // A gelombang whose ceremony has passed: settle everyone, then close it
-  const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', paymentDeadline: ago(12), paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 5 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
+  const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', registrationClosesOn: ago(12), paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 5 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
   const feeDay = new Date(Date.now() - 16 * 86_400_000)
-  // Training, then the laporan: the same placement an upload makes. The laporan ended their magang, so Batalkan lulus takes them back to Training.
-  const graduate = async (s: S, wisuda: { round: { id: string; paymentDeadline: string }; uploadedAgo?: number; fee?: boolean; status?: 'wisuda' | 'sudah_diwisuda'; alumniSince?: string }) => {
+  // Training, then the laporan: the same placement an upload makes. The laporan ended their magang, so Urungkan unggah laporan takes them back to Training.
+  const graduate = async (s: S, wisuda: { round: { id: string; registrationClosesOn: string }; uploadedAgo?: number; fee?: boolean; status?: 'wisuda' | 'sudah_diwisuda'; alumniSince?: string }) => {
     const id = await student(s)
     const uploadedAgo = wisuda.uploadedAgo ?? 28
     await mulai(id, 0, uploadedAgo + 120)
@@ -210,7 +210,7 @@ async function seedScenario(db: Db) {
       alumni: wisuda.alumniSince ? { status: 'alumni', since: wisuda.alumniSince, workplace: null } : undefined,
     })
   }
-  const open = { id: round.id, paymentDeadline: ago(12) }
+  const open = { id: round.id, registrationClosesOn: ago(12) }
   await graduate({ nim: '25FBP1001', name: 'Yoga Pradana', gender: 'l', code: 'FBP', year: 2025 }, { round: open })
   await graduate({ nim: '25FBP1002', name: 'Nanda Permata', gender: 'p', code: 'FBP', year: 2025 }, { round: open })
   await graduate({ nim: '25FBP1003', name: 'Agung Prasetya', gender: 'l', code: 'FBP', year: 2025 }, { round: open, fee: true })
@@ -219,8 +219,8 @@ async function seedScenario(db: Db) {
 
   // Last year's graduates, already Alumni
   const oldDeadline = ago(377)
-  const [old] = await db.insert(graduationRounds).values({ name: 'Gelombang 2025', paymentDeadline: oldDeadline, paymentInstructions: 'Transfer ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 342 * 86_400_000), location: 'Aula SPI', closedAt: new Date(Date.now() - 341 * 86_400_000) }).returning({ id: graduationRounds.id })
-  const closed = { round: { id: old.id, paymentDeadline: oldDeadline }, uploadedAgo: 398, status: 'sudah_diwisuda' as const, alumniSince: ago(341) }
+  const [old] = await db.insert(graduationRounds).values({ name: 'Gelombang 2025', registrationClosesOn: oldDeadline, paymentInstructions: 'Transfer ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 342 * 86_400_000), location: 'Aula SPI', closedAt: new Date(Date.now() - 341 * 86_400_000) }).returning({ id: graduationRounds.id })
+  const closed = { round: { id: old.id, registrationClosesOn: oldDeadline }, uploadedAgo: 398, status: 'sudah_diwisuda' as const, alumniSince: ago(341) }
   await graduate({ nim: '24FBS1001', name: 'Sari Wulandari', gender: 'p', code: 'FBS', year: 2024 }, closed)
   await graduate({ nim: '24HK1001', name: 'Bayu Nugraha', gender: 'l', code: 'HK', year: 2024 }, closed)
 }

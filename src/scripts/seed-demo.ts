@@ -190,7 +190,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const [round] = await tx
       .insert(graduationRounds)
       .values({
-        name: DEMO_ROUND, paymentDeadline: roundDeadline, paymentInstructions: 'Contoh: transfer ke rekening demo',
+        name: DEMO_ROUND, registrationClosesOn: roundDeadline, paymentInstructions: 'Contoh: transfer ke rekening demo',
         ceremonyAt: new Date(now - 60 * 86_400_000), location: 'Aula Kampus (demo)', closedAt: new Date(now - 45 * 86_400_000),
       })
       .returning({ id: graduationRounds.id })
@@ -244,7 +244,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
             }
             magangLater.push(async () => {
               await began(profile.id, { ...input, since: daysBefore(lulusOn, 90) })
-              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, round: { id: round.id, paymentDeadline: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, status: 'sudah_diwisuda', feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
+              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, round: { id: round.id, registrationClosesOn: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, status: 'sudah_diwisuda', feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
             })
           }
           created++

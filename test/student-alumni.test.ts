@@ -65,12 +65,12 @@ test('the workplace goes with Landbase and Onboard, and only Staf Akademik may s
   expect((await one(s.profileId)).alumni).toBeNull()
 })
 
-test('a Status alumni set by a wrong click can be taken away again, which frees Batalkan lulus', async () => {
+test('a Status alumni set by a wrong click can be taken away again, which frees Urungkan lulus', async () => {
   const s = await makeStudent({ nim: '24FBS1001', name: 'Ayu', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner('Hotel B')).id, supervisorId: (await makeDosen()).id })
   await makeCandidate({ profileId: s.profileId })
   const target = { ids: [s.profileId] }
   await post({ target, alumniStatus: 'landbase', workplace: 'Hotel A', since: '2026-01-05' })
-  const cancel = async () => call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
+  const cancel = async () => call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
   expect((await cancel()).status).toBe(409)
 
   const clear = { target, alumniStatus: null, workplace: null, since: null }

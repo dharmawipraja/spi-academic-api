@@ -1,10 +1,14 @@
+import type { MiddlewareHandler } from 'hono'
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { StatusSince } from '../../lib/fields.ts'
+import { uploadLimit } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
+import type { AppEnv } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { BulkTarget } from '../students/bulk.ts'
+import { LaporanPreview, LaporanResult, LaporanUndoBody, luluskan, previewLaporan, undoLaporan, undoLulus, uploadLaporan } from './laporan.ts'
 import { MagangBulkResult, changeSupervisor, fixMagang, fixMagangPlace, moveMagang, returnMagang, startMagang, undoMagangStep } from './service.ts'
 import { MagangUndoStep } from './state.ts'
 
@@ -61,13 +65,98 @@ export const MagangPlaceFix = z.object({
 
 // Perbaiki a magang that has ended: only the fields sent change
 export const MagangFix = z.object({
-  // Kembali or Berhenti: not before the last place began
+  // Kembali or Berhenti: not before the last place began, nor after the day its laporan came in
   endedOn: StatusSince.optional(),
   // Any dosen, switched off since or not; a running magang's dosen changes only through Ganti dosen pembimbing
   supervisorId: z.uuid().optional(),
 }).strict().openapi('MagangFix')
 
+// Luluskan: In house students whose laporan is in, once biaya kuliah is lunas (the Menunggu lunas list)
+export const MagangLuluskanBody = z.object({ target: BulkTarget }).strict().openapi('MagangLuluskanBody')
+
+const LaporanForm = z.object({
+  studentProfileId: z.uuid(),
+  file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }),
+  // Tanggal kembali, for a Training student only: the day the magang ends as Kembali; today when left out
+  returnedOn: StatusSince.optional(),
+})
+
 const common = { tags: ['magang'], security, middleware: allow('staf_akademik') }
+
+const laporanPreviewRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/laporan/preview',
+  request: { query: z.object({ studentProfileId: z.uuid() }) },
+  responses: {
+    200: { content: json(LaporanPreview), description: 'Apa yang terjadi bila laporan akhir mahasiswa ini diunggah sekarang, dibaca seperti unggahannya membacanya (kasir lebih dulu)' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+const laporanRoute = createRoute({
+  ...common,
+  middleware: [...allow('staf_akademik'), uploadLimit] as MiddlewareHandler<AppEnv>[],
+  method: 'post',
+  path: '/laporan',
+  request: { body: { content: { 'multipart/form-data': { schema: LaporanForm } }, required: true } },
+  responses: {
+    200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Training sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
+    ...authErrors,
+    400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START)'),
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)'),
+    413: errors('File lebih dari 10 MB'),
+    415: errors('Laporan harus berupa PDF'),
+    422: errors('Data tidak valid'),
+    502: errors('Google Drive tidak bisa dihubungi'),
+    503: errors('Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh'),
+  },
+})
+
+const luluskanRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/luluskan',
+  request: { body: { content: json(MagangLuluskanBody), required: true } },
+  responses: {
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE)' },
+    ...authErrors,
+    422: errors('Data tidak valid'),
+  },
+})
+
+const laporanUndoRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/laporan/undo',
+  request: { body: { content: json(LaporanUndoBody), required: true } },
+  responses: {
+    204: { description: 'Urungkan unggah laporan: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai)' },
+    ...authErrors,
+    400: errors('Dosen pembimbing magang yang dibuka lagi sudah tidak aktif (NOT_A_LECTURER)'),
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; langkah terakhirnya lain (LANGKAH_BERUBAH); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+const lulusUndoRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/lulus/undo',
+  request: { body: { content: json(LaporanUndoBody), required: true } },
+  responses: {
+    204: { description: 'Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dibuat unggah laporan (USE_URUNGKAN_LAPORAN)'),
+    422: errors('Data tidak valid'),
+  },
+})
 
 const startRoute = createRoute({
   ...common,
@@ -157,7 +246,7 @@ const fixRoute = createRoute({
   request: { params: IdParam, body: { content: json(MagangFix), required: true } },
   responses: {
     204: { description: 'Magang yang sudah berakhir diperbaiki; tanggal status yang dimulai oleh akhir magang itu ikut berubah' },
-    400: errors('Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER)'),
+    400: errors('Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START) atau setelah laporannya diterima (LAPORAN_BEFORE_END); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER)'),
     ...authErrors,
     404: errors('Magang tidak ditemukan'),
     409: errors('Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED)'),
@@ -179,6 +268,17 @@ const supervisedMoveRoute = createRoute({
 })
 
 export const magangRoutes = createRouter()
+  .openapi(laporanPreviewRoute, async (c) => c.json(await previewLaporan(c.req.valid('query').studentProfileId), 200))
+  .openapi(laporanRoute, async (c) => c.json(await uploadLaporan(c.req.valid('form'), actorOf(c)), 200))
+  .openapi(luluskanRoute, async (c) => c.json(await luluskan(c.req.valid('json').target, actorOf(c)), 200))
+  .openapi(laporanUndoRoute, async (c) => {
+    await undoLaporan(c.req.valid('json'), actorOf(c))
+    return c.body(null, 204)
+  })
+  .openapi(lulusUndoRoute, async (c) => {
+    await undoLulus(c.req.valid('json'), actorOf(c))
+    return c.body(null, 204)
+  })
   .openapi(startRoute, async (c) => {
     const { target, ...input } = c.req.valid('json')
     return c.json(await startMagang(target, input, actorOf(c)), 200)

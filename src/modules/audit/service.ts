@@ -53,8 +53,8 @@ export type AuditAction =
   | 'graduation.round_created'
   | 'graduation.round_updated'
   | 'graduation.round_closed'
-  | 'graduation.laporan_uploaded'
-  | 'student.lulus_cancelled'
+  | 'student.lulus'
+  | 'student.lulus_undone'
   | 'student.alumni_updated'
   | 'magang.started'
   | 'magang.returned'
@@ -62,6 +62,8 @@ export type AuditAction =
   | 'magang.supervisor_changed'
   | 'magang.undone'
   | 'magang.fixed'
+  | 'magang.laporan_uploaded'
+  | 'magang.laporan_undone'
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'
@@ -107,7 +109,8 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 
 // `from` and `to` are WITA days (YYYY-MM-DD), `to` inclusive
 const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
+  // outcome: what a laporan upload did, which says whether biaya kuliah was lunas
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', 'outcome'],
   // The NIM too: an action named graduation.fee_paid or graduation.wisuda_set next to it would tell who paid
   graduation_candidate: ['reason', 'feePaid', 'feePaidAt', 'feePaidById', 'driveId', 'name', 'nim'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below

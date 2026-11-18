@@ -3,7 +3,6 @@ import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { graduationCandidates } from '../src/modules/graduation/schema.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, makeStudent, profileOf } from './helpers.ts'
@@ -11,7 +10,7 @@ import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
-const OPEN = { paymentDeadline: '2099-03-31' }
+const OPEN = { registrationClosesOn: '2099-03-31' }
 let nim = 1000
 // A student in the round; by default biaya kuliah is lunas (Total bayar 20 juta, nothing left) and the fee isn't ticked
 const candidate = async (opts: { roundId: string | null; name?: string; totalFee?: number | null; owes?: number; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut' | 'sudah_diwisuda'; reason?: string }) => {
@@ -106,7 +105,7 @@ test('the fee tick stays and Status perkuliahan never changes', async () => {
   expect((await profileOf(c.studentProfileId)).status).toBe('lulus')
 })
 
-test('Keluarkan dari wisuda takes the student out, and a new laporan brings them back', async () => {
+test('Keluarkan dari wisuda takes the student out of the round', async () => {
   const round = await makeRound(OPEN)
   const c = await candidate({ roundId: round.id, feePaid: true })
   const cookie = await cookieFor(app)
@@ -114,11 +113,7 @@ test('Keluarkan dari wisuda takes the student out, and a new laporan brings them
   expect((await remove(c.id, { reason: '' })).status).toBe(422)
   expect((await remove(c.id, { reason: 'Laporan salah orang' })).status).toBe(204)
   expect(await row(c.id)).toMatchObject({ status: 'dikeluarkan', roundId: null, reason: 'Laporan salah orang' })
-
-  const staff = await createUser({ roles: ['staf_akademik'] })
-  const back = await uploadLaporan({ studentProfileId: c.studentProfileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })
-  expect(back).toMatchObject({ id: c.id, status: 'sudah_bayar', reason: null })
-  expect((await row(c.id)).removedFromRoundId).toBeNull()
+  expect((await row(c.id)).removedFromRoundId).toBe(round.id)
 
   const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
   const done = await candidate({ roundId: closed.id, status: 'sudah_diwisuda' })
@@ -139,7 +134,7 @@ const restore = async (studentProfileId: string, role: 'staf_akademik' | 'pimpin
 
 test('Batalkan keluar wisuda puts the student back in the open round as Bisa wisuda, fee tick kept', async () => {
   // Past its deadline: someone taken out by a wrong click still belongs to this round
-  const round = await makeRound({ paymentDeadline: '2020-01-31' })
+  const round = await makeRound({ registrationClosesOn: '2020-01-31' })
   const c = await candidate({ roundId: round.id, feePaid: true })
   await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
   expect((await restore(c.studentProfileId, 'pimpinan')).status).toBe(403)
@@ -156,7 +151,7 @@ test('Batalkan keluar wisuda puts the student back in the open round as Bisa wis
 
 test('Batalkan keluar wisuda puts a student who was waiting back on the waiting list, not into a round past its deadline', async () => {
   // Uploaded after the deadline, so waiting; taken out by a wrong click; the round is still open but its deadline has passed
-  await makeRound({ paymentDeadline: '2020-01-31' })
+  await makeRound({ registrationClosesOn: '2020-01-31' })
   const c = await candidate({ roundId: null })
   await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
   expect((await restore(c.studentProfileId)).status).toBe(204)
@@ -172,7 +167,7 @@ test('Batalkan keluar wisuda puts a waiting student into an open round that stil
 })
 
 test('Keluarkan dari wisuda remembers the round the student was in, and Batalkan forgets it', async () => {
-  const round = await makeRound({ paymentDeadline: '2020-01-31' })
+  const round = await makeRound({ registrationClosesOn: '2020-01-31' })
   const c = await candidate({ roundId: round.id })
   await call(app, 'POST', `/api/graduation-candidates/${c.id}/remove`, { cookie: await cookieFor(app), json: { reason: 'Salah klik' } })
   expect(await row(c.id)).toMatchObject({ status: 'dikeluarkan', roundId: null, removedFromRoundId: round.id })

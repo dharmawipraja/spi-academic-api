@@ -3,7 +3,8 @@
 // Sources: D5 = spi-campus-system-design.md §5 (roles); M = the owner's Magang decision of 2026-11-08 (a dosen changes
 // only the Tempat magang of their own Training students); P1 = the owner on 2026-11-12 (phase 1 is Staf Akademik only, no
 // Staf Keuangan, student logins later); MW17 = 2026-11-17-magang-wisuda-redesign-design.md (the magang actions are Staf
-// Akademik's); MW18 = 2026-11-18-magang-wisuda-v2-design.md.
+// Akademik's); MW18 = 2026-11-18-magang-wisuda-v2-design.md; V2 = the same 2026-11-18 design, for the laporan, Luluskan
+// and their Urungkan (§5.2).
 import type { Role } from '../src/types.ts'
 
 export type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
@@ -70,8 +71,10 @@ export const PERMISSIONS: Permission[] = [
   { op: 'PATCH /api/magang/{id}', label: 'Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing)', roles: STAF, source: 'MW18§5.2' },
   { op: 'POST /api/me/supervised-students/move', label: 'Dosen memindahkan tempat magang mahasiswa bimbingannya', roles: ['dosen'], source: 'M, MW17' },
 
-  { op: 'POST /api/graduation-candidates', label: 'Unggah laporan akhir (menjadi Lulus)', roles: STAF, source: 'D5, P1' },
-  { op: 'POST /api/graduation-candidates/cancel-lulus', label: 'Batalkan lulus', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/magang/laporan', label: 'Unggah laporan akhir (Lulus bila biaya kuliah lunas)', roles: STAF, source: 'V2§5.2' },
+  { op: 'POST /api/magang/luluskan', label: 'Luluskan', roles: STAF, source: 'V2§5.2' },
+  { op: 'POST /api/magang/laporan/undo', label: 'Urungkan unggah laporan', roles: STAF, source: 'V2§5.2' },
+  { op: 'POST /api/magang/lulus/undo', label: 'Urungkan lulus', roles: STAF, source: 'V2§5.2' },
   { op: 'POST /api/graduation-candidates/actions', label: 'Tindakan wisuda (bayar, wisuda, tidak ikut)', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/graduation-candidates/{id}/remove', label: 'Keluarkan dari wisuda', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/graduation-candidates/cancel-removal', label: 'Batalkan keluar wisuda', roles: STAF, source: 'D5, P1' },

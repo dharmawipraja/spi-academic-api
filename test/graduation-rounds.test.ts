@@ -4,13 +4,13 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { graduationCandidates } from '../src/modules/graduation/schema.ts'
-import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
+import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { listRounds, updateRound } from '../src/modules/graduation/rounds.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
-const body = { name: 'Gelombang 1 · 2027', paymentDeadline: '2027-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali', ceremonyAt: null, location: null }
+const body = { name: 'Gelombang 1 · 2027', registrationClosesOn: '2027-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali', ceremonyAt: null, location: null }
 const create = async (json: object = body) => call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json })
 const patch = async (id: string, json: object) => call(app, 'PATCH', `/api/graduation-rounds/${id}`, { cookie: await cookieFor(app), json })
 
@@ -54,7 +54,7 @@ test('creating a round brings in everyone waiting, but not those taken out of wi
 
 test('the phase follows the payment deadline in WITA', async () => {
   await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
-  await makeRound({ paymentDeadline: '2027-03-31' })
+  await makeRound({ registrationClosesOn: '2027-03-31' })
   const phases = async (iso: string) => (await listRounds(new Date(iso))).rounds.map((r) => [r.name, r.phase])
   expect(await phases('2027-03-31T15:59:00Z')).toEqual([['Gelombang 1 · 2027', 'pendaftaran'], ['Gelombang 2 · 2026', 'selesai']]) // 23:59 WITA
   expect((await phases('2027-03-31T16:00:00Z'))[0][1]).toBe('menunggu_wisuda') // 00:00 WITA the next day
@@ -71,7 +71,7 @@ test('staff fill in the date and location later; a closed round keeps its deadli
   const fixed = await patch(closed.id, { name: 'Gelombang II · 2026', ceremonyAt: '2026-06-13T01:00:00.000Z', location: 'Tempat lain' })
   expect(fixed.status).toBe(200)
   expect(await fixed.json()).toMatchObject({ name: 'Gelombang II · 2026', ceremonyAt: '2026-06-13T01:00:00.000Z', location: 'Tempat lain' })
-  for (const json of [{ paymentDeadline: '2099-01-01' }, { paymentInstructions: 'Lain' }]) {
+  for (const json of [{ registrationClosesOn: '2099-01-01' }, { paymentInstructions: 'Lain' }]) {
     const refused = await patch(closed.id, json)
     expect(refused.status).toBe(409)
     expect((await refused.json()).error.code).toBe('ROUND_CLOSED')
@@ -83,19 +83,19 @@ test.each(['pimpinan', 'admin_sistem', 'mahasiswa'] as const)('%s cannot see rou
   expect((await call(app, 'GET', '/api/graduation-rounds', { cookie: await cookieFor(app, role) })).status).toBe(403)
 })
 
-test('moving the deadline later brings in students who uploaded after the old one', async () => {
-  const round = await makeRound({ paymentDeadline: '2026-03-31' })
+test('moving Pendaftaran tutup later brings in students whose laporan came after the old one', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-03-31' })
   // Training with its magang, which the laporan ends
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   const staff = await createUser({ roles: ['staf_akademik'] })
   const actor = { id: staff.id, ip: null }
   const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))
-  expect(late.status).toBe('menunggu')
-  // A new deadline that has also passed changes nothing
-  expect((await updateRound(round.id, { paymentDeadline: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
+  expect(late.outcome).toBe('lulus_menunggu')
+  // A new Pendaftaran tutup that has also passed changes nothing
+  expect((await updateRound(round.id, { registrationClosesOn: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
   expect((await db.select().from(graduationCandidates))[0].roundId).toBeNull()
   // Staff are told how many came in, and the audit row keeps the count
-  expect((await updateRound(round.id, { paymentDeadline: '2026-04-15' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(1)
+  expect((await updateRound(round.id, { registrationClosesOn: '2026-04-15' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(1)
   expect((await db.select().from(graduationCandidates))[0].roundId).toBe(round.id)
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))
   expect(logs.map((l) => (l.after as { joined?: number }).joined).sort()).toEqual([0, 1])

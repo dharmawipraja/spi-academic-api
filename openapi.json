@@ -1019,7 +1019,10 @@
             ]
           },
           "laporan": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "properties": {
               "driveId": {
                 "type": "string"
@@ -1030,7 +1033,7 @@
               "url": {
                 "type": "string"
               },
-              "uploadedAt": {
+              "receivedOn": {
                 "type": "string"
               }
             },
@@ -1038,7 +1041,7 @@
               "driveId",
               "name",
               "url",
-              "uploadedAt"
+              "receivedOn"
             ]
           },
           "tuition": {
@@ -1306,7 +1309,7 @@
             "minLength": 1,
             "maxLength": 100
           },
-          "paymentDeadline": {
+          "registrationClosesOn": {
             "type": "string",
             "format": "date"
           },
@@ -1333,7 +1336,7 @@
         },
         "required": [
           "name",
-          "paymentDeadline",
+          "registrationClosesOn",
           "paymentInstructions",
           "ceremonyAt",
           "location"
@@ -1575,6 +1578,65 @@
           "active"
         ]
       },
+      "LaporanPreview": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LaporanResult"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "needsReturnDate": {
+                "type": "boolean"
+              },
+              "kasirSyncedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "needsReturnDate",
+              "kasirSyncedAt"
+            ]
+          }
+        ]
+      },
+      "LaporanOutcome": {
+        "type": "string",
+        "enum": [
+          "lulus_gelombang",
+          "lulus_menunggu",
+          "belum_lunas",
+          "ganti_file"
+        ]
+      },
+      "LaporanResult": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/LaporanOutcome"
+          },
+          "roundName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sisa": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "roundName",
+          "sisa"
+        ]
+      },
       "MagangBulkResult": {
         "type": "object",
         "properties": {
@@ -1627,7 +1689,7 @@
           "message"
         ]
       },
-      "MagangStartBody": {
+      "MagangLuluskanBody": {
         "type": "object",
         "properties": {
           "target": {
@@ -1663,24 +1725,10 @@
                 "additionalProperties": false
               }
             ]
-          },
-          "ojtPartnerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "supervisorId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "since": {
-            "type": "string",
-            "format": "date"
           }
         },
         "required": [
-          "target",
-          "ojtPartnerId",
-          "supervisorId"
+          "target"
         ],
         "additionalProperties": false
       },
@@ -1837,8 +1885,79 @@
         "enum": [
           "belum",
           "sedang",
-          "menunggu_laporan"
+          "menunggu_laporan",
+          "menunggu_lunas"
         ]
+      },
+      "LaporanUndoBody": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "studentProfileId"
+        ],
+        "additionalProperties": false
+      },
+      "MagangStartBody": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 2000
+                  }
+                },
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "$ref": "#/components/schemas/StudentFilter"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "ojtPartnerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "supervisorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "target",
+          "ojtPartnerId",
+          "supervisorId"
+        ],
+        "additionalProperties": false
       },
       "MagangReturnBody": {
         "type": "object",
@@ -2181,8 +2300,11 @@
               "null"
             ]
           },
-          "laporanUploadedAt": {
-            "type": "string"
+          "laporanReceivedOn": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "tuition": {
             "type": "object",
@@ -2221,7 +2343,7 @@
               "name": {
                 "type": "string"
               },
-              "paymentDeadline": {
+              "registrationClosesOn": {
                 "type": "string"
               },
               "paymentInstructions": {
@@ -2242,7 +2364,7 @@
             },
             "required": [
               "name",
-              "paymentDeadline",
+              "registrationClosesOn",
               "paymentInstructions",
               "ceremonyAt",
               "location"
@@ -2252,7 +2374,7 @@
         "required": [
           "status",
           "reason",
-          "laporanUploadedAt",
+          "laporanReceivedOn",
           "tuition",
           "feePaid",
           "round"
@@ -2853,6 +2975,28 @@
                   "string",
                   "null"
                 ]
+              },
+              "laporan": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "receivedOn": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "receivedOn"
+                ]
               }
             },
             "required": [
@@ -2860,7 +3004,8 @@
               "startedOn",
               "endedOn",
               "endedAs",
-              "placeSince"
+              "placeSince",
+              "laporan"
             ]
           },
           "isActive": {
@@ -3009,25 +3154,6 @@
                     "reason"
                   ]
                 }
-              },
-              "laporan": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "url": {
-                    "type": "string"
-                  },
-                  "uploadedAt": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "name",
-                  "url",
-                  "uploadedAt"
-                ]
               }
             },
             "required": [
@@ -3038,8 +3164,7 @@
               "feePaid",
               "ceremonyAt",
               "reason",
-              "skipped",
-              "laporan"
+              "skipped"
             ]
           }
         },
@@ -7617,103 +7742,6 @@
         }
       }
     },
-    "/api/graduation-candidates/cancel-lulus": {
-      "post": {
-        "tags": [
-          "graduation"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "studentProfileId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "studentProfileId"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Mahasiswa kembali ke tempatnya semula dengan tanggal sejaknya: Training dengan magang yang dibuka lagi, atau In house bila magangnya sudah selesai sebelum laporan. Data wisudanya dihapus dan laporannya dibuang dari Drive"
-          },
-          "400": {
-            "description": "Pembimbing magang yang dibuka lagi sudah bukan dosen aktif (NOT_A_LECTURER)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mahasiswa tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Lulus tidak bisa dibatalkan (LULUS_LOCKED), mahasiswa sudah lanjut ke program berikutnya (HAS_LATER_PROGRAM), atau sudah punya data lain yang aktif",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/graduation-candidates/cancel-removal": {
       "post": {
         "tags": [
@@ -7800,154 +7828,6 @@
           },
           "422": {
             "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/graduation-candidates": {
-      "post": {
-        "tags": [
-          "graduation"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "studentProfileId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "file": {
-                    "type": "string",
-                    "format": "binary"
-                  }
-                },
-                "required": [
-                  "studentProfileId",
-                  "file"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Laporan diunggah; mahasiswa masuk gelombang yang terbuka, atau menunggu gelombang berikutnya",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GraduationCandidate"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Magangnya akan berakhir sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mahasiswa tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Mahasiswa ini sudah diwisuda, statusnya bukan Training atau In house (NOT_STUDYING), magangnya belum selesai (MAGANG_REQUIRED), atau biaya kuliahnya belum lunas (TUITION_UNPAID)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "File lebih dari 10 MB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Laporan harus berupa PDF",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Google Drive tidak bisa dihubungi",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh",
             "content": {
               "application/json": {
                 "schema": {
@@ -8118,7 +7998,7 @@
                     "minLength": 1,
                     "maxLength": 100
                   },
-                  "paymentDeadline": {
+                  "registrationClosesOn": {
                     "type": "string",
                     "format": "date"
                   },
@@ -8150,7 +8030,7 @@
         },
         "responses": {
           "200": {
-            "description": "Gelombang diperbarui; joined: berapa mahasiswa yang menunggu masuk gelombang ini karena batas bayarnya dimundurkan",
+            "description": "Gelombang diperbarui; joined: berapa mahasiswa yang menunggu masuk gelombang ini karena Pendaftaran tutupnya dimundurkan",
             "content": {
               "application/json": {
                 "schema": {
@@ -9092,6 +8972,491 @@
         }
       }
     },
+    "/api/magang/laporan/preview": {
+      "get": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "studentProfileId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Apa yang terjadi bila laporan akhir mahasiswa ini diunggah sekarang, dibaca seperti unggahannya membacanya (kasir lebih dulu)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaporanPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/laporan": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "studentProfileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "returnedOn": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                },
+                "required": [
+                  "studentProfileId",
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Training sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaporanResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File lebih dari 10 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Laporan harus berupa PDF",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/luluskan": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagangLuluskanBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagangBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/laporan/undo": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaporanUndoBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Urungkan unggah laporan: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai)"
+          },
+          "400": {
+            "description": "Dosen pembimbing magang yang dibuka lagi sudah tidak aktif (NOT_A_LECTURER)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; langkah terakhirnya lain (LANGKAH_BERUBAH); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/lulus/undo": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaporanUndoBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas"
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dibuat unggah laporan (USE_URUNGKAN_LAPORAN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/magang/start": {
       "post": {
         "tags": [
@@ -9626,7 +9991,7 @@
             "description": "Magang yang sudah berakhir diperbaiki; tanggal status yang dimulai oleh akhir magang itu ikut berubah"
           },
           "400": {
-            "description": "Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER)",
+            "description": "Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START) atau setelah laporannya diterima (LAPORAN_BEFORE_END); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9788,7 +10153,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Wisuda mahasiswa yang masuk, atau null sebelum ada laporan",
+            "description": "Wisuda mahasiswa yang masuk, atau null sebelum Lulus",
             "content": {
               "application/json": {
                 "schema": {

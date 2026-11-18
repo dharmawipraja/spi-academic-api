@@ -4,7 +4,8 @@ import { call, cookieFor } from './helpers.ts'
 
 const app = createApp()
 const id = '00000000-0000-4000-8000-000000000000'
-// Every wisuda route a staff page uses; the role check comes before any validation, so the bodies can be empty
+// Every wisuda route a staff page uses, and the laporan and Luluskan routes that make a student Lulus; the role check
+// comes before any validation, so the bodies can be empty
 const routes: [string, string, object?][] = [
   ['GET', '/api/graduation-rounds'],
   ['POST', '/api/graduation-rounds', {}],
@@ -14,10 +15,13 @@ const routes: [string, string, object?][] = [
   ['GET', `/api/graduation-rounds/${id}/close-preview`],
   ['GET', `/api/graduation-rounds/${id}/export`],
   ['GET', '/api/graduation-candidates/waiting'],
-  ['POST', '/api/graduation-candidates', {}],
   ['POST', '/api/graduation-candidates/actions', {}],
   ['POST', `/api/graduation-candidates/${id}/remove`, {}],
-  ['POST', '/api/graduation-candidates/cancel-lulus', {}],
+  ['GET', `/api/magang/laporan/preview?studentProfileId=${id}`],
+  ['POST', '/api/magang/laporan', {}],
+  ['POST', '/api/magang/luluskan', {}],
+  ['POST', '/api/magang/laporan/undo', {}],
+  ['POST', '/api/magang/lulus/undo', {}],
 ]
 
 test.each(['admin_sistem', 'pimpinan', 'mahasiswa', 'dosen'] as const)('%s is refused on every wisuda staff route', async (role) => {

@@ -1,0 +1,662 @@
+// The laporan akhir on the magang, Luluskan, and their Urungkan (spec 2026-11-18 §5.1, §5.2, §6.3 "Joining", §6.8)
+import { expect, test } from 'vitest'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { checkData } from '../src/db/invariants.ts'
+import { witaDate } from '../src/lib/time.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
+import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
+import { luluskan, undoLaporan, uploadLaporan } from '../src/modules/magang/laporan.ts'
+import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
+import { undoStepOf } from '../src/modules/magang/service.ts'
+import { addPeriod } from '../src/modules/students/periods.ts'
+import { statusPeriods, students } from '../src/modules/students/schema.ts'
+import { seedGraduate } from '../src/scripts/seed-graduate.ts'
+import { call, cookieFor, createUser, lanjutBody, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
+import { fakeDrive } from './fake-drive.ts'
+import { fakeKasir } from './fake-kasir.ts'
+import { makeRound } from './graduation-helpers.ts'
+
+const app = createApp()
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const pdf = (name = 'laporan.pdf') => new File([PDF], name)
+const TODAY = witaDate(new Date())
+// Far in the future, so "on or before Pendaftaran tutup" holds whenever the suite runs
+const OPEN = { registrationClosesOn: '2099-03-31' }
+const PAST = '2026-01-10T02:00:00.000Z'
+
+const send = async (studentProfileId: string, o: { file?: File; returnedOn?: string } = {}) => {
+  const body = new FormData()
+  body.set('studentProfileId', studentProfileId)
+  body.set('file', o.file ?? pdf())
+  if (o.returnedOn) body.set('returnedOn', o.returnedOn)
+  return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
+}
+const preview = async (id: string) => call(app, 'GET', `/api/magang/laporan/preview?studentProfileId=${id}`, { cookie: await cookieFor(app) })
+const post = async (path: string, json: unknown) => call(app, 'POST', path, { cookie: await cookieFor(app), json })
+const luluskanIds = (ids: string[]) => post('/api/magang/luluskan', { target: { ids } })
+const undoUpload = (studentProfileId: string) => post('/api/magang/laporan/undo', { studentProfileId })
+const undoLulus = (studentProfileId: string) => post('/api/magang/lulus/undo', { studentProfileId })
+const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
+const placement = async () => ({ ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+
+type Who = { nim: string; name?: string; totalFee?: number | null; outstandingBalance?: number }
+// In house from 1 Aug 2026, then Mulai magang at Hotel A on 1 Sep 2026, as staff record it
+async function training(o: Who) {
+  const s = await makeStudent({ jurusan: 'FBS', level: 'd1', statusSince: '2026-08-01', ...o })
+  const res = await post('/api/magang/start', { target: { ids: [s.profileId] }, ...(await placement()), since: '2026-09-01' })
+  expect((await res.json()).changed).toBe(1)
+  return s
+}
+const kembali = async (profileId: string, on = '2026-10-20') =>
+  expect((await (await post('/api/magang/return', { target: { ids: [profileId] }, on })).json()).changed).toBe(1)
+// Back from the tempat magang on 20 Oct 2026: Menunggu laporan
+async function returned(o: Who) {
+  const s = await training(o)
+  await kembali(s.profileId)
+  return s
+}
+// Training as the import leaves it (the entry's first period), from a day the test picks
+const imported = async (o: Who & { statusSince?: string }) =>
+  makeStudent({ jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...(await placement()), ...o })
+
+const magangOf = (profileId: string) => db.select().from(magang).where(eq(magang.studentProfileId, profileId))
+const periods = (profileId: string) => db.select({ status: statusPeriods.status, startedOn: statusPeriods.startedOn, magangId: statusPeriods.magangId })
+  .from(statusPeriods).where(eq(statusPeriods.studentProfileId, profileId)).orderBy(desc(statusPeriods.seq))
+const candidateOf = async (profileId: string) => (await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, profileId)))[0]
+const listed = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie: await cookieFor(app) })).json()) as {
+  items: { id: string; magang: Record<string, unknown> }[]; facets: { magang: { value: string; count: number }[] }
+}
+
+test('a laporan for a Training student asks the return day and ends the magang kembali that day', async () => {
+  const s = await training({ nim: '24FBS1001', name: 'Ayu' })
+  expect(await (await preview(s.profileId)).json()).toMatchObject({ needsReturnDate: true })
+  const res = await send(s.profileId, { returnedOn: '2026-10-20' })
+  expect(res.status, await res.clone().text()).toBe(200)
+  const [m] = await magangOf(s.profileId)
+  expect(m).toMatchObject({
+    endedOn: '2026-10-20', endedAs: 'kembali', endedByLaporan: true,
+    laporanDriveId: 'drive-1', laporanName: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', laporanReceivedOn: TODAY,
+  })
+  // In house from the day they came back, then Lulus today: a Lulus day is never back-dated
+  expect(await periods(s.profileId)).toEqual([
+    { status: 'lulus', startedOn: TODAY, magangId: null },
+    { status: 'in_house', startedOn: '2026-10-20', magangId: m.id },
+    { status: 'training', startedOn: '2026-09-01', magangId: m.id },
+    { status: 'in_house', startedOn: '2026-08-01', magangId: null },
+  ])
+
+  // Left out, the return day is today, and the magang's end begins the Lulus period itself (ruling R2)
+  const t = await training({ nim: '24FBS1002' })
+  expect((await send(t.profileId)).status).toBe(200)
+  const [n] = await magangOf(t.profileId)
+  expect(n).toMatchObject({ endedOn: TODAY, endedAs: 'kembali', endedByLaporan: true, laporanReceivedOn: TODAY })
+  expect((await periods(t.profileId)).slice(0, 2)).toEqual([
+    { status: 'lulus', startedOn: TODAY, magangId: n.id },
+    { status: 'training', startedOn: '2026-09-01', magangId: n.id },
+  ])
+  // The Kembali is audited on the student, as every magang end is
+  expect(await db.select({ entityId: auditLogs.entityId }).from(auditLogs).where(eq(auditLogs.action, 'magang.returned')).orderBy(auditLogs.id)).toEqual([{ entityId: s.profileId }, { entityId: t.profileId }])
+  expect(await checkData(ownerDb).then((r) => r.filter((x) => x.status === 'broken').map((x) => x.name))).toEqual([])
+})
+
+test('a lunas student becomes Lulus on upload and joins the open gelombang', async () => {
+  const round = await makeRound(OPEN)
+  const s = await returned({ nim: '24FBS1001', name: 'Ayu', totalFee: 20_000_000 })
+  const res = await send(s.profileId)
+  expect(res.status, await res.clone().text()).toBe(200)
+  expect(await res.json()).toEqual({ outcome: 'lulus_gelombang', roundName: 'Gelombang 1 · 2027', sisa: null })
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus', statusSince: TODAY })
+  expect(await candidateOf(s.profileId)).toMatchObject({ roundId: round.id, status: 'calon', feePaidAt: null })
+  // The magang stays as Kembali left it, now with its laporan; only the Drive id and name are kept
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2026-10-20', endedAs: 'kembali', endedByLaporan: false, laporanDriveId: 'drive-1', laporanReceivedOn: TODAY }])
+  expect(fakeDrive.uploads.map((u) => [u.name, u.bytes.length])).toEqual([['24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', PDF.length]])
+  // The gelombang lists them with the laporan
+  const list = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
+  expect(list).toMatchObject([{ studentProfileId: s.profileId, status: 'belum_bayar', laporan: { name: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY } }])
+  // The laporan and the Lulus are each audited on the student
+  const audited = await db.select({ action: auditLogs.action, entityId: auditLogs.entityId }).from(auditLogs).where(inArray(auditLogs.action, ['magang.laporan_uploaded', 'student.lulus'])).orderBy(auditLogs.id)
+  expect(audited).toEqual([{ action: 'magang.laporan_uploaded', entityId: s.profileId }, { action: 'student.lulus', entityId: s.profileId }])
+})
+
+test('a student who isn\'t lunas keeps the laporan, stays In house and is listed as menunggu_lunas', async () => {
+  await makeRound(OPEN)
+  const s = await training({ nim: '24FBS1001', totalFee: 20_000_000, outstandingBalance: 1_500_000 })
+  const res = await send(s.profileId)
+  expect(await res.json()).toEqual({ outcome: 'belum_lunas', roundName: null, sisa: 1_500_000 })
+  // Back from the tempat magang today, by the upload; no Lulus and no wisuda yet
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: TODAY })
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: TODAY, endedAs: 'kembali', laporanDriveId: 'drive-1', laporanReceivedOn: TODAY }])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  const waiting = await listed('magang=menunggu_lunas')
+  expect(waiting.items.map((i) => i.id)).toEqual([s.profileId])
+  expect(waiting.items[0].magang).toMatchObject({ state: 'menunggu_lunas', laporan: { name: expect.stringContaining('Laporan akhir.pdf'), url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY } })
+  expect((await listed('magang=menunggu_laporan')).items).toEqual([])
+  expect((await listed('')).facets.magang).toEqual([
+    { value: 'belum', count: 0 }, { value: 'sedang', count: 0 }, { value: 'menunggu_laporan', count: 0 }, { value: 'menunggu_lunas', count: 1 },
+  ])
+})
+
+test('Luluskan makes a now-lunas student Lulus today and skips one who isn\'t, naming the sisa', async () => {
+  const round = await makeRound(OPEN)
+  const owes = { totalFee: 20_000_000, outstandingBalance: 1_000_000 }
+  const a = await training({ nim: '24FBS1001', ...owes })
+  const b = await training({ nim: '24FBS1002', name: 'Budi', ...owes })
+  for (const s of [a, b]) expect(await (await send(s.profileId)).json()).toMatchObject({ outcome: 'belum_lunas' })
+  // Kasir records a's payment in full and part of b's; Luluskan reads kasir again
+  fakeKasir.configured = true
+  fakeKasir.accounts = [
+    { nim: '24FBS1001', name: 'Kasir', totalFee: 20_000_000, paidAmount: 20_000_000 },
+    { nim: '24FBS1002', name: 'Kasir', totalFee: 20_000_000, paidAmount: 19_750_000 },
+  ]
+  const res = await luluskanIds([a.profileId, b.profileId])
+  expect(await res.json()).toEqual({
+    changed: 1, changedIds: [a.profileId],
+    skipped: [{ id: b.profileId, nim: '24FBS1002', name: 'Budi', reason: 'BIAYA_KULIAH_BELUM_LUNAS', message: 'Biaya kuliah belum lunas (sisa Rp 250.000). Luluskan setelah kasir mencatat lunas.' }],
+  })
+  expect(await profileOf(a.profileId)).toMatchObject({ status: 'lulus', statusSince: TODAY })
+  expect(await profileOf(b.profileId)).toMatchObject({ status: 'in_house' })
+  // a joins the open gelombang: the laporan came in before its Pendaftaran tutup
+  expect(await db.select({ studentProfileId: graduationCandidates.studentProfileId, roundId: graduationCandidates.roundId }).from(graduationCandidates)).toEqual([{ studentProfileId: a.profileId, roundId: round.id }])
+  // The laporan stays as it came in
+  expect(await magangOf(a.profileId)).toMatchObject([{ laporanDriveId: 'drive-1', laporanReceivedOn: TODAY }])
+
+  // Anyone not waiting for lunas is skipped and named, with what to do
+  const inMagang = await training({ nim: '24FBS1003' })
+  const back = await returned({ nim: '24FBS1004' })
+  const cuti = await makeStudent({ nim: '24FBS1005', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  const again = await (await luluskanIds([a.profileId, inMagang.profileId, back.profileId, cuti.profileId])).json()
+  expect(again.changed).toBe(0)
+  const byId = (rows: string[][]) => rows.sort((x, y) => x[0].localeCompare(y[0]))
+  expect(byId(again.skipped.map((x: { id: string; reason: string; message: string }) => [x.id, x.reason, x.message]))).toEqual(byId([
+    [a.profileId, 'BUKAN_IN_HOUSE', 'Sudah Lulus.'],
+    [inMagang.profileId, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.'],
+    [back.profileId, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.'],
+    [cuti.profileId, 'BUKAN_IN_HOUSE', 'Statusnya Cuti. Ubah statusnya ke In house dulu, lalu luluskan.'],
+  ]))
+})
+
+test('the laporan day decides the gelombang: laporan before Pendaftaran tutup, Luluskan after, joins this one', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-03-31' })
+  const actor = await staffActor()
+  const owes = { totalFee: 20_000_000, outstandingBalance: 1_000 }
+  const early = await imported({ nim: '24FBS1001', ...owes })
+  const late = await imported({ nim: '24FBS1002', ...owes })
+  expect(await uploadLaporan({ studentProfileId: early.profileId, file: pdf() }, actor, new Date('2026-03-30T03:00:00Z'))).toEqual({ outcome: 'belum_lunas', roundName: null, sisa: 1_000 })
+  await uploadLaporan({ studentProfileId: late.profileId, file: pdf() }, actor, new Date('2026-04-01T03:00:00Z'))
+  await db.update(students).set({ paidAmount: 20_000_000 }).where(inArray(students.id, [early.studentId, late.studentId]))
+  expect(await luluskan({ ids: [early.profileId, late.profileId] }, actor, new Date('2026-04-05T03:00:00Z'))).toMatchObject({ changed: 2, skipped: [] })
+  // Lulus on the day Luluskan was pressed, never back-dated; the gelombang follows the day the laporan came in
+  for (const s of [early, late]) expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2026-04-05' })
+  expect((await candidateOf(early.profileId)).roundId).toBe(round.id)
+  expect((await candidateOf(late.profileId)).roundId).toBeNull()
+})
+
+test('a laporan received at 23:30 WITA on the Pendaftaran tutup day joins that gelombang', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-03-31' })
+  const actor = await staffActor()
+  const a = await imported({ nim: '24FBS1001' })
+  const b = await imported({ nim: '24FBS1002' })
+  // 23:30 WITA on 31 March, and 00:30 WITA on 1 April
+  expect(await uploadLaporan({ studentProfileId: a.profileId, file: pdf() }, actor, new Date('2026-03-31T15:30:00Z'))).toEqual({ outcome: 'lulus_gelombang', roundName: round.name, sisa: null })
+  expect(await uploadLaporan({ studentProfileId: b.profileId, file: pdf() }, actor, new Date('2026-03-31T16:30:00Z'))).toEqual({ outcome: 'lulus_menunggu', roundName: null, sisa: null })
+  expect(await magangOf(a.profileId)).toMatchObject([{ endedOn: '2026-03-31', laporanReceivedOn: '2026-03-31' }])
+  expect(await magangOf(b.profileId)).toMatchObject([{ endedOn: '2026-04-01', laporanReceivedOn: '2026-04-01' }])
+  expect((await candidateOf(a.profileId)).roundId).toBe(round.id)
+  expect((await candidateOf(b.profileId)).roundId).toBeNull()
+})
+
+test('a Lulus D1 student with a D2 entry still counts as lunas for D1\'s wisuda', async () => {
+  const round = await makeRound(OPEN)
+  const d1 = await returned({ nim: '24FBS1001', totalFee: 20_000_000 })
+  expect(await (await send(d1.profileId)).json()).toMatchObject({ outcome: 'lulus_gelombang' })
+  expect((await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  // Kasir raises the one payment account for D2's fee: by its figures nothing is paid off now
+  await db.update(students).set({ totalFee: 45_000_000 }).where(eq(students.id, d1.studentId))
+  const [c] = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
+  expect(c).toMatchObject({ studentProfileId: d1.profileId, tuition: { outstandingBalance: 25_000_000, lunas: true } })
+  // D1's wisuda goes on: its laporan is still replaced file only, and Wisuda is not held back by biaya kuliah
+  expect(await (await preview(d1.profileId)).json()).toMatchObject({ outcome: 'ganti_file', sisa: null })
+  expect((await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids: [c.id] })).status).toBe(200)
+  expect(await (await post('/api/graduation-candidates/actions', { action: 'tetapkan_wisuda', ids: [c.id] })).json()).toEqual({ updated: 1, skipped: [] })
+})
+
+test('with kasir down, upload and Luluskan use the stored figures and the preview carries kasirSyncedAt', async () => {
+  // One sync that worked, before the students exist (a sync clears the figures of every NIM kasir lacks)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim: '99XXX9999', name: 'Lain', totalFee: 1, paidAmount: 1 }]
+  expect(await syncKasir()).toBe(true)
+  const syncedAt = kasirSyncedAt()!.toISOString()
+  fakeKasir.down = true
+  const paid = await training({ nim: '24FBS1001', totalFee: 20_000_000 })
+  const owes = await training({ nim: '24FBS1002', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  const calls = fakeKasir.calls
+  expect(await (await preview(paid.profileId)).json()).toEqual({ outcome: 'lulus_menunggu', roundName: null, sisa: null, needsReturnDate: true, kasirSyncedAt: syncedAt })
+  expect(await (await preview(owes.profileId)).json()).toEqual({ outcome: 'belum_lunas', roundName: null, sisa: 1_000, needsReturnDate: true, kasirSyncedAt: syncedAt })
+  expect(await (await send(paid.profileId)).json()).toEqual({ outcome: 'lulus_menunggu', roundName: null, sisa: null })
+  expect(await (await send(owes.profileId)).json()).toEqual({ outcome: 'belum_lunas', roundName: null, sisa: 1_000 })
+  expect(await (await luluskanIds([owes.profileId])).json()).toMatchObject({
+    changed: 0, skipped: [{ reason: 'BIAYA_KULIAH_BELUM_LUNAS', message: 'Biaya kuliah belum lunas (sisa Rp 1.000). Luluskan setelah kasir mencatat lunas.' }],
+  })
+  // Each of them tried kasir first
+  expect(fakeKasir.calls).toBeGreaterThanOrEqual(calls + 5)
+  expect(kasirSyncedAt()!.toISOString()).toBe(syncedAt)
+})
+
+test('Urungkan unggah laporan undoes exactly what the upload did', async () => {
+  await makeRound(OPEN)
+  // Training, lunas, back today: the upload ended the magang and made Lulus in one period
+  const a = await training({ nim: '24FBS1001' })
+  // Training, not lunas, back on 20 Oct: the upload ended the magang; the laporan waits for lunas
+  const b = await training({ nim: '24FBS1002', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  // Training, lunas, back on 20 Oct: In house from that day, then Lulus today
+  const c = await training({ nim: '24FBS1003' })
+  // Kembali on 20 Oct, then the laporan, lunas: the upload ended nothing
+  const d = await returned({ nim: '24FBS1004' })
+  // Kembali on 20 Oct, then the laporan, not lunas
+  const e = await returned({ nim: '24FBS1005', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  expect((await send(a.profileId)).status).toBe(200)
+  expect((await send(b.profileId, { returnedOn: '2026-10-20' })).status).toBe(200)
+  expect((await send(c.profileId, { returnedOn: '2026-10-20' })).status).toBe(200)
+  expect((await send(d.profileId)).status).toBe(200)
+  expect((await send(e.profileId)).status).toBe(200)
+  for (const s of [a, b, c, d, e]) {
+    const res = await undoUpload(s.profileId)
+    expect(res.status, await res.clone().text()).toBe(204)
+  }
+  // Training again from Mulai, with the same magang running and no laporan
+  for (const s of [a, b, c]) {
+    expect(await profileOf(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01' })
+    expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: null, endedAs: null, endedByLaporan: false, laporanDriveId: null, laporanName: null, laporanReceivedOn: null }])
+  }
+  // Back where Kembali left them: Menunggu laporan, with Urungkan kembali offered again
+  for (const s of [d, e]) {
+    expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
+    expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2026-10-20', endedAs: 'kembali', laporanDriveId: null, laporanReceivedOn: null }])
+    expect(await undoStepOf(db, s.profileId)).toBe('kembali')
+  }
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  expect(fakeDrive.trashed).toEqual(['drive-1', 'drive-2', 'drive-3', 'drive-4', 'drive-5'])
+  expect(await db.select({ entityId: auditLogs.entityId }).from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone'))).toHaveLength(5)
+  expect(await checkData(ownerDb).then((r) => r.filter((x) => x.status === 'broken').map((x) => x.name))).toEqual([])
+})
+
+test('Urungkan lulus after Luluskan keeps the laporan and returns the student to Menunggu lunas', async () => {
+  await makeRound(OPEN)
+  const s = await returned({ nim: '24FBS1001', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  expect((await send(s.profileId)).status).toBe(200)
+  await db.update(students).set({ paidAmount: 20_000_000 }).where(eq(students.id, s.studentId))
+  expect(await (await luluskanIds([s.profileId])).json()).toMatchObject({ changed: 1 })
+  const res = await undoLulus(s.profileId)
+  expect(res.status, await res.clone().text()).toBe(204)
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'kembali', laporanDriveId: 'drive-1', laporanReceivedOn: TODAY }])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  expect(fakeDrive.trashed).toEqual([])
+  expect((await listed('magang=menunggu_lunas')).items.map((i) => i.id)).toEqual([s.profileId])
+  expect(await db.select({ entityId: auditLogs.entityId }).from(auditLogs).where(eq(auditLogs.action, 'student.lulus_undone'))).toEqual([{ entityId: s.profileId }])
+  // And Luluskan again
+  expect(await (await luluskanIds([s.profileId])).json()).toMatchObject({ changed: 1 })
+})
+
+test('each undo refusal names its one cause', async () => {
+  const lulus = async (nim: string) => {
+    const s = await returned({ nim })
+    expect((await send(s.profileId)).status).toBe(200)
+    return s
+  }
+  const act = async (action: string, profileId: string, extra: object = {}) =>
+    expect((await post('/api/graduation-candidates/actions', { action, ids: [(await candidateOf(profileId)).id], ...extra })).status).toBe(200)
+  // Diwisuda at a gelombang that has closed (which also gave a Status alumni: attendance is the cause named)
+  const first = await makeRound({ name: 'Gelombang 1 · 2026', ...OPEN, ceremonyAt: PAST })
+  const attended = await lulus('24FBS1001')
+  await act('tandai_bayar', attended.profileId)
+  await act('tetapkan_wisuda', attended.profileId)
+  expect((await post(`/api/graduation-rounds/${first.id}/close`, undefined)).status).toBe(200)
+  await makeRound({ name: 'Gelombang 2 · 2027', ...OPEN })
+  const paid = await lulus('24FBS1002')
+  await act('tandai_bayar', paid.profileId)
+  const away = await lulus('24FBS1003')
+  await act('tidak_ikut', away.profileId, { reason: 'Kerja' })
+  const alumni = await lulus('24FBS1004')
+  expect((await post('/api/students/alumni-status', { target: { ids: [alumni.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' })).status).toBe(200)
+  const later = await lulus('24FBS1005')
+  expect((await post(`/api/students/${later.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+
+  const cases: [string, string, string][] = [
+    [attended.profileId, 'UNDO_ATTENDED', 'Sudah tercatat di Gelombang 1 · 2026, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.'],
+    [paid.profileId, 'UNDO_FEE_PAID', 'Biaya wisudanya sudah ditandai dibayar. Hapus tanda bayar dulu, lalu Urungkan lagi.'],
+    [away.profileId, 'UNDO_TIDAK_IKUT', 'Sedang Tidak ikut di Gelombang 2 · 2027. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.'],
+    [alumni.profileId, 'UNDO_ALUMNI', 'Status alumninya sudah diisi. Hapus status alumni dulu, lalu Urungkan lagi.'],
+    [later.profileId, 'UNDO_LATER_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya dari kelulusan ini. Urungkan lanjut program dulu, lalu Urungkan lagi.'],
+  ]
+  for (const undo of [undoUpload, undoLulus]) {
+    for (const [id, code, message] of cases) {
+      const res = await undo(id)
+      expect(res.status, code).toBe(409)
+      expect((await res.json()).error, code).toEqual({ code, message })
+      expect((await profileOf(id)).status).toBe('lulus')
+    }
+  }
+  expect(await db.select().from(graduationCandidates)).toHaveLength(5)
+  expect(fakeDrive.trashed).toEqual([])
+
+  // Nothing to undo, and a Lulus the laporan itself made (it ended the magang that day): each says what to do instead
+  const inHouse = await makeStudent({ nim: '24FBS1006', jurusan: 'FBS', level: 'd1' })
+  const fromTraining = await training({ nim: '24FBS1007' })
+  expect((await send(fromTraining.profileId)).status).toBe(200)
+  const refusals: [Promise<Response>, string, string][] = [
+    [undoUpload(inHouse.profileId), 'LANGKAH_BERUBAH', 'Langkah terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.'],
+    [undoLulus(inHouse.profileId), 'LANGKAH_BERUBAH', 'Langkah terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.'],
+    [undoLulus(fromTraining.profileId), 'USE_URUNGKAN_LAPORAN', 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.'],
+  ]
+  for (const [res, code, message] of refusals) {
+    const r = await res
+    expect(r.status, code).toBe(409)
+    expect((await r.json()).error).toEqual({ code, message })
+  }
+  expect((await profileOf(fromTraining.profileId)).status).toBe('lulus')
+})
+
+test('every upload refusal happens before Drive', async () => {
+  const cuti = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  const never = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
+  // Training, then Cuti (the magang stopped as Berhenti), then In house again
+  const stopped = await training({ nim: '24FBS1003' })
+  for (const json of [{ status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-01' }, { status: 'in_house', statusSince: '2026-10-15' }]) {
+    expect((await call(app, 'PATCH', `/api/students/${stopped.profileId}`, { cookie: await cookieFor(app), json })).status).toBe(200)
+  }
+  const moved = await training({ nim: '24FBS1004' })
+  expect(await (await post('/api/magang/move', { target: { ids: [moved.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-01' })).json()).toMatchObject({ changed: 1 })
+  const naik = await returned({ nim: '24FBS1005' })
+  expect((await post(`/api/students/${naik.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  // Training with no magang record (broken data): nothing to end
+  const bare = await makeStudent({ nim: '24FBS1006', jurusan: 'FBS', level: 'd1', status: 'training' })
+  const big = new Uint8Array(11 * 1024 * 1024)
+  big.set(PDF)
+  const magangRequired = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang.'
+  const cases: [string, Parameters<typeof send>[1], number, string, string?][] = [
+    [cuti.profileId, {}, 409, 'NOT_STUDYING', 'Statusnya Cuti. Ubah statusnya ke In house dulu, lalu unggah laporan akhir.'],
+    [never.profileId, {}, 409, 'MAGANG_REQUIRED', magangRequired],
+    [stopped.profileId, {}, 409, 'MAGANG_REQUIRED', magangRequired],
+    [moved.profileId, { returnedOn: '2026-09-15' }, 400, 'BEFORE_MAGANG_START', 'Tempat magangnya sekarang, Hotel B, mulai 1 Okt 2026. Pilih tanggal pada atau setelahnya.'],
+    [naik.profileId, {}, 409, 'NOT_STUDYING', 'Data program ini sudah Naik program. Unggah laporan akhir di data programnya yang baru.'],
+    [bare.profileId, {}, 409, 'MAGANG_REQUIRED', 'Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diakhiri dengan laporan akhir. Data magangnya perlu diperbaiki dulu.'],
+    ['00000000-0000-4000-8000-000000000000', {}, 404, 'STUDENT_NOT_FOUND'],
+    [moved.profileId, { file: new File([PNG], 'laporan.pdf') }, 415, 'FILE_TYPE_NOT_ALLOWED'],
+    [moved.profileId, { file: new File([PNG], 'laporan.png') }, 415, 'FILE_TYPE_NOT_ALLOWED'],
+    [moved.profileId, { file: new File([big], 'laporan.pdf') }, 413, 'FILE_TOO_LARGE'],
+  ]
+  for (const [id, o, status, code, message] of cases) {
+    const res = await send(id, o)
+    expect(res.status, code).toBe(status)
+    expect((await res.json()).error, code).toMatchObject({ code, ...(message && { message }) })
+  }
+  // The preview gives the same answer for the student, before anything is picked
+  for (const [id, , status, code, message] of cases.slice(0, 7).filter(([, o]) => !o?.returnedOn)) {
+    const res = await preview(id)
+    expect(res.status, code).toBe(status)
+    expect((await res.json()).error, code).toMatchObject({ code, ...(message && { message }) })
+  }
+  expect(fakeDrive.uploads).toEqual([])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  expect(await db.select().from(magang).where(sql`${magang.laporanDriveId} is not null`)).toEqual([])
+  expect((await profileOf(moved.profileId)).status).toBe('training')
+})
+
+test('the preview says what will happen', async () => {
+  const round = await makeRound(OPEN)
+  const lunas = await returned({ nim: '24FBS1001' })
+  const owes = await training({ nim: '24FBS1002', totalFee: 20_000_000, outstandingBalance: 1_500_000 })
+  const graduate = await returned({ nim: '24FBS1003' })
+  expect((await send(graduate.profileId)).status).toBe(200)
+  const body = async (id: string) => (await preview(id)).json()
+  expect(await body(lunas.profileId)).toMatchObject({ outcome: 'lulus_gelombang', roundName: 'Gelombang 1 · 2027', sisa: null, needsReturnDate: false })
+  expect(await body(owes.profileId)).toMatchObject({ outcome: 'belum_lunas', roundName: null, sisa: 1_500_000, needsReturnDate: true })
+  expect(await body(graduate.profileId)).toMatchObject({ outcome: 'ganti_file', roundName: null, sisa: null, needsReturnDate: false })
+  expect(Object.keys(await body(lunas.profileId)).sort()).toEqual(['kasirSyncedAt', 'needsReturnDate', 'outcome', 'roundName', 'sisa'])
+  // Pendaftaran tutup moved into the past: a Lulus now waits for the next gelombang
+  expect((await call(app, 'PATCH', `/api/graduation-rounds/${round.id}`, { cookie: await cookieFor(app), json: { registrationClosesOn: '2026-01-31' } })).status).toBe(200)
+  expect(await body(lunas.profileId)).toMatchObject({ outcome: 'lulus_menunggu', roundName: null })
+  // Nothing was written or sent
+  expect(fakeDrive.uploads).toHaveLength(1)
+  expect((await profileOf(lunas.profileId)).status).toBe('in_house')
+  expect((await profileOf(owes.profileId)).status).toBe('training')
+})
+
+// Ported from graduation-candidates.test.ts (the upload and Batalkan lulus moved here)
+
+test('uploading again replaces the laporan: file only, and the day it came in stays', async () => {
+  await makeRound(OPEN)
+  const s = await returned({ nim: '24FBS1001' })
+  const actor = await staffActor()
+  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2026-10-25T03:00:00Z'))
+  expect(await uploadLaporan({ studentProfileId: s.profileId, file: pdf('revisi.pdf') }, actor)).toEqual({ outcome: 'ganti_file', roundName: null, sisa: null })
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2', laporanReceivedOn: '2026-10-25' }])
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2026-10-25' })
+  // The old file goes to the Drive trash once the new one is saved
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_uploaded')).orderBy(auditLogs.id)
+  expect(logs.map((l) => (l.after as { outcome: string }).outcome)).toEqual(['lulus_gelombang', 'ganti_file'])
+  expect(logs[1].before).toMatchObject({ laporanDriveId: 'drive-1' })
+
+  // Waiting for lunas, a new file replaces the old one too, keeping the day the laporan came in
+  const w = await training({ nim: '24FBS1002', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  await uploadLaporan({ studentProfileId: w.profileId, file: pdf() }, actor, new Date('2026-10-26T03:00:00Z'))
+  expect(await uploadLaporan({ studentProfileId: w.profileId, file: pdf() }, actor)).toEqual({ outcome: 'belum_lunas', roundName: null, sisa: 1_000 })
+  expect(await magangOf(w.profileId)).toMatchObject([{ laporanDriveId: 'drive-4', laporanReceivedOn: '2026-10-26', endedOn: '2026-10-26' }])
+  expect(fakeDrive.trashed).toEqual(['drive-1', 'drive-3'])
+})
+
+test('a graduate\'s laporan can be replaced after the gelombang closed: only the file changes', async () => {
+  const closed = await makeRound({ name: 'Gelombang 2 · 2026', ...OPEN, ceremonyAt: PAST })
+  const s = await returned({ nim: '24FBS1001' })
+  expect((await send(s.profileId)).status).toBe(200)
+  const c = await candidateOf(s.profileId)
+  for (const action of ['tandai_bayar', 'tetapkan_wisuda']) expect((await post('/api/graduation-candidates/actions', { action, ids: [c.id] })).status).toBe(200)
+  expect((await post(`/api/graduation-rounds/${closed.id}/close`, undefined)).status).toBe(200)
+  expect(await (await send(s.profileId)).json()).toEqual({ outcome: 'ganti_file', roundName: null, sisa: null })
+  expect(await candidateOf(s.profileId)).toMatchObject({ status: 'sudah_diwisuda', roundId: closed.id })
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2' }])
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+})
+
+test('when Drive fails or is not set up, nothing is saved', async () => {
+  const s = await training({ nim: '24FBS1001' })
+  fakeDrive.fail = 'unavailable'
+  const down = await send(s.profileId)
+  expect([down.status, (await down.json()).error.code]).toEqual([502, 'DRIVE_UNAVAILABLE'])
+  fakeDrive.fail = 'not_configured'
+  const unset = await send(s.profileId)
+  expect([unset.status, (await unset.json()).error.code]).toEqual([503, 'DRIVE_NOT_CONFIGURED'])
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: null, laporanDriveId: null }])
+  expect((await profileOf(s.profileId)).status).toBe('training')
+})
+
+test('when two uploads for one student overlap, the later save wins and the earlier file is trashed', async () => {
+  const s = await returned({ nim: '24FBS1001' })
+  const [m] = await magangOf(s.profileId)
+  fakeDrive.onUpload = async () => {
+    await ownerDb.update(magang).set({ laporanDriveId: 'other', laporanName: 'x.pdf', laporanReceivedOn: TODAY }).where(eq(magang.id, m.id))
+  }
+  expect((await send(s.profileId)).status).toBe(200)
+  expect(fakeDrive.trashed).toEqual(['other'])
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-1' }])
+  expect((await profileOf(s.profileId)).status).toBe('lulus')
+})
+
+test('placing a new graduate waits while a gelombang is being opened or closed', async () => {
+  await makeRound(OPEN)
+  const s = await returned({ nim: '24FBS1001' })
+  const actor = await staffActor()
+  let done = false
+  let upload!: Promise<void>
+  // Holds the same lock createRound and closeRound take
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('graduation_rounds'))`)
+    upload = uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor).then(() => {
+      done = true
+    })
+    await new Promise((r) => setTimeout(r, 300))
+    expect(done).toBe(false)
+  })
+  await upload
+  expect(done).toBe(true)
+})
+
+// The same refusals again after the lock: the first look passed, then the student changed while the file went to Drive
+test('a magang that ends, or a place that begins after the return day, while the laporan goes to Drive is refused and the file is trashed', async () => {
+  const actor = await staffActor()
+  const uploadOn = new Date('2026-04-15T03:00:00Z')
+  const ended = await imported({ nim: '24FBS1001' })
+  fakeDrive.onUpload = async () => { await ownerDb.update(magang).set({ endedOn: '2026-03-01', endedAs: 'berhenti' }).where(eq(magang.studentProfileId, ended.profileId)) }
+  await expect(uploadLaporan({ studentProfileId: ended.profileId, file: pdf() }, actor, uploadOn)).rejects.toMatchObject({ status: 409, code: 'MAGANG_REQUIRED' })
+  const moved = await imported({ nim: '24FBS1002' })
+  const [m] = await magangOf(moved.profileId)
+  const later = await makePartner('Hotel B')
+  fakeDrive.onUpload = async () => { await ownerDb.insert(magangPlaces).values({ magangId: m.id, partnerId: later.id, startedOn: '2026-04-20' }) }
+  await expect(uploadLaporan({ studentProfileId: moved.profileId, file: pdf() }, actor, uploadOn)).rejects.toMatchObject({ status: 400, code: 'BEFORE_MAGANG_START' })
+  expect(fakeDrive.trashed).toEqual(['drive-1', 'drive-2'])
+  expect(await db.select().from(graduationCandidates)).toEqual([])
+  for (const s of [ended, moved]) expect((await profileOf(s.profileId)).status).toBe('training')
+})
+
+test('a student set to Cuti during the upload is refused and the file is trashed', async () => {
+  const s = await returned({ nim: '24FBS1001' })
+  fakeDrive.onUpload = async () => { await ownerDb.transaction((tx) => addPeriod(tx, s.profileId, { status: 'cuti', startedOn: TODAY, reason: 'Sakit' })) }
+  const res = await send(s.profileId)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('NOT_STUDYING')
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: null }])
+})
+
+test('a payment taken back during the upload keeps the laporan, without Lulus', async () => {
+  const s = await returned({ nim: '24FBS1001', totalFee: 20_000_000 })
+  fakeDrive.onUpload = async () => { await ownerDb.update(students).set({ paidAmount: 19_000_000 }).where(eq(students.id, s.studentId)) }
+  expect(await (await send(s.profileId)).json()).toEqual({ outcome: 'belum_lunas', roundName: null, sisa: 1_000_000 })
+  expect((await profileOf(s.profileId)).status).toBe('in_house')
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-1' }])
+  expect(fakeDrive.trashed).toEqual([])
+})
+
+test('Urungkan unggah laporan still answers 204 when Drive cannot be had to trash the laporan', async () => {
+  const s = await training({ nim: '24FBS1001' })
+  expect((await send(s.profileId)).status).toBe(200)
+  fakeDrive.notSetUp = true
+  expect((await undoUpload(s.profileId)).status).toBe(204)
+  expect((await profileOf(s.profileId)).status).toBe('training')
+})
+
+test('Urungkan unggah laporan reopens the magang only under a dosen pembimbing who is still active', async () => {
+  const dosen = await makeDosen({ name: 'Pak Budi' })
+  const s = await imported({ nim: '24FBS1001', statusSince: undefined })
+  await db.update(magang).set({ supervisorId: dosen.id }).where(eq(magang.studentProfileId, s.profileId))
+  expect((await send(s.profileId)).status).toBe(200)
+  await db.update(users).set({ isActive: false }).where(eq(users.id, dosen.id))
+  const gone = await undoUpload(s.profileId)
+  expect(gone.status).toBe(400)
+  // Ganti dosen pembimbing does not reach a Lulus student, so the message names the dosen and who can switch them back on (ruling R15)
+  expect((await gone.json()).error).toEqual({
+    code: 'NOT_A_LECTURER', message: 'Dosen pembimbing magangnya, Pak Budi, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu atau memberinya peran Dosen lagi, lalu coba lagi.',
+  })
+  expect((await profileOf(s.profileId)).status).toBe('lulus')
+  expect(fakeDrive.trashed).toEqual([])
+  // Under another dosen (written directly here), the undo goes through; Training's unknown Sejak stays unknown
+  await db.update(magang).set({ supervisorId: (await makeDosen({ name: 'Bu Sari' })).id }).where(eq(magang.studentProfileId, s.profileId))
+  expect((await undoUpload(s.profileId)).status).toBe(204)
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'training', statusSince: null })
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: null, laporanDriveId: null }])
+})
+
+test('Urungkan unggah laporan is refused when the person already studies another program', async () => {
+  const d1 = await training({ nim: '24FBS1001' })
+  expect((await send(d1.profileId)).status).toBe(200)
+  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+  const res = await undoUpload(d1.profileId)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
+  expect((await profileOf(d1.profileId)).status).toBe('lulus')
+  expect(fakeDrive.trashed).toEqual([])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone'))).toEqual([])
+})
+
+// (a) The magang to reopen is the one the removed Lulus period names, never "the latest by created_at"
+test('Urungkan unggah laporan reopens the magang its Lulus period names, and says so plainly when that link is missing', async () => {
+  const s = await training({ nim: '24FBS1001' })
+  expect((await send(s.profileId)).status).toBe(200)
+  const [m] = await magangOf(s.profileId)
+  expect((await periods(s.profileId))[0]).toEqual({ status: 'lulus', startedOn: TODAY, magangId: m.id })
+  // Broken by hand: the Lulus period no longer names its magang
+  await ownerDb.update(statusPeriods).set({ magangId: null }).where(and(eq(statusPeriods.studentProfileId, s.profileId), eq(statusPeriods.status, 'lulus')))
+  const err = await undoLaporan({ studentProfileId: s.profileId }, await staffActor()).catch((e: unknown) => e)
+  expect(err).toBeInstanceOf(Error)
+  expect(err).not.toBeInstanceOf(TypeError)
+  expect((err as Error).message).toBe(`entry ${s.profileId}: the Lulus period above Training names no magang to reopen`)
+  expect((await profileOf(s.profileId)).status).toBe('lulus')
+  expect(fakeDrive.trashed).toEqual([])
+})
+
+// (b) The day the upload and Luluskan are given is their "today", even one the real clock hasn't reached
+test('the upload and Luluskan take the given day, even one after today', async () => {
+  const actor = await staffActor()
+  const s = await training({ nim: '24FBS1001' })
+  expect(await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2027-01-10T03:00:00Z'))).toMatchObject({ outcome: 'lulus_menunggu' })
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2027-01-10' })
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2027-01-10', laporanReceivedOn: '2027-01-10' }])
+  const w = await returned({ nim: '24FBS1002', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  expect((await send(w.profileId)).status).toBe(200)
+  await db.update(students).set({ paidAmount: 20_000_000 }).where(eq(students.id, w.studentId))
+  expect(await luluskan({ ids: [w.profileId] }, actor, new Date('2027-01-11T03:00:00Z'))).toMatchObject({ changed: 1 })
+  expect(await profileOf(w.profileId)).toMatchObject({ status: 'lulus', statusSince: '2027-01-11' })
+})
+
+// The seeds and the practice copy can't reach Drive, so they make graduates with seedGraduate; it must leave what the upload leaves
+test('a graduate made by seedGraduate looks like one made by uploading the laporan on the same day', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-04-30' })
+  const uploaded = await imported({ nim: '24FBS1001' })
+  const seeded = await imported({ nim: '24FBS1002' })
+  await uploadLaporan({ studentProfileId: uploaded.profileId, file: pdf() }, await staffActor(), new Date('2026-04-01T03:00:00Z'))
+  await seedGraduate(db, { profileId: seeded.profileId, uploadedOn: '2026-04-01', round: { id: round.id, registrationClosesOn: '2026-04-30' }, laporanName: 'Laporan.pdf' })
+  const shape = async (profileId: string) => {
+    const c = await candidateOf(profileId)
+    const [m] = await magangOf(profileId)
+    return {
+      candidate: { status: c.status, roundId: c.roundId, feePaidAt: c.feePaidAt },
+      periods: (await periods(profileId)).map((p) => [p.status, p.startedOn, p.magangId === m.id]),
+      magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn },
+    }
+  }
+  expect(await shape(uploaded.profileId)).toEqual({
+    candidate: { status: 'calon', roundId: round.id, feePaidAt: null },
+    periods: [['lulus', '2026-04-01', true], ['training', '2026-02-01', true]],
+    magang: { endedOn: '2026-04-01', endedAs: 'kembali', endedByLaporan: true, laporanReceivedOn: '2026-04-01' },
+  })
+  expect(await shape(seeded.profileId)).toEqual(await shape(uploaded.profileId))
+})
+
+test('the upload reads kasir first, and an overpaid student is lunas', async () => {
+  const s = await returned({ nim: '24FBS1001', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [{ nim: '24FBS1001', name: 'Ayu', totalFee: 20_000_000, paidAmount: 20_500_000 }]
+  expect(await (await send(s.profileId)).json()).toMatchObject({ outcome: 'lulus_menunggu' })
+  expect((await profileOf(s.profileId)).status).toBe('lulus')
+})
+
+// The Kembali day stays on or before the day the laporan came in (magang_laporan_after_end), so Perbaiki says so first
+test('Perbaiki can\'t move the Kembali day past the day the laporan came in', async () => {
+  const s = await returned({ nim: '24FBS1001', totalFee: 20_000_000, outstandingBalance: 1_000 })
+  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, await staffActor(), new Date('2026-10-25T03:00:00Z'))
+  const [m] = await magangOf(s.profileId)
+  const fix = async (endedOn: string) => call(app, 'PATCH', `/api/magang/${m.id}`, { cookie: await cookieFor(app), json: { endedOn } })
+  const late = await fix('2026-10-30')
+  expect(late.status).toBe(400)
+  expect((await late.json()).error).toEqual({ code: 'LAPORAN_BEFORE_END', message: 'Laporan akhirnya diterima 25 Okt 2026. Pilih tanggal kembali pada atau sebelum itu.' })
+  expect((await fix('2026-10-22')).status).toBe(204)
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2026-10-22', laporanReceivedOn: '2026-10-25' }])
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-22' })
+})

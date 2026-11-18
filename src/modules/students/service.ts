@@ -69,14 +69,15 @@ export const StudentSummary = z.object({
   ojtPartner: z.object({ id: z.string(), name: z.string() }).nullable(),
   supervisor: z.object({ id: z.string(), name: z.string() }).nullable(),
   // Which Magang list the entry is in (null for Cuti, Keluar, Lulus and Naik program), and its latest magang's Mulai,
-  // Selesai, how it ended, and the day its current place began (Mulai for the first place); each null when unknown or
-  // not there
+  // Kembali or Berhenti day, how it ended, the day its current place began (Mulai for the first place) and its laporan
+  // akhir in Google Drive (the folder's sharing decides who can open it); each null when unknown or not there
   magang: z.object({
     state: MagangState.nullable(),
     startedOn: z.string().nullable(),
     endedOn: z.string().nullable(),
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
     placeSince: z.string().nullable(),
+    laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
   }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
@@ -90,7 +91,7 @@ export const StudentSummary = z.object({
   hasLaterProgram: z.boolean(),
   // Status alumni, set by hand; null until a Lulus student has one
   alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: z.string().nullable(), workplace: z.string().nullable() }).nullable(),
-  // Where the student is in wisuda, and their laporan in Google Drive (the folder's sharing decides who can open it); null before a laporan is uploaded
+  // Where the student is in wisuda; null before Lulus
   graduation: z.object({
     roundId: z.string().nullable(),
     roundName: z.string().nullable(),
@@ -101,14 +102,13 @@ export const StudentSummary = z.object({
     reason: z.string().nullable(),
     // Closed rounds the student ended as Tidak ikut, oldest first
     skipped: z.array(z.object({ roundName: z.string(), reason: z.string().nullable() })),
-    laporan: z.object({ name: z.string(), url: z.string(), uploadedAt: z.string() }),
   }).nullable(),
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
 
 const statusLocked = (status: StudentStatus) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
   ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
-  : 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Gunakan Batalkan lulus bila laporan akhirnya salah unggah.')
+  : 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Pakai Urungkan unggah laporan bila laporan akhirnya salah unggah.')
 const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
@@ -234,6 +234,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       magangEndedOn: latestMagang.endedOn,
       magangEndedAs: latestMagang.endedAs,
       placeSince: latestMagang.placeSince,
+      laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
       graduation: {
         status: graduationCandidates.status,
         feePaidAt: graduationCandidates.feePaidAt,
@@ -241,9 +242,6 @@ export const selectSummaries = (tx: DbOrTx = db) =>
         roundName: graduationRounds.name,
         ceremonyAt: graduationRounds.ceremonyAt,
         reason: graduationCandidates.reason,
-        laporanDriveId: graduationCandidates.laporanDriveId,
-        laporanName: graduationCandidates.laporanName,
-        laporanUploadedAt: graduationCandidates.laporanUploadedAt,
       },
     })
     .from(studentProfiles)
@@ -264,14 +262,17 @@ type Skipped = { roundName: string; reason: string | null }
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
   ...r,
-  magang: { state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince },
+  magang: {
+    state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
+    laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
+  },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
-  graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
+  graduation: g?.status
     ? {
         roundId: g.roundId,
         roundName: g.roundName,
@@ -281,7 +282,6 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
         ceremonyAt: g.ceremonyAt?.toISOString() ?? null,
         reason: g.reason,
         skipped,
-        laporan: { name: g.laporanName, url: driveFileUrl(g.laporanDriveId), uploadedAt: g.laporanUploadedAt.toISOString() },
       }
     : null,
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,

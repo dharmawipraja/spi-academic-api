@@ -195,7 +195,7 @@ test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last,
 })
 
 test('the Wisuda and Alumni filters combine, each with its counts', async () => {
-  const round = await makeRound({ paymentDeadline: '2099-03-31' })
+  const round = await makeRound({ registrationClosesOn: '2099-03-31' })
   const mk = async (nim: string, c: Omit<Parameters<typeof makeCandidate>[0], 'profileId'>, alumni?: 'alumni' | 'on_board') => {
     const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'lulus', ...(alumni ? { alumniStatus: alumni, ...(alumni === 'on_board' ? { workplace: 'Kapal Ocean Pearl' } : {}) } : {}) })
     await makeCandidate({ profileId: s.profileId, ...c })
@@ -227,7 +227,7 @@ test('the download has the three statuses, the workplace and the dates', async (
 })
 
 test('the Wisuda filter agrees with the four-word reading for every stage', async () => {
-  const round = await makeRound({ paymentDeadline: '2099-03-31' })
+  const round = await makeRound({ registrationClosesOn: '2099-03-31' })
   const stages: [CandidateState, { roundId: string | null; reason?: string }][] = [
     ['calon', { roundId: null }],
     ['wisuda', { roundId: round.id }],

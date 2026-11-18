@@ -11,7 +11,7 @@ import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
-import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
+import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { latestMagang, magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
@@ -182,7 +182,7 @@ test('reset also clears the wisuda records of demo students', async () => {
   const [demo] = await db.select({ id: studentProfiles.id, studentId: students.id, totalFee: students.totalFee }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(currentPeriods.status, 'training')).limit(1)
   await db.update(students).set({ paidAmount: demo.totalFee }).where(eq(students.id, demo.studentId))
   const staff = await createUser({ roles: ['staf_akademik'] })
-  const round = await makeRound({ paymentDeadline: '2099-03-31' })
+  const round = await makeRound({ registrationClosesOn: '2099-03-31' })
   await uploadLaporan({ studentProfileId: demo.id, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })
   await ownerDb.insert(graduationResults).values({ roundId: round.id, studentProfileId: demo.id, outcome: 'tidak_ikut', reason: 'Kerja di luar daerah' })
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })

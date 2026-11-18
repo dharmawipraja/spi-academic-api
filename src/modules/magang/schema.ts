@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, date, index, pgEnum, pgTable, pgView, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, date, index, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
@@ -8,7 +8,7 @@ import { studentProfiles } from '../students/schema.ts'
 export const magangEndEnum = pgEnum('magang_end', ['kembali', 'berhenti'])
 
 // One per magang of a program entry. The latest one (latest_magang below) is the student's Tempat magang and dosen
-// pembimbing. Mulai is its first place's day, stored there only.
+// pembimbing. Mulai is its first place's day, stored there only. A magang is complete once its laporan akhir is in.
 export const magang = pgTable('magang', {
   id: uuid().primaryKey().defaultRandom(),
   studentProfileId: uuid().notNull().references(() => studentProfiles.id, { onDelete: 'restrict' }),
@@ -17,12 +17,24 @@ export const magang = pgTable('magang', {
   endedAs: magangEndEnum(),
   // Made by the Excel import: its first place may have no day, and Urungkan never deletes it (Perbaiki corrects it)
   fromImport: boolean().notNull().default(false),
+  // The laporan akhir in Google Drive: only what finds it, and the WITA day it came in (which decides the gelombang)
+  laporanDriveId: text(),
+  laporanName: text(),
+  laporanReceivedOn: date({ mode: 'string' }),
+  // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
+  endedByLaporan: boolean().notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('magang_end_pair', sql`(${t.endedOn} is null) = (${t.endedAs} is null)`),
   // The year-2000 floor catches a typo such as 0202
   check('magang_ended_floor', sql`${t.endedOn} >= '2000-01-01'`),
+  check('magang_laporan_whole', sql`(${t.laporanDriveId} is null) = (${t.laporanName} is null) and (${t.laporanDriveId} is null) = (${t.laporanReceivedOn} is null)`),
+  // A laporan finishes a magang its student came back from (Kembali), never one stopped by Cuti or Keluar
+  // IS NOT DISTINCT FROM: a running magang's null ended_as must fail the check, not pass it as unknown
+  check('magang_laporan_kembali', sql`${t.laporanDriveId} is null or ${t.endedAs} is not distinct from 'kembali'`),
+  check('magang_laporan_after_end', sql`${t.laporanReceivedOn} >= ${t.endedOn}`),
+  check('magang_ended_by_laporan', sql`not ${t.endedByLaporan} or ${t.laporanDriveId} is not null`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
   uniqueIndex('magang_one_ongoing').on(t.studentProfileId).where(sql`${t.endedAs} is null`),
@@ -62,9 +74,13 @@ export const latestMagang = pgView('latest_magang', {
   startedOn: date({ mode: 'string' }),
   endedOn: date({ mode: 'string' }),
   endedAs: magangEndEnum(),
+  laporanDriveId: text(),
+  laporanName: text(),
+  laporanReceivedOn: date({ mode: 'string' }),
 }).as(sql`select distinct on (${magang.studentProfileId}) ${magang.id} as magang_id, ${magang.studentProfileId} as student_profile_id,
   ${magang.supervisorId} as supervisor_id, ${magangPlaces.partnerId} as partner_id, ${magangPlaces.startedOn} as place_since,
   first_value(${magangPlaces.startedOn}) over (partition by ${magangPlaces.magangId} order by ${magangPlaces.startedOn} asc nulls first) as started_on,
-  ${magang.endedOn} as ended_on, ${magang.endedAs} as ended_as
+  ${magang.endedOn} as ended_on, ${magang.endedAs} as ended_as,
+  ${magang.laporanDriveId} as laporan_drive_id, ${magang.laporanName} as laporan_name, ${magang.laporanReceivedOn} as laporan_received_on
   from ${magang} join ${magangPlaces} on ${magangPlaces.magangId} = ${magang.id}
   order by ${magang.studentProfileId}, ${magang.createdAt} desc, ${magangPlaces.startedOn} desc nulls last`)

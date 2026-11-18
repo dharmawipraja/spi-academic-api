@@ -4,7 +4,7 @@ import { call, cookieFor, loginAs, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
-const OPEN = { paymentDeadline: '2099-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali' }
+const OPEN = { registrationClosesOn: '2099-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali' }
 let nim = 1000
 const student = async (opts: { owes?: number } = {}) => {
   const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0, email: `mhs${nim}@mail.test` })
@@ -23,10 +23,11 @@ test('a student sees their checklist, deadline and how to pay', async () => {
   expect(await mine(s.cookie)).toEqual({
     status: 'belum_bayar',
     reason: null,
-    laporanUploadedAt: expect.any(String),
+    // The wisuda record here is written straight to the database, with no laporan on a magang
+    laporanReceivedOn: null,
     tuition: { totalFee: 20_000_000, outstandingBalance: 4_500_000, lunas: false },
     feePaid: false,
-    round: { name: 'Gelombang 1 · 2027', paymentDeadline: '2099-03-31', paymentInstructions: OPEN.paymentInstructions, ceremonyAt: null, location: null },
+    round: { name: 'Gelombang 1 · 2027', registrationClosesOn: '2099-03-31', paymentInstructions: OPEN.paymentInstructions, ceremonyAt: null, location: null },
   })
   // The laporan stays with staff: no Drive id or link reaches the student
   expect(JSON.stringify(await mine(s.cookie))).not.toMatch(/drive|laporan\.pdf/i)

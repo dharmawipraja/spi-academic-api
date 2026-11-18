@@ -9,12 +9,13 @@ import { GraduationStatus } from './status.ts'
 export const MyGraduation = z.object({
   status: GraduationStatus,
   reason: z.string().nullable(),
-  laporanUploadedAt: z.string(),
+  // The WITA day the laporan came in, from the latest magang
+  laporanReceivedOn: z.string().nullable(),
   tuition: z.object({ totalFee: z.number().int().nullable(), outstandingBalance: z.number().int().nullable(), lunas: z.boolean() }),
   feePaid: z.boolean(),
   round: z.object({
     name: z.string(),
-    paymentDeadline: z.string(),
+    registrationClosesOn: z.string(),
     paymentInstructions: z.string(),
     ceremonyAt: z.string().nullable(),
     location: z.string().nullable(),
@@ -38,11 +39,11 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
   return {
     status: c.status,
     reason: c.reason,
-    laporanUploadedAt: c.laporan.uploadedAt,
+    laporanReceivedOn: c.laporan?.receivedOn ?? null,
     tuition: c.tuition,
     feePaid: c.feePaidAt !== null,
     round: round
-      ? { name: round.name, paymentDeadline: round.paymentDeadline, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
+      ? { name: round.name, registrationClosesOn: round.registrationClosesOn, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
       : null,
   }
 }

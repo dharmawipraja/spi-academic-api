@@ -26,9 +26,11 @@ const cases = (): Case[] => [
   ['wisuda action', 'POST', '/api/graduation-candidates/actions', { action: 'tandai_bayar', ids: [id] }, 'staf_akademik'],
   ['wisuda action tidak_ikut', 'POST', '/api/graduation-candidates/actions', { action: 'tidak_ikut', ids: [id], reason: 'Sakit' }, 'staf_akademik'],
   ['wisuda remove', 'POST', `/api/graduation-candidates/${id}/remove`, { reason: 'Sakit' }, 'staf_akademik'],
-  ['wisuda cancel-lulus', 'POST', '/api/graduation-candidates/cancel-lulus', { studentProfileId: id }, 'staf_akademik'],
+  ['luluskan', 'POST', '/api/magang/luluskan', { target: { ids: [id] } }, 'staf_akademik'],
+  ['urungkan unggah laporan', 'POST', '/api/magang/laporan/undo', { studentProfileId: id }, 'staf_akademik'],
+  ['urungkan lulus', 'POST', '/api/magang/lulus/undo', { studentProfileId: id }, 'staf_akademik'],
   ['wisuda cancel-removal', 'POST', '/api/graduation-candidates/cancel-removal', { studentProfileId: id }, 'staf_akademik'],
-  ['wisuda round create', 'POST', '/api/graduation-rounds', { name: 'Gelombang 1', paymentDeadline: day, paymentInstructions: 'Bayar', ceremonyAt: null, location: null }, 'staf_akademik'],
+  ['wisuda round create', 'POST', '/api/graduation-rounds', { name: 'Gelombang 1', registrationClosesOn: day, paymentInstructions: 'Bayar', ceremonyAt: null, location: null }, 'staf_akademik'],
   ['wisuda round patch', 'PATCH', `/api/graduation-rounds/${id}`, { name: 'Gelombang 2' }, 'staf_akademik'],
 ]
 

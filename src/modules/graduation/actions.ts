@@ -123,8 +123,8 @@ export async function removeCandidate(id: string, reason: string, actor: Actor):
 
 /**
  * Batalkan keluar wisuda, for a student taken out by a wrong click: back to Bisa wisuda with the fee tick they had, and
- * back where they were. Into the round they were taken out of while it is still open (even past its deadline), otherwise
- * as a new upload is placed: the open round while its deadline hasn't passed, else waiting for the next one.
+ * back where they were. Into the round they were taken out of while it is still open (even past its Pendaftaran tutup),
+ * otherwise the open round while its Pendaftaran tutup hasn't passed, else waiting for the next one.
  */
 export async function restoreCandidate(studentProfileId: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
@@ -133,7 +133,7 @@ export async function restoreCandidate(studentProfileId: string, actor: Actor): 
     if (!c) throw new AppError(404, 'CANDIDATE_NOT_FOUND', 'Data wisuda mahasiswa tidak ditemukan')
     if (c.status !== 'dikeluarkan') throw new AppError(409, 'NOT_REMOVED', 'Mahasiswa ini tidak berstatus Keluar wisuda')
     const round = await currentRound(tx)
-    const roundId = round && (round.id === c.removedFromRoundId || witaDate(new Date()) <= round.paymentDeadline) ? round.id : null
+    const roundId = round && (round.id === c.removedFromRoundId || witaDate(new Date()) <= round.registrationClosesOn) ? round.id : null
     await tx.update(graduationCandidates).set({ status: 'calon', roundId, removedFromRoundId: null, reason: null, updatedAt: new Date() }).where(eq(graduationCandidates.id, c.id))
     await recordAudit({ actorId: actor.id, action: 'graduation.removal_cancelled', entityType: 'graduation_candidate', entityId: c.id, before: { status: 'dikeluarkan', reason: c.reason }, after: { status: 'calon', roundId }, ip: actor.ip }, tx)
   })

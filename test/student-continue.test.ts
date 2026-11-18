@@ -210,12 +210,12 @@ test('a continued entry stays above the one it came from, in the same jurusan', 
   expect((await (await patch({ level: 'd3' })).json()).level).toBe('d3')
 })
 
-test('Batalkan lulus is refused once a later program exists', async () => {
+test('Urungkan lulus is refused once a later program exists', async () => {
   const s = await d1({ status: 'lulus' })
   await makeCandidate({ profileId: s.profileId })
   expect((await lanjut(s.profileId)).status).toBe(201)
-  const res = await call(app, 'POST', '/api/graduation-candidates/cancel-lulus', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
-  await refused(res, 409, 'HAS_LATER_PROGRAM')
+  const res = await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
+  await refused(res, 409, 'UNDO_LATER_PROGRAM')
   expect((await profile(s.profileId)).status).toBe('lulus')
 })
 
@@ -252,7 +252,7 @@ test('two Lanjut program at once make one entry', async () => {
 test('a Total bayar raised for the next program does not hold back the finished program\'s wisuda', async () => {
   const cookie = await cookieFor(app)
   const s = await d1({ status: 'lulus', totalFee: 1000 })
-  const round = await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
+  const round = await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
   const c = await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })
   expect((await lanjut(s.profileId)).status).toBe(201)
   // Kasir raises the total for the next program

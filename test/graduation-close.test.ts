@@ -14,7 +14,7 @@ import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
 // Closing needs a ceremony that has passed
-const OPEN = { paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' }
+const OPEN = { registrationClosesOn: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' }
 let nim = 1000
 const candidate = async (opts: { roundId: string; name: string; feePaid?: boolean; status?: 'calon' | 'wisuda' | 'tidak_ikut'; reason?: string; owes?: number; alumni?: { alumniStatus: AlumniStatus; workplace?: string; alumniSince?: string } }) => {
   const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: opts.name, totalFee: 20_000_000, outstandingBalance: opts.owes ?? 0, ...(opts.alumni && { status: 'lulus' as const, ...opts.alumni }) })
@@ -35,7 +35,7 @@ test('a round closes only when everyone is Wisuda or Tidak ikut', async () => {
 })
 
 test('a round cannot be closed before its ceremony, or without a ceremony date', async () => {
-  const undated = await makeRound({ paymentDeadline: '2099-03-31' })
+  const undated = await makeRound({ registrationClosesOn: '2099-03-31' })
   await candidate({ roundId: undated.id, name: 'Ayu', status: 'wisuda', feePaid: true })
   const res = await close(undated.id)
   expect(res.status).toBe(409)
@@ -77,7 +77,7 @@ test('closing graduates the Wisuda students and moves the rest to waiting, keepi
   expect((await close(round.id)).status).toBe(409)
 
   // The next round takes the carried student in, still paid
-  const next = await call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json: { name: 'Gelombang 2 · 2027', paymentDeadline: '2099-09-30', paymentInstructions: 'Bayar', ceremonyAt: null, location: null } })
+  const next = await call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json: { name: 'Gelombang 2 · 2027', registrationClosesOn: '2099-09-30', paymentInstructions: 'Bayar', ceremonyAt: null, location: null } })
   expect((await next.json()).counts).toMatchObject({ sudahBayar: 1, belumBayar: 0 })
 })
 

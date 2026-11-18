@@ -19,7 +19,7 @@ const upload = (cookie: string, profileId: string) => {
   const body = new FormData()
   body.set('studentProfileId', profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
-  return app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
+  return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
 }
 // The upload reads kasir and sends the file to Drive before its transaction, so the other request waits a little longer
 // each round (0 to 8 ms) to let either one lock the student first
@@ -58,7 +58,7 @@ test(`Tutup gelombang and a wisuda action on the same students never deadlock (x
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   for (let i = 0; i < N; i++) {
-    const round = await makeRound({ name: `G${i}`, paymentDeadline: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
+    const round = await makeRound({ name: `G${i}`, registrationClosesOn: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
     const ids: string[] = []
     for (let n = 0; n < 12; n++) {
       const s = await makeStudent({ nim: `24FBS${i}${String(n).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1' })
@@ -129,7 +129,7 @@ test(`Kembali dari tempat magang and Unggah laporan akhir on one Training studen
       upload(two, s.profileId),
     ])
     // Kembali first: the laporan takes the returned student; the laporan first: Kembali skips a student no longer Training
-    expect([kembali.status, up.status], `${await kembali.clone().text()} ${await up.clone().text()}`).toEqual([200, 201])
+    expect([kembali.status, up.status], `${await kembali.clone().text()} ${await up.clone().text()}`).toEqual([200, 200])
     expect(await lulusAfterKembali(s.profileId)).toBe(1)
     expect(await broken()).toEqual([])
   }
@@ -147,8 +147,31 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
       upload(two, s.profileId),
     ])
     // Urungkan first: Training again, and the laporan ends the reopened magang; the laporan first: the undo is a stale step
-    expect([undo.status, up.status], `${await undo.clone().text()} ${await up.clone().text()}`).toEqual([200, 201])
+    expect([undo.status, up.status], `${await undo.clone().text()} ${await up.clone().text()}`).toEqual([200, 200])
     expect(await lulusAfterKembali(s.profileId)).toBe(1)
+    expect(await broken()).toEqual([])
+  }
+}, TIMEOUT)
+
+test(`Luluskan and Urungkan unggah laporan on one student waiting for lunas undo the upload either way, and leave no Lulus without its laporan (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (let i = 0; i < N; i++) {
+    // Training, then a laporan before lunas, which recorded the Kembali; then kasir's copy shows lunas
+    const s = await makeStudent({ nim: `26FBS4${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', totalFee: 1000, outstandingBalance: 500, ...placed })
+    expect(await (await upload(one, s.profileId)).json()).toMatchObject({ outcome: 'belum_lunas' })
+    await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
+    const [lulus, undo] = await Promise.all([
+      call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } }),
+      after(i, () => call(app, 'POST', '/api/magang/laporan/undo', { cookie: two, json: { studentProfileId: s.profileId } })),
+    ])
+    // Luluskan first: the undo takes the Lulus and the laporan back; the undo first: Luluskan skips a student with no laporan
+    expect([lulus.status, undo.status], `${await lulus.clone().text()} ${await undo.clone().text()}`).toEqual([200, 204])
+    // Either way the upload is undone: Training again, the magang running, no laporan and no wisuda record
+    expect(await count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
+      where p.student_profile_id = ${s.profileId} and p.status = 'training' and m.ended_as is null and m.laporan_drive_id is null`)).toBe(1)
+    expect(await count(sql`select 1 from graduation_candidates where student_profile_id = ${s.profileId}`)).toBe(0)
     expect(await broken()).toEqual([])
   }
 }, TIMEOUT)
@@ -176,7 +199,7 @@ test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to ano
 
 // The two magang pairs above made certain: the other request runs while the laporan is on its way to Drive, after the
 // upload's first look and before its transaction
-// The Lulus period and the one under it, which Batalkan lulus returns to, newest first
+// The Lulus period and the one under it, which Urungkan unggah laporan returns to, newest first
 const periods = async (profileId: string) => [...(await ownerDb.execute(sql`select status, started_on, magang_id from status_periods where student_profile_id = ${profileId} order by seq desc limit 2`))]
 const magangId = async (profileId: string) => ([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${profileId}`))][0] as { id: string }).id
 
@@ -187,9 +210,9 @@ test('Kembali dari tempat magang that lands during the upload: the laporan takes
     expect((await (await call(app, 'POST', '/api/magang/return', { cookie: staff, json: { target: { ids: [s.profileId] }, on: '2026-10-20' } })).json()).changed).toBe(1)
   }
   const up = await upload(staff, s.profileId)
-  expect(up.status, await up.clone().text()).toBe(201)
+  expect(up.status, await up.clone().text()).toBe(200)
   expect(await lulusAfterKembali(s.profileId)).toBe(1)
-  // Batalkan lulus will take them back to In house from the day they returned; the laporan ended no magang
+  // Urungkan unggah laporan will take them back to In house from the day they returned; the laporan ended no magang
   expect(await periods(s.profileId)).toMatchObject([{ status: 'lulus', magang_id: null }, { status: 'in_house', started_on: '2026-10-20' }])
   expect(await broken()).toEqual([])
 })
@@ -202,9 +225,9 @@ test('Urungkan kembali that lands during the upload: the laporan ends the reopen
     expect((await (await call(app, 'POST', '/api/magang/undo', { cookie: staff, json: { ids: [s.profileId], step: 'kembali' } })).json()).changed).toBe(1)
   }
   const up = await upload(staff, s.profileId)
-  expect(up.status, await up.clone().text()).toBe(201)
+  expect(up.status, await up.clone().text()).toBe(200)
   expect(await lulusAfterKembali(s.profileId)).toBe(1)
-  // Batalkan lulus will reopen that magang and take them back to Training from Mulai
+  // Urungkan unggah laporan will reopen that magang and take them back to Training from Mulai
   expect(await periods(s.profileId)).toMatchObject([{ status: 'lulus', magang_id: await magangId(s.profileId) }, { status: 'training', started_on: '2026-02-01' }])
   expect(await broken()).toEqual([])
 })

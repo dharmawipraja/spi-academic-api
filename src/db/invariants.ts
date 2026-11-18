@@ -24,6 +24,14 @@ export const RULES: Rule[] = [
     select s.nim, cp.status, c.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
     full join graduation_candidates c on c.student_profile_id = p.id
     left join students s on s.id = p.student_id where (cp.status = 'lulus') <> (c.id is not null)` },
+  // Lulus = a complete magang + lunas (spec 2026-11-18 §5): lunas is checked against kasir by the upload and Luluskan at
+  // that moment; kasir's copy changes later, so only the laporan can be checked again here
+  { name: 'Lulus whose latest magang has no laporan akhir', broken: sql`
+    select cp.student_profile_id from current_periods cp left join latest_magang lm on lm.student_profile_id = cp.student_profile_id
+    where cp.status = 'lulus' and lm.laporan_drive_id is null` },
+  // Also a table check (magang_laporan_kembali); kept here for the nightly run
+  { name: 'a laporan akhir on a magang that did not end Kembali', broken: sql`
+    select id from magang where laporan_drive_id is not null and ended_as is distinct from 'kembali'` },
   { name: 'a candidate still calon, wisuda or tidak_ikut inside a closed round', broken: sql`
     select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
     where r.closed_at is not null and c.status <> 'sudah_diwisuda'` },
@@ -68,9 +76,9 @@ export const RULES: Rule[] = [
     select id from (select pl.id, pl.partner_id, lag(pl.partner_id) over (partition by pl.magang_id order by pl.started_on nulls first) as before from magang_places pl) p
     where partner_id = before` },
   // The year-2000 floor is a table constraint
-  { name: 'a magang or place date after today', broken: sql`
+  { name: 'a magang, place or laporan date after today', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id
-    where greatest(m.ended_on, pl.started_on) > (now() at time zone 'Asia/Makassar')::date` },
+    where greatest(m.ended_on, pl.started_on, m.laporan_received_on) > (now() at time zone 'Asia/Makassar')::date` },
   // An alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000 floor
   // catches a typo such as 0202; the old release took both, so this also finds what it left behind
   { name: 'an alumni Sejak after today or before 2000', broken: sql`

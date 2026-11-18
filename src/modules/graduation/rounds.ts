@@ -12,7 +12,7 @@ import { graduationCandidates, graduationResults, graduationRounds } from './sch
 
 export const RoundInput = z.object({
   name: z.string().trim().min(1).max(100),
-  paymentDeadline: z.iso.date(),
+  registrationClosesOn: z.iso.date(),
   paymentInstructions: z.string().trim().min(1).max(2000),
   ceremonyAt: z.iso.datetime({ offset: true }).nullable(),
   location: z.string().trim().min(1).max(200).nullable(),
@@ -45,8 +45,8 @@ const mapPgError = (err: unknown): unknown => {
   return err
 }
 
-// Opening, closing and moving a round's deadline, and placing a newly uploaded student, all take this lock, so an
-// upload can't slip past a round being opened (and wait for the whole round) or land in one being closed
+// Opening, closing and moving a round's Pendaftaran tutup, and placing a new Lulus student, all take this lock, so a
+// Lulus can't slip past a round being opened (and wait for the whole round) or land in one being closed
 export const lockRounds = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('graduation_rounds'))`)
 
 export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> =>
@@ -56,10 +56,10 @@ export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> 
 export const waitingCandidates = and(isNull(graduationCandidates.roundId), eq(graduationCandidates.status, 'calon'))!
 
 const phaseOf = (r: Round, now: Date): RoundSummary['phase'] =>
-  r.closedAt ? 'selesai' : witaDate(now) > r.paymentDeadline ? 'menunggu_wisuda' : 'pendaftaran'
+  r.closedAt ? 'selesai' : witaDate(now) > r.registrationClosesOn ? 'menunggu_wisuda' : 'pendaftaran'
 
 async function summaries(where: SQL | undefined, now: Date, tx: DbOrTx): Promise<RoundSummary[]> {
-  const rounds = await tx.select().from(graduationRounds).where(where).orderBy(sql`${graduationRounds.closedAt} is null desc`, desc(graduationRounds.paymentDeadline))
+  const rounds = await tx.select().from(graduationRounds).where(where).orderBy(sql`${graduationRounds.closedAt} is null desc`, desc(graduationRounds.registrationClosesOn))
   if (!rounds.length) return []
   // An open round counts its candidates as they stand; a closed one counts what they ended as
   const live = await tx
@@ -77,7 +77,7 @@ async function summaries(where: SQL | undefined, now: Date, tx: DbOrTx): Promise
     return {
       id: r.id,
       name: r.name,
-      paymentDeadline: r.paymentDeadline,
+      registrationClosesOn: r.registrationClosesOn,
       paymentInstructions: r.paymentInstructions,
       ceremonyAt: r.ceremonyAt?.toISOString() ?? null,
       location: r.location,
@@ -126,7 +126,7 @@ export async function createRound(input: RoundInput, actor: Actor): Promise<Roun
   }
 }
 
-// How many waiting students a later deadline took in, so staff are told who changed round
+// How many waiting students a later Pendaftaran tutup took in, so staff are told who changed round
 export const RoundUpdated = RoundSummary.extend({ joined: z.number().int() }).openapi('RoundUpdated')
 export type RoundUpdated = z.infer<typeof RoundUpdated>
 
@@ -136,13 +136,13 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       await lockRounds(tx)
       const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
       if (!round) throw notFound()
-      const current: RoundInput = { name: round.name, paymentDeadline: round.paymentDeadline, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
+      const current: RoundInput = { name: round.name, registrationClosesOn: round.registrationClosesOn, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
       // The ceremony time compares as a moment, so the same time written with another offset isn't an edit
       const same = (k: keyof RoundInput) =>
         k === 'ceremonyAt' ? (patch.ceremonyAt ? new Date(patch.ceremonyAt).getTime() : null) === (current.ceremonyAt ? new Date(current.ceremonyAt).getTime() : null) : patch[k] === current[k]
       const keys = (Object.keys(patch) as (keyof RoundInput)[]).filter((k) => patch[k] !== undefined && !same(k))
-      // A closed round keeps its students and its deadline; its name and the ceremony's time and place can still be corrected
-      if (round.closedAt && keys.some((k) => k === 'paymentDeadline' || k === 'paymentInstructions')) throw closedRound()
+      // A closed round keeps its students and its Pendaftaran tutup; its name and the ceremony's time and place can still be corrected
+      if (round.closedAt && keys.some((k) => k === 'registrationClosesOn' || k === 'paymentInstructions')) throw closedRound()
       let joined = 0
       if (keys.length) {
         const next = { ...current, ...patch }
@@ -150,13 +150,13 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
           .update(graduationRounds)
           .set({ ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('ceremonyAt') ? { ceremonyAt: next.ceremonyAt ? new Date(next.ceremonyAt) : null } : {}), updatedAt: new Date() })
           .where(eq(graduationRounds.id, id))
-        // While a round is open, everyone waiting uploaded after its old deadline (carry-overs joined when it opened).
-        // A later deadline that hasn't passed takes them in, as if they had uploaded on time.
-        if (keys.includes('paymentDeadline') && witaDate(now) <= next.paymentDeadline) {
+        // While a round is open, everyone waiting became Lulus after its old Pendaftaran tutup (carry-overs joined when it
+        // opened). A later Pendaftaran tutup that hasn't passed takes them in, as if they had been on time.
+        if (keys.includes('registrationClosesOn') && witaDate(now) <= next.registrationClosesOn) {
           joined = (await tx.update(graduationCandidates).set({ roundId: id, updatedAt: new Date() }).where(waitingCandidates).returning({ id: graduationCandidates.id })).length
         }
         const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-        const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('paymentDeadline') ? { joined } : {}) }
+        const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('registrationClosesOn') ? { joined } : {}) }
         await recordAudit({ actorId: actor.id, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before, after, ip: actor.ip }, tx)
       }
       return { ...(await summaryOf(id, tx))!, joined }

@@ -30,11 +30,12 @@ async function ok(res: Response | Promise<Response>, step: string): Promise<Resp
 const lanjut = async (staf: string, profileId: string, level: Level = 'd2', jurusan = 'FBS') =>
   call(app, 'POST', `/api/students/${profileId}/continue`, { cookie: staf, json: await lanjutBody({ level, jurusan, intakeYear: 2027 }) })
 
-const upload = (staf: string, profileId: string) => {
+const upload = (staf: string, profileId: string, returnedOn?: string) => {
   const body = new FormData()
   body.set('studentProfileId', profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
-  return app.request('/api/graduation-candidates', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: staf }, body })
+  if (returnedOn) body.set('returnedOn', returnedOn)
+  return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: staf }, body })
 }
 
 async function build(state: State): Promise<Ctx> {
@@ -46,7 +47,8 @@ async function build(state: State): Promise<Ctx> {
   // In house first, then a Mulai the move and finish rows can go before, as staff record it
   const placed = { statusSince: '2026-08-01' }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
-  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_returned'
+  const waitsForLunas = state.startsWith('menunggu_lunas') || state.startsWith('diluluskan')
+  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_returned' || waitsForLunas
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -60,7 +62,7 @@ async function build(state: State): Promise<Ctx> {
     ...(studying ? placed : {}),
     ...(state === 'cuti' || state === 'back_from_cuti' ? { status: 'cuti' as const } : state === 'keluar' || state === 'keluar_d2_studying' ? { status: 'keluar' as const } : {}),
     ...(state === 'imported_training' ? { status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: partnerA.id, supervisorId: own.id } : {}),
-    ...(state === 'training_unpaid' ? { outstandingBalance: 500 } : {}),
+    ...(state === 'training_unpaid' || waitsForLunas ? { outstandingBalance: 500 } : {}),
   })
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
   if (studying) await ok(call(app, 'POST', '/api/magang/start', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerA.id, supervisorId: own.id, since: '2026-09-01' } }), 'mulai magang')
@@ -71,7 +73,18 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
   if (state === 'keluar_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
   if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
-  if (state === 'training_round_open') ctx.roundId = (await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: FUTURE })).id
+  if (state === 'training_round_open') ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
+  // The laporan before lunas (the upload records Kembali), then kasir's copy shows lunas and a gelombang is open, then Luluskan
+  if (waitsForLunas) await ok(upload(staf, s.profileId), 'unggah laporan')
+  if (state === 'menunggu_lunas_paid' || state.startsWith('diluluskan')) {
+    await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
+    ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
+  }
+  if (state.startsWith('diluluskan')) await ok(call(app, 'POST', '/api/magang/luluskan', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'luluskan')
+  if (state === 'diluluskan_paid') {
+    const [record] = await q(sql`select id from graduation_candidates where student_profile_id = ${s.profileId}`)
+    await ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action: 'tandai_bayar', ids: [record.id] } }), 'tandai bayar')
+  }
   if (kelas) {
     Object.assign(ctx, { termId: kelas.term.id, kelasA: kelas.a.id, kelasB: kelas.b.id })
     const gen = (cohortId: string) => ok(call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: kelas.term.id, cohorts: [{ cohortId, semester: 1 }] } }), 'buat kelas kuliah')
@@ -99,9 +112,10 @@ async function build(state: State): Promise<Ctx> {
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx
 
   // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang
-  const round = await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: state === 'round_future_ceremony' ? FUTURE : PAST })
+  const round = await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: state === 'round_future_ceremony' ? FUTURE : PAST })
   ctx.roundId = round.id
-  ctx.candidateId = (await (await ok(upload(staf, s.profileId), 'upload')).json()).id
+  await ok(upload(staf, s.profileId), 'upload')
+  ctx.candidateId = (await q(sql`select id from graduation_candidates where student_profile_id = ${s.profileId}`))[0].id as string
   const act = (action: string, extra: object = {}) => ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action, ids: [ctx.candidateId], ...extra } }), action)
   if (['lulus_bisa_paid', 'lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_paid_tuition_unpaid', 'round_ready_tuition_unpaid'].includes(state)) await act('tandai_bayar')
   if (['lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'round_ready_tuition_unpaid'].includes(state)) await act('tetapkan_wisuda')
@@ -116,6 +130,8 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
   if (state === 'lulus_closed_round') await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
   if (state === 'lulus_continued') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
+  if (state === 'lulus_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
+  if (state === 'lulus_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
   return ctx
 }
 
@@ -147,8 +163,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
         ? call(app, 'PATCH', `/api/magang/${place.magang_id as string}`, { cookie: c.staf, json: { supervisorId: (await makeDosen({ name: 'Dosen Nonaktif', isActive: false })).id } })
         : call(app, 'PATCH', `/api/magang/places/${place.id as string}`, { cookie: c.staf, json: { partnerId: c.partnerB } })
     }
-    case 'upload': return upload(c.staf, c.profileId)
-    case 'batalkan_lulus': return post('/api/graduation-candidates/cancel-lulus', { studentProfileId: c.profileId })
+    case 'upload': return upload(c.staf, c.profileId, a.returnedOn)
+    case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
+    case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId })
+    case 'urungkan_lulus': return post('/api/magang/lulus/undo', { studentProfileId: c.profileId })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) })
     case 'keluarkan': return post(`/api/graduation-candidates/${c.candidateId}/remove`, { reason: 'Salah unggah' })
     case 'batal_keluar_wisuda': return post('/api/graduation-candidates/cancel-removal', { studentProfileId: c.profileId })
@@ -172,9 +190,10 @@ async function snap(c: Ctx): Promise<Snap> {
     (select coalesce(g.ended_as::text, 'ongoing') || ':' || (select t.name from magang_places pl join partners t on t.id = pl.partner_id where pl.magang_id = g.id order by pl.started_on desc nulls last limit 1)
       from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1) as magang,
     (select u.name from users u where u.id = lm.supervisor_id) as dosen,
-    (select count(*)::int from magang_places pl where pl.magang_id = (select g.id from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1)) as places
+    (select count(*)::int from magang_places pl where pl.magang_id = (select g.id from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1)) as places,
+    lm.laporan_drive_id is not null as laporan
     from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join latest_magang lm on lm.student_profile_id = p.id left join partners m on m.id = lm.partner_id left join graduation_candidates c on c.student_profile_id = p.id where p.id = ${c.profileId}`)
-  return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number, kelas: p.kelas as string | null, classes: p.classes as string, magang: p.magang as string | null, places: p.places as number, dosen: p.dosen as string | null }
+  return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number, kelas: p.kelas as string | null, classes: p.classes as string, magang: p.magang as string | null, places: p.places as number, dosen: p.dosen as string | null, laporan: p.laporan as boolean }
 }
 const audits = async () => (await q(sql`select count(*)::int as n from audit_logs`))[0].n as number
 
