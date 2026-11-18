@@ -1,4 +1,4 @@
-// Tempat OJT and pembimbing as the lists and the dosen read them: read from the latest magang (latest_magang). Mulai magang
+// Tempat magang and dosen pembimbing as the lists and the dosen read them: read from the latest magang (latest_magang). Mulai magang
 // and the other magang actions are in magang.test.ts.
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
@@ -9,7 +9,7 @@ import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from '.
 const app = createApp()
 const fbs = { jurusan: 'FBS', level: 'd1' as const }
 
-test('the student list filters and counts students without a pembimbing', async () => {
+test('the student list filters and counts students with no running magang', async () => {
   const dosen = await makeDosen({ name: 'Bu Sari' })
   await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: dosen.id })
   const none = await makeStudent({ nim: '26FBS1002', ...fbs })
@@ -17,12 +17,12 @@ test('the student list filters and counts students without a pembimbing', async 
   const page = await res.json()
   expect(page.items.map((s: { id: string }) => s.id)).toEqual([none.profileId])
   expect(page.facets.supervisor).toEqual([
-    { value: 'none', label: 'Belum ada', count: 1 },
+    { value: 'none', label: 'Tidak sedang magang', count: 1 },
     { value: dosen.id, label: 'Bu Sari', count: 1 },
   ])
 })
 
-test('a dosen lists only their own students in Training, without payment data', async () => {
+test('a dosen lists only their own students in Training, without payment data but with the No HP', async () => {
   const me = await makeDosen()
   const other = await makeDosen()
   const hotelA = await makePartner('Hotel A')
@@ -35,7 +35,7 @@ test('a dosen lists only their own students in Training, without payment data', 
   const res = await call(app, 'GET', '/api/me/supervised-students', { cookie: await loginAs(app, me) })
   expect(res.status).toBe(200)
   expect(await res.json()).toEqual({
-    items: [{ id: mine.profileId, nim: '26FBS1001', name: 'Ayu', jurusan: { code: 'FBS', name: 'F&B Service + Bar & Barista' }, ojtPartner: { id: hotelA.id, name: 'Hotel A' }, startedOn: null, placeSince: null }],
+    items: [{ id: mine.profileId, nim: '26FBS1001', name: 'Ayu', jurusan: { code: 'FBS', name: 'F&B Service + Bar & Barista' }, ojtPartner: { id: hotelA.id, name: 'Hotel A' }, startedOn: null, placeSince: null, phone: '081234567890' }],
   })
 })
 

@@ -12,6 +12,7 @@ import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { magang } from '../magang/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
 
 export const UserSummary = z
   .object({
@@ -111,11 +112,16 @@ export async function listUsers(q: { search?: string; role?: Role; isActive?: bo
 }
 
 // A dosen who still supervises students in magang can't be switched off or lose the role: those students would be left
-// with a pembimbing who can no longer act, and no filter would show it
+// with a dosen pembimbing who can no longer act. Admin Sistem can't change it; the message names the students and who
+// does (M-10), and `details.students` lets it be forwarded.
 async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
-  // Their ongoing magang: a student is Training while one is
-  const [{ n }] = await tx.select({ n: count() }).from(magang).where(and(eq(magang.supervisorId, id), isNull(magang.endedAs)))
-  if (n) throw new AppError(409, 'STILL_SUPERVISING', `Dosen ini masih membimbing ${n} mahasiswa Training. Ganti pembimbing mereka dulu di halaman Magang.`)
+  // Their running magang: a student is Training while one is
+  const supervised = await tx.select({ nim: students.nim, name: users.name }).from(magang)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, magang.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+    .where(and(eq(magang.supervisorId, id), isNull(magang.endedAs))).orderBy(asc(users.name), asc(students.nim))
+  if (supervised.length) {
+    throw new AppError(409, 'STILL_SUPERVISING', `Minta Staf Akademik mengganti dosen pembimbing ${supervised.length} mahasiswa ini di halaman Magang: ${supervised.map((s) => s.name).join(', ')}.`, { students: supervised })
+  }
 }
 
 export async function updateUser(

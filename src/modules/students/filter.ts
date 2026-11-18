@@ -1,6 +1,8 @@
-import { and, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, exists, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
+import { alias } from 'drizzle-orm/pg-core'
+import { db } from '../../db/client.ts'
 import { many } from '../../lib/fields.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
@@ -8,7 +10,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_STATUSES, wisudaStatusSql } from '../graduation/status.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
-import { alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { alumniStatusEnum, cohortMemberships, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
 const Level = z.enum(LEVELS)
@@ -19,7 +21,7 @@ const Wisuda = z.enum(WISUDA_STATUSES)
 const Alumni = z.enum(alumniStatusEnum.enumValues)
 const Gender = z.enum(genderEnum.enumValues)
 const Origin = z.enum(['baru', 'lanjut'])
-// A dosen's id, or 'none' for students without a pembimbing
+// A dosen's id, or 'none' for students with no running magang
 export const NO_SUPERVISOR = 'none'
 const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
 
@@ -37,6 +39,13 @@ export const StudentFilter = z.object({
   origin: z.array(Origin).optional(),
   // The Magang lists; Cuti, Keluar, Lulus and Naik program entries are in none
   magang: z.array(MagangState).optional(),
+  // Tempat magang: the running magang's current place, or the latest magang's for a student back from it
+  partner: z.array(z.uuid()).optional(),
+  // Kelas: the open kelas's id
+  kelas: z.array(z.uuid()).optional(),
+  angkatan: z.array(z.number().int()).optional(),
+  // A running magang whose Mulai is more than 6 months ago (an unknown Mulai is not)
+  lama6: z.boolean().optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -54,19 +63,30 @@ export const StudentFilterQuery = z.object({
   alumni: many(Alumni),
   origin: many(Origin),
   magang: many(MagangState),
+  partner: many(z.uuid()),
+  kelas: many(z.uuid()),
+  angkatan: many(z.coerce.number().int()),
+  lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 })
 
 export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
 // jurusan, currentPeriods (the status), graduation_candidates, and left-joins latestMagang (on its student_profile_id), where
-// Tempat OJT and pembimbing live
+// Tempat magang and dosen pembimbing live
 export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
 
 // The student went on to a later program from this entry (Lanjut program)
 export const hasLaterEntry = sql<boolean>`exists (select 1 from student_profiles n where n.previous_profile_id = ${studentProfiles.id})`
 // Lanjut: continued inside the system (previous entry) or came from a program before it
 export const originOf = sql<string>`case when ${studentProfiles.previousProfileId} is not null or ${studentProfiles.cameFromLevel} is not null then 'lanjut' else 'baru' end`
+
+const kelasOf = alias(cohortMemberships, 'kelas_of')
+// The latest magang is running (Training)
+const running = and(isNotNull(latestMagang.magangId), isNull(latestMagang.endedAs))
+// The running magang's dosen, or 'none' (NO_SUPERVISOR) with no running magang: the supervisor filter and its facet
+// (list.ts) count the same set (M-28, S-8). The literal is inline, so a GROUP BY on it works.
+export const runningSupervisor = sql<string>`case when ${latestMagang.magangId} is not null and ${latestMagang.endedAs} is null then ${latestMagang.supervisorId}::text else 'none' end`
 
 /** Search and facets are ANDed, a facet's options ORed. `except` leaves one facet out, for its own counts. */
 export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefined {
@@ -84,6 +104,11 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const origin = pick('origin')
   const magang = pick('magang')
   return and(
+    f.partner?.length ? inArray(latestMagang.partnerId, f.partner) : undefined,
+    // A subquery: not every query that filters joins the kelas memberships
+    f.kelas?.length ? exists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt), inArray(kelasOf.cohortId, f.kelas)))) : undefined,
+    f.angkatan?.length ? inArray(studentProfiles.angkatan, f.angkatan) : undefined,
+    f.lama6 ? and(running, sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`) : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,
@@ -93,7 +118,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     !status && except !== 'status' ? ne(currentPeriods.status, 'naik_program') : undefined,
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(students.gender, gender) : undefined,
-    supervisor ? supervisedBy(supervisor) : undefined,
+    supervisor ? inArray(runningSupervisor, supervisor) : undefined,
     wisuda ? inArray(wisudaStatusSql, wisuda) : undefined,
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
     origin ? inArray(originOf, origin) : undefined,
@@ -101,7 +126,3 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   )
 }
 
-function supervisedBy(values: string[]): SQL | undefined {
-  const ids = values.filter((v) => v !== NO_SUPERVISOR)
-  return or(ids.length ? inArray(latestMagang.supervisorId, ids) : undefined, values.includes(NO_SUPERVISOR) ? isNull(latestMagang.supervisorId) : undefined)
-}

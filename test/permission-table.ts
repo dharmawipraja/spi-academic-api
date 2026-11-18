@@ -1,9 +1,9 @@
 // Who may use each operation that changes something, written from the designs and the owner's decisions, not read
 // from the code. test/permissions.test.ts runs every operation as every role and fails on an operation missing here.
 // Sources: D5 = spi-campus-system-design.md §5 (roles); M = the owner's Magang decision of 2026-11-08 (a dosen changes
-// only the Tempat OJT of their own Training students); P1 = the owner on 2026-11-12 (phase 1 is Staf Akademik only, no
+// only the Tempat magang of their own Training students); P1 = the owner on 2026-11-12 (phase 1 is Staf Akademik only, no
 // Staf Keuangan, student logins later); MW17 = 2026-11-17-magang-wisuda-redesign-design.md (the magang actions are Staf
-// Akademik's).
+// Akademik's); MW18 = 2026-11-18-magang-wisuda-v2-design.md.
 import type { Role } from '../src/types.ts'
 
 export type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
@@ -60,12 +60,14 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/cancel-continue', label: 'Batalkan lanjut program', roles: STAF, source: 'L15' },
+  { op: 'POST /api/students/{id}/kelas-classes', label: 'Tambah ke kelas kuliah semester ini', roles: STAF, source: 'MW18§5.5' },
   { op: 'POST /api/magang/start', label: 'Mulai magang', roles: STAF, source: 'MW17' },
-  { op: 'POST /api/magang/finish', label: 'Selesai magang', roles: STAF, source: 'MW17' },
-  { op: 'POST /api/magang/move', label: 'Pindah tempat magang', roles: STAF, source: 'MW17' },
+  { op: 'POST /api/magang/return', label: 'Kembali dari tempat magang', roles: STAF, source: 'MW18§5.2' },
+  { op: 'POST /api/magang/move', label: 'Pindah tempat', roles: STAF, source: 'MW17' },
   { op: 'POST /api/magang/supervisor', label: 'Ganti dosen pembimbing', roles: STAF, source: 'MW17' },
-  { op: 'POST /api/magang/undo', label: 'Batalkan langkah magang terakhir', roles: STAF, source: 'MW17' },
-  { op: 'PATCH /api/magang/places/{id}', label: 'Perbaiki data magang', roles: STAF, source: 'MW17' },
+  { op: 'POST /api/magang/undo', label: 'Urungkan langkah magang terakhir', roles: STAF, source: 'MW18§5.2' },
+  { op: 'PATCH /api/magang/places/{id}', label: 'Perbaiki tempat magang', roles: STAF, source: 'MW18§5.2' },
+  { op: 'PATCH /api/magang/{id}', label: 'Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing)', roles: STAF, source: 'MW18§5.2' },
   { op: 'POST /api/me/supervised-students/move', label: 'Dosen memindahkan tempat magang mahasiswa bimbingannya', roles: ['dosen'], source: 'M, MW17' },
 
   { op: 'POST /api/graduation-candidates', label: 'Unggah laporan akhir (menjadi Lulus)', roles: STAF, source: 'D5, P1' },

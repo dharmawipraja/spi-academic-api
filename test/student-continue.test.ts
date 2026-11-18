@@ -374,7 +374,7 @@ test('cancel refused once the new program is in use', async () => {
   expect((await started.json()).changed).toBe(1)
   await refused(await cancel(placed.id), 409, 'CONTINUE_IN_USE')
   // Back from that magang: In house again, but the magang stays on the new program
-  expect((await (await call(app, 'POST', '/api/magang/finish', { cookie: await cookieFor(app), json: { target: { ids: [placed.id] } } })).json()).changed).toBe(1)
+  expect((await (await call(app, 'POST', '/api/magang/return', { cookie: await cookieFor(app), json: { target: { ids: [placed.id] } } })).json()).changed).toBe(1)
   await refused(await cancel(placed.id), 409, 'CONTINUE_IN_USE')
   const c = await d1({ nim: '25FBS1003' })
   const cuti = await (await lanjut(c.profileId)).json()

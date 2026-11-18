@@ -12,7 +12,7 @@ import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
-import { witaDate } from '../../lib/time.ts'
+import { formatTanggal, witaDate } from '../../lib/time.ts'
 import { LEVELS } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -131,19 +131,21 @@ const STATUS_REASON_REQUIRED = 'Alasan wajib diisi untuk status Cuti dan Keluar'
 const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', STATUS_REASON_REQUIRED)
 export const PLACEMENT_REQUIRED = 'Status Training perlu tempat OJT dan dosen pembimbing'
 export const placementRequired = (details?: unknown) => new AppError(400, 'PLACEMENT_REQUIRED', `${PLACEMENT_REQUIRED}. Isi keduanya, atau pakai Mulai magang di halaman Magang.`, details)
-// A magang is its own record now: Training begins with Mulai magang and ends with Selesai magang, Cuti or Keluar
-export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Training dimulai dengan Mulai magang, dari halaman Magang atau kartu Magang mahasiswa.')
-const useSelesaiMagang = () => new AppError(400, 'USE_SELESAI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Selesai magang di kartu Magang atau halaman Magang.')
+// A magang is its own record now: Training begins with Mulai magang and ends with Kembali dari tempat magang, Cuti or Keluar
+export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Training dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.')
+const useKembaliMagang = () => new AppError(400, 'USE_KEMBALI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Kembali dari tempat magang, di halaman Magang atau bagian Magang mahasiswa.')
 const placementNotTraining = () => new AppError(400, 'PLACEMENT_NOT_TRAINING', 'Tempat OJT dan pembimbing hanya diisi untuk status Training. Untuk status lain, pakai Mulai magang di halaman Magang.')
-// A day that puts a magang's dates out of order; by default an end before its current Tempat OJT began (Mulai for the first)
-export const beforeMagangStart = (message = 'Magang tidak bisa berakhir sebelum tempat OJT terakhirnya dimulai (Mulai magang, atau tanggal pindah terakhirnya). Pilih tanggal pada atau setelahnya.', details?: unknown) =>
-  new AppError(400, 'BEFORE_MAGANG_START', message, details)
+// A day that puts a magang's dates out of order, such as an end before its last place began
+export const beforeMagangStart = (message: string) => new AppError(400, 'BEFORE_MAGANG_START', message)
+// That end, named with the place and its day (M-23); `which` is "sekarang" for a running magang
+export const beforePlaceStart = (place: { name: string; startedOn: string }, which: 'sekarang' | 'yang terakhir') =>
+  beforeMagangStart(`Tempat magangnya ${which}, ${place.name}, mulai ${formatTanggal(place.startedOn)}. Pilih tanggal pada atau setelahnya.`)
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
   ? 'Program, jurusan dan kelas data yang sudah Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
   : 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
-const trainingInProgress = () => new AppError(409, 'TRAINING_IN_PROGRESS', 'Catat Selesai magang dulu, lalu lanjutkan program.')
+const trainingInProgress = () => new AppError(409, 'TRAINING_IN_PROGRESS', 'Catat Kembali dari tempat magang dulu, lalu lanjutkan program.')
 const notContinuable = () => new AppError(409, 'NOT_CONTINUABLE', 'Lanjut program hanya untuk mahasiswa In house, Cuti atau Lulus, bukan yang Keluar atau sudah Naik program')
 const notNewestProgram = () => new AppError(409, 'NOT_NEWEST_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya. Lanjut program hanya dari data programnya yang terbaru.')
 const programOrder = () => new AppError(400, 'PROGRAM_ORDER', 'Program harus lebih tinggi dari program sebelumnya, di jurusan yang sama')
@@ -176,7 +178,6 @@ export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
   if (code === '23514' && constraint === 'student_profiles_came_from_lower') return cameFromNotLower()
   if (code === '23514' && constraint === 'student_profiles_came_from_alone') return cameFromContinued()
-  if (code === '23514' && constraint === 'magang_dates_order') return beforeMagangStart()
   if (code !== '23505') return err
   if (constraint === 'users_email_unique') return emailTaken()
   if (constraint === 'students_nim_unique') return nimTaken()
@@ -345,7 +346,8 @@ async function lockKelas(tx: DbOrTx, ids: (string | null | undefined)[]) {
   return new Map(rows.map((r) => [r.id, r]))
 }
 
-type Placement = { ojtPartnerId: string; supervisorId: string; startedOn: string | null; endedOn?: string }
+// fromImport: made by the Excel import, whose Mulai may be unknown; the form's always has one
+type Placement = { ojtPartnerId: string; supervisorId: string; startedOn: string | null; endedOn?: string; fromImport?: boolean }
 
 // The account, its student row, its profile, its first status period, a magang with a placement and, with a kelas, an
 // open membership, inside the caller's transaction; returns the profile ID. The password is random and never shown: staff
@@ -367,9 +369,9 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
       level: s.level,
     })
     .returning({ id: studentProfiles.id })
-  // Training began with this magang's Mulai, and an In house row with Selesai magang with its end
+  // Training began with this magang's Mulai, and an In house row back from magang with its end (Kembali)
   const { placement: m } = s
-  const magangId = m ? await insertMagang(tx, { profileId: profile.id, supervisorId: m.supervisorId, partnerId: m.ojtPartnerId, startedOn: m.startedOn, ...(m.endedOn && { endedOn: m.endedOn, endedAs: 'selesai' as const }) }) : null
+  const magangId = m ? await insertMagang(tx, { profileId: profile.id, supervisorId: m.supervisorId, partnerId: m.ojtPartnerId, startedOn: m.startedOn, fromImport: m.fromImport, ...(m.endedOn && { endedOn: m.endedOn, endedAs: 'kembali' as const }) }) : null
   await firstPeriod(tx, profile.id, student.id, { status: s.status, startedOn: s.statusSince, reason: s.statusReason, magangId })
   if (s.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: s.cohortId })
   return profile.id
@@ -588,6 +590,33 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
   }
 }
 
+const notInHouse = (status: StudentStatus) => new AppError(400, 'NOT_IN_HOUSE', status === 'training'
+  ? 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.'
+  : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.`)
+const noKelas = () => new AppError(400, 'NO_KELAS', 'Mahasiswa ini belum punya kelas. Pilih kelasnya dulu di halaman mahasiswa, lalu coba lagi.')
+
+/**
+ * Tambah ke kelas kuliah semester ini (W-16): an In house student joins the kelas kuliah of their kelas that they aren't
+ * in yet, from the active semester on, as a kelas move does. For a student back from the tempat magang with classes
+ * left. Returns how many were added: none the second time.
+ */
+export async function addKelasClasses(id: string, actor: Actor): Promise<{ added: number }> {
+  return db.transaction(async (tx) => {
+    // In updateStudent's order: the entry, its kelas (shared, as Buat kelas kuliah takes them), then the semester
+    const [profile] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
+    if (!profile) throw notFound()
+    const { status } = await currentPeriod(tx, id)
+    if (status !== 'in_house') throw notInHouse(status)
+    const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+    if (!open) throw noKelas()
+    await lockKelas(tx, [open.cohortId])
+    if (!(await lockActiveTerm(tx))) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu coba lagi.')
+    const { joined } = await moveClasses(tx, id, null, open.cohortId)
+    if (joined) await recordAudit({ actorId: actor.id, action: 'student.classes_added', entityType: 'student', entityId: id, after: { cohortId: open.cohortId, added: joined }, ip: actor.ip }, tx)
+    return { added: joined }
+  })
+}
+
 // A student who changes kelas leaves the old kelas's classes and joins the new one's, in the term under way and in any
 // later term whose classes were made ahead, so the class lists match the kelas. Earlier terms are history and stay.
 // Only an In house student is put into classes (`to` is null otherwise), and never into a course they already hold in
@@ -672,9 +701,9 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
       if (keys.includes('nim')) assertNimMovable(student.paidAmount)
       if (isFinal(cur.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(cur.status)
-      // Training is entered with Mulai magang and left for In house with Selesai magang; Cuti and Keluar end the magang (below)
+      // Training is entered with Mulai magang and left for In house with Kembali dari tempat magang; Cuti and Keluar end the magang (below)
       if (keys.includes('status') && status === 'training') throw useMulaiMagang()
-      if (keys.includes('status') && cur.status === 'training' && status === 'in_house') throw useSelesaiMagang()
+      if (keys.includes('status') && cur.status === 'training' && status === 'in_house') throw useKembaliMagang()
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang
       // on it. A Naik program entry is history the next program grew from, and it never sits in a kelas.
       const lockedKeys: (keyof StudentFields)[] = cur.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : cur.status === 'lulus' ? ['level', 'jurusanId'] : []
@@ -947,7 +976,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     // A blank Sejak stays empty: the sheet often holds old data whose day nobody knows
     targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null,
       // Training keeps them on its ongoing magang, an In house row with Selesai magang on one that ended; the other statuses leave them out
-      placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? data.statusSince ?? null } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? null, endedOn: data.magangEnd } : null })
+      placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? data.statusSince ?? null, fromImport: true } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? null, endedOn: data.magangEnd, fromImport: true } : null })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
   const warnings = kasir

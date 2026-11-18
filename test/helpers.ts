@@ -138,7 +138,8 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
 // With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
 // payment stay as they are), and made from these options the first time.
-// A Training student given both ojtPartnerId and supervisorId gets an ongoing magang from statusSince; otherwise the two are ignored.
+// A Training student given both ojtPartnerId and supervisorId gets a running magang from statusSince, made as the import
+// makes it (fromImport: its Mulai may be unknown, and Urungkan never deletes it); otherwise the two are ignored.
 // The entry gets one status period, from statusSince (unknown when left out, as an imported one's may be); a Cuti or
 // Keluar one gets a reason.
 export async function makeStudent(opts: {
@@ -171,7 +172,7 @@ export async function makeStudent(opts: {
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
   const status = opts.status ?? 'in_house'
   const magangId = status === 'training' && opts.ojtPartnerId && opts.supervisorId
-    ? await insertMagang(db, { profileId: profile.id, supervisorId: opts.supervisorId, partnerId: opts.ojtPartnerId, startedOn: opts.statusSince ?? null })
+    ? await insertMagang(db, { profileId: profile.id, supervisorId: opts.supervisorId, partnerId: opts.ojtPartnerId, startedOn: opts.statusSince ?? null, fromImport: true })
     : null
   await firstPeriod(db, profile.id, studentId, { status, startedOn: opts.statusSince ?? null, reason: status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null, magangId })
   // After the period: a Status alumni needs a Lulus one (a trigger). It always has a day, and Landbase and Onboard a workplace.

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
@@ -37,9 +37,10 @@ const send = (cookie: string, studentProfileId: string, file: File = pdf()) => {
 // with its ongoing magang at Hotel A, unless they say otherwise
 const makeStudent = async (o: Parameters<typeof makeAnyStudent>[0]) => makeAnyStudent({ status: 'training', ...(await placement()), ...o })
 const placement = async () => ({ ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
-const magangOf = (profileId: string) => db.select().from(magang).where(eq(magang.studentProfileId, profileId))
+// Mulai is the first place's day (written out: drizzle leaves a one-table select's columns unqualified)
+const magangOf = (profileId: string) => db.select({ ...getTableColumns(magang), startedOn: sql<string | null>`(select pl.started_on from magang_places pl where pl.magang_id = magang.id order by pl.started_on nulls first limit 1)` }).from(magang).where(eq(magang.studentProfileId, profileId))
 const finish = async (cookie: string, profileId: string, on: string) =>
-  expect(await (await call(app, 'POST', '/api/magang/finish', { cookie, json: { target: { ids: [profileId] }, on } })).json()).toMatchObject({ changed: 1 })
+  expect(await (await call(app, 'POST', '/api/magang/return', { cookie, json: { target: { ids: [profileId] }, on } })).json()).toMatchObject({ changed: 1 })
 const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
 
 test('uploading a laporan makes the student a candidate in the open round', async () => {
@@ -220,8 +221,8 @@ test('upload for a returned In house student makes them Lulus', async () => {
   await finish(cookie, s.profileId, '2026-10-20')
   expect((await send(cookie, s.profileId)).status).toBe(201)
   expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: witaDate(new Date()) })
-  // The magang stays as Selesai magang left it; the In house period stays under the Lulus one, for Batalkan lulus
-  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'selesai', endedOn: '2026-10-20' }])
+  // The magang stays as Kembali dari tempat magang left it; the In house period stays under the Lulus one, for Batalkan lulus
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'kembali', endedOn: '2026-10-20' }])
   expect((await periodsOf(db, s.profileId)).map((p) => [p.status, p.startedOn])).toEqual([['lulus', witaDate(new Date())], ['in_house', '2026-10-20'], ['training', '2026-02-01']])
   expect(await lulusMagang(s.profileId)).toBeNull()
 })
@@ -237,24 +238,24 @@ test('upload for an In house student without a finished magang answers MAGANG_RE
   for (const s of [never, stopped]) {
     const res = await send(cookie, s.profileId)
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toMatchObject({ code: 'MAGANG_REQUIRED', message: 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Selesai magang.' })
+    expect((await res.json()).error).toMatchObject({ code: 'MAGANG_REQUIRED', message: 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang.' })
     expect((await profile(s.profileId)).status).toBe('in_house')
   }
   expect(fakeDrive.uploads).toEqual([])
   expect(await db.select().from(graduationCandidates)).toEqual([])
 })
 
-test('upload for a Training student ends the magang as selesai on the upload day', async () => {
+test('upload for a Training student ends the magang as kembali on the upload day', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
   await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, await staffActor(), new Date('2026-03-31T16:30:00Z')) // 00:30 WITA, 1 April
   const [m] = await magangOf(s.profileId)
-  expect(m).toMatchObject({ startedOn: '2026-02-01', endedOn: '2026-04-01', endedAs: 'selesai' })
+  expect(m).toMatchObject({ startedOn: '2026-02-01', endedOn: '2026-04-01', endedAs: 'kembali' })
   expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2026-04-01' })
   // The magang's end began the Lulus period, and the Training one stays under it with its day, for Batalkan lulus
   expect(await lulusMagang(s.profileId)).toBe(m.id)
   expect((await periodsOf(db, s.profileId))[1]).toMatchObject({ status: 'training', startedOn: '2026-02-01' })
   // Audited on the student, as every magang write is
-  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.finished'))).toMatchObject([{ entityType: 'student', entityId: s.profileId }])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.returned'))).toMatchObject([{ entityType: 'student', entityId: s.profileId }])
 })
 
 test('upload refuses a Training student whose current place begins after the upload day, or who has no ongoing magang, before the file goes to Drive', async () => {
@@ -262,7 +263,7 @@ test('upload refuses a Training student whose current place begins after the upl
   const cookie = await cookieFor(app)
   const moved = await call(app, 'POST', '/api/magang/move', { cookie, json: { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-05-01' } })
   expect((await moved.json()).changed).toBe(1)
-  // A Selesai on the upload day would end the magang before its current place began
+  // A Kembali on the upload day would end the magang before its current place began
   await expect(uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, await staffActor(), new Date('2026-04-15T03:00:00Z'))).rejects.toMatchObject({
     status: 400, code: 'BEFORE_MAGANG_START', message: 'Tempat magang terakhir mahasiswa ini baru dimulai setelah hari laporan diunggah, jadi magangnya belum bisa diselesaikan. Perbaiki tanggal tempat magangnya dulu.',
   })
@@ -292,7 +293,7 @@ test('a magang that ends, or a place that begins after the upload day, while the
   const moved = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
   const [m] = await magangOf(moved.profileId)
   const later = await makePartner('Hotel B')
-  fakeDrive.onUpload = async () => { await ownerDb.insert(magangPlaces).values({ magangId: m.id, partnerId: later.id, since: '2026-05-01' }) }
+  fakeDrive.onUpload = async () => { await ownerDb.insert(magangPlaces).values({ magangId: m.id, partnerId: later.id, startedOn: '2026-05-01' }) }
   await expect(uploadLaporan({ studentProfileId: moved.profileId, file: pdf() }, actor, uploadOn)).rejects.toMatchObject({ status: 400, code: 'BEFORE_MAGANG_START' })
   expect(fakeDrive.trashed).toEqual(['drive-1', 'drive-2'])
   expect(await db.select().from(graduationCandidates)).toEqual([])
@@ -334,9 +335,9 @@ test('cancel lulus after a returned upload returns to In house with its sejak', 
   await send(cookie, s.profileId)
   expect((await cancel(s.profileId)).status).toBe(204)
   expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
-  // Back where Selesai magang left them: the magang still Selesai, and Batalkan selesai magang offered again
-  expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2026-10-20', endedAs: 'selesai' }])
-  expect(await undoStepOf(db, s.profileId)).toBe('selesai')
+  // Back where Kembali dari tempat magang left them: the magang still ended Kembali, and Urungkan kembali offered again
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2026-10-20', endedAs: 'kembali' }])
+  expect(await undoStepOf(db, s.profileId)).toBe('kembali')
   expect(await db.select().from(graduationCandidates)).toEqual([])
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.lulus_cancelled'))).toMatchObject([{ after: { status: 'in_house', statusSince: '2026-10-20', magangReopened: null } }])
@@ -388,7 +389,7 @@ test('Batalkan lulus reopens the magang only under a pembimbing who is still an 
     code: 'NOT_A_LECTURER', message: 'Dosen pembimbing magangnya, Pak Budi, sudah tidak aktif, jadi mahasiswa ini tidak bisa kembali Training. Minta Admin Sistem mengaktifkan lagi akun dosen itu atau memberinya peran Dosen lagi, lalu coba lagi.',
   })
   expect((await profile(s.profileId)).status).toBe('lulus')
-  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'selesai' }])
+  expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'kembali' }])
   expect(await db.select().from(graduationCandidates)).toHaveLength(1)
   expect(fakeDrive.trashed).toEqual([])
 
@@ -438,7 +439,7 @@ test('a graduate made by seedGraduate looks like one made by uploading the lapor
     candidate: { status: 'calon', roundId: round.id, feePaidAt: null },
     periods: [['lulus', '2026-04-01'], ['training', '2026-02-01']],
     lulusFromOwnMagang: true,
-    magang: { startedOn: '2026-02-01', endedOn: '2026-04-01', endedAs: 'selesai' },
+    magang: { startedOn: '2026-02-01', endedOn: '2026-04-01', endedAs: 'kembali' },
   })
   expect(await shape(seeded.profileId)).toEqual(await shape(uploaded.profileId))
 })

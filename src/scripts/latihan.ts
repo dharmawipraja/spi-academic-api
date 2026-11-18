@@ -17,7 +17,7 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
-import { finishMagang, moveMagang, startMagang } from '../modules/magang/service.ts'
+import { moveMagang, returnMagang, startMagang } from '../modules/magang/service.ts'
 import type { MagangBulkResult } from '../modules/magang/service.ts'
 import { witaDate } from '../lib/time.ts'
 import { seedGraduate } from './seed-graduate.ts'
@@ -158,7 +158,7 @@ async function seedScenario(db: Db) {
   }
   const mulai = (id: string, place: number, daysAgo: number) => once(startMagang({ ids: [id] }, { ojtPartnerId: mitra[place].id, supervisorId: dosen[place % dosen.length], since: ago(daysAgo) }, actor))
   const pindah = (id: string, place: number, daysAgo: number) => once(moveMagang({ ids: [id] }, { ojtPartnerId: mitra[place].id, on: ago(daysAgo) }, actor))
-  const selesai = (id: string, daysAgo: number) => once(finishMagang({ ids: [id] }, { on: ago(daysAgo) }, actor))
+  const kembali = (id: string, daysAgo: number) => once(returnMagang({ ids: [id] }, { on: ago(daysAgo) }, actor))
 
   // In house, this year's intake, in kelas: start magang, Cuti or Keluar, kelas moves
   const inHouse = [
@@ -191,10 +191,10 @@ async function seedScenario(db: Db) {
   await pindah(laksmi, 1, 63)
   const oka = await student({ nim: '25FBS1004', name: 'Oka Mahardika', gender: 'l', code: 'FBS', year: 2025 })
   await mulai(oka, 2, 110)
-  await selesai(oka, 14)
+  await kembali(oka, 14)
   const tari = await student({ nim: '25HK1003', name: 'Tari Handayani', gender: 'p', code: 'HK', year: 2025, paid: 15_000_000 })
   await mulai(tari, 3, 110)
-  await selesai(tari, 7)
+  await kembali(tari, 7)
 
   // A gelombang whose ceremony has passed: settle everyone, then close it
   const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', paymentDeadline: ago(12), paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 5 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
@@ -238,11 +238,11 @@ async function selfCheck(db: Db) {
     ['Bisa wisuda, biaya wisuda sudah dibayar', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is not null`, 2],
     ['Open gelombang whose ceremony has passed (Tutup gelombang)', sql`select count(*) as n from graduation_rounds where closed_at is null and ceremony_at < now()`, 1],
     ['Alumni from a closed gelombang (Landbase)', sql`select count(*) as n from student_profiles where alumni_status = 'alumni'`, 2],
-    ['Belum magang (In house, no magang or an old one that was not Selesai)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'selesai'`, 8],
+    ['Belum magang (In house, no magang or the latest ended Berhenti)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'kembali'`, 8],
     ['Sedang magang (Training)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'training'`, 5],
-    ['Menunggu laporan (In house, magang Selesai)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'selesai'`, 2],
+    ['Menunggu laporan (In house, the latest magang ended Kembali)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'kembali'`, 2],
     ['Training who has moved once (Pindah tempat done, Batalkan pindah)', sql`select count(*) as n from magang m where m.ended_as is null and (select count(*) from magang_places pl where pl.magang_id = m.id) = 2`, 1],
-    ['Training with a known Mulai', sql`select count(*) as n from magang m where m.ended_as is null and m.started_on is not null`, 4],
+    ['Training with a known Mulai', sql`select count(*) as n from magang m where m.ended_as is null and not exists (select 1 from magang_places pl where pl.magang_id = m.id and pl.started_on is null)`, 4],
     ['Mitra to scroll in the Tempat OJT picker', sql`select count(*) as n from partners`, 15],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],

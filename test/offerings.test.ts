@@ -291,7 +291,7 @@ test('lecturers list counts Training students supervised', async () => {
   }
   // An ended magang's last pembimbing is not a Training one
   const done = await makeStudent({ nim: '26FBS1004', jurusan: 'FBS', level: 'd1', status: 'in_house' })
-  await insertMagang(db, { profileId: done.profileId, supervisorId: andi.id, partnerId: hotel.id, startedOn: null, endedOn: '2026-10-01', endedAs: 'selesai' })
+  await insertMagang(db, { profileId: done.profileId, supervisorId: andi.id, partnerId: hotel.id, startedOn: null, endedOn: '2026-10-01', endedAs: 'kembali' })
   const items = (await (await call(app, 'GET', '/api/lecturers', { cookie })).json()).items
   expect(items.map((i: { name: string; supervising: number }) => [i.name, i.supervising])).toEqual([['Bu Rina', 0], ['Pak Andi', 2]])
 })

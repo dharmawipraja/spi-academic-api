@@ -26,11 +26,11 @@ export async function seedGraduate(db: DbOrTx, g: {
   await db.transaction(async (tx) => {
     await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, g.profileId)).for('no key update')
     const p = await currentPeriod(tx, g.profileId)
-    const magangId = await endMagangForStatus(tx, g.profileId, g.uploadedOn, 'selesai')
+    const magangId = await endMagangForStatus(tx, g.profileId, g.uploadedOn, 'kembali')
     if (p.status !== 'training' || !magangId) throw new Error('seedGraduate needs a Training student with an ongoing magang')
     await recordAudit({
-      actorId: null, action: 'magang.finished', entityType: 'student', entityId: g.profileId,
-      before: { status: p.status, statusSince: p.startedOn }, after: { status: 'lulus', statusSince: g.uploadedOn, magang: 'selesai' }, ip: null,
+      actorId: null, action: 'magang.returned', entityType: 'student', entityId: g.profileId,
+      before: { status: p.status, statusSince: p.startedOn }, after: { status: 'lulus', statusSince: g.uploadedOn, magang: 'kembali' }, ip: null,
     }, tx)
     const [row] = await tx.insert(graduationCandidates).values({
       studentProfileId: g.profileId,

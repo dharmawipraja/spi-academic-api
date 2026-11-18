@@ -16,7 +16,7 @@ import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from 
 import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { fixStudentPeriod } from './periods.ts'
-import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
+import { STUDENT_COLUMNS, StudentSummary, addKelasClasses, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
 const Status = z.enum(MANUAL_STATUSES)
@@ -188,7 +188,7 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum tempat OJT terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_KEMBALI_MAGANG), tanggal Cuti atau Keluar sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
     409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya kelas kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
@@ -255,6 +255,22 @@ const cancelContinueRoute = createRoute({
   },
 })
 
+// Tambah ke kelas kuliah semester ini: for a student back from the tempat magang with classes left (W-16)
+const kelasClassesRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/{id}/kelas-classes',
+  request: { params: IdParam },
+  responses: {
+    200: { content: json(z.object({ added: z.number().int() }).openapi('KelasClassesResult')), description: 'Mahasiswa In house ditambahkan ke kelas kuliah kelasnya yang belum diikutinya, mulai semester aktif; added 0 bila sudah ikut semua' },
+    400: errors('Mahasiswa bukan In house (NOT_IN_HOUSE), atau belum punya kelas (NO_KELAS)'),
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Belum ada semester aktif (NO_ACTIVE_TERM)'),
+  },
+})
+
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query'), actorOf(c)), 'database-mahasiswa.xlsx') as never)
@@ -266,6 +282,7 @@ export const studentRoutes = createRouter()
   .openapi(fixPeriodRoute, async (c) => c.json(await fixStudentPeriod(c.req.valid('param').id, c.req.valid('param').periodId, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))
   .openapi(cancelContinueRoute, async (c) => c.json(await cancelContinue(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(kelasClassesRoute, async (c) => c.json(await addKelasClasses(c.req.valid('param').id, actorOf(c)), 200))
   .route('/', importRoutes({
     tag: 'students',
     middleware: allow('staf_akademik'),

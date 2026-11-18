@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, date, integer, pgEnum, pgTable, pgView, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, date, foreignKey, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
@@ -100,6 +100,8 @@ export const studentProfiles = pgTable('student_profiles', {
   check('student_profiles_came_from_lower', sql`${t.cameFromLevel} is null or ${t.cameFromLevel} < ${t.level}`),
   // One entry per program (jurusan and level) for a student, Keluar included: a student who comes back returns on the same entry
   uniqueIndex('student_profiles_one_per_program').on(t.studentId, t.jurusanId, t.level),
+  // For status_periods_entry_fk: a period's copied student id is its entry's
+  unique('student_profiles_id_student').on(t.id, t.studentId),
 ])
 
 // The row is created when the membership starts, so startedAt doubles as its creation time
@@ -115,7 +117,8 @@ export const cohortMemberships = pgTable('cohort_memberships', {
 // period, and every Urungkan removes the latest one, so nothing keeps a "before" value.
 export const statusPeriods = pgTable('status_periods', {
   id: uuid().primaryKey().defaultRandom(),
-  studentProfileId: uuid().notNull().references(() => studentProfiles.id, { onDelete: 'restrict' }),
+  // With studentId, must match its entry (status_periods_entry_fk)
+  studentProfileId: uuid().notNull(),
   // The entry's student, copied so the database can hold one studying entry per student; never changes
   studentId: uuid().notNull().references(() => students.id),
   // Order within the entry: two changes on one day keep theirs
@@ -126,8 +129,9 @@ export const statusPeriods = pgTable('status_periods', {
   // Why the student is on Cuti or Keluar
   reason: text(),
   current: boolean().notNull(),
-  // The magang whose Mulai began this period, or whose end did (Selesai, Berhenti, or the laporan that made it Lulus)
-  magangId: uuid().references((): AnyPgColumn => magang.id),
+  // The magang whose Mulai began this period, or whose end did (Kembali, Berhenti, or the laporan that made it Lulus):
+  // always one of its own entry's (status_periods_magang_fk). The day is stored on both rows; src/db/invariants.ts ties them.
+  magangId: uuid(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('status_periods_seq').on(t.studentProfileId, t.seq),
@@ -138,6 +142,8 @@ export const statusPeriods = pgTable('status_periods', {
   check('status_periods_reason_trimmed', sql`${t.reason} = btrim(${t.reason}) and ${t.reason} <> ''`),
   // The year-2000 floor catches a typo such as 0202; "not after today" is in src/db/invariants.ts
   check('status_periods_started_floor', sql`${t.startedOn} >= '2000-01-01'`),
+  foreignKey({ name: 'status_periods_entry_fk', columns: [t.studentProfileId, t.studentId], foreignColumns: [studentProfiles.id, studentProfiles.studentId] }).onDelete('restrict'),
+  foreignKey({ name: 'status_periods_magang_fk', columns: [t.magangId, t.studentProfileId], foreignColumns: [magang.id, magang.studentProfileId] }),
 ])
 
 // Each entry's current period: the join every list, filter and summary uses for the status, its Sejak and reason.

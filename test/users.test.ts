@@ -145,7 +145,10 @@ test('a dosen who still supervises students in magang cannot be deactivated or l
     await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['staf_akademik'] } }),
   ]) {
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toEqual({ code: 'STILL_SUPERVISING', message: 'Dosen ini masih membimbing 2 mahasiswa Training. Ganti pembimbing mereka dulu di halaman Magang.' })
+    expect((await res.json()).error).toEqual({
+      code: 'STILL_SUPERVISING', message: 'Minta Staf Akademik mengganti dosen pembimbing 2 mahasiswa ini di halaman Magang: Test User, Test User.',
+      details: { students: [{ nim: '26FBS1001', name: 'Test User' }, { nim: '26FBS1002', name: 'Test User' }] },
+    })
   }
   expect((await db.select().from(users).where(eq(users.id, dosen.id)))[0].isActive).toBe(true)
   // Other edits, and adding a role, still go through

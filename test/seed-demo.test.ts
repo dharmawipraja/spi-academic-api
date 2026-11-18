@@ -12,7 +12,7 @@ import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, stud
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
-import { latestMagang, magang } from '../src/modules/magang/schema.ts'
+import { latestMagang, magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 
@@ -207,7 +207,7 @@ test('finished demo students are Lulus with a wisuda record and a Status alumni'
   expect(await db.select().from(graduationResults)).toHaveLength(lulus.length)
 })
 
-test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus period was begun by the end of their selesai magang', async () => {
+test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus period was begun by the end of their kembali magang', async () => {
   await seedDemo(ownerDb, { now: NOW })
   // Every rule passes; only one that needs an active semester may be skipped
   expect((await checkData(ownerDb)).filter((r) => r.status !== 'pass').map((r) => [r.name, r.status])).toEqual(
@@ -216,8 +216,8 @@ test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus perio
     .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, studentProfiles.id), eq(statusPeriods.current, true)))
     .innerJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id)).where(eq(statusPeriods.status, 'lulus'))
   expect(lulus.length).toBeGreaterThan(0)
-  const ended = await db.select().from(magang).where(eq(magang.endedAs, 'selesai'))
-  expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since && m.startedOn !== null))).toBe(true)
+  const ended = await db.select().from(magang).where(eq(magang.endedAs, 'kembali'))
+  expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since))).toBe(true)
   // Mulai is always known: the services that made the magang ask for it
-  expect((await db.select().from(magang)).every((m) => m.startedOn !== null)).toBe(true)
+  expect((await db.select().from(magangPlaces)).every((p) => p.startedOn !== null)).toBe(true)
 })

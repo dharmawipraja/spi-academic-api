@@ -16,7 +16,7 @@ import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../gradu
 import { latestMagang } from '../magang/schema.ts'
 import { MAGANG_STATES, magangStateSql } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
-import { NO_SUPERVISOR, PAYMENTS, originOf, paymentOf, studentWhere } from './filter.ts'
+import { NO_SUPERVISOR, PAYMENTS, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
@@ -51,13 +51,14 @@ const SORT_COLUMNS = {
   supervisor: [supervisorUser.name],
   balance: [students.outstandingBalance],
   balanceUpdatedAt: [students.balanceUpdatedAt],
-  // The latest magang's Mulai and Selesai
+  // The latest magang's Mulai and end (Kembali or Berhenti)
   magangStartedOn: [latestMagang.startedOn],
   magangEndedOn: [latestMagang.endedOn],
 }
 
-// Often empty, so the filled rows lead in both directions
-const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'supervisor', 'magangStartedOn', 'magangEndedOn']
+// Often empty, so the filled rows lead in both directions. Not Mulai: its "longest first" (ascending) puts an unknown
+// Mulai first, so staff check it (spec §5.1)
+const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'supervisor', 'magangEndedOn']
 
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>
@@ -84,11 +85,10 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
 
 const withZeros = (options: readonly string[], found: Map<string, number>) => options.map((value) => ({ value, count: found.get(value) ?? 0 }))
 
-// Belum ada first, then every dosen who supervises at least one student, by name
+// Tidak sedang magang first, then every dosen who supervises a running magang, by name: the same sets the filter reads
 async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets']['supervisor']> {
-  // Students without a pembimbing group under 'none' (NO_SUPERVISOR), written inline: a bound value would break the GROUP BY
-  const found = await facetCounts(f, 'supervisor', sql<string>`coalesce(${latestMagang.supervisorId}::text, 'none')`)
-  const none = found.has(NO_SUPERVISOR) ? [{ value: NO_SUPERVISOR, label: 'Belum ada', count: found.get(NO_SUPERVISOR)! }] : []
+  const found = await facetCounts(f, 'supervisor', runningSupervisor)
+  const none = found.has(NO_SUPERVISOR) ? [{ value: NO_SUPERVISOR, label: 'Tidak sedang magang', count: found.get(NO_SUPERVISOR)! }] : []
   const ids = [...found.keys()].filter((k) => k !== NO_SUPERVISOR)
   if (!ids.length) return none
   const dosen = await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids)).orderBy(asc(users.name), asc(users.id))

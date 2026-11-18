@@ -208,8 +208,8 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).orderBy(asc(students.nim))
   expect(rows.map((r) => [r.ojtPartnerId, r.supervisorId])).toEqual([[mulia.id, made.id], [null, null]])
   // The Training row's magang: its Mulai is the row's Sejak, unknown here because Sejak is empty
-  expect([...(await ownerDb.execute(sql`select m.started_on, m.ended_as, m.supervisor_id, pl.partner_id from magang m join magang_places pl on pl.magang_id = m.id`))])
-    .toEqual([{ started_on: null, ended_as: null, supervisor_id: made.id, partner_id: mulia.id }])
+  expect([...(await ownerDb.execute(sql`select pl.started_on, m.ended_as, m.supervisor_id, pl.partner_id, m.from_import from magang m join magang_places pl on pl.magang_id = m.id`))])
+    .toEqual([{ started_on: null, ended_as: null, supervisor_id: made.id, partner_id: mulia.id, from_import: true }])
 })
 
 test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async () => {
@@ -292,7 +292,7 @@ test('import refuses an existing NIM with the Lanjut program hint, and reads Asa
 const named = (cells: Record<string, string | number>): Row => header.map((h) => cells[h] ?? '')
 const inHouseRow = (nim: string, cells: Record<string, string | number> = {}) => named({ NIM: nim, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', ...cells })
 
-test('import creates a selesai magang for an In house row with Selesai magang', async () => {
+test('import creates a kembali magang for an In house row with Selesai magang', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const mulia = await makePartner('Hotel Mulia Bali')
   const res = await run([
@@ -300,25 +300,25 @@ test('import creates a selesai magang for an In house row with Selesai magang', 
     inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', Sejak: '2026-08-01' }),
   ])
   expect(await res.json()).toMatchObject({ imported: 2 })
-  expect([...(await ownerDb.execute(sql`select s.nim, cp.status as study_status, cp.since as status_since, m.started_on, m.ended_on, m.ended_as, m.supervisor_id, pl.partner_id
+  expect([...(await ownerDb.execute(sql`select s.nim, cp.status as study_status, cp.since as status_since, pl.started_on, m.ended_on, m.ended_as, m.supervisor_id, pl.partner_id
     from magang m join magang_places pl on pl.magang_id = m.id join student_profiles p on p.id = m.student_profile_id join current_periods cp on cp.student_profile_id = p.id
     join students s on s.id = p.student_id order by s.nim`))])
     .toEqual([
-      { nim: '26FBS1001', study_status: 'in_house', status_since: '2026-10-20', started_on: null, ended_on: '2026-10-20', ended_as: 'selesai', supervisor_id: made.id, partner_id: mulia.id },
+      { nim: '26FBS1001', study_status: 'in_house', status_since: '2026-10-20', started_on: null, ended_on: '2026-10-20', ended_as: 'kembali', supervisor_id: made.id, partner_id: mulia.id },
       { nim: '26FBS1002', study_status: 'training', status_since: '2026-08-01', started_on: '2026-08-01', ended_on: null, ended_as: null, supervisor_id: made.id, partner_id: mulia.id },
     ])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })
 
-// The row's one period is the In house its Selesai magang began: there is no Training period before it to go back to
-test('an imported row back from magang offers no Batalkan selesai magang, and the undo skips it', async () => {
+// The row's one period is the In house its end (Kembali) began: there is no Training period before it to go back to
+test('an imported row back from magang offers no Urungkan kembali, and the undo skips it', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
   expect(await (await run([inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' })])).json()).toMatchObject({ imported: 1 })
   const [{ id }] = await db.select({ id: studentProfiles.id }).from(studentProfiles)
   const cookie = await cookieFor(app)
   expect((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).magangUndo).toBeNull()
-  const res = await call(app, 'POST', '/api/magang/undo', { cookie, json: { ids: [id], step: 'selesai' } })
+  const res = await call(app, 'POST', '/api/magang/undo', { cookie, json: { ids: [id], step: 'kembali' } })
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ id, reason: 'LANGKAH_BERUBAH' }] })
 })
@@ -368,7 +368,7 @@ test('import takes Mulai magang for a Training row and sets Sejak to it', async 
     inHouseRow('26FBS1004', { 'Status perkuliahan': 'Training', ...place }),
   ])
   expect(await res.json()).toMatchObject({ imported: 4 })
-  expect([...(await ownerDb.execute(sql`select s.nim, cp.since as status_since, m.started_on, m.supervisor_id from magang m
+  expect([...(await ownerDb.execute(sql`select s.nim, cp.since as status_since, pl.started_on, m.supervisor_id from magang m join magang_places pl on pl.magang_id = m.id
     join student_profiles p on p.id = m.student_profile_id join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id order by s.nim`))]).toEqual([
     { nim: '26FBS1001', status_since: '2026-08-01', started_on: '2026-08-01', supervisor_id: made.id },
     { nim: '26FBS1002', status_since: '2026-08-03', started_on: '2026-08-03', supervisor_id: made.id },
@@ -400,6 +400,6 @@ test('import of a row back from the hotel takes an optional Mulai on or before S
   expect(await db.select().from(studentProfiles)).toEqual([])
   const ok = await run([inHouseRow('26FBS1001', { ...back, 'Mulai magang': '2026-08-01' }), inHouseRow('26FBS1002', { ...back, 'Mulai magang': '2026-10-20' })])
   expect(await ok.json()).toMatchObject({ imported: 2 })
-  expect([...(await ownerDb.execute(sql`select s.nim, m.started_on, m.ended_on from magang m join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])
+  expect([...(await ownerDb.execute(sql`select s.nim, pl.started_on, m.ended_on from magang m join magang_places pl on pl.magang_id = m.id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])
     .toEqual([{ nim: '26FBS1001', started_on: '2026-08-01', ended_on: '2026-10-20' }, { nim: '26FBS1002', started_on: '2026-10-20', ended_on: '2026-10-20' }])
 })

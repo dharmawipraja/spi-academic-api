@@ -6,9 +6,10 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { magang, magangPlaces } from '../magang/schema.ts'
+import { partners } from '../partners/schema.ts'
 import { currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { beforeMagangStart, isAway, mapPgError, selectSummaries, summaries } from './service.ts'
+import { beforePlaceStart, isAway, mapPgError, selectSummaries, summaries } from './service.ts'
 import type { StudentSummary } from './service.ts'
 
 // The view lives in schema.ts, where drizzle-kit sees it
@@ -108,10 +109,10 @@ export async function fixPeriod(tx: DbOrTx, profileId: string, periodId: string,
   if (startedOn !== undefined) {
     await fixPeriodStart(tx, periodId, startedOn)
     if (p.magangId) {
-      // Checked here: a later place's day is in another table, which magang_dates_order can't see
-      const [last] = await tx.select({ start: sql<string | null>`coalesce(max(${magangPlaces.since}), max(${magang.startedOn}))` }).from(magangPlaces)
-        .innerJoin(magang, eq(magang.id, magangPlaces.magangId)).where(eq(magang.id, p.magangId))
-      if (last?.start && startedOn < last.start) throw beforeMagangStart()
+      // Not before the magang's last place began: that day is in another table
+      const [last] = await tx.select({ name: partners.name, startedOn: magangPlaces.startedOn }).from(magangPlaces).innerJoin(partners, eq(partners.id, magangPlaces.partnerId))
+        .where(eq(magangPlaces.magangId, p.magangId)).orderBy(sql`${magangPlaces.startedOn} desc nulls last`).limit(1)
+      if (last?.startedOn && startedOn < last.startedOn) throw beforePlaceStart({ name: last.name, startedOn: last.startedOn }, 'yang terakhir')
       await tx.update(magang).set({ endedOn: startedOn, updatedAt: new Date() }).where(eq(magang.id, p.magangId))
     }
   }

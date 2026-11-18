@@ -353,8 +353,9 @@ test('a new Training student starts with a magang at that tempat OJT, under that
   expect(res.status).toBe(201)
   const s = await res.json()
   expect(s).toMatchObject({ ojtPartner: { id: mulia.id, name: 'Hotel Mulia Bali' }, supervisor: { id: dosen.id, name: 'I Made Sudarma' }, magang: { state: 'sedang', startedOn: '2026-09-01', endedOn: null } })
-  expect([...(await ownerDb.execute(sql`select m.started_on, m.ended_as, m.supervisor_id, pl.partner_id from magang m join magang_places pl on pl.magang_id = m.id where m.student_profile_id = ${s.id}`))])
-    .toEqual([{ started_on: '2026-09-01', ended_as: null, supervisor_id: dosen.id, partner_id: mulia.id }])
+  // Made by the form, so its Mulai is known and it is no import's
+  expect([...(await ownerDb.execute(sql`select pl.started_on, m.ended_as, m.supervisor_id, pl.partner_id, m.from_import from magang m join magang_places pl on pl.magang_id = m.id where m.student_profile_id = ${s.id}`))])
+    .toEqual([{ started_on: '2026-09-01', ended_as: null, supervisor_id: dosen.id, partner_id: mulia.id, from_import: false }])
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
   expect(log.after).toMatchObject({ status: 'training', ojtPartnerId: mulia.id, supervisorId: dosen.id })
   // The tempat OJT is picked from the partners

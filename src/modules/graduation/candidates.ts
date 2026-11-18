@@ -47,18 +47,18 @@ export type Candidate = z.infer<typeof Candidate>
 const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
 const notStudying = () => new AppError(409, 'NOT_STUDYING', 'Hanya mahasiswa Training, atau In house yang magangnya sudah selesai, yang bisa diluluskan.')
-const magangRequired = (message = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Selesai magang.') =>
+const magangRequired = (message = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang.') =>
   new AppError(409, 'MAGANG_REQUIRED', message)
 const tuitionUnpaid = () => new AppError(409, 'TUITION_UNPAID', 'Biaya kuliah mahasiswa ini belum lunas atau belum diisi, jadi belum bisa diluluskan')
 const lulusLocked = () => new AppError(409, 'LULUS_LOCKED', 'Lulus hanya bisa dibatalkan selama mahasiswa masih Bisa wisuda, biaya wisudanya belum ditandai dibayar, dan belum punya status alumni')
 const laporanBeforePlace = 'Tempat magang terakhir mahasiswa ini baru dimulai setelah hari laporan diunggah, jadi magangnya belum bisa diselesaikan. Perbaiki tanggal tempat magangnya dulu.'
 const hasLaterProgram = () => new AppError(409, 'HAS_LATER_PROGRAM', 'Lulus tidak bisa dibatalkan: mahasiswa ini sudah lanjut ke program berikutnya berdasarkan kelulusan ini')
-type LatestMagang = { endedAs: 'selesai' | 'berhenti' | null; placeSince: string | null } | undefined
+type LatestMagang = { endedAs: 'kembali' | 'berhenti' | null; placeSince: string | null } | undefined
 // Syarat lulus besides the laporan itself: a magang (every program has one), still under way (Training: the laporan ends
-// it on `today`, which must not be before its current place began) or finished (In house after Selesai magang), and
+// it on `today`, which must not be before its current place began) or finished (In house after Kembali dari tempat magang), and
 // biaya kuliah lunas
 function assertMayGraduate(p: { status: string; totalFee: number | null; outstandingBalance: number | null; latest: LatestMagang }, today: string): void {
-  if (p.status === 'in_house' && p.latest?.endedAs !== 'selesai') throw magangRequired()
+  if (p.status === 'in_house' && p.latest?.endedAs !== 'kembali') throw magangRequired()
   if (p.status !== 'training' && p.status !== 'in_house') throw notStudying()
   if (p.status === 'training' && (!p.latest || p.latest.endedAs)) {
     throw magangRequired('Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diselesaikan dengan laporan akhir. Data magangnya perlu diperbaiki dulu.')
@@ -207,7 +207,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const [payment] = await tx.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance }).from(students).where(eq(students.id, locked.studentId)).for('share')
       // A graduate's laporan can be replaced too (the wrong PDF, or a file lost in Drive): only the file changes
       const [existing] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, locked.id))
-      // Read after the lock, so a Selesai magang or its Batalkan that got the lock first is seen
+      // Read after the lock, so a Kembali dari tempat magang or its Urungkan that got the lock first is seen
       if (!existing) assertMayGraduate({ ...locked, ...payment, latest: await latestOf(tx, locked.id) }, today)
       const becameLulus = !existing
 
@@ -229,10 +229,10 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
           // back from magang has ended already
           let magangId: string | undefined
           if (locked.status === 'training') {
-            magangId = await endMagangForStatus(tx, locked.id, today, 'selesai', laporanBeforePlace)
+            magangId = await endMagangForStatus(tx, locked.id, today, 'kembali', laporanBeforePlace)
             await recordAudit({
-              actorId, action: 'magang.finished', entityType: 'student', entityId: locked.id,
-              before: { status: locked.status, statusSince: locked.statusSince }, after: { status: 'lulus', statusSince: today, magang: 'selesai' }, ip: actor.ip,
+              actorId, action: 'magang.returned', entityType: 'student', entityId: locked.id,
+              before: { status: locked.status, statusSince: locked.statusSince }, after: { status: 'lulus', statusSince: today, magang: 'kembali' }, ip: actor.ip,
             }, tx)
           }
           const [row] = await tx.insert(graduationCandidates).values({ ...placed, studentProfileId: locked.id }).returning({ id: graduationCandidates.id })

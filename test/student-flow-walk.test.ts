@@ -61,7 +61,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     }
     const kelasOf = (jurusanId: string, level: string) => kelas.filter((k) => k.jurusanId === jurusanId && k.level === level)
     const partner = await makePartner(`Hotel ${seed}`)
-    // A second Tempat OJT, so Pindah tempat (and Batalkan pindah) can happen
+    // A second Tempat magang, so Pindah tempat (and Urungkan pindah) can happen
     const partner2 = await makePartner(`Hotel ${seed} B`)
     const post = (path: string, json?: unknown) => call(app, 'POST', path, { cookie, json })
     const patch = (path: string, json: unknown) => call(app, 'PATCH', path, { cookie, json })
@@ -96,29 +96,34 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return post(`/api/class-offerings/${o.id}/enrollments`, { studentProfileId: s.id }) }],
       [3, 'dosen-off-on', async () => call(app, 'PATCH', `/api/users/${dosen2.id}`, { cookie: admin, json: { isActive: r() < 0.5 } })],
       [8, 'status', async () => { const s = pick(await students()); if (!s) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!
-        // Training is refused (Mulai magang starts it), as is In house from Training (Selesai magang); Cuti and Keluar end a magang
+        // Training is refused (Mulai magang starts it), as is In house from Training (Kembali dari tempat magang); Cuti and Keluar end a magang
         return patch(`/api/students/${s.id}`, { status: st, ...(r() < 0.8 ? { statusReason: reason() || undefined } : {}), ...(r() < 0.3 ? { statusSince: '2026-01-15' } : {}) }) }],
       [3, 'date-or-reason-only', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { statusSince: '2025-12-01' } : { statusReason: 'Alasan baru' }) }],
       // Now and then from an earlier day, so a Cuti dated 2026-01-15 would end the magang before it began
       [10, 'mulai-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/start', { target: { ids }, ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id, ...(r() < 0.3 ? { since: '2026-02-01' } : {}) }) }],
       // Now and then a day before Mulai, which is skipped and named; a Training student comes back In house otherwise
-      [6, 'finish-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
-        return post('/api/magang/finish', { target: { ids }, ...(r() < 0.3 ? { on: '2026-01-10' } : {}) }) }],
+      [6, 'kembali-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
+        return post('/api/magang/return', { target: { ids }, ...(r() < 0.3 ? { on: '2026-01-10' } : {}) }) }],
       // Now and then a day on or before the current place's start, or the place the student is at already
       [6, 'move-magang', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/move', { target: { ids }, ojtPartnerId: pick([partner, partner2])!.id, ...(r() < 0.5 ? { on: pick(['2026-01-10', '2026-02-01', '2026-03-01'])! } : {}) }) }],
-      // Batalkan the last magang step: mostly the one the student page offers, now and then a stale one, with other students mixed in
+      // Urungkan the last magang step: mostly the one the student page offers, now and then a stale one, with other students
+      // mixed in; now and then with a replacement dosen for a magang that reopens under one switched off
       [6, 'undo-magang', async () => { const s = pick(await students()); if (!s) return
         const offered = ((await (await call(app, 'GET', `/api/students/${s.id}/history`, { cookie })).json()) as { magangUndo: string | null }).magangUndo
-        const step = offered && r() < 0.8 ? offered : pick(['mulai', 'pindah', 'selesai', 'berhenti'])!
-        return post('/api/magang/undo', { ids: [...new Set([s.id, ...some(await students()).map((o) => o.id)])], step }) }],
-      // Perbaiki one place: its Tempat OJT or start, or its magang's end or pembimbing; dates now and then out of order
+        const step = offered && r() < 0.8 ? offered : pick(['mulai', 'pindah', 'kembali', 'berhenti'])!
+        return post('/api/magang/undo', { ids: [...new Set([s.id, ...some(await students()).map((o) => o.id)])], step, ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+      // Perbaiki one place (its Tempat magang or its day) or one magang (its end or dosen pembimbing); dates now and then out of order
       [5, 'fix-magang', async () => {
-        const place = pick(await q(sql`select pl.id from magang_places pl join magang m on m.id = pl.magang_id join student_profiles p on p.id = m.student_profile_id
+        const place = pick(await q(sql`select pl.id, pl.magang_id from magang_places pl join magang m on m.id = pl.magang_id join student_profiles p on p.id = m.student_profile_id
           join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)); if (!place) return
         const day = pick(['2026-01-10', '2026-02-01', '2026-03-01', '2026-03-02'])!
-        return patch(`/api/magang/places/${place.id}`, pick([{ ojtPartnerId: pick([partner, partner2])!.id }, { from: day }, { endedOn: day }, { supervisorId: pick([dosen1, dosen2])!.id }])!) }],
+        return r() < 0.5
+          ? patch(`/api/magang/places/${place.id}`, pick([{ partnerId: pick([partner, partner2])!.id }, { startedOn: day }])!)
+          : patch(`/api/magang/${place.magang_id}`, pick([{ endedOn: day }, { supervisorId: pick([dosen1, dosen2])!.id }])!) }],
+      // Tambah ke kelas kuliah semester ini: mostly for a student back from the tempat magang, any student otherwise
+      [3, 'kelas-classes', async () => { const s = pick(await students()); if (!s) return; return post(`/api/students/${s.id}/kelas-classes`) }],
       [4, 'change-supervisor', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/supervisor', { target: { ids }, supervisorId: pick([dosen1, dosen2])!.id }) }],
       // A form from before the magang records still sends Tempat OJT or pembimbing: refused, nothing changes
@@ -213,6 +218,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
     if ((await q(sql`select 1 from audit_logs where action = 'student.continue_cancelled' limit 1`)).length) reached.add('continue-cancelled')
     for (const x of await q(sql`select distinct coalesce('undone-' || (after->>'step'), 'magang-fixed') as k from audit_logs where action in ('magang.undone', 'magang.fixed')`)) reached.add(x.k)
+    if ((await q(sql`select 1 from audit_logs where action = 'magang.undone' and after ? 'supervisorId' limit 1`)).length) reached.add('undone-under-replacement-dosen')
+    if ((await q(sql`select 1 from audit_logs where action = 'student.classes_added' limit 1`)).length) reached.add('kelas-classes-added')
     // Tahun masuk changed on an entry after a later program grew from it
     if ((await q(sql`select 1 from audit_logs u join audit_logs c on c.action = 'student.continued' and c.before->>'profileId' = u.entity_id and c.id < u.id
       where u.action = 'student.updated' and u.after ? 'intakeYear' limit 1`)).length) reached.add('intake-year-after-lanjut')

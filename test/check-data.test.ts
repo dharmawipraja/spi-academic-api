@@ -91,7 +91,7 @@ test('a period after today, before the one before it, or with no day after the f
   expect(await brokenNames()).toEqual([])
 })
 
-test('an entry with no current period, a current period that is not the latest, or a period of another student is broken', async () => {
+test('an entry with no current period or a current period that is not the latest is broken; a period of another student is refused', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
   const other = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   await ownerDb.execute(sql`update status_periods set current = false where student_profile_id = ${s.profileId}`)
@@ -100,8 +100,10 @@ test('an entry with no current period, a current period that is not the latest, 
   await ownerDb.execute(sql`insert into status_periods (student_profile_id, student_id, seq, status, reason, started_on, current) values (${s.profileId}, ${s.studentId}, 2, 'cuti', 'Sakit', '2026-04-01', false)`)
   expect(await brokenNames()).toEqual(['a current period that is not its entry\'s latest'])
   await ownerDb.execute(sql`delete from status_periods where student_profile_id = ${s.profileId} and seq = 2`)
-  await ownerDb.execute(sql`update status_periods set student_id = ${other.studentId} where student_profile_id = ${s.profileId}`)
-  expect(await brokenNames()).toEqual(['a period whose student is not its entry\'s'])
+  // The copied student id must be the entry's own: the database holds it (status_periods_entry_fk)
+  await expect(ownerDb.execute(sql`update status_periods set student_id = ${other.studentId} where student_profile_id = ${s.profileId}`))
+    .rejects.toMatchObject({ cause: { code: '23503', constraint_name: 'status_periods_entry_fk' } })
+  expect(await brokenNames()).toEqual([])
 })
 
 test('an alumni Sejak after today is broken', async () => {
@@ -113,33 +115,42 @@ test('an alumni Sejak after today is broken', async () => {
 // Every magang rule against a row that breaks it, written as the owner past the API (and within the table checks): a
 // rule only ever seen passing could be wrong. One bad row can break several rules, so each is checked on its own.
 const ONGOING = 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training'
-const SEJAK = 'a Training profile whose Sejak isn\'t its magang\'s Mulai'
+const TRAINING_DAY = 'a Training period with no magang, or not starting on its magang\'s first place day'
+const END_DAY = 'a period a magang\'s end began that does not start on that magang\'s end day'
 const PEMBIMBING = 'Training under a pembimbing who is not an active dosen'
-const SAME_PLACE = 'two consecutive places of one magang at the same Tempat OJT'
-// Every magang and pembimbing rule, by name: each needs a broken case below
+const SAME_PLACE = 'two consecutive places of one magang at the same Tempat magang'
+const UNDATED = 'a magang place with no day that is not the first place of an imported magang'
+const OVERLAP = 'a magang that starts before the previous magang of its entry ended'
+// Every magang and dosen pembimbing rule, by name: each needs a broken case below
 const MAGANG_RULES = [
-  ONGOING, SEJAK, PEMBIMBING, SAME_PLACE,
-  'a magang without exactly one first place',
-  'a magang place after the first that starts on or before its magang\'s Mulai',
+  ONGOING, TRAINING_DAY, END_DAY, PEMBIMBING, SAME_PLACE, UNDATED, OVERLAP,
+  'a magang with no place',
   'a magang place that starts after its magang\'s ended_on',
   'a magang or place date after today',
 ]
-// `otherId` is a second student, In house with no magang, for the rules that reach across profiles
+// The base: a Training student made as the import makes one (from_import), Mulai 1 Sep 2026. `otherId` is a second
+// student, In house with no magang, for the rules that reach across profiles.
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
-  ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId}`],
-  ['an ongoing magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
-  ['a magang with no first place', 'a magang without exactly one first place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
-  ['a later place on Mulai', 'a magang place after the first that starts on or before its magang\'s Mulai',
-    (m) => sql`insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-09-01' from magang_places where magang_id = ${m.magangId}`],
-  ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId})
-    insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
-  ['a Mulai after today', 'a magang or place date after today', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
-  ['a Training Sejak that is not its Mulai', SEJAK, (m) => sql`update status_periods set started_on = '2026-09-02' where student_profile_id = ${m.profileId} and current`],
-  ['a Training Sejak with an unknown Mulai', SEJAK, (m) => sql`update magang set started_on = null where id = ${m.magangId}`],
-  ['the ongoing magang\'s pembimbing switched off', PEMBIMBING, (m) => sql`update users set is_active = false where id = (select supervisor_id from magang where id = ${m.magangId})`],
-  ['the ongoing magang\'s pembimbing no longer a dosen', PEMBIMBING, (m) => sql`delete from user_roles where role = 'dosen' and user_id = (select supervisor_id from magang where id = ${m.magangId})`],
+  ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId}`],
+  ['a running magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
+  ['a magang with no place', 'a magang with no place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
+  ['a second undated place', UNDATED, (m) => sql`insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, null from magang_places where magang_id = ${m.magangId}`],
+  ['an undated first place on a magang the app made', UNDATED, (m) => sql`with made as (update magang set from_import = false where id = ${m.magangId}) update magang_places set started_on = null where magang_id = ${m.magangId}`],
+  ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId})
+    insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
+  ['a place after today', 'a magang or place date after today', (m) => sql`update magang_places set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where magang_id = ${m.magangId}`],
+  ['a Training Sejak that is not its first place\'s day', TRAINING_DAY, (m) => sql`update status_periods set started_on = '2026-09-02' where student_profile_id = ${m.profileId} and current`],
+  ['a Training Sejak with an unknown Mulai', TRAINING_DAY, (m) => sql`update magang_places set started_on = null where magang_id = ${m.magangId}`],
+  ['a Training period with no magang', TRAINING_DAY, (m) => sql`update status_periods set magang_id = null where student_profile_id = ${m.profileId} and current`],
+  ['a period the end began, for a magang that has not ended', END_DAY, (m) => sql`insert into status_periods (student_profile_id, student_id, seq, status, started_on, current, magang_id)
+    select student_profile_id, student_id, 2, 'in_house', '2026-10-05', false, magang_id from status_periods where student_profile_id = ${m.profileId}`],
+  ['a later magang that starts while the earlier one runs', OVERLAP, (m) => sql`with later as (insert into magang (student_profile_id, supervisor_id, ended_on, ended_as)
+    select student_profile_id, supervisor_id, '2026-10-01', 'kembali' from magang where id = ${m.magangId} returning id)
+    insert into magang_places (magang_id, partner_id, started_on) select later.id, pl.partner_id, '2026-09-15' from later, magang_places pl where pl.magang_id = ${m.magangId}`],
+  ['the running magang\'s dosen switched off', PEMBIMBING, (m) => sql`update users set is_active = false where id = (select supervisor_id from magang where id = ${m.magangId})`],
+  ['the running magang\'s dosen no longer a dosen', PEMBIMBING, (m) => sql`delete from user_roles where role = 'dosen' and user_id = (select supervisor_id from magang where id = ${m.magangId})`],
   ['a move to the place the student was at', SAME_PLACE,
-    (m) => sql`insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-10-01' from magang_places where magang_id = ${m.magangId}`],
+    (m) => sql`insert into magang_places (magang_id, partner_id, started_on) select magang_id, partner_id, '2026-10-01' from magang_places where magang_id = ${m.magangId}`],
 ]
 
 test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {

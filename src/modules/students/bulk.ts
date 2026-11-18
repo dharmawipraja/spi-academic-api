@@ -51,7 +51,7 @@ export const BulkStatusPreview = z.object({
 export const BulkStatusResult = z.object({ changed: z.number().int(), changedIds: z.array(z.string()), skipped: z.array(Skip) }).openapi('BulkStatusResult')
 export type BulkStatusResult = z.infer<typeof BulkStatusResult>
 
-// Training goes back to In house only through Selesai magang
+// Training goes back to In house only through Kembali dari tempat magang
 const sedangMagang = (r: { status: StudentStatus }, to: StudentStatus) => r.status === 'training' && to === 'in_house'
 // Lulus and Naik program are never set or changed by hand
 const changes = (r: { status: StudentStatus }, to: StudentStatus) => !isFinal(r.status) && r.status !== to && !sedangMagang(r, to)
@@ -68,6 +68,8 @@ const selectTargets = (tx: DbOrTx) =>
       statusSince: currentPeriods.since,
       // A Training student's current place began on this day
       placeSince: latestMagang.placeSince,
+      // The latest magang's end: Mulai magang can't start before it
+      magangEndedOn: latestMagang.endedOn,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,

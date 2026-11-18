@@ -163,7 +163,7 @@ test('the Dosen pembimbing filter shows who each dosen supervises', async () => 
   await mulai(made.id, hotel.id, '26FBS1001', '26HK1001')
   await mulai(ketut.id, hotel.id, '25HK2001')
   expect((await list()).facets.supervisor).toEqual([
-    { value: 'none', label: 'Belum ada', count: 3 },
+    { value: 'none', label: 'Tidak sedang magang', count: 3 },
     { value: made.id, label: 'I Made Sudarma', count: 2 },
     { value: ketut.id, label: 'Ketut Ardana', count: 1 },
   ])
@@ -181,7 +181,7 @@ test('sorting by Tempat OJT or Dosen pembimbing keeps students without one last,
   const ubud = await makePartner('Ubud Garden Resort')
   const kuta = await makePartner('Kuta Harbour Hotel')
   // Budi is Training already: his magang, written as an import would
-  await insertMagang(db, { profileId: await idOf('26FBS1002'), supervisorId: ketut.id, partnerId: ubud.id, startedOn: null })
+  await insertMagang(db, { profileId: await idOf('26FBS1002'), supervisorId: ketut.id, partnerId: ubud.id, startedOn: null, fromImport: true })
   await mulai(made.id, kuta.id, '26HK1002')
   const firstThree = async (qs: string) => (await list(qs)).items.slice(0, 3).map((s: { nim: string }) => s.nim)
   expect(await firstThree('?sort=supervisor')).toEqual(['26HK1002', '26FBS1002', '25FBS2001'])
@@ -339,7 +339,7 @@ test('export has Mulai magang and Selesai magang', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const ubud = await makePartner('Ubud Garden Resort')
   await insertMagang(db, { profileId: await idOf('26FBS1002'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-08-01' })
-  await insertMagang(db, { profileId: await idOf('26FBS1001'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-09-01', endedAs: 'selesai' })
+  await insertMagang(db, { profileId: await idOf('26FBS1001'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-09-01', endedAs: 'kembali' })
   const [head, ...rows] = await readXlsx(await call(app, 'GET', '/api/students/export?search=26FBS100', { cookie }))
   expect(head.slice(-4)).toEqual(['Tempat OJT', 'Dosen pembimbing', 'Mulai magang', 'Selesai magang'])
   expect(rows.map((r) => [r[0], ...r.slice(-2)])).toEqual([['26FBS1001', '2026-05-01', '2026-09-01'], ['26FBS1002', '2026-08-01', '']])

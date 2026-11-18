@@ -41,8 +41,8 @@ export const StudentHistory = z.object({
     course: z.object({ code: z.string(), name: z.string() }),
     kelas: z.string().nullable(),
   })),
-  // This entry's magang, newest first; each place oldest first, from the day it began (the magang's Mulai for the first,
-  // null when unknown) to the next place's day or the magang's Selesai
+  // This entry's magang, newest first; Mulai is the first place's day. Each place oldest first, from the day it began
+  // (null only on an imported magang's first place) to the next place's day or the magang's end (Kembali or Berhenti)
   magang: z.array(z.object({
     id: z.string(),
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
@@ -51,7 +51,7 @@ export const StudentHistory = z.object({
     supervisor: z.object({ id: z.string(), name: z.string() }),
     places: z.array(z.object({ id: z.string(), partner: z.object({ id: z.string(), name: z.string() }), from: z.string().nullable(), to: z.string().nullable() })),
   })),
-  // The last magang step Batalkan can undo on this entry (POST /api/magang/undo), or null
+  // The last magang step Urungkan can undo on this entry (POST /api/magang/undo), or null
   magangUndo: MagangUndoStep.nullable(),
   // This entry's Riwayat status, newest first: who recorded each (from the audit row written with it; null for the
   // seeds), and whether Perbaiki on the status card may move it (PATCH /api/students/{id}/periods/{periodId})
@@ -102,22 +102,22 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .sort((a, b) => b.term.academicYear - a.term.academicYear || (a.term.kind === b.term.kind ? 0 : a.term.kind === 'genap' ? -1 : 1))
 
   const records = await db
-    .select({ id: magang.id, endedAs: magang.endedAs, startedOn: magang.startedOn, endedOn: magang.endedOn, supervisor: { id: users.id, name: users.name } })
+    .select({ id: magang.id, endedAs: magang.endedAs, endedOn: magang.endedOn, supervisor: { id: users.id, name: users.name } })
     .from(magang)
     .innerJoin(users, eq(users.id, magang.supervisorId))
     .where(eq(magang.studentProfileId, id))
     .orderBy(desc(magang.createdAt))
   const places = records.length
     ? await db
-      .select({ id: magangPlaces.id, magangId: magangPlaces.magangId, partner: { id: partners.id, name: partners.name }, since: magangPlaces.since })
+      .select({ id: magangPlaces.id, magangId: magangPlaces.magangId, partner: { id: partners.id, name: partners.name }, startedOn: magangPlaces.startedOn })
       .from(magangPlaces)
       .innerJoin(partners, eq(partners.id, magangPlaces.partnerId))
       .where(inArray(magangPlaces.magangId, records.map((m) => m.id)))
-      .orderBy(sql`${magangPlaces.since} asc nulls first`)
+      .orderBy(sql`${magangPlaces.startedOn} asc nulls first`)
     : []
-  const withPlaces = records.map((m) => {
-    const own = places.filter((p) => p.magangId === m.id)
-    return { ...m, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.since ?? m.startedOn, to: own[i + 1]?.since ?? m.endedOn })) }
+  const withPlaces = records.map(({ id, endedAs, endedOn, supervisor }) => {
+    const own = places.filter((p) => p.magangId === id)
+    return { id, endedAs, startedOn: own[0].startedOn, endedOn, supervisor, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.startedOn, to: own[i + 1]?.startedOn ?? endedOn })) }
   })
 
   // A period and the audit row of the step that made it are written in one transaction, so they share its now()

@@ -186,5 +186,8 @@ test('the database keeps a Status alumni only on an entry whose current period i
   await db.transaction((tx) => addPeriod(tx, s.profileId, { status: 'lulus', startedOn: today }))
   await alumni()
   await expect(db.transaction((tx) => removeLatestPeriod(tx, s.profileId))).rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'student_profiles_alumni_needs_lulus' } })
+  // Nor turned into another status in place
+  await expect(db.update(statusPeriods).set({ status: 'in_house' }).where(and(eq(statusPeriods.studentProfileId, s.profileId), eq(statusPeriods.current, true))))
+    .rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'student_profiles_alumni_needs_lulus' } })
   expect((await periods(s.profileId))[0].status).toBe('lulus')
 })

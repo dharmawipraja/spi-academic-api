@@ -8,8 +8,8 @@ import type { DbOrTx } from './client.ts'
 export type Rule = { name: string; needsActiveTerm?: boolean; broken: SQL }
 
 export const RULES: Rule[] = [
-  // Each entry's status history (spec 2026-11-18 §4): the database holds one current period per entry and one studying
-  // entry per student; these hold the rest
+  // Each entry's status history (spec 2026-11-18 §4): the database holds one current period per entry, one studying
+  // entry per student, and a period's student and magang being its entry's own; these hold the rest
   { name: 'an entry without exactly one current period', broken: sql`
     select p.id from student_profiles p where (select count(*) from status_periods sp where sp.student_profile_id = p.id and sp.current) <> 1` },
   { name: 'a current period that is not its entry\'s latest', broken: sql`
@@ -20,8 +20,6 @@ export const RULES: Rule[] = [
     select student_profile_id, seq, started_on from (
       select sp.student_profile_id, sp.seq, sp.started_on, lag(sp.started_on) over (partition by sp.student_profile_id order by sp.seq) as before from status_periods sp) x
     where started_on < before or started_on > (now() at time zone 'Asia/Makassar')::date or (started_on is null and seq > 1)` },
-  { name: 'a period whose student is not its entry\'s', broken: sql`
-    select sp.id from status_periods sp join student_profiles p on p.id = sp.student_profile_id where sp.student_id <> p.student_id` },
   { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
     select s.nim, cp.status, c.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
     full join graduation_candidates c on c.student_profile_id = p.id
@@ -40,31 +38,38 @@ export const RULES: Rule[] = [
   { name: 'a round result that disagrees with the candidate (diwisuda in the results, something else now)', broken: sql`
     select s.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
     join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
-  // A magang is its own record (spec 2026-11-17 §4): Training if and only if one is ongoing (magang_one_ongoing allows
-  // at most one), since every way out of Training ends it (Selesai magang, Cuti or Keluar, the laporan akhir)
+  // A magang is its own record (spec 2026-11-18 §5.1): Training if and only if one is running (magang_one_ongoing allows
+  // at most one), since every way out of Training ends it (Kembali dari tempat magang, Cuti or Keluar, the laporan akhir)
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
     select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
     where (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> (cp.status = 'training')::int` },
-  // Training's Sejak is the ongoing magang's Mulai; IS DISTINCT FROM, so an unknown Sejak matches an unknown Mulai
-  { name: 'a Training profile whose Sejak isn\'t its magang\'s Mulai', broken: sql`
-    select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
-    join magang m on m.student_profile_id = p.id and m.ended_as is null
-    where cp.status = 'training' and cp.since is distinct from m.started_on` },
-  { name: 'a magang without exactly one first place', broken: sql`
-    select m.id from magang m where (select count(*) from magang_places pl where pl.magang_id = m.id and pl.since is null) <> 1` },
-  // Places are ordered by their own day, so only the first one, which starts on the magang's Mulai, needs this
-  { name: 'a magang place after the first that starts on or before its magang\'s Mulai', broken: sql`
-    select pl.id from magang_places pl join magang m on m.id = pl.magang_id where pl.since <= m.started_on` },
+  // Two copies of one day, tied by status_periods.magang_id: the Training period Mulai began starts on the magang's first
+  // place day, and the period its end began on its end day. IS DISTINCT FROM, so an unknown Sejak matches an unknown Mulai.
+  { name: 'a Training period with no magang, or not starting on its magang\'s first place day', broken: sql`
+    select sp.id from status_periods sp left join magang m on m.id = sp.magang_id
+    where sp.status = 'training' and (m.id is null or sp.started_on is distinct from
+      (select pl.started_on from magang_places pl where pl.magang_id = m.id order by pl.started_on nulls first limit 1))` },
+  { name: 'a period a magang\'s end began that does not start on that magang\'s end day', broken: sql`
+    select sp.id from status_periods sp join magang m on m.id = sp.magang_id where sp.status <> 'training' and sp.started_on is distinct from m.ended_on` },
+  { name: 'a magang with no place', broken: sql`select m.id from magang m where not exists (select 1 from magang_places pl where pl.magang_id = m.id)` },
+  // Only the import may leave Mulai unknown (Global Constraints): the place it made, the magang's first-made one
+  { name: 'a magang place with no day that is not the first place of an imported magang', broken: sql`
+    select pl.id from magang_places pl join magang m on m.id = pl.magang_id
+    where pl.started_on is null and (not m.from_import or exists (select 1 from magang_places o where o.magang_id = pl.magang_id and (o.created_at, o.id) < (pl.created_at, pl.id)))` },
   { name: 'a magang place that starts after its magang\'s ended_on', broken: sql`
-    select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.since > m.ended_on` },
+    select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.started_on > m.ended_on` },
+  // No overlapping magang (M-18): Mulai magang refuses a start before the latest one ended
+  { name: 'a magang that starts before the previous magang of its entry ended', broken: sql`
+    select m.id from magang m join magang p on p.student_profile_id = m.student_profile_id and p.created_at < m.created_at
+    where p.ended_on is null or (select pl.started_on from magang_places pl where pl.magang_id = m.id order by pl.started_on nulls first limit 1) < p.ended_on` },
   // Pindah tempat skips the place the student is at, and Perbaiki refuses a place equal to its neighbour (TEMPAT_SAMA)
-  { name: 'two consecutive places of one magang at the same Tempat OJT', broken: sql`
-    select id from (select pl.id, pl.partner_id, lag(pl.partner_id) over (partition by pl.magang_id order by pl.since nulls first) as before from magang_places pl) p
+  { name: 'two consecutive places of one magang at the same Tempat magang', broken: sql`
+    select id from (select pl.id, pl.partner_id, lag(pl.partner_id) over (partition by pl.magang_id order by pl.started_on nulls first) as before from magang_places pl) p
     where partner_id = before` },
   // The year-2000 floor is a table constraint
   { name: 'a magang or place date after today', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id
-    where greatest(m.started_on, m.ended_on, pl.since) > (now() at time zone 'Asia/Makassar')::date` },
+    where greatest(m.ended_on, pl.started_on) > (now() at time zone 'Asia/Makassar')::date` },
   // An alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000 floor
   // catches a typo such as 0202; the old release took both, so this also finds what it left behind
   { name: 'an alumni Sejak after today or before 2000', broken: sql`
@@ -72,7 +77,7 @@ export const RULES: Rule[] = [
     where p.alumni_since > (now() at time zone 'Asia/Makassar')::date or p.alumni_since < '2000-01-01'` },
   { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
     select student_id from status_periods where current and status in ('in_house', 'training', 'cuti') group by student_id having count(*) > 1` },
-  // The pembimbing is the ongoing magang's
+  // The dosen pembimbing is the running magang's
   { name: 'Training under a pembimbing who is not an active dosen', broken: sql`
     select s.nim from current_periods cp join student_profiles p on p.id = cp.student_profile_id join students s on s.id = p.student_id
     join magang m on m.student_profile_id = p.id and m.ended_as is null
