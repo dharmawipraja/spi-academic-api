@@ -207,8 +207,8 @@ test('a laporan received at 23:30 WITA on the Pendaftaran tutup day joins that g
   // 23:30 WITA on 31 March, and 00:30 WITA on 1 April
   expect(await uploadLaporan({ studentProfileId: a.profileId, file: pdf() }, actor, new Date('2026-03-31T15:30:00Z'))).toEqual(synced({ outcome: 'lulus_gelombang', roundName: round.name, sisa: null }))
   expect(await uploadLaporan({ studentProfileId: b.profileId, file: pdf() }, actor, new Date('2026-03-31T16:30:00Z'))).toEqual(synced({ outcome: 'lulus_menunggu', roundName: null, sisa: null }))
-  expect(await magangOf(a.profileId)).toMatchObject([{ endedOn: '2026-03-31', laporanReceivedOn: '2026-03-31' }])
-  expect(await magangOf(b.profileId)).toMatchObject([{ endedOn: '2026-04-01', laporanReceivedOn: '2026-04-01' }])
+  expect(await magangOf(a.profileId)).toMatchObject([{ endedOn: '2026-03-31', laporanReceivedOn: '2026-03-31', laporanReceivedAt: new Date('2026-03-31T15:30:00Z') }])
+  expect(await magangOf(b.profileId)).toMatchObject([{ endedOn: '2026-04-01', laporanReceivedOn: '2026-04-01', laporanReceivedAt: new Date('2026-03-31T16:30:00Z') }])
   expect((await candidateOf(a.profileId)).roundId).toBe(round.id)
   expect((await candidateOf(b.profileId)).roundId).toBeNull()
 })
@@ -275,7 +275,7 @@ test('Urungkan unggah laporan undoes exactly what the upload did', async () => {
   // Training again from Mulai, with the same magang running and no laporan
   for (const s of [a, b, c]) {
     expect(await profileOf(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01' })
-    expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: null, endedAs: null, endedByLaporan: false, laporanDriveId: null, laporanName: null, laporanReceivedOn: null }])
+    expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: null, endedAs: null, endedByLaporan: false, laporanDriveId: null, laporanName: null, laporanReceivedOn: null, laporanReceivedAt: null }])
   }
   // Back where Kembali left them: Menunggu laporan, with Urungkan kembali offered again
   for (const s of [d, e]) {
@@ -483,9 +483,11 @@ test('uploading again replaces the laporan: file only, and the day it came in st
   await makeRound(OPEN)
   const s = await returned({ nim: '24FBS1001' })
   const actor = await staffActor()
-  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2026-10-25T03:00:00Z'))
+  const came = new Date('2026-10-25T03:00:00Z')
+  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, came)
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanReceivedOn: '2026-10-25', laporanReceivedAt: came }])
   expect(await uploadLaporan({ studentProfileId: s.profileId, file: pdf('revisi.pdf') }, actor)).toEqual(synced({ outcome: 'ganti_file', roundName: null, sisa: null }))
-  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2', laporanReceivedOn: '2026-10-25' }])
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2', laporanReceivedOn: '2026-10-25', laporanReceivedAt: came }])
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2026-10-25' })
   // The old file goes to the Drive trash once the new one is saved
   expect(fakeDrive.trashed).toEqual(['drive-1'])
@@ -497,7 +499,7 @@ test('uploading again replaces the laporan: file only, and the day it came in st
   const w = await training({ nim: '24FBS1002', totalFee: 20_000_000, outstandingBalance: 1_000 })
   await uploadLaporan({ studentProfileId: w.profileId, file: pdf() }, actor, new Date('2026-10-26T03:00:00Z'))
   expect(await uploadLaporan({ studentProfileId: w.profileId, file: pdf() }, actor)).toEqual(synced({ outcome: 'belum_lunas', roundName: null, sisa: 1_000 }))
-  expect(await magangOf(w.profileId)).toMatchObject([{ laporanDriveId: 'drive-4', laporanReceivedOn: '2026-10-26', endedOn: '2026-10-26' }])
+  expect(await magangOf(w.profileId)).toMatchObject([{ laporanDriveId: 'drive-4', laporanReceivedOn: '2026-10-26', laporanReceivedAt: new Date('2026-10-26T03:00:00Z'), endedOn: '2026-10-26' }])
   expect(fakeDrive.trashed).toEqual(['drive-1', 'drive-3'])
 })
 
@@ -530,7 +532,7 @@ test('when two uploads for one student overlap, the later save wins and the earl
   const s = await returned({ nim: '24FBS1001' })
   const [m] = await magangOf(s.profileId)
   fakeDrive.onUpload = async () => {
-    await ownerDb.update(magang).set({ laporanDriveId: 'other', laporanName: 'x.pdf', laporanReceivedOn: TODAY }).where(eq(magang.id, m.id))
+    await ownerDb.update(magang).set({ laporanDriveId: 'other', laporanName: 'x.pdf', laporanReceivedOn: TODAY, laporanReceivedAt: new Date() }).where(eq(magang.id, m.id))
   }
   expect((await send(s.profileId)).status).toBe(200)
   expect(fakeDrive.trashed).toEqual(['other'])

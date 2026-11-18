@@ -29,7 +29,7 @@ export async function seedGraduate(db: DbOrTx, g: {
     const p = await currentPeriod(tx, g.profileId)
     const magangId = await endMagangForStatus(tx, g.profileId, g.uploadedOn, 'kembali')
     if (p.status !== 'training' || !magangId) throw new Error('seedGraduate needs a Training student with an ongoing magang')
-    await tx.update(magang).set({ laporanDriveId: `seed-${g.profileId}`, laporanName: g.laporanName, laporanReceivedOn: g.uploadedOn, endedByLaporan: true }).where(eq(magang.id, magangId))
+    await tx.update(magang).set({ laporanDriveId: `seed-${g.profileId}`, laporanName: g.laporanName, laporanReceivedOn: g.uploadedOn, laporanReceivedAt: new Date(`${g.uploadedOn}T02:00:00Z`), endedByLaporan: true }).where(eq(magang.id, magangId))
     await recordAudit({
       actorId: null, action: 'magang.returned', entityType: 'student', entityId: g.profileId,
       before: { status: p.status, statusSince: p.startedOn }, after: { status: 'lulus', statusSince: g.uploadedOn, magang: 'kembali' }, ip: null,

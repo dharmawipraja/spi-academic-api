@@ -163,7 +163,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
       if (plan.kind === 'laporan' && plan.returnedOn) {
         // Kembali on the return day, recorded by this upload: In house from that day, unless Lulus begins on it (ruling R2)
-        await tx.update(magang).set({ ...laporan, endedOn: plan.returnedOn, endedAs: 'kembali', endedByLaporan: true, laporanReceivedOn: plan.receivedOn }).where(eq(magang.id, m.id))
+        await tx.update(magang).set({ ...laporan, endedOn: plan.returnedOn, endedAs: 'kembali', endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
         const lulusThatDay = plan.lunas && plan.returnedOn === today
         if (!lulusThatDay) await addPeriod(tx, id, { status: 'in_house', startedOn: plan.returnedOn, magangId: m.id }, today)
         await recordAudit({
@@ -172,7 +172,8 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
           after: { status: lulusThatDay ? 'lulus' : 'in_house', statusSince: plan.returnedOn, magang: 'kembali' }, ip: actor.ip,
         }, tx)
       } else {
-        await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn }) }).where(eq(magang.id, m.id))
+        // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
+        await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn, laporanReceivedAt: m.laporanReceivedAt ?? now }) }).where(eq(magang.id, m.id))
       }
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id,
@@ -293,14 +294,14 @@ async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string |
 
 /**
  * The laporan is the In house student's latest step: the current period is the one the magang's end began (the laporan
- * came in on or after that end), or the upload that stored it came after the current period began (a Cuti and back to In
- * house before the laporan). The audit row is the upload's own record, written in its transaction.
+ * came in on or after that end), or the laporan came in after the current period began (a Cuti and back to In house
+ * before it). A period begun after the laporan (Cuti and back) is a later step.
  */
-async function laporanIsLatest(tx: DbOrTx, profileId: string, current: Period, magangId: string): Promise<boolean> {
+async function laporanIsLatest(tx: DbOrTx, current: Period, magangId: string): Promise<boolean> {
   if (current.magangId === magangId) return true
-  // Compared in SQL, at the database's microseconds: the same transaction's now() is equal, a later one is greater
-  const [row] = await tx.select({ latest: sql<boolean>`${statusPeriods.createdAt} <= (select max(a.created_at) from audit_logs a
-    where a.entity_type = 'student' and a.entity_id = ${profileId} and a.action = 'magang.laporan_uploaded')` }).from(statusPeriods).where(eq(statusPeriods.id, current.id))
+  // Compared in SQL, so the period's microseconds aren't cut to a JavaScript Date's milliseconds
+  const [row] = await tx.select({ latest: sql<boolean>`${statusPeriods.createdAt} <= (select m.laporan_received_at from magang m where m.id = ${magangId})` })
+    .from(statusPeriods).where(eq(statusPeriods.id, current.id))
   return row?.latest === true
 }
 
@@ -332,13 +333,13 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       let removed: Period | undefined
       let current = look.period
       if (current.status === 'lulus') ({ removed, current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah'))
-      else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, entry.id, current, m.id))) throw stepChanged()
+      else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw stepChanged()
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too
       if (m.endedByLaporan && current.status === 'in_house') {
         if (current.magangId !== m.id) throw stepChanged()
         ;({ removed, current } = await removeLatestPeriod(tx, entry.id))
       }
-      await tx.update(magang).set({ laporanDriveId: null, laporanName: null, laporanReceivedOn: null, endedByLaporan: false, updatedAt: new Date() }).where(eq(magang.id, m.id))
+      await tx.update(magang).set({ laporanDriveId: null, laporanName: null, laporanReceivedOn: null, laporanReceivedAt: null, endedByLaporan: false, updatedAt: new Date() }).where(eq(magang.id, m.id))
       let reopened: { magangId: string; supervisorId: string; replacement?: string } | null = null
       if (current.status === 'training') {
         if (!removed?.magangId) throw new Error(`entry ${entry.id}: the ${STUDENT_STATUS_LABELS[removed?.status ?? 'lulus']} period above Training names no magang to reopen`)

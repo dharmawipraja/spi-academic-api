@@ -17,10 +17,13 @@ export const magang = pgTable('magang', {
   endedAs: magangEndEnum(),
   // Made by the Excel import: its first place may have no day, and Urungkan never deletes it (Perbaiki corrects it)
   fromImport: boolean().notNull().default(false),
-  // The laporan akhir in Google Drive: only what finds it, and the WITA day it came in (which decides the gelombang)
+  // The laporan akhir in Google Drive: only what finds it, and the WITA day it came in (which decides the gelombang and
+  // the date checks). laporanReceivedAt is the moment, so Urungkan unggah laporan can tell whether a later status step
+  // came after it; the day is that moment's WITA day (src/db/invariants.ts). Replacing the file keeps both.
   laporanDriveId: text(),
   laporanName: text(),
   laporanReceivedOn: date({ mode: 'string' }),
+  laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -29,7 +32,8 @@ export const magang = pgTable('magang', {
   check('magang_end_pair', sql`(${t.endedOn} is null) = (${t.endedAs} is null)`),
   // The year-2000 floor catches a typo such as 0202
   check('magang_ended_floor', sql`${t.endedOn} >= '2000-01-01'`),
-  check('magang_laporan_whole', sql`(${t.laporanDriveId} is null) = (${t.laporanName} is null) and (${t.laporanDriveId} is null) = (${t.laporanReceivedOn} is null)`),
+  check('magang_laporan_whole', sql`(${t.laporanDriveId} is null) = (${t.laporanName} is null) and (${t.laporanDriveId} is null) = (${t.laporanReceivedOn} is null)
+    and (${t.laporanDriveId} is null) = (${t.laporanReceivedAt} is null)`),
   // A laporan finishes a magang its student came back from (Kembali), never one stopped by Cuti or Keluar
   // IS NOT DISTINCT FROM: a running magang's null ended_as must fail the check, not pass it as unknown
   check('magang_laporan_kembali', sql`${t.laporanDriveId} is null or ${t.endedAs} is not distinct from 'kembali'`),

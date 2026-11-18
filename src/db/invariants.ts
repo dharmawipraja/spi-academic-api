@@ -32,6 +32,9 @@ export const RULES: Rule[] = [
   // Also a table check (magang_laporan_kembali); kept here for the nightly run
   { name: 'a laporan akhir on a magang that did not end Kembali', broken: sql`
     select id from magang where laporan_drive_id is not null and ended_as is distinct from 'kembali'` },
+  // The day decides the gelombang and the date checks, the moment decides Urungkan unggah laporan: they must agree
+  { name: 'a laporan received on a day that is not the WITA day of the moment it came in', broken: sql`
+    select id from magang where laporan_received_on <> (laporan_received_at at time zone 'Asia/Makassar')::date` },
   { name: 'a candidate still calon, wisuda or tidak_ikut inside a closed round', broken: sql`
     select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
     where r.closed_at is not null and c.status <> 'sudah_diwisuda'` },
