@@ -15,6 +15,7 @@ import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
+import { fixStudentPeriod } from './periods.ts'
 import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
@@ -66,10 +67,9 @@ const bulkApplyRoute = createRoute({
   path: '/bulk-status',
   request: { body: { content: json(BulkStatusBody), required: true } },
   responses: {
-    200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah; yang Lulus atau Naik program, dan yang Training bila tujuannya In house (SEDANG_MAGANG), dilewati dan disebut di skipped. Training ke Cuti atau Keluar mengakhiri magangnya (Berhenti) pada tanggal status.' },
+    200: { content: json(BulkStatusResult), description: 'Status mahasiswa diubah, masing-masing status baru di riwayatnya; yang tidak bisa diubah dilewati dan disebut di skipped dengan alasannya, yang lain tetap diubah. Training ke Cuti atau Keluar mengakhiri magangnya (Berhenti) pada tanggal status.' },
     ...authErrors,
-    400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau tanggal status sebelum tempat OJT terakhir seorang mahasiswa Training dimulai (BEFORE_MAGANG_START; details.nims berisi NIM-nya); tidak ada yang diubah'),
-    409: errors('Ada mahasiswa yang sudah punya data lain yang berstatus In house, Training atau Cuti; details.nims berisi NIM-nya dan tidak ada yang diubah'),
+    400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang); tidak ada yang diubah'),
     422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
   },
 })
@@ -188,10 +188,29 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum tempat OJT terakhirnya dimulai, atau Sejak saja yang diubah sehingga melewati tanggal magang yang mengikutinya: Sejak Training tidak lagi sebelum pindah tempat pertamanya, atau Sejak In house, Cuti atau Keluar (hari magangnya selesai atau berhenti) sebelum tempat OJT terakhirnya dimulai (BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_SELESAI_MAGANG), tanggal Cuti atau Keluar sebelum tempat OJT terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
     409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya kelas kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
+// Perbaiki on the status card: one period's day, and a Cuti or Keluar's reason
+const fixPeriodRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'patch',
+  path: '/{id}/periods/{periodId}',
+  request: {
+    params: z.object({ id: z.uuid(), periodId: z.uuid() }),
+    body: { content: json(z.object({ startedOn: StatusSince, reason: Reason.optional() }).strict().openapi('FixPeriodBody')), required: true },
+  },
+  responses: {
+    200: { content: json(StudentSummary), description: 'Tanggal (dan alasan Cuti atau Keluar) di riwayat status diperbaiki. Cuti atau Keluar yang menghentikan magang ikut memindahkan tanggal berhentinya.' },
+    400: errors('Tanggal di luar tanggal status sebelum dan sesudahnya, atau melewati hari ini (PERIOD_DATE), tanggal yang dicatat lewat magang (PERIOD_FROM_MAGANG), Lulus atau Naik program (PERIOD_LOCKED), alasan untuk status selain Cuti dan Keluar (PERIOD_REASON), atau tanggal berhenti sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START)'),
+    ...authErrors,
+    404: errors('Mahasiswa atau status di riwayatnya tidak ditemukan'),
     422: errors('Data tidak valid'),
   },
 })
@@ -244,6 +263,7 @@ export const studentRoutes = createRouter()
   .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
+  .openapi(fixPeriodRoute, async (c) => c.json(await fixStudentPeriod(c.req.valid('param').id, c.req.valid('param').periodId, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))
   .openapi(cancelContinueRoute, async (c) => c.json(await cancelContinue(c.req.valid('param').id, actorOf(c)), 200))
   .route('/', importRoutes({

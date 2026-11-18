@@ -8,12 +8,12 @@ import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
-import { call, cookieFor, makeDosen, makePartner, makeStudent, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, makeDosen, makePartner, makeStudent, profileOf, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 const today = witaDate(new Date())
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
-const statusOf = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
+const statusOf = profileOf
 
 test('the student form and the bulk dialog refuse a Sejak after today, and take today or earlier', async () => {
   const cookie = await cookieFor(app)

@@ -14,7 +14,8 @@ import { MagangUndoStep } from '../magang/state.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { terms } from '../terms/schema.ts'
-import { studentProfiles, studentStatusEnum } from './schema.ts'
+import { fixRefusal } from './periods.ts'
+import { currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
 
 const Level = z.enum(LEVELS)
 
@@ -52,6 +53,16 @@ export const StudentHistory = z.object({
   })),
   // The last magang step Batalkan can undo on this entry (POST /api/magang/undo), or null
   magangUndo: MagangUndoStep.nullable(),
+  // This entry's Riwayat status, newest first: who recorded each (from the audit row written with it; null for the
+  // seeds), and whether Perbaiki on the status card may move it (PATCH /api/students/{id}/periods/{periodId})
+  periods: z.array(z.object({
+    id: z.string(),
+    status: z.enum(studentStatusEnum.enumValues),
+    startedOn: z.string().nullable(),
+    reason: z.string().nullable(),
+    by: z.string().nullable(),
+    editable: z.boolean(),
+  })),
 }).openapi('StudentHistory')
 export type StudentHistory = z.infer<typeof StudentHistory>
 
@@ -61,9 +72,10 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   if (!asked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 
   const entries = await db
-    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, status: studentProfiles.status, statusSince: studentProfiles.statusSince, cameFromLevel: studentProfiles.cameFromLevel })
+    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, status: currentPeriods.status, statusSince: currentPeriods.since, cameFromLevel: studentProfiles.cameFromLevel })
     .from(studentProfiles)
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .where(eq(studentProfiles.studentId, asked.studentId))
   // The chain is at most 3 entries, so walk it in memory: root first, then whoever continued from it
   const chain: typeof entries = []
@@ -108,5 +120,22 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     return { ...m, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.since ?? m.startedOn, to: own[i + 1]?.since ?? m.endedOn })) }
   })
 
-  return { programs: chain.map(({ previousProfileId: _, ...p }) => p), classes, magang: withPlaces, magangUndo: await undoStepOf(db, id) }
+  // A period and the audit row of the step that made it are written in one transaction, so they share its now()
+  const periods = await db
+    .select({
+      id: statusPeriods.id, seq: statusPeriods.seq, status: statusPeriods.status, startedOn: statusPeriods.startedOn, reason: statusPeriods.reason, magangId: statusPeriods.magangId,
+      // Written out: drizzle leaves the column names of a one-table select unqualified
+      by: sql<string | null>`(select u.name from audit_logs a join users u on u.id = a.actor_id where a.created_at = status_periods.created_at order by a.id limit 1)`,
+    })
+    .from(statusPeriods)
+    .where(eq(statusPeriods.studentProfileId, id))
+    .orderBy(desc(statusPeriods.seq))
+
+  return {
+    programs: chain.map(({ previousProfileId: _, ...p }) => p),
+    classes,
+    magang: withPlaces,
+    magangUndo: await undoStepOf(db, id),
+    periods: periods.map(({ seq: _, magangId: __, ...p }, i) => ({ ...p, editable: !fixRefusal(periods[i], periods[i + 1], periods[0]) })),
+  }
 }

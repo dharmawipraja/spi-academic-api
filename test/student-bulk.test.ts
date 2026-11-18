@@ -3,9 +3,8 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, profileOf } from './helpers.ts'
 
 const app = createApp()
 let cookie: string
@@ -15,7 +14,7 @@ beforeEach(async () => {
 })
 
 const post = (path: string, body: unknown, c = cookie) => call(app, 'POST', `/api/students/bulk-status${path}`, { cookie: c, json: body })
-const statusOf = async (id: string) => (await db.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, id)))[0].status
+const statusOf = async (id: string) => (await profileOf(id)).status
 const audits = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))
 
 test('preview and apply agree for a filter', async () => {
@@ -33,7 +32,7 @@ test('preview and apply agree for a filter', async () => {
 
   const res = await post('', body)
   expect(res.status).toBe(200)
-  expect(await res.json()).toEqual({ changed: 4, skipped: [] })
+  expect(await res.json()).toMatchObject({ changed: 4, skipped: [] })
   expect(await statusOf(old.profileId)).toBe('in_house')
   const rows = await audits()
   expect(rows).toHaveLength(4)
@@ -46,38 +45,35 @@ test('selected ids change only those students, and unchanged rows are not audite
   const b = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1' })
   const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'keluar', reason: 'Pindah kampus' })
-  expect(await res.json()).toEqual({ changed: 1, skipped: [] })
+  expect(await res.json()).toEqual({ changed: 1, changedIds: [a.profileId], skipped: [] })
   expect(await statusOf(a.profileId)).toBe('keluar')
   expect(await statusOf(c.profileId)).toBe('in_house')
   const rows = await audits()
   expect(rows).toHaveLength(1)
   expect(rows[0].entityId).toBe(a.profileId)
-  expect(rows[0].before).toEqual({ status: 'in_house' })
+  expect(rows[0].before).toEqual({ status: 'in_house', statusSince: null })
   expect(rows[0].after).toEqual({ status: 'keluar', statusSince: witaDate(new Date()), statusReason: 'Pindah kampus' })
 })
 
-test('a change that would give one person two current profiles changes nobody', async () => {
+test('a change that would give one person two current profiles skips that entry and changes the rest', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'in_house' })
   const b = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
   const c = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const res = await post('', { target: { ids: [b.profileId, c.profileId] }, status: 'in_house' })
-  expect(res.status).toBe(409)
-  const err = (await res.json()).error
-  expect(err.code).toBe('ANOTHER_PROFILE_ACTIVE')
-  expect(err.details).toEqual({ nims: ['26FBS1001'] })
-  expect(await statusOf(c.profileId)).toBe('keluar')
-  expect(await audits()).toHaveLength(0)
+  expect(await res.json()).toEqual({
+    changed: 1, changedIds: [c.profileId],
+    skipped: [{ id: b.profileId, nim: '26FBS1001', name: 'Test User', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }],
+  })
+  expect([await statusOf(b.profileId), await statusOf(c.profileId)]).toEqual(['keluar', 'in_house'])
 })
 
-test('two targeted profiles of one person cannot both become current', async () => {
+test('of two targeted profiles of one person, one becomes current and the other is skipped', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'keluar' })
   const b = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: a.userId })
-  const c = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
-  const d = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2', status: 'keluar', userId: c.userId })
-  const res = await post('', { target: { ids: [a.profileId, b.profileId, c.profileId, d.profileId] }, status: 'cuti', reason: 'Sakit' })
-  expect(res.status).toBe(409)
-  // Each student once, though both their programs were picked
-  expect((await res.json()).error.details).toEqual({ nims: ['26FBS1001', '26FBS1002'] })
+  const res = await post('', { target: { ids: [a.profileId, b.profileId] }, status: 'cuti', reason: 'Sakit' })
+  const body = await res.json()
+  expect([body.changed, body.skipped.map((k: { reason: string }) => k.reason)]).toEqual([1, ['ANOTHER_PROFILE_ACTIVE']])
+  expect([await statusOf(a.profileId), await statusOf(b.profileId)].sort()).toEqual(['cuti', 'keluar'])
 })
 
 test('bad bodies and other roles', async () => {
@@ -105,11 +101,14 @@ test('Lulus students are skipped and named', async () => {
   const b = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Budi', status: 'lulus' })
   const body = { target: { ids: [a.profileId, b.profileId] }, status: 'cuti', reason: 'Sakit' }
   expect((await (await post('/preview', { target: body.target, status: body.status })).json()).changing).toBe(1)
-  expect(await (await post('', body)).json()).toEqual({ changed: 1, skipped: [{ nim: '25FBS1001', name: 'Budi' }] })
+  expect(await (await post('', body)).json()).toEqual({
+    changed: 1, changedIds: [a.profileId],
+    skipped: [{ id: b.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status.' }],
+  })
   expect(await statusOf(b.profileId)).toBe('lulus')
 })
 
-const rowOf = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
+const rowOf = profileOf
 
 test('Cuti and Keluar need a reason; it is kept with the day given, and dropped when the students come back', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -162,8 +161,8 @@ test('a person who continued to another program: their Lulus row is skipped and 
   const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
   const other = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
   const body = { target: { ids: [d1.profileId, d2.profileId, other.profileId] }, status: 'cuti', reason: 'Sakit' }
-  expect(await (await post('', body)).json()).toEqual({ changed: 2, skipped: [{ nim: '25FBS1001', name: 'Ayu' }] })
+  expect(await (await post('', body)).json()).toMatchObject({ changed: 2, skipped: [{ id: d1.profileId, nim: '25FBS1001', name: 'Ayu', reason: 'STATUS_LOCKED' }] })
   expect([await statusOf(d1.profileId), await statusOf(d2.profileId), await statusOf(other.profileId)]).toEqual(['lulus', 'cuti', 'cuti'])
   // The same through a filter that matches both rows of the person
-  expect(await (await post('', { target: { filter: { search: '25FBS1001' } }, status: 'in_house' })).json()).toEqual({ changed: 1, skipped: [{ nim: '25FBS1001', name: 'Ayu' }] })
+  expect(await (await post('', { target: { filter: { search: '25FBS1001' } }, status: 'in_house' })).json()).toMatchObject({ changed: 1, changedIds: [d2.profileId], skipped: [{ id: d1.profileId, reason: 'STATUS_LOCKED' }] })
 })

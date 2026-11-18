@@ -5,11 +5,11 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohortMemberships, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Level } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb, profileOf, setStatus } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
@@ -273,7 +273,7 @@ test('a user can be in house, training or on leave under one NIM only', async ()
 
 test('a user has at most one current profile, enforced by the database', async () => {
   const first = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  await expect(makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_one_studying' } })
+  await expect(makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: first.userId, status: 'cuti' })).rejects.toMatchObject({ cause: { constraint_name: 'status_periods_one_studying' } })
   await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3', userId: first.userId, status: 'keluar' })
 })
 
@@ -383,7 +383,7 @@ test('a status carries the day it began: today for a new student, the day of eac
   const created = await (await post(cookie, { nim: '26FBS1001' })).json()
   expect(created.statusSince).toBe(today)
   const id = created.id
-  await db.update(studentProfiles).set({ statusSince: '2026-02-02' }).where(eq(studentProfiles.id, id))
+  await db.update(statusPeriods).set({ startedOn: '2026-02-02' }).where(eq(statusPeriods.studentProfileId, id))
   expect((await (await patch(cookie, id, { name: 'Ayu L' })).json()).statusSince).toBe('2026-02-02') // other edits keep it
   expect((await (await patch(cookie, id, { status: 'in_house' })).json()).statusSince).toBe('2026-02-02') // the same status keeps it
   expect((await (await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })).json()).statusSince).toBe(today)
@@ -420,7 +420,7 @@ test('Cuti and Keluar need a reason, kept with the status and dropped when the s
   expect([log.before, log.after]).toEqual([{ statusReason: 'Pindah kampus' }, { statusReason: 'Pindah ke luar kota' }])
   // Back In house the reason goes, even if one is sent
   expect(await (await patch(cookie, id, { status: 'in_house', statusReason: 'Kembali' })).json()).toMatchObject({ status: 'in_house', statusReason: null })
-  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0].statusReason).toBeNull()
+  expect((await profileOf(id)).statusReason).toBeNull()
 
   // A new student entered as Keluar needs the reason too
   expect((await (await post(cookie, { nim: '26FBS1002', status: 'keluar' })).json()).error.code).toBe('STATUS_REASON_REQUIRED')
@@ -430,6 +430,9 @@ test('Cuti and Keluar need a reason, kept with the status and dropped when the s
 test('the day a status began can be given with the change and corrected later, but not for Lulus', async () => {
   const cookie = await cookieFor(app)
   const { id } = await (await post(cookie)).json()
+  // In house since 1 Sep: a new status may not begin before it, and a corrected day stays after it
+  await db.update(statusPeriods).set({ startedOn: '2026-09-01' }).where(eq(statusPeriods.studentProfileId, id))
+  expect((await patch(cookie, id, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-08-31' })).status).toBe(400)
   expect((await (await patch(cookie, id, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-01' })).json()).statusSince).toBe('2026-10-01')
   expect((await (await patch(cookie, id, { statusSince: '2026-09-15' })).json()).statusSince).toBe('2026-09-15')
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).limit(1)
@@ -486,7 +489,7 @@ test('what a graduate finished is locked: program and jurusan cannot be changed 
     const res = await patch(cookie, s.profileId, json)
     expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_LOCKED'])
   }
-  expect((await db.select().from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0]).toMatchObject({ level: 'd1', status: 'lulus' })
+  expect(await profileOf(s.profileId)).toMatchObject({ level: 'd1', status: 'lulus' })
   // The rest of the record still edits, and a student who has not graduated can still be moved
   expect((await patch(cookie, s.profileId, { name: 'Nama Baru', angkatan: 25 })).status).toBe(200)
   const current = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
@@ -497,7 +500,7 @@ test('a session held by a student who is Keluar stops working, however it came t
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   const session = await loginAs(app, s)
   // Straight in the database, so no code path ends the session: the check on every request has to catch it
-  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Mengundurkan diri' }).where(eq(studentProfiles.id, s.profileId))
+  await setStatus(s.profileId, 'keluar', 'Mengundurkan diri')
   expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
 })
 
@@ -527,7 +530,7 @@ test('one NIK is one person: the same NIK under another student is refused', asy
   const both = await Promise.all([post(cookie, { nim: '26FBS1004', nik: '5171014501070009' }), post(cookie, { nim: '26FBS1005', nik: '5171014501070009' })])
   expect(both.map((r) => r.status).sort()).toEqual([201, 409])
   // The same person's record for a second program carries the same NIK
-  await db.update(studentProfiles).set({ status: 'lulus' }).where(eq(studentProfiles.id, first.id))
+  await setStatus(first.id, 'lulus')
   const d2 = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', userId: first.userId })
   expect((await (await call(app, 'GET', `/api/students/${d2.profileId}`, { cookie })).json()).nik).toBe(nik)
 })

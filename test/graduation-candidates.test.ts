@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
@@ -9,10 +9,11 @@ import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { files } from '../src/modules/files/schema.ts'
 import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
-import { studentProfiles, students } from '../src/modules/students/schema.ts'
+import { addPeriod, periodsOf } from '../src/modules/students/periods.ts'
+import { statusPeriods, students } from '../src/modules/students/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb, profileOf } from './helpers.ts'
 import { tuitionLunas } from '../src/modules/graduation/status.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
@@ -59,12 +60,12 @@ test('uploading a laporan makes the student a candidate in the open round', asyn
 })
 
 test('on the deadline day the student joins; the day after, they wait', async () => {
-  const round = await makeRound({ paymentDeadline: '2027-03-31' })
+  const round = await makeRound({ paymentDeadline: '2026-03-31' })
   const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   const b = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
   const actor = await staffActor()
-  const onTime = await uploadLaporan({ studentProfileId: a.profileId, file: pdf() }, actor, new Date('2027-03-31T15:00:00Z')) // 23:00 WITA
-  const late = await uploadLaporan({ studentProfileId: b.profileId, file: pdf() }, actor, new Date('2027-03-31T16:30:00Z')) // 00:30 WITA the next day
+  const onTime = await uploadLaporan({ studentProfileId: a.profileId, file: pdf() }, actor, new Date('2026-03-31T15:00:00Z')) // 23:00 WITA
+  const late = await uploadLaporan({ studentProfileId: b.profileId, file: pdf() }, actor, new Date('2026-03-31T16:30:00Z')) // 00:30 WITA the next day
   expect(onTime.status).toBe('belum_bayar')
   expect(late.status).toBe('menunggu')
   const [row] = await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, onTime.id))
@@ -188,16 +189,17 @@ test('placing a new student waits while a round is being opened or closed', asyn
   expect(done).toBe(true)
 })
 
-const profile = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
+const profile = profileOf
+const lulusMagang = async (profileId: string) => (await db.select({ magangId: statusPeriods.magangId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.status, 'lulus'))))[0]?.magangId
 
 test('uploading the laporan makes the student Lulus that WITA day; replacing it keeps the day', async () => {
   await makeRound(OPEN)
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training' })
   const actor = await staffActor()
-  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2027-03-31T16:30:00Z')) // 00:30 WITA, 1 April
-  expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2027-04-01' })
-  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2027-05-10T03:00:00Z'))
-  expect((await profile(s.profileId)).statusSince).toBe('2027-04-01')
+  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2026-03-31T16:30:00Z')) // 00:30 WITA, 1 April
+  expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2026-04-01' })
+  await uploadLaporan({ studentProfileId: s.profileId, file: pdf() }, actor, new Date('2026-05-10T03:00:00Z'))
+  expect((await profile(s.profileId)).statusSince).toBe('2026-04-01')
 })
 
 test('a Cuti or Keluar student cannot become Lulus', async () => {
@@ -218,9 +220,10 @@ test('upload for a returned In house student makes them Lulus', async () => {
   await finish(cookie, s.profileId, '2026-10-20')
   expect((await send(cookie, s.profileId)).status).toBe(201)
   expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: witaDate(new Date()) })
-  // The magang stays as Selesai magang left it; the record keeps the In house day for Batalkan lulus
+  // The magang stays as Selesai magang left it; the In house period stays under the Lulus one, for Batalkan lulus
   expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'selesai', endedOn: '2026-10-20' }])
-  expect(await db.select().from(graduationCandidates)).toMatchObject([{ statusSinceBefore: '2026-10-20', magangEndedId: null }])
+  expect((await periodsOf(db, s.profileId)).map((p) => [p.status, p.startedOn])).toEqual([['lulus', witaDate(new Date())], ['in_house', '2026-10-20'], ['training', '2026-02-01']])
+  expect(await lulusMagang(s.profileId)).toBeNull()
 })
 
 test('upload for an In house student without a finished magang answers MAGANG_REQUIRED', async () => {
@@ -247,8 +250,9 @@ test('upload for a Training student ends the magang as selesai on the upload day
   const [m] = await magangOf(s.profileId)
   expect(m).toMatchObject({ startedOn: '2026-02-01', endedOn: '2026-04-01', endedAs: 'selesai' })
   expect(await profile(s.profileId)).toMatchObject({ status: 'lulus', statusSince: '2026-04-01' })
-  // Kept for Batalkan lulus: the magang the upload ended, and the Training day
-  expect(await db.select().from(graduationCandidates)).toMatchObject([{ magangEndedId: m.id, statusSinceBefore: '2026-02-01' }])
+  // The magang's end began the Lulus period, and the Training one stays under it with its day, for Batalkan lulus
+  expect(await lulusMagang(s.profileId)).toBe(m.id)
+  expect((await periodsOf(db, s.profileId))[1]).toMatchObject({ status: 'training', startedOn: '2026-02-01' })
   // Audited on the student, as every magang write is
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.finished'))).toMatchObject([{ entityType: 'student', entityId: s.profileId }])
 })
@@ -297,7 +301,7 @@ test('a magang that ends, or a place that begins after the upload day, while the
 
 test('a student set to Cuti during the upload is refused and the file is trashed', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  fakeDrive.onUpload = async () => { await ownerDb.update(studentProfiles).set({ status: 'cuti' }).where(eq(studentProfiles.id, s.profileId)) }
+  fakeDrive.onUpload = async () => { await ownerDb.transaction((tx) => addPeriod(tx, s.profileId, { status: 'cuti', startedOn: witaDate(new Date()), reason: 'Sakit' })) }
   const res = await send(await cookieFor(app), s.profileId)
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('NOT_STUDYING')
@@ -336,22 +340,6 @@ test('cancel lulus after a returned upload returns to In house with its sejak', 
   expect(await db.select().from(graduationCandidates)).toEqual([])
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.lulus_cancelled'))).toMatchObject([{ after: { status: 'in_house', statusSince: '2026-10-20', magangReopened: null } }])
-})
-
-test('Batalkan lulus reopens only the student\'s own magang', async () => {
-  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
-  const other = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
-  const cookie = await cookieFor(app)
-  await send(cookie, s.profileId)
-  await finish(cookie, other.profileId, '2026-10-20')
-  // Broken data, written past the API (the data check names it): the wisuda record points at another student's magang
-  const [theirs] = await magangOf(other.profileId)
-  await ownerDb.update(graduationCandidates).set({ magangEndedId: theirs.id }).where(eq(graduationCandidates.studentProfileId, s.profileId))
-  expect((await cancel(s.profileId)).status).toBe(500)
-  expect(await magangOf(other.profileId)).toMatchObject([{ endedOn: '2026-10-20', endedAs: 'selesai' }])
-  expect(await profile(other.profileId)).toMatchObject({ status: 'in_house' })
-  expect(await profile(s.profileId)).toMatchObject({ status: 'lulus' })
-  expect(await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, s.profileId))).toHaveLength(1)
 })
 
 test('Batalkan lulus still answers 204 when Drive cannot be had to trash the laporan', async () => {
@@ -439,13 +427,17 @@ test('a graduate made by seedGraduate looks like one made by uploading the lapor
     const { status, statusSince } = await profile(profileId)
     return {
       student: { status, statusSince },
-      candidate: { status: c.status, roundId: c.roundId, feePaidAt: c.feePaidAt, statusSinceBefore: c.statusSinceBefore, endedOwnMagang: c.magangEndedId === m.id },
+      candidate: { status: c.status, roundId: c.roundId, feePaidAt: c.feePaidAt },
+      periods: (await periodsOf(db, profileId)).map((p) => [p.status, p.startedOn]),
+      lulusFromOwnMagang: (await lulusMagang(profileId)) === m.id,
       magang: { startedOn: m.startedOn, endedOn: m.endedOn, endedAs: m.endedAs },
     }
   }
   expect(await shape(uploaded.profileId)).toEqual({
     student: { status: 'lulus', statusSince: '2026-04-01' },
-    candidate: { status: 'calon', roundId: round.id, feePaidAt: null, statusSinceBefore: '2026-02-01', endedOwnMagang: true },
+    candidate: { status: 'calon', roundId: round.id, feePaidAt: null },
+    periods: [['lulus', '2026-04-01'], ['training', '2026-02-01']],
+    lulusFromOwnMagang: true,
     magang: { startedOn: '2026-02-01', endedOn: '2026-04-01', endedAs: 'selesai' },
   })
   expect(await shape(seeded.profileId)).toEqual(await shape(uploaded.profileId))

@@ -53,6 +53,7 @@ export const PERMISSIONS: Permission[] = [
 
   { op: 'POST /api/students', label: 'Tambah mahasiswa', roles: STAF, source: 'D5, P1' },
   { op: 'PATCH /api/students/{id}', label: 'Ubah data atau status mahasiswa', roles: STAF, source: 'D5, P1' },
+  { op: 'PATCH /api/students/{id}/periods/{periodId}', label: 'Perbaiki tanggal di riwayat status', roles: STAF, source: 'MW18§4' },
   { op: 'POST /api/students/import', label: 'Impor mahasiswa', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/bulk-status/preview', label: 'Pratinjau ubah status massal', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/bulk-status', label: 'Ubah status perkuliahan massal', roles: STAF, source: 'D5, P1' },

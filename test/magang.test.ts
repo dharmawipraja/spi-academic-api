@@ -11,7 +11,8 @@ import { users } from '../src/modules/auth/schema.ts'
 import { latestMagang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { insertMagang, undoStepOf } from '../src/modules/magang/service.ts'
 import { magangStateSql } from '../src/modules/magang/state.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { addPeriod } from '../src/modules/students/periods.ts'
+import { currentPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
 const app = createApp()
@@ -19,9 +20,9 @@ const fbs = { jurusan: 'FBS', level: 'd1' as const }
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 // The profile with the Tempat OJT and pembimbing the lists read (latest_magang)
-const profile = async (id: string) => (await db.select({ ...getTableColumns(studentProfiles), ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId })
-  .from(studentProfiles).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, id)))[0]
-const magangOf = (id: string) => q(sql`select started_on, ended_on, ended_as, supervisor_id, since_before from magang where student_profile_id = ${id} order by created_at`)
+const profile = async (id: string) => (await db.select({ ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since, statusReason: currentPeriods.reason, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId })
+  .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, id)))[0]
+const magangOf = (id: string) => q(sql`select started_on, ended_on, ended_as, supervisor_id from magang where student_profile_id = ${id} order by created_at`)
 const start = async (body: unknown, cookie?: string) => call(app, 'POST', '/api/magang/start', { cookie: cookie ?? (await cookieFor(app)), json: body })
 const setup = async () => ({ hotel: await makePartner('Hotel A'), dosen: await makeDosen({ name: 'Bu Sari' }) })
 
@@ -32,7 +33,7 @@ test('start creates an ongoing magang, Training since the given day, with its pl
   expect(res.status).toBe(200)
   expect(await res.json()).toEqual({ changed: 1, changedIds: [s.profileId], skipped: [] })
   // The status's earlier day is kept, for Batalkan mulai magang
-  expect(await magangOf(s.profileId)).toEqual([{ started_on: '2026-11-01', ended_on: null, ended_as: null, supervisor_id: dosen.id, since_before: '2026-08-01' }])
+  expect(await magangOf(s.profileId)).toEqual([{ started_on: '2026-11-01', ended_on: null, ended_as: null, supervisor_id: dosen.id }])
   expect(await q(sql`select pl.partner_id, pl.since from magang_places pl join magang m on m.id = pl.magang_id where m.student_profile_id = ${s.profileId}`)).toEqual([{ partner_id: hotel.id, since: null }])
   expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-11-01', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.started'))
@@ -84,9 +85,15 @@ test('start refuses a pembimbing who is not an active dosen, an unknown Tempat O
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.started'))).toEqual([])
 })
 
+// In house from 1 Aug, then Mulai magang on 1 Sep, as the app records it, so Batalkan mulai magang has a period to return to
 const training = async (nim = '26FBS1001') => {
   const { hotel, dosen } = await setup()
-  return makeStudent({ nim, ...fbs, status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: dosen.id })
+  const s = await makeStudent({ nim, ...fbs, statusSince: '2026-08-01' })
+  await db.transaction(async (tx) => {
+    const magangId = await insertMagang(tx, { profileId: s.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-09-01' })
+    await addPeriod(tx, s.profileId, { status: 'training', startedOn: '2026-09-01', magangId })
+  })
+  return s
 }
 const patch = async (id: string, json: unknown) => call(app, 'PATCH', `/api/students/${id}`, { cookie: await cookieFor(app), json })
 
@@ -129,27 +136,33 @@ test('bulk-status skips Training students when moving to In house, and refuses T
   const target = { ids: [s.profileId, back.profileId] }
   // The count before the action matches what it does
   expect(await (await bulk({ target, status: 'in_house' }, '/preview')).json()).toMatchObject({ total: 2, changing: 1 })
-  expect(await (await bulk({ target, status: 'in_house' })).json()).toEqual({ changed: 1, skipped: [{ nim: '26FBS1001', name: 'Test User', reason: 'SEDANG_MAGANG' }] })
+  expect(await (await bulk({ target, status: 'in_house' })).json()).toEqual({
+    changed: 1, changedIds: [back.profileId], skipped: [{ id: s.profileId, nim: '26FBS1001', name: 'Test User', reason: 'SEDANG_MAGANG', message: expect.stringContaining('Kembali dari tempat magang') }],
+  })
   expect((await profile(s.profileId)).status).toBe('training')
   expect((await profile(back.profileId)).status).toBe('in_house')
   const toTraining = await bulk({ target, status: 'training' })
   expect([toTraining.status, (await toTraining.json()).error.code]).toEqual([400, 'USE_MULAI_MAGANG'])
   // Keluar ends the magang as berhenti, like the form
-  expect(await (await bulk({ target: { ids: [s.profileId] }, status: 'keluar', reason: 'Pindah kampus', since: '2026-10-10' })).json()).toEqual({ changed: 1, skipped: [] })
+  expect(await (await bulk({ target: { ids: [s.profileId] }, status: 'keluar', reason: 'Pindah kampus', since: '2026-10-10' })).json()).toEqual({ changed: 1, changedIds: [s.profileId], skipped: [] })
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-10', ended_as: 'berhenti' }])
 })
 
-test('bulk-status dated before a current place began names every such student and changes nobody', async () => {
+test('bulk-status dated before a current place began skips and names every such student, and changes the rest', async () => {
   const { hotel, dosen } = await setup()
   const early = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', statusSince: '2026-10-01', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   const fine = await makeStudent({ nim: '26FBS1002', ...fbs, status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   const moved = await makeStudent({ nim: '26FBS1003', ...fbs, status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: dosen.id })
   await post('/api/magang/move', { target: { ids: [moved.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-09-20' })
   const res = await call(app, 'POST', '/api/students/bulk-status', { cookie: await cookieFor(app), json: { target: { ids: [moved.profileId, fine.profileId, early.profileId] }, status: 'cuti', reason: 'Sakit', since: '2026-09-15' } })
-  expect(res.status).toBe(400)
-  expect((await res.json()).error).toMatchObject({ code: 'BEFORE_MAGANG_START', details: { nims: ['26FBS1001', '26FBS1003'] } })
-  for (const s of [early, fine, moved]) expect((await profile(s.profileId)).status).toBe('training')
-  expect(await magangOf(fine.profileId)).toMatchObject([{ ended_as: null }])
+  const body = await res.json()
+  expect([body.changed, body.changedIds]).toEqual([1, [fine.profileId]])
+  expect(body.skipped.map((k: { nim: string; reason: string; message: string }) => [k.nim, k.reason, k.message]).sort()).toEqual([
+    ['26FBS1001', 'BEFORE_MAGANG_START', 'Tempat magangnya sekarang mulai 1 Okt 2026. Pilih tanggal pada atau setelahnya.'],
+    ['26FBS1003', 'BEFORE_MAGANG_START', 'Tempat magangnya sekarang mulai 20 Sep 2026. Pilih tanggal pada atau setelahnya.'],
+  ])
+  for (const s of [early, moved]) expect((await profile(s.profileId)).status).toBe('training')
+  expect(await magangOf(fine.profileId)).toMatchObject([{ ended_as: 'berhenti', ended_on: '2026-09-15' }])
 })
 
 test('magang facet ignores Lulus and Naik program entries', async () => {
@@ -241,7 +254,7 @@ test('the latest-magang columns read right through the view', async () => {
   await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-01' })
   await post('/api/magang/finish', { target: { ids: [s.profileId] }, on: '2026-10-20' })
   const cols = { startedOn: latestMagang.startedOn, endedOn: latestMagang.endedOn, state: magangStateSql, placeSince: latestMagang.placeSince }
-  expect(await db.select(cols).from(studentProfiles).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, s.profileId)))
+  expect(await db.select(cols).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, s.profileId)))
     .toEqual([{ startedOn: '2026-09-01', endedOn: '2026-10-20', state: 'menunggu_laporan', placeSince: '2026-10-01' }])
 })
 
@@ -777,19 +790,19 @@ test('fix is refused once the student is Lulus', async () => {
   expect(await fixed()).toEqual([])
 })
 
-// Ruling R8: a Sejak edited by hand moves the magang date it stands for
-test('a Training Sejak edited by hand moves Mulai, and may not reach the first move', async () => {
+// One owner per date (spec §4): Training's day is the magang's Mulai, so it is fixed there, and moves the period with it
+test('a Training Sejak is fixed through Perbaiki on the magang, which moves the Training period between its neighbours', async () => {
   const s = await training()
-  expect((await patch(s.profileId, { statusSince: '2026-08-20' })).status).toBe(200)
+  const byHand = await patch(s.profileId, { statusSince: '2026-08-20' })
+  expect(await errorOf(byHand)).toEqual([400, 'PERIOD_FROM_MAGANG'])
+  const [first] = await placeIds(s.profileId)
+  expect((await fix(first, { from: '2026-08-20' })).status).toBe(204)
   expect((await magangOf(s.profileId))[0].started_on).toBe('2026-08-20')
-  await post('/api/magang/move', { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
-  const late = await patch(s.profileId, { statusSince: '2026-10-10' })
-  expect(late.status).toBe(400)
-  expect((await late.json()).error).toMatchObject({ code: 'BEFORE_MAGANG_START', message: expect.stringContaining('pindah tempat') })
-  expect(await profile(s.profileId)).toMatchObject({ statusSince: '2026-08-20' })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-08-20' })
+  // Not before the In house period it followed
+  const early = await fix(first, { from: '2026-07-31' })
+  expect(await errorOf(early)).toEqual([400, 'PERIOD_DATE'])
   expect((await magangOf(s.profileId))[0].started_on).toBe('2026-08-20')
-  expect((await patch(s.profileId, { statusSince: '2026-10-09' })).status).toBe(200)
-  expect((await magangOf(s.profileId))[0].started_on).toBe('2026-10-09')
 })
 
 test('a Cuti Sejak edited by hand moves the day the magang stopped, not before the current place began', async () => {
@@ -809,20 +822,20 @@ test('a Cuti Sejak edited by hand moves the day the magang stopped, not before t
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-15' }])
 })
 
-test('an In house Sejak edited by hand after Selesai moves the magang\'s end, not before the current place began (ruling R14)', async () => {
+test('an In house Sejak after Selesai is fixed through Perbaiki on the magang\'s end, which moves the period with it', async () => {
   const s = await training()
   const target = { ids: [s.profileId] }
   await post('/api/magang/move', { target, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
   await post('/api/magang/finish', { target, on: '2026-10-20' })
-  expect((await patch(s.profileId, { statusSince: '2026-10-18' })).status).toBe(200)
+  expect(await errorOf(await patch(s.profileId, { statusSince: '2026-10-18' }))).toEqual([400, 'PERIOD_FROM_MAGANG'])
+  const last = (await placeIds(s.profileId))[1]
+  expect((await fix(last, { endedOn: '2026-10-18' })).status).toBe(204)
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-18', ended_as: 'selesai' }])
   expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-18' })
   expect((await history(s.profileId)).magangUndo).toBe('selesai')
-  const early = await patch(s.profileId, { statusSince: '2026-10-05' })
-  expect(early.status).toBe(400)
-  expect((await early.json()).error).toMatchObject({ code: 'BEFORE_MAGANG_START', message: expect.stringContaining('tempat OJT terakhirnya') })
+  // Not before the current place began
+  expect(await errorOf(await fix(last, { endedOn: '2026-10-05' }))).toEqual([400, 'BEFORE_MAGANG_START'])
   expect(await profile(s.profileId)).toMatchObject({ statusSince: '2026-10-18' })
-  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-18' }])
 })
 
 test('magang dates before 2000 are refused by the table', async () => {

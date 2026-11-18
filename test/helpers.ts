@@ -10,9 +10,11 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { addPeriod, firstPeriod } from '../src/modules/students/periods.ts'
+import { cohortMemberships, currentPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import type { AppEnv, Level, Role } from '../src/types.ts'
 
@@ -137,6 +139,8 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
 // payment stay as they are), and made from these options the first time.
 // A Training student given both ojtPartnerId and supervisorId gets an ongoing magang from statusSince; otherwise the two are ignored.
+// The entry gets one status period, from statusSince (unknown when left out, as an imported one's may be); a Cuti or
+// Keluar one gets a reason.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
   gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
@@ -162,17 +166,21 @@ export async function makeStudent(opts: {
       level: cohort?.level ?? opts.level!,
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       angkatan: (opts.intakeYear ?? cohort?.intakeYear ?? 2026) % 100,
-      status: opts.status ?? 'in_house',
-      statusSince: opts.statusSince,
-      alumniStatus: opts.alumniStatus,
-      // A Status alumni always has a day, and Landbase and Onboard a workplace (database checks)
-      alumniSince: opts.alumniSince ?? (opts.alumniStatus ? '2026-01-01' : undefined),
-      workplace: opts.workplace ?? (opts.alumniStatus === 'landbase' || opts.alumniStatus === 'on_board' ? 'Hotel A' : undefined),
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
-  if (opts.status === 'training' && opts.ojtPartnerId && opts.supervisorId) {
-    await insertMagang(db, { profileId: profile.id, supervisorId: opts.supervisorId, partnerId: opts.ojtPartnerId, startedOn: opts.statusSince ?? null })
+  const status = opts.status ?? 'in_house'
+  const magangId = status === 'training' && opts.ojtPartnerId && opts.supervisorId
+    ? await insertMagang(db, { profileId: profile.id, supervisorId: opts.supervisorId, partnerId: opts.ojtPartnerId, startedOn: opts.statusSince ?? null })
+    : null
+  await firstPeriod(db, profile.id, studentId, { status, startedOn: opts.statusSince ?? null, reason: status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null, magangId })
+  // After the period: a Status alumni needs a Lulus one (a trigger). It always has a day, and Landbase and Onboard a workplace.
+  if (opts.alumniStatus) {
+    await db.update(studentProfiles).set({
+      alumniStatus: opts.alumniStatus,
+      alumniSince: opts.alumniSince ?? '2026-01-01',
+      workplace: opts.workplace ?? (opts.alumniStatus === 'landbase' || opts.alumniStatus === 'on_board' ? 'Hotel A' : undefined),
+    }).where(eq(studentProfiles.id, profile.id))
   }
   return { userId: user.id, studentId, profileId: profile.id, email: user.email, password: user.password }
 }
@@ -189,3 +197,14 @@ export async function makePackage(opts: { jurusan?: string; level?: Level; semes
 }
 
 export const makeDosen = (opts: { name?: string; isActive?: boolean } = {}): ReturnType<typeof createUser> => createUser({ ...opts, roles: ['dosen'] })
+
+// A program entry's row with its current status, Sejak and reason, as they were stored on it before the status history
+export async function profileOf(id: string) {
+  const [row] = await db.select({ p: studentProfiles, status: currentPeriods.status, statusSince: currentPeriods.since, statusReason: currentPeriods.reason })
+    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, id))
+  return row && { ...row.p, status: row.status, statusSince: row.statusSince, statusReason: row.statusReason }
+}
+
+// Puts an entry into a status the way a test's setup used to write it on the entry: a new period from today
+export const setStatus = (profileId: string, status: StudentStatus, reason?: string) =>
+  db.transaction((tx) => addPeriod(tx, profileId, { status, startedOn: witaDate(new Date()), reason: reason ?? (status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null) }))

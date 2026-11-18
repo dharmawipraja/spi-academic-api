@@ -1,9 +1,10 @@
 import { sql } from 'drizzle-orm'
-import { bigint, check, date, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, date, integer, pgEnum, pgTable, pgView, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
+import { magang } from '../magang/schema.ts'
 
 // Status perkuliahan. Lulus is never set by hand: it follows from the laporan akhir (graduation/candidates.ts). Neither is
 // Naik program: an entry closes with it when the student continues to a higher program before Lulus (Lanjut program).
@@ -73,10 +74,6 @@ export const studentProfiles = pgTable('student_profiles', {
   // SPI's own angkatan number (24, 25), typed in by Staf Akademik; not worked out from the tahun masuk. Required since
   // 2026-11-15, like the No HP (users_phone_format and the students_phone_required trigger, migration 0031).
   angkatan: integer().notNull(),
-  status: studentStatusEnum('study_status').notNull().default('in_house'),
-  statusSince: date({ mode: 'string' }),
-  // Why the student is on Cuti or Keluar; only read while the status is one of those two
-  statusReason: text(),
   alumniStatus: alumniStatusEnum(),
   alumniSince: date({ mode: 'string' }),
   workplace: text(),
@@ -86,18 +83,12 @@ export const studentProfiles = pgTable('student_profiles', {
   // The lower program a student entered fresh at a higher program came from (Asal); null when none, and always null on a
   // continued entry, whose previous entry says it
   cameFromLevel: levelEnum(),
-  // What a Naik program entry was before it closed, so a Lanjut program made by mistake can be undone
-  naikFromStatus: studentStatusEnum('naik_from_status'),
-  naikFromSince: date({ mode: 'string' }),
-  naikFromReason: text(),
-  naikFromCohortId: uuid().references(() => cohorts.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
   check('student_profiles_angkatan_range', sql`${t.angkatan} between 1 and 999`),
-  check('student_profiles_status_reason_trimmed', sql`${t.statusReason} = btrim(${t.statusReason}) and ${t.statusReason} <> ''`),
-  check('student_profiles_alumni_needs_lulus', sql`${t.alumniStatus} is null or ${t.status} = 'lulus'`),
+  // A Status alumni needs a Lulus entry: the trigger student_profiles_alumni_needs_lulus holds it, since it reads status_periods
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),
   check('student_profiles_workplace_fits', sql`${t.workplace} is null or (${t.alumniStatus} is not null and ${t.alumniStatus} in ('landbase', 'on_board') and ${t.workplace} = btrim(${t.workplace}) and ${t.workplace} <> '')`),
   // A Status alumni always has its day, and Landbase and Onboard always say where. Named to sort after the checks above:
@@ -107,9 +98,6 @@ export const studentProfiles = pgTable('student_profiles', {
   // Named by hand: drizzle-kit would name them from the TypeScript keys
   check('student_profiles_came_from_alone', sql`${t.cameFromLevel} is null or ${t.previousProfileId} is null`),
   check('student_profiles_came_from_lower', sql`${t.cameFromLevel} is null or ${t.cameFromLevel} < ${t.level}`),
-  // Lanjut program closes only an In house or Cuti entry as Naik program
-  check('student_profiles_naik_from_status', sql`${t.naikFromStatus} is null or ${t.naikFromStatus} in ('in_house', 'cuti')`),
-  uniqueIndex('student_profiles_one_studying').on(t.studentId).where(sql`${t.status} in ('in_house', 'training', 'cuti')`),
   // One entry per program (jurusan and level) for a student, Keluar included: a student who comes back returns on the same entry
   uniqueIndex('student_profiles_one_per_program').on(t.studentId, t.jurusanId, t.level),
 ])
@@ -122,3 +110,43 @@ export const cohortMemberships = pgTable('cohort_memberships', {
   startedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   endedAt: timestamp({ withTimezone: true }),
 }, (t) => [uniqueIndex('cohort_memberships_one_open').on(t.studentProfileId).where(sql`${t.endedAt} is null`)])
+
+// One per status an entry has been in, oldest first by seq; the current one is the entry's status. A new status adds a
+// period, and every Urungkan removes the latest one, so nothing keeps a "before" value.
+export const statusPeriods = pgTable('status_periods', {
+  id: uuid().primaryKey().defaultRandom(),
+  studentProfileId: uuid().notNull().references(() => studentProfiles.id, { onDelete: 'restrict' }),
+  // The entry's student, copied so the database can hold one studying entry per student; never changes
+  studentId: uuid().notNull().references(() => students.id),
+  // Order within the entry: two changes on one day keep theirs
+  seq: integer().notNull(),
+  status: studentStatusEnum().notNull(),
+  // Null only on an imported entry's first period, whose day nobody knows
+  startedOn: date({ mode: 'string' }),
+  // Why the student is on Cuti or Keluar
+  reason: text(),
+  current: boolean().notNull(),
+  // The magang whose Mulai began this period, or whose end did (Selesai, Berhenti, or the laporan that made it Lulus)
+  magangId: uuid().references((): AnyPgColumn => magang.id),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('status_periods_seq').on(t.studentProfileId, t.seq),
+  uniqueIndex('status_periods_one_current').on(t.studentProfileId).where(sql`${t.current}`),
+  // A student studies one program at a time
+  uniqueIndex('status_periods_one_studying').on(t.studentId).where(sql`${t.current} and ${t.status} in ('in_house', 'training', 'cuti')`),
+  check('status_periods_reason_needed', sql`(${t.status} in ('cuti', 'keluar')) = (${t.reason} is not null)`),
+  check('status_periods_reason_trimmed', sql`${t.reason} = btrim(${t.reason}) and ${t.reason} <> ''`),
+  // The year-2000 floor catches a typo such as 0202; "not after today" is in src/db/invariants.ts
+  check('status_periods_started_floor', sql`${t.startedOn} >= '2000-01-01'`),
+])
+
+// Each entry's current period: the join every list, filter and summary uses for the status, its Sejak and reason.
+// Typed by hand, as latest_magang is.
+export const currentPeriods = pgView('current_periods', {
+  studentProfileId: uuid().notNull(),
+  status: studentStatusEnum().notNull(),
+  since: date({ mode: 'string' }),
+  reason: text(),
+  seq: integer().notNull(),
+}).as(sql`select ${statusPeriods.studentProfileId} as student_profile_id, ${statusPeriods.status} as status, ${statusPeriods.startedOn} as since,
+  ${statusPeriods.reason} as reason, ${statusPeriods.seq} as seq from ${statusPeriods} where ${statusPeriods.current}`)

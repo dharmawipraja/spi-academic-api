@@ -16,8 +16,6 @@ export const magang = pgTable('magang', {
   startedOn: date({ mode: 'string' }),
   endedOn: date({ mode: 'string' }),
   endedAs: magangEndEnum(),
-  // The profile's status day before Mulai magang, so Batalkan mulai magang can put it back
-  sinceBefore: date({ mode: 'string' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

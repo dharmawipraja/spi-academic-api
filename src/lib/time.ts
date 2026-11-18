@@ -12,3 +12,8 @@ const WITA_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar', y
 
 /** The WITA calendar day of an instant, as `YYYY-MM-DD`. */
 export const witaDate = (d: Date): string => WITA_DAY.format(d)
+
+const TANGGAL = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
+
+/** A `YYYY-MM-DD` day as staff read it in a message: "3 Mar 2026". */
+export const formatTanggal = (date: string): string => TANGGAL.format(new Date(`${date}T00:00:00Z`))

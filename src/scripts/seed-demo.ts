@@ -10,7 +10,8 @@ import { magang } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
-import { cohortMemberships, studentProfiles, students } from '../modules/students/schema.ts'
+import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../modules/students/schema.ts'
+import { firstPeriod } from '../modules/students/periods.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../modules/students/schema.ts'
 import { continueStudent } from '../modules/students/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
@@ -82,6 +83,9 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       const candidateIds = (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))).map((c) => c.id)
       if (candidateIds.length) await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'graduation_candidate'), inArray(auditLogs.entityId, candidateIds)))
       await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
+      // A Status alumni keeps its Lulus period (a trigger), and a period names the magang that began it
+      await tx.update(studentProfiles).set({ alumniStatus: null, alumniSince: null, workplace: null }).where(inArray(studentProfiles.id, profileIds))
+      await tx.delete(statusPeriods).where(inArray(statusPeriods.studentProfileId, profileIds))
       await tx.delete(magang).where(inArray(magang.studentProfileId, profileIds)) // their places go with them
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
       await tx.delete(students).where(inArray(students.id, demo.map((d) => d.studentId)))
@@ -222,9 +226,9 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           // Training and Lulus students start In house: their magang is made below, by the service
-          const [profile] = await tx.insert(studentProfiles).values({
-            studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000, status: status === 'training' || lulus ? 'in_house' : status,
-          }).returning({ id: studentProfiles.id })
+          const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
+          const first = status === 'training' || lulus ? 'in_house' : status
+          await firstPeriod(tx, profile.id, student.id, { status: first, startedOn: null, reason: first === 'cuti' ? 'Sakit' : first === 'keluar' ? 'Mengundurkan diri' : null })
           await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
           if (status === 'training') {
             const input = { ojtPartnerId: pick(partnerIds), supervisorId: pick(lecturerIds), since: daysBefore(today, 30 + dateRng() * 90 | 0) }
@@ -260,7 +264,8 @@ async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
   const d1 = (status: StudentStatus) =>
     db.select({ id: studentProfiles.id, jurusanId: studentProfiles.jurusanId }).from(studentProfiles)
       .innerJoin(students, eq(students.id, studentProfiles.studentId))
-      .where(and(eq(studentProfiles.level, 'd1'), eq(studentProfiles.status, status))).orderBy(students.nim)
+      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+      .where(and(eq(studentProfiles.level, 'd1'), eq(currentPeriods.status, status))).orderBy(students.nim)
   const [inHouse, chain, skipper] = await d1('in_house')
   const [graduate] = await d1('lulus')
   if (!inHouse || !chain || !skipper || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')

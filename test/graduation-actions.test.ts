@@ -6,7 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
 import { graduationCandidates } from '../src/modules/graduation/schema.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
+import { call, cookieFor, createUser, makeStudent, profileOf } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
@@ -103,8 +103,7 @@ test('the fee tick stays and Status perkuliahan never changes', async () => {
   await act({ action: 'tetapkan_wisuda', ids: [c.id] })
   await act({ action: 'tidak_ikut', ids: [c.id], reason: 'Tidak ada biaya' })
   expect((await row(c.id)).feePaidAt).not.toBeNull()
-  const [profile] = await db.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, c.studentProfileId))
-  expect(profile.status).toBe('lulus')
+  expect((await profileOf(c.studentProfileId)).status).toBe('lulus')
 })
 
 test('Keluarkan dari wisuda takes the student out, and a new laporan brings them back', async () => {

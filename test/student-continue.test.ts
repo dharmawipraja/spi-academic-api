@@ -5,11 +5,12 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { graduationCandidates } from '../src/modules/graduation/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { periodsOf } from '../src/modules/students/periods.ts'
+import { cohortMemberships, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Role } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, profileOf, setStatus } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
@@ -19,7 +20,10 @@ const app = createApp()
 const lanjut = async (id: string, over: object = {}, role: Role = 'staf_akademik') =>
   call(app, 'POST', `/api/students/${id}/continue`, { cookie: await cookieFor(app, role), json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027, angkatan: 27, ...over } })
 const d1 = (over: Partial<Parameters<typeof makeStudent>[0]> = {}) => makeStudent({ nim: '25FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', gender: 'p', intakeYear: 2025, ...over })
-const profile = async (id: string) => (await db.select().from(studentProfiles).where(eq(studentProfiles.id, id)))[0]
+const profile = profileOf
+const periods = async (id: string) => (await periodsOf(db, id)).map((p) => [p.status, p.startedOn, p.reason])
+// The Cuti a d1({ status: 'cuti' }) begins with, given its reason
+const sakit = (id: string) => db.update(statusPeriods).set({ reason: 'Sakit' }).where(eq(statusPeriods.studentProfileId, id))
 const openKelas = (id: string) => db.select().from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
 const refused = async (res: Response, status: number, code: string) => expect([res.status, (await res.json()).error.code]).toEqual([status, code])
 const today = () => witaDate(new Date())
@@ -32,7 +36,9 @@ test('before Lulus: D1 closes as Naik program and D2 starts In house', async () 
   expect(res.status).toBe(201)
   const d2 = await res.json()
   expect(d2).toMatchObject({ userId: s.userId, nim: '25FBS1001', level: 'd2', status: 'in_house', statusSince: today() })
-  expect(await profile(s.profileId)).toMatchObject({ status: 'naik_program', statusSince: today(), statusReason: null, naikFromStatus: 'in_house', naikFromSince: '2025-08-01', naikFromCohortId: kelasA.id })
+  expect(await profile(s.profileId)).toMatchObject({ status: 'naik_program', statusSince: today(), statusReason: null })
+  // The In house period stays under it, for the undo
+  expect(await periods(s.profileId)).toEqual([['naik_program', today(), null], ['in_house', '2025-08-01', null]])
   expect(await openKelas(s.profileId)).toHaveLength(0)
   expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
@@ -49,9 +55,9 @@ test('Lanjut program needs the new program\'s Angkatan', async () => {
 
 test('from Cuti keeps what is needed to undo it', async () => {
   const s = await d1({ status: 'cuti', statusSince: '2026-02-01' })
-  await db.update(studentProfiles).set({ statusReason: 'Sakit' }).where(eq(studentProfiles.id, s.profileId))
+  await sakit(s.profileId)
   expect((await lanjut(s.profileId)).status).toBe(201)
-  expect(await profile(s.profileId)).toMatchObject({ status: 'naik_program', statusReason: null, naikFromStatus: 'cuti', naikFromReason: 'Sakit', naikFromSince: '2026-02-01', naikFromCohortId: null })
+  expect(await periods(s.profileId)).toEqual([['naik_program', today(), null], ['cuti', '2026-02-01', 'Sakit']])
 })
 
 test('after Lulus: D1 stays Lulus', async () => {
@@ -148,7 +154,7 @@ test('upgrade with classes and no active term is refused', async () => {
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id })
   await refused(await lanjut(s.profileId), 409, 'NO_ACTIVE_TERM')
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))).toHaveLength(0)
-  expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', naikFromStatus: null })
+  expect(await periods(s.profileId)).toEqual([['in_house', null, null]])
   expect(await openKelas(s.profileId)).toHaveLength(1)
   expect(await db.select().from(studentProfiles).where(eq(studentProfiles.studentId, s.studentId))).toHaveLength(1)
 })
@@ -175,19 +181,20 @@ test('Naik program is locked', async () => {
   // A Naik program entry has no kelas, so it can't be put back in one
   await refused(await patch({ cohortId: kelasA.id }), 409, 'PROGRAM_LOCKED')
   const bulk = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId] }, status: 'keluar', reason: 'Pindah' } })
-  expect(await bulk.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
+  expect(await bulk.json()).toEqual({ changed: 0, changedIds: [], skipped: [{ id: s.profileId, nim: '25FBS1001', name: 'Ayu Lestari', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah lewat Ubah status.' }] })
   expect((await profile(s.profileId)).status).toBe('naik_program')
   // What belongs to the person stays editable from any of their entries
   expect((await (await patch({ name: 'Ayu Lestari Dewi' })).json()).name).toBe('Ayu Lestari Dewi')
 })
 
-test('bulk status and Status alumni name a student once when two of their entries are skipped', async () => {
+// A bulk status skip is one per program entry (its id), so the screen keeps exactly those ticked; Status alumni still names the student once
+test('bulk status names each skipped entry, and Status alumni names a student once, when two of their entries are skipped', async () => {
   const cookie = await cookieFor(app)
   const s = await d1({ status: 'lulus' })
   const d2 = await (await lanjut(s.profileId)).json()
   const d3 = await (await lanjut(d2.id, { level: 'd3' })).json()
   const res = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId, d2.id] }, status: 'cuti', reason: 'Sakit' } })
-  expect(await res.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
+  expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ id: s.profileId, reason: 'STATUS_LOCKED' }, { id: d2.id, reason: 'STATUS_LOCKED' }].sort((a, b) => a.id.localeCompare(b.id)) })
   // Naik program D2 and In house D3: neither is Lulus
   const alumni = await call(app, 'POST', '/api/students/alumni-status', { cookie, json: { target: { ids: [d2.id, d3.id] }, alumniStatus: 'alumni', workplace: null, since: '2026-01-05' } })
   expect(await alumni.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
@@ -299,7 +306,7 @@ test('cancel after an upgrade from In house restores D1', async () => {
   expect(await res.json()).toMatchObject({ id: s.profileId, status: 'in_house', statusSince: '2025-08-01', cohort: { id: kelasA.id } })
   expect(await classesOf(s.profileId)).toEqual(classes)
   expect(await profile(d2.id)).toBeUndefined()
-  expect(await profile(s.profileId)).toMatchObject({ naikFromStatus: null, naikFromSince: null, naikFromReason: null, naikFromCohortId: null })
+  expect(await periods(s.profileId)).toEqual([['in_house', '2025-08-01', null]])
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
   expect([log.entityId, log.before, log.after]).toEqual([s.profileId, { profileId: d2.id, level: 'd2' }, { status: 'in_house', statusSince: '2025-08-01', classesJoined: 1 }])
   const [up] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
@@ -308,7 +315,7 @@ test('cancel after an upgrade from In house restores D1', async () => {
 
 test('cancel after an upgrade from Cuti restores the reason', async () => {
   const s = await d1({ status: 'cuti', statusSince: '2026-02-01' })
-  await db.update(studentProfiles).set({ statusReason: 'Sakit' }).where(eq(studentProfiles.id, s.profileId))
+  await sakit(s.profileId)
   const d2 = await (await lanjut(s.profileId)).json()
   expect((await cancel(d2.id)).status).toBe(200)
   expect(await profile(s.profileId)).toMatchObject({ status: 'cuti', statusSince: '2026-02-01', statusReason: 'Sakit' })
@@ -319,7 +326,7 @@ test('cancel after an upgrade from Cuti in a kelas gives the kelas back, without
   const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
   await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
   const s = await d1({ cohortId: kelasA.id, status: 'cuti', statusSince: '2026-02-01' })
-  await db.update(studentProfiles).set({ statusReason: 'Sakit' }).where(eq(studentProfiles.id, s.profileId))
+  await sakit(s.profileId)
   // Kelas A has classes this semester; only an In house student is put in them
   expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }] } })).status).toBe(200)
   expect(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelasA.id))).toHaveLength(1)
@@ -371,7 +378,7 @@ test('cancel refused once the new program is in use', async () => {
   await refused(await cancel(placed.id), 409, 'CONTINUE_IN_USE')
   const c = await d1({ nim: '25FBS1003' })
   const cuti = await (await lanjut(c.profileId)).json()
-  await db.update(studentProfiles).set({ status: 'cuti', statusReason: 'Sakit' }).where(eq(studentProfiles.id, cuti.id))
+  await setStatus(cuti.id, 'cuti', 'Sakit')
   await refused(await cancel(cuti.id), 409, 'CONTINUE_IN_USE')
   // Nothing changed in the refused ones
   expect(await profile(a.profileId)).toMatchObject({ status: 'naik_program' })

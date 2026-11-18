@@ -14,7 +14,8 @@ import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { magang } from '../magang/schema.ts'
-import { cohortMemberships, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
+import { cohortMemberships, currentPeriods, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
+import { currentPeriod } from '../students/periods.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { Term, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
@@ -59,8 +60,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   const studying = await db
     .select({ cohortId: cohortMemberships.cohortId, n: count() })
     .from(cohortMemberships)
-    .innerJoin(studentProfiles, eq(studentProfiles.id, cohortMemberships.studentProfileId))
-    .where(and(isNull(cohortMemberships.endedAt), inArray(studentProfiles.status, STUDYING_STATUSES)))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
+    .where(and(isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, STUDYING_STATUSES)))
     .groupBy(cohortMemberships.cohortId)
   // ganjil comes before genap within a year
   const history = await db
@@ -180,9 +181,10 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
             .select({ id: sql<string>`gen_random_uuid()`.as('id'), studentProfileId: studentProfiles.id, offeringId: classOfferings.id, createdAt: sql<Date>`now()`.as('created_at') })
             .from(studentProfiles)
             .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), eq(cohortMemberships.cohortId, cohortId), isNull(cohortMemberships.endedAt)))
+            .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
             .innerJoin(classOfferings, and(eq(classOfferings.termId, input.termId), eq(classOfferings.cohortId, cohortId)))
             .where(and(
-              inArray(studentProfiles.status, STUDYING_STATUSES),
+              inArray(currentPeriods.status, STUDYING_STATUSES),
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
@@ -272,8 +274,8 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     tx.select({ offeringId: offeringLecturers.offeringId, id: users.id, name: users.name }).from(offeringLecturers).innerJoin(users, eq(users.id, offeringLecturers.userId)).where(inArray(offeringLecturers.offeringId, ids)).orderBy(asc(users.name), asc(users.id)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, ids)).orderBy(asc(offeringSlots.day), asc(offeringSlots.startsAt), asc(offeringSlots.id)),
     // Only students still In house count: one who left for magang, Cuti, Keluar or Lulus keeps the row but is no longer in the room
-    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
-      .where(and(inArray(enrollments.offeringId, ids), inArray(studentProfiles.status, STUDYING_STATUSES))).groupBy(enrollments.offeringId),
+    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, enrollments.studentProfileId))
+      .where(and(inArray(enrollments.offeringId, ids), inArray(currentPeriods.status, STUDYING_STATUSES))).groupBy(enrollments.offeringId),
   ])
   return rows.map((r) => ({
     id: r.id,
@@ -300,9 +302,10 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   const offering = await loadOffering(tx, id)
   if (!offering) return undefined
   const enrolled = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: studentProfiles.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
@@ -335,9 +338,9 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
       if (!offering) throw offeringNotFound()
       // Locking the student serialises two adds for the same person
-      const [student] = await tx.select({ status: studentProfiles.status }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
+      const [student] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
       if (!student) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
-      if (!STUDYING_STATUSES.includes(student.status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', 'Mahasiswa tidak berstatus In house')
+      if (!STUDYING_STATUSES.includes((await currentPeriod(tx, studentProfileId)).status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', 'Mahasiswa tidak berstatus In house')
       const held = await tx
         .select({ offeringId: enrollments.offeringId })
         .from(enrollments)

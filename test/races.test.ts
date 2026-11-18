@@ -25,11 +25,12 @@ const upload = (cookie: string, profileId: string) => {
 // each round (0 to 8 ms) to let either one lock the student first
 const after = <T>(i: number, run: () => Promise<T>) => new Promise<T>((done) => setTimeout(() => done(run()), (i % 5) * 2))
 // The student is Lulus and their one magang ended as Selesai
-const lulusAfterSelesai = (profileId: string) => count(sql`select 1 from student_profiles p join magang m on m.student_profile_id = p.id
-  where p.id = ${profileId} and p.study_status = 'lulus' and m.ended_as = 'selesai' and (select count(*) from magang o where o.student_profile_id = p.id) = 1`)
+const lulusAfterSelesai = (profileId: string) => count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
+  where p.student_profile_id = ${profileId} and p.status = 'lulus' and m.ended_as = 'selesai' and (select count(*) from magang o where o.student_profile_id = p.student_profile_id) = 1`)
 // The pembimbing is the ongoing magang's
-const underInactiveDosen = sql`select s.nim from student_profiles p join students s on s.id = p.student_id join magang m on m.student_profile_id = p.id and m.ended_as is null
-  where p.study_status = 'training' and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)`
+const underInactiveDosen = sql`select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
+  join magang m on m.student_profile_id = p.id and m.ended_as is null
+  where cp.status = 'training' and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)`
 
 test(`magang never starts under a dosen who is switched off or loses the role at that moment (x${N})`, async () => {
   const staff = await cookieFor(app)
@@ -175,8 +176,9 @@ test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to ano
 
 // The two magang pairs above made certain: the other request runs while the laporan is on its way to Drive, after the
 // upload's first look and before its transaction
-const ended = (profileId: string) => ownerDb.execute(sql`select c.magang_ended_id, c.status_since_before, m.id as magang_id from graduation_candidates c
-  join magang m on m.student_profile_id = c.student_profile_id where c.student_profile_id = ${profileId}`)
+// The Lulus period and the one under it, which Batalkan lulus returns to, newest first
+const periods = async (profileId: string) => [...(await ownerDb.execute(sql`select status, started_on, magang_id from status_periods where student_profile_id = ${profileId} order by seq desc limit 2`))]
+const magangId = async (profileId: string) => ([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${profileId}`))][0] as { id: string }).id
 
 test('Selesai magang that lands during the upload: the laporan takes the returned student, and ends no magang itself', async () => {
   const staff = await cookieFor(app)
@@ -187,8 +189,8 @@ test('Selesai magang that lands during the upload: the laporan takes the returne
   const up = await upload(staff, s.profileId)
   expect(up.status, await up.clone().text()).toBe(201)
   expect(await lulusAfterSelesai(s.profileId)).toBe(1)
-  // Batalkan lulus will take them back to In house from the day they returned
-  expect([...(await ended(s.profileId))]).toMatchObject([{ magang_ended_id: null, status_since_before: '2026-10-20' }])
+  // Batalkan lulus will take them back to In house from the day they returned; the laporan ended no magang
+  expect(await periods(s.profileId)).toMatchObject([{ status: 'lulus', magang_id: null }, { status: 'in_house', started_on: '2026-10-20' }])
   expect(await broken()).toEqual([])
 })
 
@@ -203,7 +205,6 @@ test('Batalkan selesai magang that lands during the upload: the laporan ends the
   expect(up.status, await up.clone().text()).toBe(201)
   expect(await lulusAfterSelesai(s.profileId)).toBe(1)
   // Batalkan lulus will reopen that magang and take them back to Training from Mulai
-  const [row] = [...(await ended(s.profileId))] as { magang_ended_id: string; status_since_before: string; magang_id: string }[]
-  expect(row).toMatchObject({ magang_ended_id: row.magang_id, status_since_before: '2026-02-01' })
+  expect(await periods(s.profileId)).toMatchObject([{ status: 'lulus', magang_id: await magangId(s.profileId) }, { status: 'training', started_on: '2026-02-01' }])
   expect(await broken()).toEqual([])
 })

@@ -1,7 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, date, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
-import { magang } from '../magang/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
 
 // calon = in a round (or waiting for one) and not yet set; Belum bayar or Sudah bayar follows from feePaidAt
@@ -44,11 +43,6 @@ export const graduationCandidates = pgTable('graduation_candidates', {
   removedFromRoundId: uuid().references(() => graduationRounds.id, { onDelete: 'set null' }),
   status: candidateStateEnum().notNull().default('calon'),
   reason: text(),
-  // The student's Sejak before the laporan made them Lulus (Training's Mulai, or the In house day of Selesai magang),
-  // kept because becoming Lulus overwrites it: Batalkan lulus puts it back
-  statusSinceBefore: date({ mode: 'string' }),
-  // The ongoing magang the laporan ended as Selesai (a Training student's); Batalkan lulus reopens it
-  magangEndedId: uuid().references(() => magang.id, { onDelete: 'set null' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

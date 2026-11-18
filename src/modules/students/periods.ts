@@ -1,0 +1,138 @@
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { formatTanggal, witaDate } from '../../lib/time.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { magang, magangPlaces } from '../magang/schema.ts'
+import { currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
+import type { StudentStatus } from './schema.ts'
+import { beforeMagangStart, isAway, mapPgError, selectSummaries, summaries } from './service.ts'
+import type { StudentSummary } from './service.ts'
+
+// The view lives in schema.ts, where drizzle-kit sees it
+export { currentPeriods }
+
+export type Period = { id: string; seq: number; status: StudentStatus; startedOn: string | null; reason: string | null }
+
+const columns = { id: statusPeriods.id, seq: statusPeriods.seq, status: statusPeriods.status, startedOn: statusPeriods.startedOn, reason: statusPeriods.reason }
+const FLOOR = '2000-01-01'
+
+// Names both ends, so staff know which day to pick; `to` null means today
+const periodDate = (from: string | null, to: string | null) =>
+  new AppError(400, 'PERIOD_DATE', `Pilih tanggal antara ${formatTanggal(from ?? FLOOR)} dan ${to ? formatTanggal(to) : 'hari ini'}: status mahasiswa ini tercatat berurutan menurut tanggal.`)
+const periodNotFound = () => new AppError(404, 'PERIOD_NOT_FOUND', 'Status ini tidak ada di riwayat status mahasiswa. Muat ulang halamannya.')
+const periodLocked = () => new AppError(400, 'PERIOD_LOCKED', 'Riwayat status yang sudah Lulus atau Naik program tidak diperbaiki lagi. Bila langkahnya salah, urungkan lalu ulangi.')
+const fromMagang = () => new AppError(400, 'PERIOD_FROM_MAGANG', 'Tanggal ini dicatat lewat magang. Ubah lewat Perbaiki di bagian Magang mahasiswa.')
+const reasonNotKept = () => new AppError(400, 'PERIOD_REASON', 'Alasan hanya diisi untuk Cuti dan Keluar.')
+
+/** The entry's periods, newest first */
+export const periodsOf = (tx: DbOrTx, profileId: string): Promise<Period[]> =>
+  tx.select(columns).from(statusPeriods).where(eq(statusPeriods.studentProfileId, profileId)).orderBy(desc(statusPeriods.seq))
+
+/** The entry's current period. Callers lock the profile row first, then read this in its own statement. */
+export async function currentPeriod(tx: DbOrTx, profileId: string): Promise<Period> {
+  const [p] = await tx.select(columns).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
+  if (!p) throw new Error(`entry ${profileId} has no current status period`)
+  return p
+}
+
+/** A new entry's first period. Only the import may leave its day unknown. */
+export async function firstPeriod(tx: DbOrTx, profileId: string, studentId: string, p: { status: StudentStatus; startedOn: string | null; reason?: string | null; magangId?: string | null }): Promise<void> {
+  await tx.insert(statusPeriods).values({ studentProfileId: profileId, studentId, seq: 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId: p.magangId ?? null })
+}
+
+/**
+ * A new current period from `startedOn`, which may be the current one's day but not earlier, and not after today.
+ * `magangId` names the magang whose Mulai or end began it.
+ */
+export async function addPeriod(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magangId?: string | null }): Promise<Period> {
+  const [cur] = await tx.select({ ...columns, studentId: statusPeriods.studentId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
+  if (p.startedOn < (cur.startedOn ?? FLOOR) || p.startedOn > witaDate(new Date())) throw periodDate(cur.startedOn, null)
+  // The old one first: one current period per entry, and one studying entry per student
+  await tx.update(statusPeriods).set({ current: false }).where(eq(statusPeriods.id, cur.id))
+  const [row] = await tx.insert(statusPeriods)
+    .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId: p.magangId ?? null })
+    .returning(columns)
+  return row
+}
+
+/** Urungkan: the latest period goes and the one before it is current again. Callers make sure there is one before it. */
+export async function removeLatestPeriod(tx: DbOrTx, profileId: string): Promise<{ removed: Period; current: Period }> {
+  const [removed, current] = await periodsOf(tx, profileId)
+  if (!current) throw new Error(`entry ${profileId} has only one status period`)
+  await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id))
+  await tx.update(statusPeriods).set({ current: true }).where(eq(statusPeriods.id, current.id))
+  return { removed, current }
+}
+
+/** Moves a period's day, between its neighbours' days (either may be the same day) and not after today */
+export async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: string): Promise<void> {
+  const [p] = await tx.select({ profileId: statusPeriods.studentProfileId, seq: statusPeriods.seq }).from(statusPeriods).where(eq(statusPeriods.id, periodId))
+  const near = await tx.select({ seq: statusPeriods.seq, startedOn: statusPeriods.startedOn }).from(statusPeriods)
+    .where(and(eq(statusPeriods.studentProfileId, p.profileId), inArray(statusPeriods.seq, [p.seq - 1, p.seq + 1])))
+  const from = near.find((n) => n.seq < p.seq)?.startedOn ?? null
+  const to = near.find((n) => n.seq > p.seq)?.startedOn ?? null
+  if (startedOn < (from ?? FLOOR) || startedOn > (to ?? witaDate(new Date()))) throw periodDate(from, to)
+  await tx.update(statusPeriods).set({ startedOn }).where(eq(statusPeriods.id, periodId))
+}
+
+type Row = { status: StudentStatus; seq: number; magangId: string | null }
+/**
+ * Why Perbaiki on the status card can't move this period, or null when it can. Ubah status owns Cuti, Keluar, an In house
+ * after one of them, and an entry's first period; a magang step owns the rest (one owner per date, spec §4). A Lulus or
+ * Naik program entry is closed, as its magang is (MAGANG_LOCKED), so none of its periods moves.
+ */
+export function fixRefusal(p: Row, before: { status: StudentStatus } | undefined, current: { status: StudentStatus }): AppError | null {
+  if (current.status === 'lulus' || current.status === 'naik_program') return periodLocked()
+  if (isAway(p.status)) return null
+  if (!p.magangId && (p.seq === 1 || (before && isAway(before.status)))) return null
+  return fromMagang()
+}
+
+/**
+ * Perbaiki one period of the entry: its day, and the reason of a Cuti or Keluar. A Cuti or Keluar that stopped a magang
+ * moves that magang's end with it. Returns what changed, or null when nothing did.
+ */
+export async function fixPeriod(tx: DbOrTx, profileId: string, periodId: string, fix: { startedOn?: string; reason?: string }) {
+  const [p] = await tx.select({ ...columns, magangId: statusPeriods.magangId }).from(statusPeriods).where(and(eq(statusPeriods.id, periodId), eq(statusPeriods.studentProfileId, profileId)))
+  if (!p) throw periodNotFound()
+  const [before] = await tx.select({ status: statusPeriods.status }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.seq, p.seq - 1)))
+  const refused = fixRefusal(p, before, await currentPeriod(tx, profileId))
+  if (refused) throw refused
+  if (fix.reason !== undefined && !isAway(p.status)) throw reasonNotKept()
+  const startedOn = fix.startedOn !== undefined && fix.startedOn !== p.startedOn ? fix.startedOn : undefined
+  const reason = fix.reason !== undefined && fix.reason !== p.reason ? fix.reason : undefined
+  if (startedOn === undefined && reason === undefined) return null
+  if (startedOn !== undefined) {
+    await fixPeriodStart(tx, periodId, startedOn)
+    if (p.magangId) {
+      // Checked here: a later place's day is in another table, which magang_dates_order can't see
+      const [last] = await tx.select({ start: sql<string | null>`coalesce(max(${magangPlaces.since}), max(${magang.startedOn}))` }).from(magangPlaces)
+        .innerJoin(magang, eq(magang.id, magangPlaces.magangId)).where(eq(magang.id, p.magangId))
+      if (last?.start && startedOn < last.start) throw beforeMagangStart()
+      await tx.update(magang).set({ endedOn: startedOn, updatedAt: new Date() }).where(eq(magang.id, p.magangId))
+    }
+  }
+  if (reason !== undefined) await tx.update(statusPeriods).set({ reason }).where(eq(statusPeriods.id, periodId))
+  const changed = { ...(startedOn !== undefined && { startedOn }), ...(reason !== undefined && { reason }) }
+  return { before: Object.fromEntries(Object.keys(changed).map((k) => [k, p[k as keyof typeof changed]])), after: changed }
+}
+
+/** Perbaiki on the status card (PATCH /api/students/{id}/periods/{periodId}) */
+export async function fixStudentPeriod(profileId: string, periodId: string, fix: { startedOn: string; reason?: string }, actor: Actor): Promise<StudentSummary> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [locked] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
+      if (!locked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+      const changed = await fixPeriod(tx, profileId, periodId, fix)
+      if (changed) {
+        await recordAudit({ actorId: actor.id, action: 'student.period_fixed', entityType: 'student', entityId: profileId, before: { periodId, ...changed.before }, after: { periodId, ...changed.after }, ip: actor.ip }, tx)
+      }
+      return (await summaries(await selectSummaries(tx).where(eq(studentProfiles.id, profileId)), tx))[0]
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}

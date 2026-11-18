@@ -21,6 +21,7 @@ import { finishMagang, moveMagang, startMagang } from '../modules/magang/service
 import type { MagangBulkResult } from '../modules/magang/service.ts'
 import { witaDate } from '../lib/time.ts'
 import { seedGraduate } from './seed-graduate.ts'
+import { firstPeriod } from '../modules/students/periods.ts'
 import type { Role } from '../types.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
@@ -145,8 +146,8 @@ async function seedScenario(db: Db) {
     const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
       studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000,
-      status: s.status ?? 'in_house', statusReason: s.reason ?? null, statusSince: s.since ?? null,
     }).returning({ id: studentProfiles.id })
+    await firstPeriod(db, p.id, st.id, { status: s.status ?? 'in_house', startedOn: s.since ?? null, reason: s.reason ?? null })
     await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year) })
     return p.id
   }
@@ -230,16 +231,16 @@ async function selfCheck(db: Db) {
   if (broken.length) throw new Error(`Latihan data breaks: ${broken.map((r) => r.name).join('; ')}`)
   const count = async (q: ReturnType<typeof sql>) => Number(([...(await db.execute(q))][0] as { n: unknown }).n)
   const needs: [string, ReturnType<typeof sql>, number][] = [
-    ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where p.study_status = 'in_house' and not exists (select 1 from magang g where g.student_profile_id = p.id)`, 8],
-    ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and s.paid_amount = s.total_fee`, 2],
-    ['Training, belum lunas', sql`select count(*) as n from student_profiles p join students s on s.id = p.student_id where p.study_status = 'training' and s.paid_amount < s.total_fee`, 1],
+    ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where cp.status = 'in_house' and not exists (select 1 from magang g where g.student_profile_id = p.id)`, 8],
+    ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount = s.total_fee`, 2],
+    ['Training, belum lunas', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount < s.total_fee`, 1],
     ['Bisa wisuda, biaya wisuda belum dibayar, in the open gelombang', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is null`, 2],
     ['Bisa wisuda, biaya wisuda sudah dibayar', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is not null`, 2],
     ['Open gelombang whose ceremony has passed (Tutup gelombang)', sql`select count(*) as n from graduation_rounds where closed_at is null and ceremony_at < now()`, 1],
     ['Alumni from a closed gelombang (Landbase)', sql`select count(*) as n from student_profiles where alumni_status = 'alumni'`, 2],
-    ['Belum magang (In house, no magang or an old one that was not Selesai)', sql`select count(*) as n from student_profiles p where p.study_status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'selesai'`, 8],
-    ['Sedang magang (Training)', sql`select count(*) as n from student_profiles p where p.study_status = 'training'`, 5],
-    ['Menunggu laporan (In house, magang Selesai)', sql`select count(*) as n from student_profiles p where p.study_status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'selesai'`, 2],
+    ['Belum magang (In house, no magang or an old one that was not Selesai)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'selesai'`, 8],
+    ['Sedang magang (Training)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'training'`, 5],
+    ['Menunggu laporan (In house, magang Selesai)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'selesai'`, 2],
     ['Training who has moved once (Pindah tempat done, Batalkan pindah)', sql`select count(*) as n from magang m where m.ended_as is null and (select count(*) from magang_places pl where pl.magang_id = m.id) = 2`, 1],
     ['Training with a known Mulai', sql`select count(*) as n from magang m where m.ended_as is null and m.started_on is not null`, 4],
     ['Mitra to scroll in the Tempat OJT picker', sql`select count(*) as n from partners`, 15],

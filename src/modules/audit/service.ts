@@ -38,6 +38,7 @@ export type AuditAction =
   | 'student.imported'
   | 'student.continued'
   | 'student.continue_cancelled'
+  | 'student.period_fixed'
   | 'student.exported'
   | 'employee.updated'
   | 'employee.imported'
@@ -105,7 +106,7 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 
 // `from` and `to` are WITA days (YYYY-MM-DD), `to` inclusive
 const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'laporanDriveId', 'laporanName'],
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
   // The NIM too: an action named graduation.fee_paid or graduation.wisuda_set next to it would tell who paid
   graduation_candidate: ['reason', 'feePaid', 'feePaidAt', 'feePaidById', 'driveId', 'name', 'nim'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below

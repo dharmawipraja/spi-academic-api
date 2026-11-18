@@ -3,8 +3,8 @@ import { asc, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { latestMagang } from '../src/modules/magang/schema.ts'
-import { studentProfiles, students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, readXlsx, sheetFile, upload } from './helpers.ts'
+import { currentPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf, readXlsx, sheetFile, upload } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { checkData } from '../src/db/invariants.ts'
 
@@ -32,7 +32,8 @@ test('rows typed by hand with odd casing import', async () => {
     ['26HK1001', 'Citra', 'Laki-laki', 2025, '', 'D2', 'HK', 'Cuti', '', '', '', '', '', '', '', '', 'Sakit', ''],
   ])
   expect(await res.json()).toMatchObject({ imported: 3 })
-  const rows = (await db.select().from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(asc(students.nim))).map((r) => ({ ...r.students, ...r.student_profiles }))
+  const rows = (await db.select().from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).orderBy(asc(students.nim)))
+    .map((r) => ({ ...r.students, ...r.student_profiles, status: r.current_periods.status, statusReason: r.current_periods.reason, statusSince: r.current_periods.since }))
   expect(rows.map((r) => [r.nim, r.gender, r.angkatan, r.status])).toEqual([
     ['26FBS1001', 'p', 26, 'in_house'],
     ['26FBS1002', 'l', 26, 'keluar'],
@@ -224,7 +225,7 @@ test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async (
   expect(await db.select().from(studentProfiles)).toEqual([])
   // A reason typed for a status that has none is dropped
   expect(await (await run([row('26FBS1001', 'In house', 'Tidak perlu', '2026-08-01')])).json()).toMatchObject({ imported: 1 })
-  expect((await db.select().from(studentProfiles))[0]).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
+  expect(await profileOf((await db.select().from(studentProfiles))[0].id)).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
 })
 
 test('a dry run checks every row and says who would go in, writing nothing', async () => {
@@ -249,7 +250,7 @@ test('a dry run checks every row and says who would go in, writing nothing', asy
 test('a Sejak that Excel made a date cell imports; a NIK that Excel made a number is refused', async () => {
   const row = (nim: string, nik: string | number, sejak: string | Date) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'Keluar', '', '', '', '', '', '', '', nik, 'Pindah', sejak]
   expect(await (await run([row('26FBS1001', '', new Date('2026-08-01T00:00:00Z'))])).json()).toMatchObject({ imported: 1 })
-  expect((await db.select().from(studentProfiles))[0].statusSince).toBe('2026-08-01')
+  expect((await profileOf((await db.select().from(studentProfiles))[0].id)).statusSince).toBe('2026-08-01')
   // Excel keeps 15 digits of a number, so the 16th is already gone by the time the file is saved
   const res = await run([row('26FBS1002', 5171014501070001, '')])
   expect(res.status).toBe(422)
@@ -299,8 +300,9 @@ test('import creates a selesai magang for an In house row with Selesai magang', 
     inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', Sejak: '2026-08-01' }),
   ])
   expect(await res.json()).toMatchObject({ imported: 2 })
-  expect([...(await ownerDb.execute(sql`select s.nim, p.study_status, p.status_since, m.started_on, m.ended_on, m.ended_as, m.supervisor_id, pl.partner_id
-    from magang m join magang_places pl on pl.magang_id = m.id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])
+  expect([...(await ownerDb.execute(sql`select s.nim, cp.status as study_status, cp.since as status_since, m.started_on, m.ended_on, m.ended_as, m.supervisor_id, pl.partner_id
+    from magang m join magang_places pl on pl.magang_id = m.id join student_profiles p on p.id = m.student_profile_id join current_periods cp on cp.student_profile_id = p.id
+    join students s on s.id = p.student_id order by s.nim`))])
     .toEqual([
       { nim: '26FBS1001', study_status: 'in_house', status_since: '2026-10-20', started_on: null, ended_on: '2026-10-20', ended_as: 'selesai', supervisor_id: made.id, partner_id: mulia.id },
       { nim: '26FBS1002', study_status: 'training', status_since: '2026-08-01', started_on: '2026-08-01', ended_on: null, ended_as: null, supervisor_id: made.id, partner_id: mulia.id },
@@ -353,8 +355,8 @@ test('import takes Mulai magang for a Training row and sets Sejak to it', async 
     inHouseRow('26FBS1004', { 'Status perkuliahan': 'Training', ...place }),
   ])
   expect(await res.json()).toMatchObject({ imported: 4 })
-  expect([...(await ownerDb.execute(sql`select s.nim, p.status_since, m.started_on, m.supervisor_id from magang m
-    join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))]).toEqual([
+  expect([...(await ownerDb.execute(sql`select s.nim, cp.since as status_since, m.started_on, m.supervisor_id from magang m
+    join student_profiles p on p.id = m.student_profile_id join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id order by s.nim`))]).toEqual([
     { nim: '26FBS1001', status_since: '2026-08-01', started_on: '2026-08-01', supervisor_id: made.id },
     { nim: '26FBS1002', status_since: '2026-08-03', started_on: '2026-08-03', supervisor_id: made.id },
     { nim: '26FBS1003', status_since: '2026-08-05', started_on: '2026-08-05', supervisor_id: made.id },

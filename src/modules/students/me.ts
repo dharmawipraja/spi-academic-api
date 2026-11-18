@@ -5,7 +5,7 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
-import { studentProfiles, students } from './schema.ts'
+import { currentPeriods, studentProfiles, students } from './schema.ts'
 
 // Only what a pembimbing needs: no payment, contact or graduation data
 export const SupervisedStudents = z.object({
@@ -32,8 +32,9 @@ export async function mySupervisedStudents(userId: string): Promise<SupervisedSt
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
-    .where(and(eq(latestMagang.supervisorId, userId), eq(studentProfiles.status, 'training')))
+    .where(and(eq(latestMagang.supervisorId, userId), eq(currentPeriods.status, 'training')))
     .orderBy(asc(users.name), asc(students.nim))
   return { items }
 }

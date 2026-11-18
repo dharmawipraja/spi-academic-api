@@ -7,7 +7,8 @@
 // Q1 = the owner on 2026-11-14 (an active semester first); D5 = spi-campus-system-design.md §5; L15 = the owner on
 // 2026-11-15 (2026-11-15-lanjut-program-design.md: Lanjut program before or after Lulus, Naik program); MW17 =
 // 2026-11-17-magang-wisuda-redesign-design.md (a magang is its own record: Mulai magang is the one way into Training,
-// Selesai magang the way back to In house, Cuti and Keluar end it as Berhenti). A source ending
+// Selesai magang the way back to In house, Cuti and Keluar end it as Berhenti); MW18 = 2026-11-18-magang-wisuda-v2-design.md
+// (each entry's dated status history: one owner per date, every bulk action skips and names). A source ending
 // "to confirm" has no written decision behind it, and the sign-off document flags the row.
 import type { Level } from '../src/types.ts'
 
@@ -29,6 +30,8 @@ export type Action =
   | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean }
   | { do: 'mulai_magang' } | { do: 'selesai_magang'; on?: 'before_move' } | { do: 'pindah_tempat'; on?: 'before_start' } | { do: 'ganti_pembimbing'; same?: true } | { do: 'pindah_by_dosen'; whose: 'own' | 'other' } | { do: 'upload' } | { do: 'batalkan_lulus' }
   | { do: 'batalkan_magang'; step: 'mulai' | 'pindah' | 'selesai' | 'berhenti' }
+  // Perbaiki on the status card: the current period's day, moved to today
+  | { do: 'perbaiki_status' }
   // perbaiki_magang: Tempat OJT B on the latest magang's newest place (its first with `first`), or with `supervisor` a dosen switched off
   | { do: 'perbaiki_magang'; first?: true; supervisor?: 'inactive' }
   | { do: 'wisuda'; action: 'tandai_bayar' | 'tetapkan_wisuda' | 'batalkan_wisuda' | 'tidak_ikut' | 'batalkan_tidak_ikut' }
@@ -64,9 +67,12 @@ export const ROWS: Row[] = [
   { situasi: 'Cuti', aksi: 'Ubah status ke In house', oleh: STAF, hasil: 'Kembali In house, alasan cuti dihapus', source: 'TS§3.1', state: 'cuti', action: { do: 'status', to: 'in_house' }, allowed: true, to: { study: 'in_house', reason: null } },
   { situasi: 'Keluar', aksi: 'Ubah status ke In house (salah input)', oleh: STAF, hasil: 'Kembali In house', source: 'TS§3.1', state: 'keluar', action: { do: 'status', to: 'in_house' }, allowed: true, to: { study: 'in_house', reason: null } },
   { situasi: 'Lulus', aksi: 'Ubah status ke In house lewat formulir', oleh: STAF, hasil: 'Ditolak: status Lulus tidak bisa diubah tangan; jalan kembali hanya Batalkan lulus', source: 'TS§4', state: 'lulus_bisa', action: { do: 'status', to: 'in_house' }, allowed: false, answer: 'STATUS_LOCKED' },
-  { situasi: 'Lulus', aksi: 'Ubah status massal ke Cuti', oleh: STAF, hasil: 'Dilewati dan disebut di hasil; mahasiswa lain tetap diubah', source: 'TS§4', state: 'lulus_bisa', action: { do: 'status', to: 'cuti', reason: true, via: 'bulk' }, allowed: false, answer: 'skipped' },
+  { situasi: 'Lulus', aksi: 'Ubah status massal ke Cuti', oleh: STAF, hasil: 'Dilewati dan disebut di hasil; mahasiswa lain tetap diubah', source: 'TS§4', state: 'lulus_bisa', action: { do: 'status', to: 'cuti', reason: true, via: 'bulk' }, allowed: false, answer: 'skipped:STATUS_LOCKED' },
+  { situasi: 'Cuti', aksi: 'Perbaiki tanggal status', oleh: STAF, hasil: 'Tanggal Cuti dipindah, di antara status sebelum dan sesudahnya', source: 'MW18§4', state: 'cuti', action: { do: 'perbaiki_status' }, allowed: true, to: { study: 'cuti' } },
+  { situasi: 'Training', aksi: 'Perbaiki tanggal status', oleh: STAF, hasil: 'Ditolak: tanggal Training dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang', source: 'MW18§4', state: 'training', action: { do: 'perbaiki_status' }, allowed: false, answer: 'PERIOD_FROM_MAGANG' },
+  { situasi: 'Lulus', aksi: 'Perbaiki tanggal status', oleh: STAF, hasil: 'Ditolak: tanggal Lulus tidak diperbaiki', source: 'MW18§4', state: 'lulus_bisa', action: { do: 'perbaiki_status' }, allowed: false, answer: 'PERIOD_LOCKED' },
   { situasi: 'Naik program', aksi: 'Ubah status ke In house lewat formulir', oleh: STAF, hasil: 'Ditolak: status Naik program tidak diubah tangan', source: 'L15', state: 'naik', action: { do: 'status', to: 'in_house' }, allowed: false, answer: 'STATUS_LOCKED' },
-  { situasi: 'Naik program', aksi: 'Ubah status massal ke Keluar', oleh: STAF, hasil: 'Dilewati dan disebut di hasil; mahasiswa lain tetap diubah', source: 'L15', state: 'naik', action: { do: 'status', to: 'keluar', reason: true, via: 'bulk' }, allowed: false, answer: 'skipped' },
+  { situasi: 'Naik program', aksi: 'Ubah status massal ke Keluar', oleh: STAF, hasil: 'Dilewati dan disebut di hasil; mahasiswa lain tetap diubah', source: 'L15', state: 'naik', action: { do: 'status', to: 'keluar', reason: true, via: 'bulk' }, allowed: false, answer: 'skipped:STATUS_LOCKED' },
 
   // Magang
   { situasi: 'In house', aksi: 'Mulai magang dengan tempat OJT dan pembimbing', oleh: STAF, hasil: 'Menjadi Training sejak hari Mulai, dengan magang yang berjalan di tempat OJT dan dengan pembimbing itu', source: 'M, MW17§5', state: 'in_house', action: { do: 'mulai_magang' }, allowed: true, to: { study: 'training', ojt: 'Hotel B', magang: 'ongoing:Hotel B', places: 1 } },

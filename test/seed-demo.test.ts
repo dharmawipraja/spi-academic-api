@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, like } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, isNull, like } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
@@ -8,7 +8,7 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { cohortMemberships, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
 import { uploadLaporan } from '../src/modules/graduation/candidates.ts'
@@ -18,7 +18,9 @@ import { makeRound } from './graduation-helpers.ts'
 
 // Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
-const snapshot = () => db.select({ nim: students.nim, status: studentProfiles.status, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim, studentProfiles.level)
+// An entry with its current status and Sejak
+const P = { ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since }
+const snapshot = () => db.select({ nim: students.nim, status: currentPeriods.status, level: studentProfiles.level }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim, studentProfiles.level)
 
 test('the demo set is the same every run and covers every option', async () => {
   const a = await seedDemo(ownerDb, { now: NOW })
@@ -31,8 +33,9 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(first.length).toBeGreaterThan(a.created) // the upgraders have more than one entry
 
   const rows = await db
-    .select({ p: studentProfiles, s: students, email: users.email, code: jurusan.code })
+    .select({ p: P, s: students, email: users.email, code: jurusan.code })
     .from(studentProfiles)
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
@@ -57,8 +60,8 @@ test('the demo set is the same every run and covers every option', async () => {
 
 test('every demo student has a Kelas of their program, an Angkatan and a No HP, in kelas A, B and C of every program and year', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ p: studentProfiles, phone: users.phone, kelas: cohorts })
-    .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+  const rows = await db.select({ p: P, phone: users.phone, kelas: cohorts })
+    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
   // A Naik program entry has left its kelas for the next program's
@@ -77,7 +80,7 @@ test('every demo student has a Kelas of their program, an Angkatan and a No HP, 
 
 test('the demo set includes upgraders', async () => {
   const { created } = await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ p: studentProfiles, nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+  const rows = await db.select({ p: P, nim: students.nim }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId))
   const byId = new Map(rows.map((r) => [r.p.id, r]))
   const next = (id: string) => rows.find((r) => r.p.previousProfileId === id)
   const later = rows.filter((r) => r.p.previousProfileId)
@@ -148,7 +151,8 @@ test('still seeds in a month with no cohort in Training', async () => {
 
 test('every Training student gets a demo dosen as pembimbing and a tempat OJT', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ status: studentProfiles.status, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles)
+  const rows = await db.select({ status: currentPeriods.status, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles)
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
   const training = rows.filter((r) => r.status === 'training')
   expect(training.length).toBeGreaterThan(0)
@@ -175,7 +179,7 @@ test('every Training student gets a demo dosen as pembimbing and a tempat OJT', 
 test('reset also clears the wisuda records of demo students', async () => {
   const { created } = await seedDemo(db)
   // A laporan is only taken from a Training student whose biaya kuliah is lunas
-  const [demo] = await db.select({ id: studentProfiles.id, studentId: students.id, totalFee: students.totalFee }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.status, 'training')).limit(1)
+  const [demo] = await db.select({ id: studentProfiles.id, studentId: students.id, totalFee: students.totalFee }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(currentPeriods.status, 'training')).limit(1)
   await db.update(students).set({ paidAmount: demo.totalFee }).where(eq(students.id, demo.studentId))
   const staff = await createUser({ roles: ['staf_akademik'] })
   const round = await makeRound({ paymentDeadline: '2099-03-31' })
@@ -190,7 +194,7 @@ test('reset also clears the wisuda records of demo students', async () => {
 
 test('finished demo students are Lulus with a wisuda record and a Status alumni', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ p: studentProfiles, c: graduationCandidates }).from(studentProfiles).leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+  const rows = await db.select({ p: P, c: graduationCandidates }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
   expect(new Set(rows.map((r) => r.p.status))).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus', 'naik_program']))
   const lulus = rows.filter((r) => r.p.status === 'lulus')
   expect(new Set(lulus.map((r) => r.p.alumniStatus))).toEqual(new Set(['alumni', 'landbase', 'on_board']))
@@ -203,13 +207,14 @@ test('finished demo students are Lulus with a wisuda record and a Status alumni'
   expect(await db.select().from(graduationResults)).toHaveLength(lulus.length)
 })
 
-test('seed-demo leaves every rule passing, and each Lulus student has a selesai magang their wisuda record points to', async () => {
+test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus period was begun by the end of their selesai magang', async () => {
   await seedDemo(ownerDb, { now: NOW })
   // Every rule passes; only one that needs an active semester may be skipped
   expect((await checkData(ownerDb)).filter((r) => r.status !== 'pass').map((r) => [r.name, r.status])).toEqual(
     RULES.filter((r) => r.needsActiveTerm).map((r) => [r.name, 'skipped']))
-  const lulus = await db.select({ id: studentProfiles.id, since: studentProfiles.statusSince, ended: graduationCandidates.magangEndedId }).from(studentProfiles)
-    .innerJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.status, 'lulus'))
+  const lulus = await db.select({ id: studentProfiles.id, since: statusPeriods.startedOn, ended: statusPeriods.magangId }).from(studentProfiles)
+    .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, studentProfiles.id), eq(statusPeriods.current, true)))
+    .innerJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id)).where(eq(statusPeriods.status, 'lulus'))
   expect(lulus.length).toBeGreaterThan(0)
   const ended = await db.select().from(magang).where(eq(magang.endedAs, 'selesai'))
   expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since && m.startedOn !== null))).toBe(true)

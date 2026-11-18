@@ -18,7 +18,7 @@ import { MAGANG_STATES, magangStateSql } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
 import { NO_SUPERVISOR, PAYMENTS, originOf, paymentOf, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
-import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
 
 export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt', 'magangStartedOn', 'magangEndedOn'])
@@ -46,7 +46,7 @@ const SORT_COLUMNS = {
   angkatan: [studentProfiles.angkatan],
   level: [studentProfiles.level],
   jurusan: [jurusan.code],
-  status: [studentProfiles.status],
+  status: [currentPeriods.status],
   ojtPartner: [partners.name],
   supervisor: [supervisorUser.name],
   balance: [students.outstandingBalance],
@@ -75,6 +75,7 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .groupBy(expr)
@@ -99,7 +100,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
-    facetCounts(f, 'status', sql<string>`${studentProfiles.status}::text`),
+    facetCounts(f, 'status', sql<string>`${currentPeriods.status}::text`),
     facetCounts(f, 'payment', paymentOf),
     facetCounts(f, 'gender', sql<string>`${students.gender}::text`),
     supervisorFacet(f),
@@ -144,6 +145,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
           .innerJoin(students, eq(students.id, studentProfiles.studentId))
           .innerJoin(users, eq(users.id, students.userId))
           .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+          .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
           .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
           .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
           // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
@@ -156,6 +158,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       .innerJoin(students, eq(students.id, studentProfiles.studentId))
       .innerJoin(users, eq(users.id, students.userId))
       .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
       .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
       .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
       .where(where),

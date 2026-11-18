@@ -6,8 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
-import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohortId: string) =>
@@ -140,7 +139,7 @@ test('a class counts only students still In house, and the KRS of one who left i
   const count = async () => (await (await call(app, 'GET', `/api/class-offerings/${m1}`, { cookie })).json()).studentCount
   expect(await count()).toBe(2)
   // Off to magang: still on the class list with the new status, no longer counted
-  await db.update(studentProfiles).set({ status: 'training' }).where(eq(studentProfiles.id, sA.profileId))
+  await setStatus(sA.profileId, 'training')
   expect(await count()).toBe(1)
   const detail = await (await call(app, 'GET', `/api/class-offerings/${m1}`, { cookie })).json()
   expect(detail.students.map((s: { nim: string; status: string }) => [s.nim, s.status])).toEqual([['26FBS2001', 'training'], ['26FBS2002', 'in_house']])
@@ -152,7 +151,7 @@ test('a class counts only students still In house, and the KRS of one who left i
 test('someone in a second program sees only that program in the KRS', async () => {
   const { term, sA, cookie } = await setup()
   // The first record was left, but its class rows are still there
-  await db.update(studentProfiles).set({ status: 'keluar', statusReason: 'Pindah' }).where(eq(studentProfiles.id, sA.profileId))
+  await setStatus(sA.profileId, 'keluar', 'Pindah')
   const hk = await makeCohort({ jurusan: 'HK', intakeYear: 2025 })
   await makePackage({ jurusan: 'HK', semester: 1, courseIds: [(await makeCourse('HK101', 3)).id, (await makeCourse('HK102', 2)).id] })
   await makeStudent({ cohortId: hk.id, nim: '26FBS2001', userId: sA.userId })
@@ -232,12 +231,12 @@ test('a kelas change keeps a class the student already retakes with the new kela
 
   const cuti = await makeStudent({ cohortId: a.id, nim: '26FBS2005' })
   await gen(cookie, term.id, a.id)
-  await db.update(studentProfiles).set({ status: 'cuti', statusReason: 'Sakit' }).where(eq(studentProfiles.id, cuti.profileId))
+  await setStatus(cuti.profileId, 'cuti', 'Sakit')
   expect((await move(cookie, cuti.profileId, c.id)).status).toBe(200)
   const held = await heldBy(cuti.profileId)
   expect([held(term.id, a.id), held(term.id, c.id)]).toEqual([0, 0])
   // Back In house, the next run of Buat kelas kuliah takes them into the new kelas
-  await db.update(studentProfiles).set({ status: 'in_house', statusReason: null }).where(eq(studentProfiles.id, cuti.profileId))
+  await setStatus(cuti.profileId, 'in_house')
   expect((await (await gen(cookie, term.id, c.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 2 })
 })
 

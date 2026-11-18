@@ -32,9 +32,10 @@ import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
-import { endMagangForStatus, followStatusSince, insertMagang } from '../magang/service.ts'
+import { endMagangForStatus, insertMagang } from '../magang/service.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
-import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { addPeriod, currentPeriod, firstPeriod, fixPeriod, periodsOf, removeLatestPeriod } from './periods.ts'
+import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
@@ -51,7 +52,7 @@ export const StudentSummary = z.object({
   status: z.enum(studentStatusEnum.enumValues),
   // The WITA day (YYYY-MM-DD) the current status began; null when unknown (imported rows)
   statusSince: z.string().nullable(),
-  // Why the student is on Cuti or Keluar; null for the other statuses, and for a Cuti or Keluar recorded before reasons were kept
+  // Why the student is on Cuti or Keluar; null for the other statuses
   statusReason: z.string().nullable(),
   // All three are null while Total bayar is belum diisi
   totalFee: z.number().int().nullable(),
@@ -180,7 +181,7 @@ export const mapPgError = (err: unknown): unknown => {
   if (constraint === 'users_email_unique') return emailTaken()
   if (constraint === 'students_nim_unique') return nimTaken()
   if (constraint === 'students_nik_unique') return nikTaken()
-  if (constraint === 'student_profiles_one_studying') return anotherActive()
+  if (constraint === 'status_periods_one_studying') return anotherActive()
   if (constraint === 'student_profiles_one_per_program') return sameProgram()
   if (constraint === 'student_profiles_previous_profile_id_unique') return notNewestProgram()
   return err
@@ -189,6 +190,8 @@ export const mapPgError = (err: unknown): unknown => {
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
 export const supervisorUser = alias(users, 'supervisor')
 const previousProfile = alias(studentProfiles, 'previous')
+// Lulus or Naik program: the entry this one continued from. A subquery: drizzle can't name the columns of an aliased view.
+const previousStatus = sql<StudentStatus | null>`(select ${statusPeriods.status} from ${statusPeriods} where ${statusPeriods.studentProfileId} = ${previousProfile.id} and ${statusPeriods.current})`
 
 export const selectSummaries = (tx: DbOrTx = db) =>
   tx
@@ -203,9 +206,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       angkatan: studentProfiles.angkatan,
       level: studentProfiles.level,
       jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
-      status: studentProfiles.status,
-      statusSince: studentProfiles.statusSince,
-      statusReason: studentProfiles.statusReason,
+      status: currentPeriods.status,
+      statusSince: currentPeriods.since,
+      statusReason: currentPeriods.reason,
       totalFee: students.totalFee,
       paidAmount: students.paidAmount,
       outstandingBalance: students.outstandingBalance,
@@ -217,7 +220,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
       cameFromLevel: studentProfiles.cameFromLevel,
-      previous: { id: previousProfile.id, level: previousProfile.level, status: previousProfile.status },
+      previous: { id: previousProfile.id, level: previousProfile.level, status: previousStatus },
       hasLaterProgram: hasLaterEntry,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
@@ -243,6 +246,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(previousProfile, eq(previousProfile.id, studentProfiles.previousProfileId))
     .leftJoin(cohortMemberships, openMembership)
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
@@ -262,7 +266,6 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
-  statusReason: isAway(r.status) ? r.statusReason : null,
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
   graduation: g?.status && g.laporanDriveId && g.laporanName && g.laporanUploadedAt
     ? {
@@ -342,9 +345,12 @@ async function lockKelas(tx: DbOrTx, ids: (string | null | undefined)[]) {
   return new Map(rows.map((r) => [r.id, r]))
 }
 
-// The account, its student row, its profile and, with a kelas, an open membership, inside the caller's transaction;
-// returns the profile ID. The password is random and never shown: staff hand out accounts later, so no one knows it.
-async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string }, actor: Actor): Promise<string> {
+type Placement = { ojtPartnerId: string; supervisorId: string; startedOn: string | null; endedOn?: string }
+
+// The account, its student row, its profile, its first status period, a magang with a placement and, with a kelas, an
+// open membership, inside the caller's transaction; returns the profile ID. The password is random and never shown: staff
+// hand out accounts later, so no one knows it.
+async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string; placement: Placement | null }, actor: Actor): Promise<string> {
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [student] = await tx
     .insert(students)
@@ -359,11 +365,12 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
       cameFromLevel: s.cameFromLevel,
       jurusanId: s.jurusanId,
       level: s.level,
-      status: s.status,
-      statusSince: s.statusSince,
-      statusReason: s.statusReason,
     })
     .returning({ id: studentProfiles.id })
+  // Training began with this magang's Mulai, and an In house row with Selesai magang with its end
+  const { placement: m } = s
+  const magangId = m ? await insertMagang(tx, { profileId: profile.id, supervisorId: m.supervisorId, partnerId: m.ojtPartnerId, startedOn: m.startedOn, ...(m.endedOn && { endedOn: m.endedOn, endedAs: 'selesai' as const }) }) : null
+  await firstPeriod(tx, profile.id, student.id, { status: s.status, startedOn: s.statusSince, reason: s.statusReason, magangId })
   if (s.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: s.cohortId })
   return profile.id
 }
@@ -406,7 +413,6 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
   // through Mulai magang
   if (status === 'training' && !(ojtPartnerId && supervisorId)) throw placementRequired()
   if (status !== 'training' && (ojtPartnerId || supervisorId)) throw placementNotTraining()
-  const placement = ojtPartnerId && supervisorId ? { ojtPartnerId, supervisorId } : null
   const fields: StudentFields = {
     ...rest,
     nim: rest.nim.trim().toUpperCase(),
@@ -418,6 +424,7 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
     email: rest.email ? normalizeEmail(rest.email) : null,
     cohortId: rest.cohortId ?? null,
   }
+  const placement = ojtPartnerId && supervisorId ? { ojtPartnerId, supervisorId, startedOn: fields.statusSince } : null
   // Asked before the transaction; a NIM kasir doesn't have, or kasir being down, saves the student without figures
   const kasir = await lookupKasir(fields.nim)
   const figures = storable(kasir.status === 'found' ? kasir : null)
@@ -435,9 +442,8 @@ export async function createStudent(input: StudentInput, actor: Actor): Promise<
       // A NIK is one person: the same one under another NIM would be the same human entered twice
       const nikHolder = fields.nik ? await holder(students.nik, fields.nik) : undefined
       if (nikHolder) throw nikTaken(nikHolder.name)
-      const id = await insertStudent(tx, { ...fields, ...figures, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
-      if (placement) await insertMagang(tx, { profileId: id, supervisorId: placement.supervisorId, partnerId: placement.ojtPartnerId, startedOn: fields.statusSince })
-      await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: { ...fields, ...placement }, ip: actor.ip }, tx)
+      const id = await insertStudent(tx, { ...fields, ...figures, passwordHash: UNUSABLE_PASSWORD_HASH, placement }, actor)
+      await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: { ...fields, ...(placement && { ojtPartnerId: placement.ojtPartnerId, supervisorId: placement.supervisorId }) }, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
   } catch (err) {
@@ -450,8 +456,8 @@ export type ContinueInput = { level: Level; jurusanId: string; intakeYear: numbe
 /**
  * Lanjut program: the student starts a higher program in the same jurusan, from their newest entry, In house, Cuti or
  * Lulus. The new program is a new entry, In house from today, under the same account, NIM and payment account. A Lulus
- * entry stays as it is. An In house or Cuti one closes as Naik program: it leaves its kelas and its classes from the
- * active term on, and keeps what it was in the naik_from columns, so the step can be undone.
+ * entry stays as it is. An In house or Cuti one closes as Naik program: a new period, and it leaves its kelas and its
+ * classes from the active term on. Its periods and the membership it ended let the step be undone.
  */
 export async function continueStudent(id: string, input: ContinueInput, actor: Actor): Promise<StudentSummary> {
   const next = { level: input.level, jurusanId: input.jurusanId, intakeYear: input.intakeYear, angkatan: input.angkatan, cohortId: input.cohortId ?? null }
@@ -463,12 +469,14 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       if (!from) throw notFound()
       // The student row is shared by all their programs: locked after the entry, as updateStudent does
       const [student] = await tx.select().from(students).where(eq(students.id, from.studentId)).for('no key update')
-      if (from.status === 'training') throw trainingInProgress()
-      if (from.status === 'keluar' || from.status === 'naik_program') throw notContinuable()
+      // Its own statement after the lock, so a status change that held the lock first is seen
+      const was = await currentPeriod(tx, id)
+      if (was.status === 'training') throw trainingInProgress()
+      if (was.status === 'keluar' || was.status === 'naik_program') throw notContinuable()
       // Held by student_profiles_previous_profile_id_unique as well, for two requests at once
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id))).length) throw notNewestProgram()
       if (next.jurusanId !== from.jurusanId || LEVELS.indexOf(next.level) <= LEVELS.indexOf(from.level)) throw programOrder()
-      const closing = from.status !== 'lulus'
+      const closing = was.status !== 'lulus'
       let classesLeft = 0
       let classesJoined = 0
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
@@ -483,11 +491,9 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
           throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ditinggalkan. Aktifkan semester dulu di halaman Semester, lalu lanjutkan programnya.')
         }
-        // Closed first: the new entry is In house, and a student studies one program at a time (student_profiles_one_studying)
-        await tx.update(studentProfiles).set({
-          status: 'naik_program', statusSince: witaDate(new Date()), statusReason: null,
-          naikFromStatus: from.status, naikFromSince: from.statusSince, naikFromReason: from.statusReason, naikFromCohortId: leaving, updatedAt: new Date(),
-        }).where(eq(studentProfiles.id, id))
+        // Closed first: the new entry is In house, and a student studies one program at a time (status_periods_one_studying).
+        // The membership ends at the period's own created_at (both now()), which is how its undo finds the kelas left.
+        await addPeriod(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()) })
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
         if (active) {
@@ -498,15 +504,16 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       const { cohortId, ...program } = next
       const [profile] = await tx
         .insert(studentProfiles)
-        .values({ studentId: from.studentId, ...program, status: 'in_house', statusSince: witaDate(new Date()), previousProfileId: id })
+        .values({ studentId: from.studentId, ...program, previousProfileId: id })
         .returning({ id: studentProfiles.id })
+      await firstPeriod(tx, profile.id, from.studentId, { status: 'in_house', startedOn: witaDate(new Date()) })
       if (cohortId) {
         await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
         classesJoined = (await moveClasses(tx, profile.id, null, cohortId)).joined
       }
       await recordAudit({
         actorId: actor.id, action: 'student.continued', entityType: 'student', entityId: profile.id,
-        before: { profileId: id, level: from.level, jurusanId: from.jurusanId, status: from.status, statusSince: from.statusSince, statusReason: from.statusReason, cohortId: open?.cohortId ?? null },
+        before: { profileId: id, level: from.level, jurusanId: from.jurusanId, status: was.status, statusSince: was.startedOn, statusReason: was.reason, cohortId: open?.cohortId ?? null },
         after: { nim: student.nim, ...next, ...((classesLeft || classesJoined) && { classesLeft, classesJoined }) }, ip: actor.ip,
       }, tx)
       return (await load(profile.id, tx))!
@@ -521,7 +528,7 @@ const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru i
 
 /**
  * Batalkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
- * the earlier one comes back as it was: an In house or Cuti entry gets its status, date, reason and kelas (while the
+ * the earlier one comes back as it was: an In house or Cuti entry loses its Naik program period and gets its kelas (while the
  * kelas still fits its program and tahun masuk; an In house one also its kelas's classes from the active term on) back;
  * a Lulus entry was never changed. The payment account is left alone.
  */
@@ -534,36 +541,41 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       if (!newer.previousProfileId) throw notContinued()
       const [earlier] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update')
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notContinued()
-      const restore = earlier.status === 'naik_program'
+      const was = await currentPeriod(tx, earlier.id)
+      const restore = was.status === 'naik_program'
+      // The kelas the earlier entry left: Lanjut program ended that membership at its Naik program period's created_at
+      const [left] = restore
+        ? await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
+          .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, cohortMemberships.studentProfileId), eq(statusPeriods.current, true), eq(statusPeriods.createdAt, cohortMemberships.endedAt)))
+          .where(eq(cohortMemberships.studentProfileId, earlier.id))
+        : []
       // The newer entry's open kelas and the one the earlier entry left, locked together (lockKelas). Buat kelas kuliah
       // locks the newer one for update, so it has either enrolled the entry before the check below or waits for this
       // delete (else the delete fails on the enrollments FK).
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
-      const locked = await lockKelas(tx, [open?.cohortId, restore ? earlier.naikFromCohortId : null])
-      const used = (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
+      const locked = await lockKelas(tx, [open?.cohortId, left?.cohortId])
+      const newerPeriods = await periodsOf(tx, id)
+      const used = newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
+        || (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
         || (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, id)).limit(1)).length
         // Any magang, ended too: one made by mistake goes first with Batalkan mulai magang
         || (await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
-      if (newer.status !== 'in_house' || used) throw continueInUse()
+      if (used) throw continueInUse()
 
       // Back into the kelas it left only while that still fits: Tahun masuk stays editable on a Naik program entry
-      const left = restore && earlier.naikFromCohortId ? locked.get(earlier.naikFromCohortId) : undefined
-      const kelas = left && matchesCohort(left, earlier) ? left.id : null
+      const leftKelas = left ? locked.get(left.cohortId) : undefined
+      const kelas = leftKelas && matchesCohort(leftKelas, earlier) ? leftKelas.id : null
       if (restore) await lockActiveTerm(tx)
+      // The newer entry goes first: the earlier one may study again only once it is gone (status_periods_one_studying)
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
+      await tx.delete(statusPeriods).where(eq(statusPeriods.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
-      const status = restore ? earlier.naikFromStatus! : earlier.status
-      const statusSince = restore ? earlier.naikFromSince! : earlier.statusSince
+      const back = restore ? (await removeLatestPeriod(tx, earlier.id)).current : was
+      const { status, startedOn: statusSince } = back
       let moved = { left: 0, joined: 0 }
-      if (restore) {
-        await tx.update(studentProfiles).set({
-          status, statusSince, statusReason: earlier.naikFromReason,
-          naikFromStatus: null, naikFromSince: null, naikFromReason: null, naikFromCohortId: null, updatedAt: new Date(),
-        }).where(eq(studentProfiles.id, earlier.id))
-        if (kelas) {
-          await tx.insert(cohortMemberships).values({ studentProfileId: earlier.id, cohortId: kelas })
-          moved = await moveClasses(tx, earlier.id, null, status === 'in_house' ? kelas : null)
-        }
+      if (kelas) {
+        await tx.insert(cohortMemberships).values({ studentProfileId: earlier.id, cohortId: kelas })
+        moved = await moveClasses(tx, earlier.id, null, status === 'in_house' ? kelas : null)
       }
       await recordAudit({
         actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
@@ -603,6 +615,8 @@ async function moveClasses(tx: DbOrTx, studentProfileId: string, from: string | 
 const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited
 const STUDENT_KEYS = ['nim', 'nik', 'gender'] as const
+// Kept on the status periods
+const PERIOD_KEYS = ['status', 'statusSince', 'statusReason'] as const
 
 export async function updateStudent(id: string, patch: Partial<StudentFields>, actor: Actor): Promise<StudentSummary> {
   const wanted: Partial<StudentFields> = {
@@ -629,6 +643,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       const [student] = await tx.select().from(students).where(eq(students.id, profile.studentId)).for('no key update')
       const [user] = await tx.select().from(users).where(eq(users.id, student.userId)).for('update')
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+      const cur = await currentPeriod(tx, id)
       const current: StudentFields = {
         nim: student.nim,
         nik: student.nik,
@@ -639,9 +654,9 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         cameFromLevel: profile.cameFromLevel,
         level: profile.level,
         jurusanId: profile.jurusanId,
-        status: profile.status,
-        statusSince: profile.statusSince,
-        statusReason: profile.statusReason,
+        status: cur.status,
+        statusSince: cur.startedOn,
+        statusReason: cur.reason,
         email: user.email,
         phone: user.phone,
         cohortId: open?.cohortId ?? null,
@@ -656,14 +671,14 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // Again under the row lock: a sync may have matched the student since the check above, and none can until this commits.
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
       if (keys.includes('nim')) assertNimMovable(student.paidAmount)
-      if (isFinal(profile.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(profile.status)
+      if (isFinal(cur.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(cur.status)
       // Training is entered with Mulai magang and left for In house with Selesai magang; Cuti and Keluar end the magang (below)
       if (keys.includes('status') && status === 'training') throw useMulaiMagang()
-      if (keys.includes('status') && profile.status === 'training' && status === 'in_house') throw useSelesaiMagang()
+      if (keys.includes('status') && cur.status === 'training' && status === 'in_house') throw useSelesaiMagang()
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang
       // on it. A Naik program entry is history the next program grew from, and it never sits in a kelas.
-      const lockedKeys: (keyof StudentFields)[] = profile.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : profile.status === 'lulus' ? ['level', 'jurusanId'] : []
-      if (keys.some((k) => lockedKeys.includes(k))) throw programLocked(profile.status)
+      const lockedKeys: (keyof StudentFields)[] = cur.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : cur.status === 'lulus' ? ['level', 'jurusanId'] : []
+      if (keys.some((k) => lockedKeys.includes(k))) throw programLocked(cur.status)
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
       // The current and the new kelas, locked together (lockKelas) before any check that reads them: Buat kelas kuliah then
       // either enrolled the student already or waits for this change, and the new kelas can't go before the student is in
@@ -714,7 +729,8 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
       }
       if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
-        const [other] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(and(eq(studentProfiles.studentId, profile.studentId), inArray(studentProfiles.status, [...CURRENT_STATUSES]), ne(studentProfiles.id, id)))
+        const [other] = await tx.select({ id: statusPeriods.id }).from(statusPeriods)
+          .where(and(eq(statusPeriods.studentId, profile.studentId), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES]), ne(statusPeriods.studentProfileId, id)))
         if (other) throw anotherActive()
       }
       let moved: { left: number; joined: number } | undefined
@@ -724,11 +740,14 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         moved = await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null)
       }
 
-      // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the new status's day
-      const stopsMagang = keys.includes('status') && profile.status === 'training'
-      if (stopsMagang) await endMagangForStatus(tx, id, next.statusSince!)
-      // Only the Sejak changed: the magang day it stands for moves with it (ruling R8)
-      if (keys.includes('statusSince') && !keys.includes('status')) await followStatusSince(tx, id, profile.status, current.statusSince, next.statusSince!)
+      // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the new status's day, which begins the new period
+      const stopsMagang = keys.includes('status') && cur.status === 'training'
+      const magangId = stopsMagang ? await endMagangForStatus(tx, id, next.statusSince!) : undefined
+      if (keys.includes('status')) await addPeriod(tx, id, { status: next.status, startedOn: next.statusSince!, reason: next.statusReason, magangId })
+      // Only the Sejak or the reason changed: Perbaiki on the current period, under its rules (one owner per date)
+      else if (keys.includes('statusSince') || keys.includes('statusReason')) {
+        await fixPeriod(tx, id, cur.id, { startedOn: keys.includes('statusSince') ? next.statusSince! : undefined, reason: keys.includes('statusReason') ? next.statusReason! : undefined })
+      }
 
       const studentKeys = keys.filter((k) => (STUDENT_KEYS as readonly string[]).includes(k))
       if (studentKeys.length) {
@@ -736,7 +755,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         const fromKasir = keys.includes('nim') ? { ...figures, ...(figures.paidAmount !== null && { balanceUpdatedAt: new Date() }) } : {}
         await tx.update(students).set({ ...Object.fromEntries(studentKeys.map((k) => [k, next[k]])), ...fromKasir, updatedAt: new Date() }).where(eq(students.id, student.id))
       }
-      const profileKeys = keys.filter((k) => k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
+      const profileKeys = keys.filter((k) => !(PERIOD_KEYS as readonly string[]).includes(k) && k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
       if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       // A student who has left can't sign in (auth/identifier.ts), so the sessions they still hold end here
       if (keys.includes('status') && next.status === 'keluar') await revokeUserSessions(student.userId, {}, tx)
@@ -847,7 +866,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const partnerIdsByName = idsByName(valid.some((v) => v.data.ojtPartner) ? await db.select({ id: partners.id, name: partners.name }).from(partners) : [])
   // Asked once, before the rows, on a check too: staff see which NIMs kasir doesn't know before they confirm
   const kasir = await kasirAccounts()
-  const targets: (StudentFields & Figures & { placement: { ojtPartnerId: string; supervisorId: string; startedOn: string | null; endedOn?: string } | null })[] = []
+  const targets: (StudentFields & Figures & { placement: Placement | null })[] = []
   for (const { row, data } of valid) {
     if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
       extra.push({ row, column: header('cameFrom'), message: cameFromNotLower().message })
@@ -941,12 +960,8 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     await db.transaction(async (tx) => {
       // The dosen were looked up before this transaction: one switched off since then must not get a student
       for (const id of [...new Set(targets.flatMap((t) => (t.placement ? [t.placement.supervisorId] : [])))].sort()) await assertLecturer(tx, id)
-      for (const t of targets) {
-        const id = await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
-        // Mulai is the row's Mulai magang, or Sejak for Training; unknown when the sheet has neither
-        const { placement } = t
-        if (placement) await insertMagang(tx, { profileId: id, supervisorId: placement.supervisorId, partnerId: placement.ojtPartnerId, startedOn: placement.startedOn, ...(placement.endedOn && { endedOn: placement.endedOn, endedAs: 'selesai' as const }) })
-      }
+      // Mulai is the row's Mulai magang, or Sejak for Training; unknown when the sheet has neither
+      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
     })
   } catch (err) {

@@ -84,18 +84,18 @@ test.each(['pimpinan', 'admin_sistem', 'mahasiswa'] as const)('%s cannot see rou
 })
 
 test('moving the deadline later brings in students who uploaded after the old one', async () => {
-  const round = await makeRound({ paymentDeadline: '2027-03-31' })
+  const round = await makeRound({ paymentDeadline: '2026-03-31' })
   // Training with its magang, which the laporan ends
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   const staff = await createUser({ roles: ['staf_akademik'] })
   const actor = { id: staff.id, ip: null }
-  const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2027-04-02T02:00:00Z'))
+  const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))
   expect(late.status).toBe('menunggu')
   // A new deadline that has also passed changes nothing
-  expect((await updateRound(round.id, { paymentDeadline: '2027-04-01' }, actor, new Date('2027-04-03T02:00:00Z'))).joined).toBe(0)
+  expect((await updateRound(round.id, { paymentDeadline: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
   expect((await db.select().from(graduationCandidates))[0].roundId).toBeNull()
   // Staff are told how many came in, and the audit row keeps the count
-  expect((await updateRound(round.id, { paymentDeadline: '2027-04-15' }, actor, new Date('2027-04-03T02:00:00Z'))).joined).toBe(1)
+  expect((await updateRound(round.id, { paymentDeadline: '2026-04-15' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(1)
   expect((await db.select().from(graduationCandidates))[0].roundId).toBe(round.id)
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))
   expect(logs.map((l) => (l.after as { joined?: number }).joined).sort()).toEqual([0, 1])

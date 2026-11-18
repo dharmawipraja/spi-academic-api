@@ -8,7 +8,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_STATUSES, wisudaStatusSql } from '../graduation/status.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
-import { alumniStatusEnum, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
 const Level = z.enum(LEVELS)
@@ -59,7 +59,8 @@ export const StudentFilterQuery = z.object({
 export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
-// jurusan, graduation_candidates, and left-joins latestMagang (on its student_profile_id), where Tempat OJT and pembimbing live
+// jurusan, currentPeriods (the status), graduation_candidates, and left-joins latestMagang (on its student_profile_id), where
+// Tempat OJT and pembimbing live
 export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
 
 // The student went on to a later program from this entry (Lanjut program)
@@ -87,9 +88,9 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,
     jur ? inArray(jurusan.code, jur) : undefined,
-    status ? inArray(studentProfiles.status, status) : undefined,
+    status ? inArray(currentPeriods.status, status) : undefined,
     // Naik program rows are history: hidden unless the status filter asks for them
-    !status && except !== 'status' ? ne(studentProfiles.status, 'naik_program') : undefined,
+    !status && except !== 'status' ? ne(currentPeriods.status, 'naik_program') : undefined,
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(students.gender, gender) : undefined,
     supervisor ? supervisedBy(supervisor) : undefined,

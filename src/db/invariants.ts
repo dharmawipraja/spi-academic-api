@@ -8,9 +8,24 @@ import type { DbOrTx } from './client.ts'
 export type Rule = { name: string; needsActiveTerm?: boolean; broken: SQL }
 
 export const RULES: Rule[] = [
+  // Each entry's status history (spec 2026-11-18 §4): the database holds one current period per entry and one studying
+  // entry per student; these hold the rest
+  { name: 'an entry without exactly one current period', broken: sql`
+    select p.id from student_profiles p where (select count(*) from status_periods sp where sp.student_profile_id = p.id and sp.current) <> 1` },
+  { name: 'a current period that is not its entry\'s latest', broken: sql`
+    select sp.student_profile_id, sp.seq from status_periods sp where sp.current
+    and exists (select 1 from status_periods o where o.student_profile_id = sp.student_profile_id and o.seq > sp.seq)` },
+  // Only an imported entry's first period may have no day (the import's unknown Sejak); the year-2000 floor is a table check
+  { name: 'a period that starts before the one before it, after today, or with no day after the first', broken: sql`
+    select student_profile_id, seq, started_on from (
+      select sp.student_profile_id, sp.seq, sp.started_on, lag(sp.started_on) over (partition by sp.student_profile_id order by sp.seq) as before from status_periods sp) x
+    where started_on < before or started_on > (now() at time zone 'Asia/Makassar')::date or (started_on is null and seq > 1)` },
+  { name: 'a period whose student is not its entry\'s', broken: sql`
+    select sp.id from status_periods sp join student_profiles p on p.id = sp.student_profile_id where sp.student_id <> p.student_id` },
   { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
-    select s.nim, p.study_status, c.status from student_profiles p full join graduation_candidates c on c.student_profile_id = p.id
-    left join students s on s.id = p.student_id where (p.study_status = 'lulus') <> (c.id is not null)` },
+    select s.nim, cp.status, c.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
+    full join graduation_candidates c on c.student_profile_id = p.id
+    left join students s on s.id = p.student_id where (cp.status = 'lulus') <> (c.id is not null)` },
   { name: 'a candidate still calon, wisuda or tidak_ikut inside a closed round', broken: sql`
     select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
     where r.closed_at is not null and c.status <> 'sudah_diwisuda'` },
@@ -28,16 +43,13 @@ export const RULES: Rule[] = [
   // A magang is its own record (spec 2026-11-17 §4): Training if and only if one is ongoing (magang_one_ongoing allows
   // at most one), since every way out of Training ends it (Selesai magang, Cuti or Keluar, the laporan akhir)
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
-    select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id
-    where (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> (p.study_status = 'training')::int` },
+    select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
+    where (select count(*) from magang m where m.student_profile_id = p.id and m.ended_as is null) <> (cp.status = 'training')::int` },
   // Training's Sejak is the ongoing magang's Mulai; IS DISTINCT FROM, so an unknown Sejak matches an unknown Mulai
   { name: 'a Training profile whose Sejak isn\'t its magang\'s Mulai', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id join magang m on m.student_profile_id = p.id and m.ended_as is null
-    where p.study_status = 'training' and p.status_since is distinct from m.started_on` },
-  // Batalkan lulus reopens the magang a laporan ended, so it must be that student's, and still Selesai
-  { name: 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai', broken: sql`
-    select c.id from graduation_candidates c join magang m on m.id = c.magang_ended_id
-    where m.student_profile_id <> c.student_profile_id or m.ended_as is distinct from 'selesai'` },
+    select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
+    join magang m on m.student_profile_id = p.id and m.ended_as is null
+    where cp.status = 'training' and cp.since is distinct from m.started_on` },
   { name: 'a magang without exactly one first place', broken: sql`
     select m.id from magang m where (select count(*) from magang_places pl where pl.magang_id = m.id and pl.since is null) <> 1` },
   // Places are ordered by their own day, so only the first one, which starts on the magang's Mulai, needs this
@@ -53,20 +65,18 @@ export const RULES: Rule[] = [
   { name: 'a magang or place date after today', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id
     where greatest(m.started_on, m.ended_on, pl.since) > (now() at time zone 'Asia/Makassar')::date` },
-  { name: 'a reason kept on a status that is not Cuti or Keluar', broken: sql`
-    select s.nim, p.study_status from student_profiles p join students s on s.id = p.student_id where p.status_reason is not null and p.study_status not in ('cuti', 'keluar')` },
-  { name: 'Lulus with no day', broken: sql`select s.nim from student_profiles p join students s on s.id = p.student_id where p.study_status = 'lulus' and p.status_since is null` },
-  // A status or alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000
-  // floor catches a typo such as 0202; the old release took both, so this also finds what it left behind
-  { name: 'a Sejak (status or alumni) after today or before 2000', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id where p.status_since > (now() at time zone 'Asia/Makassar')::date or p.status_since < '2000-01-01'
-      or p.alumni_since > (now() at time zone 'Asia/Makassar')::date or p.alumni_since < '2000-01-01'` },
+  // An alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000 floor
+  // catches a typo such as 0202; the old release took both, so this also finds what it left behind
+  { name: 'an alumni Sejak after today or before 2000', broken: sql`
+    select s.nim from student_profiles p join students s on s.id = p.student_id
+    where p.alumni_since > (now() at time zone 'Asia/Makassar')::date or p.alumni_since < '2000-01-01'` },
   { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
-    select student_id from student_profiles where study_status in ('in_house', 'training', 'cuti') group by student_id having count(*) > 1` },
+    select student_id from status_periods where current and status in ('in_house', 'training', 'cuti') group by student_id having count(*) > 1` },
   // The pembimbing is the ongoing magang's
   { name: 'Training under a pembimbing who is not an active dosen', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id join magang m on m.student_profile_id = p.id and m.ended_as is null
-    where p.study_status = 'training' and not exists (
+    select s.nim from current_periods cp join student_profiles p on p.id = cp.student_profile_id join students s on s.id = p.student_id
+    join magang m on m.student_profile_id = p.id and m.ended_as is null
+    where cp.status = 'training' and not exists (
       select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)` },
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
@@ -97,15 +107,16 @@ export const RULES: Rule[] = [
   // Kasir takes a minus, and a negative total would read as lunas (the kasir sync skips such an account)
   { name: 'a negative Total bayar', broken: sql`select id from students where total_fee < 0` },
   { name: 'a Naik program entry that no entry continues from', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id
-    where p.study_status = 'naik_program' and not exists (select 1 from student_profiles n where n.previous_profile_id = p.id)` },
+    select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
+    where cp.status = 'naik_program' and not exists (select 1 from student_profiles n where n.previous_profile_id = p.id)` },
   { name: 'an entry continued from one that is not Lulus or Naik program, from another jurusan, or from a level not lower', broken: sql`
-    select s.nim, e.study_status as earlier, e.level as from_level, n.level as to_level from student_profiles n join student_profiles e on e.id = n.previous_profile_id
-    join students s on s.id = n.student_id
-    where e.study_status not in ('lulus', 'naik_program') or e.jurusan_id <> n.jurusan_id or e.level >= n.level or e.student_id <> n.student_id` },
+    select s.nim, ec.status as earlier, e.level as from_level, n.level as to_level from student_profiles n join student_profiles e on e.id = n.previous_profile_id
+    join current_periods ec on ec.student_profile_id = e.id join students s on s.id = n.student_id
+    where ec.status not in ('lulus', 'naik_program') or e.jurusan_id <> n.jurusan_id or e.level >= n.level or e.student_id <> n.student_id` },
   { name: 'a Naik program entry still in a kelas', broken: sql`
-    select s.nim from student_profiles p join students s on s.id = p.student_id join cohort_memberships m on m.student_profile_id = p.id
-    where p.study_status = 'naik_program' and m.ended_at is null` },
+    select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
+    join cohort_memberships m on m.student_profile_id = p.id
+    where cp.status = 'naik_program' and m.ended_at is null` },
 ]
 
 export type RuleResult = { name: string; status: 'pass' | 'broken' | 'skipped'; count: number; sample: Record<string, unknown>[] }

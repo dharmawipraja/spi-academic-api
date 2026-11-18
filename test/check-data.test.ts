@@ -71,19 +71,43 @@ test('a kelas kuliah added by hand from outside the kelas passes; one kept after
   expect(run.results.find((r) => r.status === 'broken')!.sample.map((r) => r.nim).sort()).toEqual(['26FBS1001', '26FBS1003'])
 })
 
-test('a Sejak after today, or before 2000, and a Lulus with no day are broken', async () => {
+const PERIOD_ORDER = 'a period that starts before the one before it, after today, or with no day after the first'
+
+test('a period after today, before the one before it, or with no day after the first is broken; before 2000 the table refuses', async () => {
   const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
   await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti', statusSince: tomorrow })
-  expect(await brokenNames()).toEqual(['a Sejak (status or alumni) after today or before 2000'])
+  expect(await brokenNames()).toEqual([PERIOD_ORDER])
   await ownerDb.execute(sql`truncate student_profiles cascade`)
-  await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', statusSince: '0202-08-01' })
-  expect(await brokenNames()).toEqual(['a Sejak (status or alumni) after today or before 2000'])
+  await expect(makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', statusSince: '0202-08-01' })).rejects.toMatchObject({ cause: { constraint_name: 'status_periods_started_floor' } })
   await ownerDb.execute(sql`truncate student_profiles cascade`)
+  const s = await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+  await ownerDb.execute(sql`update status_periods set current = false where student_profile_id = ${s.profileId}`)
+  await ownerDb.execute(sql`insert into status_periods (student_profile_id, student_id, seq, status, reason, started_on, current) values (${s.profileId}, ${s.studentId}, 2, 'cuti', 'Sakit', '2026-02-01', true)`)
+  expect(await brokenNames()).toEqual([PERIOD_ORDER])
+  await ownerDb.execute(sql`update status_periods set started_on = null where student_profile_id = ${s.profileId} and seq = 2`)
+  expect(await brokenNames()).toEqual([PERIOD_ORDER])
+  // Only the first period may have no day (an imported entry's)
+  await ownerDb.execute(sql`update status_periods set started_on = case seq when 1 then null else '2026-04-01'::date end where student_profile_id = ${s.profileId}`)
+  expect(await brokenNames()).toEqual([])
+})
+
+test('an entry with no current period, a current period that is not the latest, or a period of another student is broken', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+  const other = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+  await ownerDb.execute(sql`update status_periods set current = false where student_profile_id = ${s.profileId}`)
+  expect(await brokenNames()).toEqual(['an entry without exactly one current period'])
+  await ownerDb.execute(sql`update status_periods set current = true where student_profile_id = ${s.profileId}`)
+  await ownerDb.execute(sql`insert into status_periods (student_profile_id, student_id, seq, status, reason, started_on, current) values (${s.profileId}, ${s.studentId}, 2, 'cuti', 'Sakit', '2026-04-01', false)`)
+  expect(await brokenNames()).toEqual(['a current period that is not its entry\'s latest'])
+  await ownerDb.execute(sql`delete from status_periods where student_profile_id = ${s.profileId} and seq = 2`)
+  await ownerDb.execute(sql`update status_periods set student_id = ${other.studentId} where student_profile_id = ${s.profileId}`)
+  expect(await brokenNames()).toEqual(['a period whose student is not its entry\'s'])
+})
+
+test('an alumni Sejak after today is broken', async () => {
+  const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
   await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-10-01', alumniStatus: 'landbase', alumniSince: tomorrow })
-  expect(await brokenNames()).toContain('a Sejak (status or alumni) after today or before 2000')
-  await ownerDb.execute(sql`truncate student_profiles cascade`)
-  await makeStudent({ nim: '26FBS1004', jurusan: 'FBS', level: 'd1', status: 'lulus' })
-  expect(await brokenNames()).toContain('Lulus with no day')
+  expect(await brokenNames()).toContain('an alumni Sejak after today or before 2000')
 })
 
 // Every magang rule against a row that breaks it, written as the owner past the API (and within the table checks): a
@@ -91,11 +115,10 @@ test('a Sejak after today, or before 2000, and a Lulus with no day are broken', 
 const ONGOING = 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training'
 const SEJAK = 'a Training profile whose Sejak isn\'t its magang\'s Mulai'
 const PEMBIMBING = 'Training under a pembimbing who is not an active dosen'
-const ENDED_BY_LAPORAN = 'a wisuda record whose ended magang is another profile\'s, or not ended as Selesai'
 const SAME_PLACE = 'two consecutive places of one magang at the same Tempat OJT'
 // Every magang and pembimbing rule, by name: each needs a broken case below
 const MAGANG_RULES = [
-  ONGOING, SEJAK, PEMBIMBING, ENDED_BY_LAPORAN, SAME_PLACE,
+  ONGOING, SEJAK, PEMBIMBING, SAME_PLACE,
   'a magang without exactly one first place',
   'a magang place after the first that starts on or before its magang\'s Mulai',
   'a magang place that starts after its magang\'s ended_on',
@@ -104,19 +127,15 @@ const MAGANG_RULES = [
 // `otherId` is a second student, In house with no magang, for the rules that reach across profiles
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId}`],
-  ['an ongoing magang on an In house profile', ONGOING, (m) => sql`update student_profiles set study_status = 'in_house' where id = ${m.profileId}`],
+  ['an ongoing magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
   ['a magang with no first place', 'a magang without exactly one first place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
   ['a later place on Mulai', 'a magang place after the first that starts on or before its magang\'s Mulai',
     (m) => sql`insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-09-01' from magang_places where magang_id = ${m.magangId}`],
   ['a place after the magang ended', 'a magang place that starts after its magang\'s ended_on', (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId})
     insert into magang_places (magang_id, partner_id, since) select magang_id, partner_id, '2026-10-05' from magang_places where magang_id = ${m.magangId}`],
   ['a Mulai after today', 'a magang or place date after today', (m) => sql`update magang set started_on = (now() at time zone 'Asia/Makassar')::date + 1 where id = ${m.magangId}`],
-  ['a Training Sejak that is not its Mulai', SEJAK, (m) => sql`update student_profiles set status_since = '2026-09-02' where id = ${m.profileId}`],
+  ['a Training Sejak that is not its Mulai', SEJAK, (m) => sql`update status_periods set started_on = '2026-09-02' where student_profile_id = ${m.profileId} and current`],
   ['a Training Sejak with an unknown Mulai', SEJAK, (m) => sql`update magang set started_on = null where id = ${m.magangId}`],
-  ['a wisuda record naming a magang still ongoing', ENDED_BY_LAPORAN,
-    (m) => sql`insert into graduation_candidates (student_profile_id, laporan_drive_id, laporan_name, laporan_uploaded_at, magang_ended_id) values (${m.profileId}, 'x', 'x.pdf', now(), ${m.magangId})`],
-  ['a wisuda record naming another profile\'s Selesai magang', ENDED_BY_LAPORAN, (m) => sql`with ended as (update magang set ended_on = '2026-10-01', ended_as = 'selesai' where id = ${m.magangId})
-    insert into graduation_candidates (student_profile_id, laporan_drive_id, laporan_name, laporan_uploaded_at, magang_ended_id) values (${m.otherId}, 'x', 'x.pdf', now(), ${m.magangId})`],
   ['the ongoing magang\'s pembimbing switched off', PEMBIMBING, (m) => sql`update users set is_active = false where id = (select supervisor_id from magang where id = ${m.magangId})`],
   ['the ongoing magang\'s pembimbing no longer a dosen', PEMBIMBING, (m) => sql`delete from user_roles where role = 'dosen' and user_id = (select supervisor_id from magang where id = ${m.magangId})`],
   ['a move to the place the student was at', SAME_PLACE,
