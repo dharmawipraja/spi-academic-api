@@ -133,6 +133,11 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     const r = await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id, outcome: 'hadir' })
     await ownerDb.execute(sql`update wisuda_records set fee_paid_at = null where id = ${r.id}`)
   }],
+  ['Sudah diwisuda and in the open gelombang', 'a Sudah diwisuda student in the open gelombang', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', alumniStatus: 'alumni', status: 'lulus' })
+    await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ name: 'Gelombang 1', closed: true })).id, outcome: 'hadir' })
+    await ownerDb.execute(sql`insert into wisuda_entries (round_id, student_profile_id, joined_at) values (${(await makeRound({ name: 'Gelombang 2' })).id}, ${s.profileId}, now())`)
+  }],
   ['a closed gelombang without Status alumni', 'a student who went through a closed round but has no Status alumni', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id, outcome: 'tidak_ikut' })

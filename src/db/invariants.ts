@@ -54,6 +54,10 @@ export const RULES: Rule[] = [
     select w.record_id from wisuda_status w join graduation_rounds g on g.closed_at is null
     join latest_magang lm on lm.student_profile_id = w.student_profile_id
     where w.word = 'menunggu' and lm.laporan_received_on <= g.registration_closes_on` },
+  // Sudah diwisuda is final: such a student never joins a gelombang again, and Koreksi kehadiran to Hadir takes them out
+  // of the one they joined meanwhile
+  { name: 'a Sudah diwisuda student in the open gelombang', broken: sql`
+    select record_id from wisuda_status where word = 'sudah_diwisuda' and round_id is not null` },
   // Closing makes Terdaftar Hadir, and Terdaftar needs the tick
   { name: 'Hadir without the wisuda fee ticked', broken: sql`
     select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id where e.outcome = 'hadir' and r.fee_paid_at is null` },

@@ -12,7 +12,7 @@ import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.t
 import { missingOf, tuitionLunas, wisudaStatus } from '../src/modules/graduation/words.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
-import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { closeAllHadir, makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -46,9 +46,9 @@ const ok = async (res: Response) => {
   return res.json()
 }
 const act = (json: object) => post('/api/graduation-candidates/actions', json)
-// Opened through the API, so it takes in everyone waiting
+// Opened through the API, so it takes in everyone waiting whose laporan came in by its Pendaftaran tutup
 const open = async (name: string, over: object = {}) => {
-  const res = await post('/api/graduation-rounds', { name, paymentInstructions: 'Bayar', location: null, ...OPEN, ...over })
+  const res = await post('/api/graduation-rounds', { name, paymentInstructions: 'Bayar', location: null, registrationClosesOn: OPEN.registrationClosesOn, ceremonyAt: null, ...over })
   expect(res.status, await res.clone().text()).toBe(201)
   return (await res.json()) as { id: string }
 }
@@ -57,7 +57,11 @@ const moveTutup = async (roundId: string, registrationClosesOn: string) =>
 const YESTERDAY = witaDate(new Date(Date.now() - 86_400_000))
 const brokenRules = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const undo = (auditIds: string[]) => post('/api/graduation-candidates/undo', { auditIds })
-const close = (roundId: string) => post(`/api/graduation-rounds/${roundId}/close`)
+// Time passes: Pendaftaran tutup and the ceremony go by; then every Terdaftar student is marked Hadir
+const close = async (roundId: string) => {
+  expect((await call(app, 'PATCH', `/api/graduation-rounds/${roundId}`, { cookie: await cookieFor(app), json: { registrationClosesOn: '2026-01-05', ceremonyAt: OPEN.ceremonyAt } })).status).toBe(200)
+  return closeAllHadir(app, await cookieFor(app), roundId)
+}
 const statusOf = async (profileId: string) => (await db.select().from(wisudaStatus).where(eq(wisudaStatus.studentProfileId, profileId)))[0]
 const recordOf = async (id: string) => (await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, id)))[0]
 // Kasir's copy of the payment account, as the sync writes it
@@ -146,9 +150,10 @@ test('not in the open gelombang is menunggu, with why', async () => {
   ])
   expect((await ok(await act({ action: 'hapus_tanda_bayar', ids: [early.id] }))).changed).toBe(1)
 
-  // A laporan after the open gelombang's Pendaftaran tutup waits for the next one (opening it took in those waiting)
-  const second = await open('Gelombang 2 · 2026', { registrationClosesOn: '2026-01-31' })
-  expect((await statusOf(early.profileId)).roundId).toBe(second.id)
+  // A laporan after the open gelombang's Pendaftaran tutup waits for the next one: opening it took in only those waiting
+  // whose laporan came in by then
+  await open('Gelombang 2 · 2026', { registrationClosesOn: '2026-01-31' })
+  expect((await statusOf(early.profileId)).roundId).toBeNull()
   const tooLate = await lulus()
   expect(await statusOf(tooLate.profileId)).toMatchObject({ word: 'menunggu', roundId: null, waitingBecause: 'lulus_setelah_tutup', lastRoundName: null })
   // Tidak hadir at a closed gelombang (written as facts: attendance closing is the next task's)

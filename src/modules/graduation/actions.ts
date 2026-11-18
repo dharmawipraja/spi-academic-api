@@ -47,6 +47,7 @@ const KEYS = ['roundId', 'feePaidAt', 'batalReason', 'batalAt', 'joinedAt', 'tid
 const iso = (d: Date | null) => d?.toISOString() ?? null
 const date = (s: string | null) => (s === null ? null : new Date(s))
 const BERUBAH = 'Data sudah berubah sejak itu; muat ulang lalu cek lagi.'
+const SUDAH_DIWISUDA = 'Sudah diwisuda. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran.'
 
 /**
  * The records, locked, with what the rules read. The lock comes first and the read second: a lock that waited doesn't
@@ -108,7 +109,7 @@ const WAITING: Record<'tandai_bayar' | 'tidak_ikut' | 'ikutkan_gelombang', strin
 function skipFor(action: WisudaAction, r: Row): Skip | null {
   const skip = (reason: string, message: string) => skipOf(r, reason, message)
   const { word } = r
-  if (word === 'sudah_diwisuda') return skip('SUDAH_DIWISUDA', 'Sudah diwisuda. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran.')
+  if (word === 'sudah_diwisuda') return skip('SUDAH_DIWISUDA', SUDAH_DIWISUDA)
   switch (action) {
     // Any state before Sudah diwisuda (G-8), a waiting student's too (G-32)
     case 'hapus_tanda_bayar': return r.feePaidAt ? null : skip('BELUM_BAYAR', 'Biaya wisudanya belum ditandai dibayar. Tidak ada yang diubah.')
@@ -184,7 +185,8 @@ const ACTION_AUDITS = WISUDA_ACTIONS.map((a) => `graduation.${a}`)
 /**
  * Urungkan of wisuda actions, by the audit rows they returned, newest first: each student's row goes back to `before`
  * only while what the step changed still equals its `after`, and a gelombang it puts them back in is still open.
- * Otherwise the student is skipped (LANGKAH_BERUBAH). Only a wisuda action's own row is taken. A student back from Batal
+ * Otherwise the student is skipped (LANGKAH_BERUBAH), and a Sudah diwisuda student always is (SUDAH_DIWISUDA). Only a
+ * wisuda action's own row is taken. A student back from Batal
  * wisuda who was waiting joins the open gelombang their laporan day allows.
  */
 export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor): Promise<ActionResult> {
@@ -201,6 +203,12 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       const r = log && rows.get(log.entityId!)
       if (!log || !r) {
         result.skipped.push({ id: String(auditId), nim: '', name: '', reason: 'LANGKAH_BERUBAH', message: BERUBAH })
+        continue
+      }
+      // Sudah diwisuda is final, except through Koreksi kehadiran: no Urungkan changes such a student's record, even one
+      // whose step left no gelombang behind to compare (a waiting student's, before Koreksi made them Hadir)
+      if (r.word === 'sudah_diwisuda') {
+        result.skipped.push(skipOf(r, 'SUDAH_DIWISUDA', SUDAH_DIWISUDA))
         continue
       }
       const after = log.after as Partial<State>

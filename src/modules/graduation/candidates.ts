@@ -14,13 +14,16 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
-import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
+import { graduationRounds, wisudaEntries, wisudaOutcomeEnum, wisudaRecords } from './schema.ts'
 import { WISUDA_WORD_LABELS, WaitingBecause, WisudaWord, missingOf, wisudaStatus } from './words.ts'
 
+export const WisudaOutcome = z.enum(wisudaOutcomeEnum.enumValues).openapi('WisudaOutcome')
+
 // A student on the Wisuda page's lists: the word and what's missing (wisuda_status), with what the page shows beside it.
-// id is the wisuda record's, which the actions take. sisa: what is left of biaya kuliah while it isn't lunas (null when
-// lunas, or when kasir has no Total bayar). round: the gelombang the row is in. laporan is null only on data that breaks
-// "Lulus has a laporan" (src/db/invariants.ts).
+// id is the wisuda record's, which the actions take. lunas: biaya kuliah, as the word reads it. sisa: what is left of
+// biaya kuliah while it isn't lunas (null when lunas, or when kasir has no Total bayar). round: the gelombang the row is
+// in. outcome: what the student ended a closed gelombang as, on that gelombang's list (null on every other list).
+// laporan is null only on data that breaks "Lulus has a laporan" (src/db/invariants.ts).
 export const Candidate = z.object({
   id: z.string(),
   studentProfileId: z.string(),
@@ -37,8 +40,10 @@ export const Candidate = z.object({
   waitingBecause: WaitingBecause.nullable(),
   lastRoundName: z.string().nullable(),
   laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+  lunas: z.boolean(),
   sisa: z.number().int().nullable(),
   round: z.object({ id: z.string(), name: z.string() }).nullable(),
+  outcome: WisudaOutcome.nullable(),
 }).openapi('GraduationCandidate')
 export type Candidate = z.infer<typeof Candidate>
 
@@ -76,34 +81,44 @@ const selectCandidates = (tx: DbOrTx = db) =>
 
 type CandidateRow = Awaited<ReturnType<typeof selectCandidates>>[number]
 
-const toCandidate = ({ lunas, outstandingBalance, laporan: l, round, feePaidAt, ...r }: CandidateRow): Candidate => {
-  const sisa = lunas ? null : outstandingBalance
+const toCandidate = ({ outstandingBalance, laporan: l, round, feePaidAt, ...r }: CandidateRow): Candidate => {
+  const sisa = r.lunas ? null : outstandingBalance
   return {
     ...r,
-    missing: missingOf({ feePaidAt, lunas, sisa }),
+    missing: missingOf({ feePaidAt, lunas: r.lunas, sisa }),
     feePaidAt: feePaidAt?.toISOString() ?? null,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
     sisa,
     round: round?.id ? round : null,
+    outcome: null,
   }
 }
 
 const candidatesWhere = async (where: SQL, tx: DbOrTx = db) => (await selectCandidates(tx).where(where).orderBy(asc(students.nim))).map(toCandidate)
 
-/**
- * The students in a gelombang, by NIM. A closed one lists everyone who was in it, with their word now and the Tidak ikut
- * reason they ended it with.
- */
-export async function listCandidates(roundId: string): Promise<Candidate[]> {
+const roundOf = async (roundId: string) => {
   const [round] = await db.select({ id: graduationRounds.id, name: graduationRounds.name, closedAt: graduationRounds.closedAt }).from(graduationRounds).where(eq(graduationRounds.id, roundId))
   if (!round) throw roundNotFound()
-  if (!round.closedAt) return candidatesWhere(eq(wisudaStatus.roundId, roundId))
-  const entries = await db.select().from(wisudaEntries).where(eq(wisudaEntries.roundId, roundId))
+  return round
+}
+
+/**
+ * The students in a gelombang, by NIM. A closed one lists everyone who was in it, with their word now and what they ended
+ * it as: the outcome, and the Tidak ikut reason.
+ */
+async function candidatesOf(round: Awaited<ReturnType<typeof roundOf>>): Promise<Candidate[]> {
+  if (!round.closedAt) return candidatesWhere(eq(wisudaStatus.roundId, round.id))
+  const entries = await db.select().from(wisudaEntries).where(eq(wisudaEntries.roundId, round.id))
   if (!entries.length) return []
   const ended = new Map(entries.map((e) => [e.studentProfileId, e]))
   const now = await candidatesWhere(inArray(wisudaStatus.studentProfileId, [...ended.keys()]))
-  return now.map((c) => ({ ...c, tidakIkutReason: ended.get(c.studentProfileId)!.tidakIkutReason, round: { id: round.id, name: round.name } }))
+  return now.map((c) => {
+    const e = ended.get(c.studentProfileId)!
+    return { ...c, tidakIkutReason: e.tidakIkutReason, outcome: e.outcome, round: { id: round.id, name: round.name } }
+  })
 }
+
+export const listCandidates = async (roundId: string): Promise<Candidate[]> => candidatesOf(await roundOf(roundId))
 
 /** Menunggu gelombang berikutnya, by NIM */
 export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(eq(wisudaStatus.word, 'menunggu'))
@@ -111,35 +126,61 @@ export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(eq(wisuda
 /** Batal wisuda, by NIM */
 export const listBatal = (): Promise<Candidate[]> => candidatesWhere(eq(wisudaStatus.word, 'batal'))
 
-const EXPORT_COLUMNS: Column[] = [
+const PERSON_COLUMNS: Column[] = [
   { key: 'nim', header: 'NIM', example: '', text: true },
   { key: 'name', header: 'Nama', example: '' },
   { key: 'jurusan', header: 'Jurusan', example: '' },
   { key: 'level', header: 'Program', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
-  { key: 'tuition', header: 'Biaya kuliah', example: '' },
-  { key: 'fee', header: 'Biaya wisuda', example: '' },
-  { key: 'status', header: 'Status wisuda', example: '' },
-  { key: 'reason', header: 'Alasan', example: '' },
 ]
+const column = (key: string, header: string): Column => ({ key, header, example: '' })
+const OPEN_COLUMNS = [...PERSON_COLUMNS, column('tuition', 'Biaya kuliah'), column('sisa', 'Sisa biaya kuliah'), column('fee', 'Biaya wisuda'), column('word', 'Status wisuda'), column('reason', 'Alasan')]
+// No payment figures: they are today's, not the gelombang's (spec §6.5)
+const CLOSED_COLUMNS = [...PERSON_COLUMNS, column('outcome', 'Hasil'), column('reason', 'Alasan')]
+const WAITING_COLUMNS = [...PERSON_COLUMNS, column('because', 'Menunggu karena'), column('fee', 'Biaya wisuda')]
+const OUTCOME_LABELS: Record<z.infer<typeof WisudaOutcome>, string> = { hadir: 'Diwisuda', tidak_hadir: 'Tidak hadir', tidak_ikut: 'Tidak ikut' }
 
-/** The gelombang's list as filtered on the page (word chip and search box), for staff to message students themselves */
-export async function exportCandidates(roundId: string, filter: { status?: WisudaWord; search?: string }, actor: Actor): Promise<Uint8Array> {
+const person = (c: Candidate) => ({ nim: c.nim, name: c.name, jurusan: c.jurusan, level: c.level.toUpperCase(), phone: c.phone ?? '' })
+// "Gelombang 1 · 2027" is "gelombang-1-2027": letters, digits and dashes only, as it goes into the file name header
+const slug = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+/**
+ * The gelombang's list as filtered on the page (word chip and search box), for staff to message students themselves,
+ * named for the gelombang and the filter (spec §6.5). A closed gelombang lists what each student ended it as.
+ */
+export async function exportCandidates(roundId: string, filter: { word?: WisudaWord; search?: string }, actor: Actor): Promise<{ bytes: Uint8Array; filename: string }> {
+  const round = await roundOf(roundId)
   const term = filter.search?.trim().toLowerCase()
-  const rows = (await listCandidates(roundId))
-    .filter((c) => !filter.status || c.word === filter.status)
+  const rows = (await candidatesOf(round))
+    .filter((c) => !filter.word || c.word === filter.word)
     .filter((c) => !term || c.name.toLowerCase().includes(term) || c.nim.toLowerCase().includes(term))
   await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', entityId: roundId, after: { count: rows.length, filter }, ip: actor.ip })
-  return writeSheet(EXPORT_COLUMNS, rows.map((c) => ({
-    nim: c.nim,
-    name: c.name,
-    jurusan: c.jurusan,
-    level: c.level.toUpperCase(),
-    phone: c.phone ?? '',
-    // What's missing names biaya kuliah only while it isn't lunas; sisa is null there when kasir has no Total bayar
-    tuition: !c.missing.some((m) => m.startsWith('Biaya kuliah')) ? 'Lunas' : (c.sisa ?? 'Belum diisi'),
-    fee: c.feePaidAt ? 'Sudah' : 'Belum',
-    status: WISUDA_WORD_LABELS[c.word],
-    reason: c.tidakIkutReason ?? c.batalReason ?? '',
-  })))
+  const bytes = round.closedAt
+    ? await writeSheet(CLOSED_COLUMNS, rows.map((c) => ({ ...person(c), outcome: c.outcome ? OUTCOME_LABELS[c.outcome] : '', reason: c.tidakIkutReason ?? '' })))
+    : await writeSheet(OPEN_COLUMNS, rows.map((c) => ({
+      ...person(c),
+      tuition: c.lunas ? 'Lunas' : 'Belum lunas',
+      // A number, so staff can add it up; empty when lunas, or when kasir has no Total bayar
+      sisa: c.sisa ?? '',
+      fee: c.feePaidAt ? 'Sudah' : 'Belum',
+      word: WISUDA_WORD_LABELS[c.word],
+      reason: c.tidakIkutReason ?? c.batalReason ?? '',
+    })))
+  return { bytes, filename: `wisuda-${slug(round.name) || 'gelombang'}${filter.word ? `-${filter.word.replaceAll('_', '-')}` : ''}.xlsx` }
+}
+
+// Why a waiting student waits, as the Menunggu list says it (G-25)
+function waitingText(c: Candidate): string {
+  const because = c.waitingBecause
+  if (because === 'tidak_ikut') return `Tidak ikut ${c.lastRoundName}${c.tidakIkutReason ? ` (${c.tidakIkutReason})` : ''}`
+  if (because === 'tidak_hadir') return `Tidak hadir di ${c.lastRoundName}`
+  if (because === 'lulus_setelah_tutup') return 'Lulus setelah Pendaftaran tutup'
+  return 'Belum ada gelombang'
+}
+
+/** Menunggu gelombang berikutnya as an Excel file (G-24), with why each waits and whether the fee is already ticked */
+export async function exportWaiting(actor: Actor): Promise<Uint8Array> {
+  const rows = await listWaiting()
+  await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', after: { count: rows.length, list: 'menunggu' }, ip: actor.ip })
+  return writeSheet(WAITING_COLUMNS, rows.map((c) => ({ ...person(c), because: waitingText(c), fee: c.feePaidAt ? 'Sudah' : 'Belum' })))
 }

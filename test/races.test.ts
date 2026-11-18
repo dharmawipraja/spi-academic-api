@@ -54,28 +54,50 @@ test(`magang never starts under a dosen who is switched off or loses the role at
   expect(await count(underInactiveDosen)).toBe(0)
 }, TIMEOUT)
 
-test(`Tutup gelombang and a wisuda action on the same students never deadlock (x${N})`, async () => {
+test(`Tandai sudah bayar and Catat kehadiran dan tutup on the same students never deadlock, and leave one outcome (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   for (let i = 0; i < N; i++) {
-    const round = await makeRound({ name: `G${i}`, registrationClosesOn: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
+    const round = await makeRound({ name: `G${i}`, registrationClosesOn: '2026-01-05', ceremonyAt: '2026-01-10T02:00:00.000Z' })
     const ids: string[] = []
     for (let n = 0; n < 12; n++) {
       const s = await makeStudent({ nim: `24FBS${i}${String(n).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1' })
-      // Ticked and lunas: Terdaftar
-      ids.push((await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })).id)
+      // Lunas and not ticked: Belum bayar
+      ids.push((await makeCandidate({ profileId: s.profileId, roundId: round.id })).id)
     }
     const [close, act] = await Promise.all([
-      call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: one }),
-      call(app, 'POST', '/api/graduation-candidates/actions', { cookie: two, json: { action: 'tidak_ikut', ids: [...ids].reverse(), reason: 'Sakit' } }),
+      call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: one, json: { hadir: [] } }),
+      call(app, 'POST', '/api/graduation-candidates/actions', { cookie: two, json: { action: 'tandai_bayar', ids: [...ids].reverse() } }),
     ])
     expect(close.status, await close.clone().text()).toBe(200)
     expect(act.status, await act.clone().text()).toBe(200)
-    // Whichever went first, the round is closed and every entry in it has what it ended as: all Hadir, or all Tidak ikut
+    // Whichever went first, the round is closed and every entry has what it ended as: all Tidak ikut "belum bayar biaya
+    // wisuda" (the tick then skips the waiting students), or all Tidak hadir (ticked first, so Terdaftar, and nobody marked Hadir)
     expect(await count(sql`select distinct outcome from wisuda_entries where round_id = ${round.id}`)).toBe(1)
     expect(await count(sql`select 1 from wisuda_entries where round_id = ${round.id} and outcome is null`)).toBe(0)
   }
   expect(await count(sql`select 1 from wisuda_entries e join student_profiles p on p.id = e.student_profile_id where p.alumni_status is null`)).toBe(0)
+}, TIMEOUT)
+
+test(`Koreksi kehadiran to Tidak hadir and Buka gelombang baru at once put the student in the new gelombang once (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const closed = await makeRound({ name: `K${i}`, registrationClosesOn: '2026-01-05', ceremonyAt: '2026-01-10T02:00:00.000Z', closed: true })
+    const s = await makeStudent({ nim: `24HK${String(i).padStart(4, '0')}`, jurusan: 'HK', level: 'd1', status: 'lulus', alumniStatus: 'alumni' })
+    // Hadir at the closed gelombang, with a laporan any new gelombang takes
+    const record = await makeCandidate({ profileId: s.profileId, roundId: closed.id, outcome: 'hadir', laporanOn: '2026-01-02' })
+    const fix = () => call(app, 'POST', `/api/graduation-rounds/${closed.id}/attendance-fix`, { cookie: one, json: { id: record.id, hadir: false, reason: 'Tidak datang' } })
+    const open = () => call(app, 'POST', '/api/graduation-rounds', { cookie: two, json: { name: `K${i} berikutnya`, registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar' } })
+    const [fixed, opened] = await Promise.all(i % 2 ? [after(i, fix), open()] : [fix(), after(i, open)])
+    expect([fixed.status, opened.status], `${await fixed.clone().text()} ${await opened.clone().text()}`).toEqual([204, 201])
+    // Koreksi first: waiting, and the new gelombang takes them in; the gelombang first: Koreksi puts them in it
+    const next = (await opened.json()).id as string
+    expect(await count(sql`select 1 from wisuda_status where record_id = ${record.id} and round_id = ${next} and word = 'terdaftar'`)).toBe(1)
+    expect(await broken()).toEqual([])
+    // Out of the way for the next round: Hapus gelombang (its ceremony is still to come)
+    expect((await call(app, 'DELETE', `/api/graduation-rounds/${next}`, { cookie: two })).status).toBe(200)
+  }
 }, TIMEOUT)
 
 test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the student only in the new kelas's classes (x${N})`, async () => {

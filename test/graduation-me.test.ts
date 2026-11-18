@@ -45,8 +45,9 @@ test('the date and location appear once staff fill them in', async () => {
   const s = await student()
   await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })
   expect((await mine(s.cookie)).round).toMatchObject({ ceremonyAt: null, location: null })
-  await call(app, 'PATCH', `/api/graduation-rounds/${round.id}`, { cookie: await cookieFor(app), json: { ceremonyAt: '2027-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })
-  expect(await mine(s.cookie)).toMatchObject({ word: 'terdaftar', feePaidOn: TODAY, sisa: null, round: { ceremonyAt: '2027-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })
+  // On or after Pendaftaran tutup (31 Mar 2099)
+  expect((await call(app, 'PATCH', `/api/graduation-rounds/${round.id}`, { cookie: await cookieFor(app), json: { ceremonyAt: '2099-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })).status).toBe(200)
+  expect(await mine(s.cookie)).toMatchObject({ word: 'terdaftar', feePaidOn: TODAY, sisa: null, round: { ceremonyAt: '2099-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })
 })
 
 test('a waiting student sees why; a graduate sees the gelombang they were diwisuda in', async () => {

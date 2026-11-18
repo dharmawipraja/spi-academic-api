@@ -32,6 +32,8 @@ const cases = (): Case[] => [
   ['urungkan lulus', 'POST', '/api/magang/lulus/undo', { studentProfileId: id }, 'staf_akademik'],
   ['wisuda round create', 'POST', '/api/graduation-rounds', { name: 'Gelombang 1', registrationClosesOn: day, paymentInstructions: 'Bayar', ceremonyAt: null, location: null }, 'staf_akademik'],
   ['wisuda round patch', 'PATCH', `/api/graduation-rounds/${id}`, { name: 'Gelombang 2' }, 'staf_akademik'],
+  ['catat kehadiran dan tutup', 'POST', `/api/graduation-rounds/${id}/close`, { hadir: [] }, 'staf_akademik'],
+  ['koreksi kehadiran', 'POST', `/api/graduation-rounds/${id}/attendance-fix`, { id, hadir: true, reason: 'Hadir' }, 'staf_akademik'],
 ]
 
 for (const [label, method, path, body, role] of cases()) {

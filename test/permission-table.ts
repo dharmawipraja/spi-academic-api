@@ -79,5 +79,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/graduation-candidates/undo', label: 'Urungkan tindakan wisuda', roles: STAF, source: 'V2§6.3' },
   { op: 'POST /api/graduation-rounds', label: 'Buka gelombang wisuda', roles: STAF, source: 'D5, P1' },
   { op: 'PATCH /api/graduation-rounds/{id}', label: 'Ubah gelombang wisuda', roles: STAF, source: 'D5, P1' },
-  { op: 'POST /api/graduation-rounds/{id}/close', label: 'Tutup gelombang wisuda', roles: STAF, source: 'D5, P1' },
+  { op: 'DELETE /api/graduation-rounds/{id}', label: 'Hapus gelombang wisuda (sebelum upacara)', roles: STAF, source: 'V2§6.3' },
+  { op: 'POST /api/graduation-rounds/{id}/close', label: 'Catat kehadiran dan tutup gelombang wisuda', roles: STAF, source: 'D5, P1, V2§6.4' },
+  { op: 'POST /api/graduation-rounds/{id}/attendance-fix', label: 'Koreksi kehadiran', roles: STAF, source: 'V2§6.4' },
 ]

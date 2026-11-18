@@ -19,7 +19,7 @@ import { seedGraduate } from '../src/scripts/seed-graduate.ts'
 import { call, cookieFor, createUser, lanjutBody, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { fakeKasir } from './fake-kasir.ts'
-import { makeRound } from './graduation-helpers.ts'
+import { closeAllHadir, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -330,7 +330,7 @@ test('each undo refusal names its one cause', async () => {
   const first = await makeRound({ name: 'Gelombang 1 · 2026', ...OPEN, ceremonyAt: PAST })
   const attended = await lulus('24FBS100')
   for (const s of attended) await act('tandai_bayar', s.profileId)
-  expect((await post(`/api/graduation-rounds/${first.id}/close`, undefined)).status).toBe(200)
+  expect((await closeAllHadir(app, await cookieFor(app), first.id)).status).toBe(200)
   await makeRound({ name: 'Gelombang 2 · 2027', ...OPEN })
   const paid = await lulus('24FBS101')
   for (const s of paid) await act('tandai_bayar', s.profileId)
@@ -511,7 +511,7 @@ test('a graduate\'s laporan can be replaced after the gelombang closed: only the
   expect((await send(s.profileId)).status).toBe(200)
   const c = await candidateOf(s.profileId)
   expect((await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids: [c.id] })).status).toBe(200)
-  expect((await post(`/api/graduation-rounds/${closed.id}/close`, undefined)).status).toBe(200)
+  expect((await closeAllHadir(app, await cookieFor(app), closed.id)).status).toBe(200)
   expect(await (await send(s.profileId)).json()).toEqual(synced({ outcome: 'ganti_file', roundName: null, sisa: null }))
   expect(await candidateOf(s.profileId)).toMatchObject({ word: 'sudah_diwisuda', roundId: null })
   expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2' }])

@@ -71,6 +71,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     // The audit rows the latest wisuda action returned, for its Urungkan
     let lastUndo: string[] = []
     const openRound = async () => (await q(sql`select id from graduation_rounds where closed_at is null`))[0]
+    // Catat kehadiran dan tutup from the attendance sheet: most of those who can attend are marked Hadir, now and then
+    // one who can't (refused)
+    const closeRound = async (id: string) => {
+      const sheet = await call(app, 'GET', `/api/graduation-rounds/${id}/attendance`, { cookie })
+      const rows = sheet.status === 200 ? ((await sheet.json()) as { rows: { id: string; canAttend: boolean }[] }).rows : []
+      const hadir = rows.filter((x) => (x.canAttend ? r() < 0.8 : r() < 0.02)).map((x) => x.id)
+      return post(`/api/graduation-rounds/${id}/close`, { hadir })
+    }
     const reason = () => (r() < 0.9 ? 'Alasan uji' : '')
     // The required fields, one of them dropped one time in ten
     const without = (required: Record<string, unknown>) => { if (r() >= 0.1) return required; const { [pick(Object.keys(required))!]: _gone, ...rest } = required; return rest }
@@ -160,18 +168,25 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return res }],
       // Urungkan of the latest wisuda action, now and then after something else changed the students
       [4, 'urungkan-wisuda', async () => { if (!lastUndo.length) return; const auditIds = lastUndo; lastUndo = []; return post('/api/graduation-candidates/undo', { auditIds }) }],
-      // What staff do at the end of a round: tick everyone still Belum bayar, mark whoever still can't come Tidak ikut, then close
+      // What staff do at the end of a round: tick those still Belum bayar, then, once the ceremony has passed, record who came
       [4, 'settle-and-close', async () => { const o = await openRound(); if (!o) return
         // Everyone in it, an earlier seed's students too: the seeds share the database, and an open gelombang outlives its seed
-        const inRound = async (...words: string[]) => (await q(sql`select record_id, word from wisuda_status where round_id = ${o.id}`)).filter((c) => words.includes(c.word as string)).map((c) => c.record_id as string)
-        let ids = await inRound('belum_bayar')
+        const ids = (await q(sql`select record_id from wisuda_status where round_id = ${o.id} and word = 'belum_bayar'`)).map((c) => c.record_id as string)
         if (ids.length) await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids })
-        ids = await inRound('belum_bayar', 'belum_lunas')
-        if (ids.length) await post('/api/graduation-candidates/actions', { action: 'tidak_ikut', ids, reason: 'Belum lunas' })
-        // A round closes only after its ceremony, so most of the time the date is in the past by now
-        if (r() < 0.8) await patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: PAST })
-        return post(`/api/graduation-rounds/${o.id}/close`) }],
-      [6, 'close-round', async () => { const o = await openRound(); if (!o) return; return post(`/api/graduation-rounds/${o.id}/close`) }],
+        // A round closes only after its ceremony, which is on or after Pendaftaran tutup: most of the time both have gone by
+        if (r() < 0.8) await patch(`/api/graduation-rounds/${o.id}`, { registrationClosesOn: '2020-03-31', ceremonyAt: PAST })
+        return closeRound(o.id) }],
+      [6, 'close-round', async () => { const o = await openRound(); if (!o) return; return closeRound(o.id) }],
+      // Koreksi kehadiran on a student of a closed gelombang, mostly the latest (an earlier one is refused): mostly a flip of
+      // Hadir or Tidak hadir, now and then anything
+      [4, 'koreksi', async () => {
+        const entries = await q(sql`select e.round_id, w.record_id, e.outcome, g.closed_at = (select max(closed_at) from graduation_rounds) as latest
+          from wisuda_entries e join graduation_rounds g on g.id = e.round_id and g.closed_at is not null join wisuda_status w on w.student_profile_id = e.student_profile_id`)
+        const e = pick(r() < 0.8 ? entries.filter((x) => x.latest) : entries); if (!e) return
+        const hadir = r() < 0.8 ? e.outcome !== 'hadir' : r() < 0.5
+        return post(`/api/graduation-rounds/${e.round_id}/attendance-fix`, { id: e.record_id, hadir, reason: 'Koreksi' }) }],
+      // Hapus gelombang: refused once the ceremony has passed
+      [2, 'hapus-gelombang', async () => { const o = await openRound(); if (!o) return; return call(app, 'DELETE', `/api/graduation-rounds/${o.id}`, { cookie }) }],
       [5, 'alumni', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         const st = pick(['alumni', 'landbase', 'on_board', null])
         return post('/api/students/alumni-status', { target: { ids }, alumniStatus: st, workplace: st === 'landbase' || st === 'on_board' ? 'Hotel X' : null, since: st ? '2026-01-05' : null }) }],
@@ -225,6 +240,9 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     for (const s of await q(sql`select cp.status || coalesce('/' || w.word, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join wisuda_status w on w.student_profile_id = p.id`)) reached.add(s.k)
     if ((await q(sql`select 1 from student_profiles group by student_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
+    // Koreksi kehadiran's two ways out of the open gelombang question: joined it (to Tidak hadir) or left it (to Hadir)
+    for (const x of await q(sql`select distinct case when after ? 'joinedRoundId' then 'koreksi-joined' when after ? 'leftRoundId' then 'koreksi-left' else 'koreksi-' || (after->>'outcome') end as k
+      from audit_logs where action = 'graduation.attendance_fixed'`)) reached.add(x.k)
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
     if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')

@@ -1076,6 +1076,9 @@
               "receivedOn"
             ]
           },
+          "lunas": {
+            "type": "boolean"
+          },
           "sisa": {
             "type": [
               "integer",
@@ -1099,6 +1102,9 @@
               "id",
               "name"
             ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/WisudaOutcome"
           }
         },
         "required": [
@@ -1117,8 +1123,10 @@
           "waitingBecause",
           "lastRoundName",
           "laporan",
+          "lunas",
           "sisa",
-          "round"
+          "round",
+          "outcome"
         ]
       },
       "WisudaWord": {
@@ -1143,6 +1151,18 @@
           "tidak_ikut",
           "tidak_hadir",
           "belum_ada_gelombang",
+          null
+        ]
+      },
+      "WisudaOutcome": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "hadir",
+          "tidak_hadir",
+          "tidak_ikut",
           null
         ]
       },
@@ -1313,6 +1333,18 @@
           {
             "type": "object",
             "properties": {
+              "ceremonyAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "location": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "id": {
                 "type": "string"
               },
@@ -1323,49 +1355,74 @@
                 ]
               },
               "phase": {
-                "type": "string",
-                "enum": [
-                  "pendaftaran",
-                  "menunggu_wisuda",
-                  "selesai"
-                ]
+                "$ref": "#/components/schemas/RoundPhase"
               },
               "counts": {
                 "type": "object",
                 "properties": {
-                  "belumBayar": {
+                  "belum_bayar": {
                     "type": "integer"
                   },
-                  "belumLunas": {
+                  "belum_lunas": {
                     "type": "integer"
                   },
                   "terdaftar": {
                     "type": "integer"
                   },
-                  "tidakIkut": {
+                  "tidak_ikut": {
                     "type": "integer"
                   },
-                  "sudahDiwisuda": {
+                  "menunggu": {
+                    "type": "integer"
+                  },
+                  "sudah_diwisuda": {
+                    "type": "integer"
+                  },
+                  "batal": {
+                    "type": "integer"
+                  },
+                  "tidak_hadir": {
                     "type": "integer"
                   }
                 },
                 "required": [
-                  "belumBayar",
-                  "belumLunas",
+                  "belum_bayar",
+                  "belum_lunas",
                   "terdaftar",
-                  "tidakIkut",
-                  "sudahDiwisuda"
+                  "tidak_ikut",
+                  "menunggu",
+                  "sudah_diwisuda",
+                  "batal",
+                  "tidak_hadir"
+                ]
+              },
+              "kasirSyncedAt": {
+                "type": [
+                  "string",
+                  "null"
                 ]
               }
             },
             "required": [
+              "ceremonyAt",
+              "location",
               "id",
               "closedAt",
               "phase",
-              "counts"
+              "counts",
+              "kasirSyncedAt"
             ],
             "additionalProperties": false
           }
+        ]
+      },
+      "RoundPhase": {
+        "type": "string",
+        "enum": [
+          "pendaftaran_dibuka",
+          "pendaftaran_ditutup",
+          "upacara_lewat",
+          "selesai"
         ]
       },
       "RoundInput": {
@@ -1404,9 +1461,7 @@
         "required": [
           "name",
           "registrationClosesOn",
-          "paymentInstructions",
-          "ceremonyAt",
-          "location"
+          "paymentInstructions"
         ],
         "additionalProperties": false
       },
@@ -1429,51 +1484,203 @@
           }
         ]
       },
+      "RoundDeleted": {
+        "type": "object",
+        "properties": {
+          "returned": {
+            "type": "integer"
+          },
+          "tidakIkutDropped": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "returned",
+          "tidakIkutDropped"
+        ]
+      },
+      "AttendanceSheet": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceRow"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "hadir": {
+                "type": "integer"
+              },
+              "tidakHadir": {
+                "type": "integer"
+              },
+              "tidakIkut": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hadir",
+              "tidakHadir",
+              "tidakIkut"
+            ]
+          },
+          "alumni": {
+            "type": "integer"
+          },
+          "alumniBatal": {
+            "type": "integer"
+          },
+          "kasirSyncedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rows",
+          "counts",
+          "alumni",
+          "alumniBatal",
+          "kasirSyncedAt"
+        ]
+      },
+      "AttendanceRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "word": {
+            "$ref": "#/components/schemas/WisudaWord"
+          },
+          "preTicked": {
+            "type": "boolean"
+          },
+          "canAttend": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "bayar_setelah_upacara",
+              "gabung_setelah_upacara",
+              "belum_lunas",
+              "belum_bayar",
+              "tidak_ikut",
+              null
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sisa": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nim",
+          "name",
+          "word",
+          "preTicked",
+          "canAttend",
+          "note",
+          "reason",
+          "sisa"
+        ]
+      },
       "RoundCloseResult": {
         "type": "object",
         "properties": {
-          "graduated": {
+          "diwisuda": {
             "type": "integer"
           },
-          "carried": {
+          "tidakHadir": {
+            "type": "integer"
+          },
+          "menunggu": {
             "type": "integer"
           },
           "alumni": {
             "type": "integer"
+          },
+          "alumniBatal": {
+            "type": "integer"
+          },
+          "kasirSyncedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "graduated",
-          "carried",
-          "alumni"
+          "diwisuda",
+          "tidakHadir",
+          "menunggu",
+          "alumni",
+          "alumniBatal",
+          "kasirSyncedAt"
         ]
       },
-      "RoundClosePreview": {
+      "RoundCloseBody": {
         "type": "object",
         "properties": {
-          "terdaftar": {
-            "type": "integer"
-          },
-          "tidakIkut": {
-            "type": "integer"
-          },
-          "batal": {
-            "type": "integer"
-          },
-          "becomeAlumni": {
-            "type": "integer"
-          },
-          "keepAlumni": {
-            "type": "integer"
+          "hadir": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 2000
           }
         },
         "required": [
-          "terdaftar",
-          "tidakIkut",
-          "batal",
-          "becomeAlumni",
-          "keepAlumni"
-        ]
+          "hadir"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceFixBody": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hadir": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "id",
+          "hadir",
+          "reason"
+        ],
+        "additionalProperties": false
       },
       "JurusanPage": {
         "type": "object",
@@ -7601,6 +7808,51 @@
         }
       }
     },
+    "/api/graduation-candidates/waiting/export": {
+      "get": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Excel mahasiswa yang menunggu gelombang berikutnya, dengan alasannya",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/graduation-candidates/batal": {
       "get": {
         "tags": [
@@ -7870,7 +8122,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Tanggal upacara sebelum Pendaftaran tutup (CEREMONY_BEFORE_REGISTRATION)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7997,7 +8249,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Tanggal upacara sebelum Pendaftaran tutup (CEREMONY_BEFORE_REGISTRATION)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8057,6 +8309,89 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gelombang dihapus: returned mahasiswa kembali menunggu (tanda bayarnya tetap), tidakIkutDropped alasan Tidak ikut ikut terhapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundDeleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gelombang sudah ditutup (ROUND_CLOSED), atau upacaranya sudah lewat (ROUND_CEREMONY_PASSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/graduation-rounds/{id}/candidates": {
@@ -8082,7 +8417,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Mahasiswa di gelombang ini, urut NIM; gelombang yang sudah ditutup: semua yang pernah di dalamnya",
+            "description": "Mahasiswa di gelombang ini, urut NIM; gelombang yang sudah ditutup: semua yang pernah di dalamnya, dengan hasilnya (outcome)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8137,92 +8472,7 @@
         }
       }
     },
-    "/api/graduation-rounds/{id}/close": {
-      "post": {
-        "tags": [
-          "graduation"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Gelombang ditutup: Terdaftar menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RoundCloseResult"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Gelombang tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Gelombang sudah ditutup, atau belum bisa ditutup; details.pending (Belum bayar) dan details.unpaidTuition (Biaya kuliah belum lunas) berisi nama mahasiswanya",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/graduation-rounds/{id}/close-preview": {
+    "/api/graduation-rounds/{id}/attendance": {
       "get": {
         "tags": [
           "graduation"
@@ -8245,11 +8495,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Yang akan terjadi saat gelombang ditutup, sebelum dikonfirmasi",
+            "description": "Daftar hadir gelombang yang terbuka (kasir dibaca ulang dulu): siapa yang tercentang dari awal, siapa yang bisa ditandai hadir, dan berapa yang menjadi Alumni saat ditutup",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundClosePreview"
+                  "$ref": "#/components/schemas/AttendanceSheet"
                 }
               }
             }
@@ -8307,6 +8557,209 @@
         }
       }
     },
+    "/api/graduation-rounds/{id}/close": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundCloseBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Gelombang ditutup: yang hadir Sudah diwisuda, yang lain menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundCloseResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ada mahasiswa yang tidak bisa ditandai hadir (HADIR_NOT_ALLOWED; details.ids)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gelombang sudah ditutup, atau upacaranya belum berlangsung (CEREMONY_NOT_PASSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graduation-rounds/{id}/attendance-fix": {
+      "post": {
+        "tags": [
+          "graduation"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendanceFixBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Kehadiran satu mahasiswa dikoreksi"
+          },
+          "400": {
+            "description": "Koreksi ini tidak bisa (FIX_NOT_ALLOWED, BIAYA_KULIAH_BELUM_LUNAS, BELUM_BAYAR, BATAL_WISUDA)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gelombang tidak ditemukan, atau mahasiswa ini tidak ada di dalamnya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gelombang belum ditutup (ROUND_NOT_CLOSED), atau gelombang sesudahnya sudah ditutup (LATER_ROUND_CLOSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/graduation-rounds/{id}/export": {
       "get": {
         "tags": [
@@ -8332,7 +8785,7 @@
               "$ref": "#/components/schemas/WisudaWord"
             },
             "required": false,
-            "name": "status",
+            "name": "word",
             "in": "query"
           },
           {
@@ -8347,7 +8800,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama)",
+            "description": "Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama), dinamai wisuda-<gelombang>[-<status>].xlsx",
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {

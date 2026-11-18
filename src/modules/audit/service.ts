@@ -53,6 +53,9 @@ export type AuditAction =
   | 'graduation.round_created'
   | 'graduation.round_updated'
   | 'graduation.round_closed'
+  | 'graduation.round_deleted'
+  | 'graduation.attendance_recorded'
+  | 'graduation.attendance_fixed'
   | 'student.lulus'
   | 'student.lulus_undone'
   | 'student.alumni_updated'
@@ -113,13 +116,13 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 const HIDDEN: Record<string, readonly string[]> = {
   // outcome: what a laporan upload did, which says whether biaya kuliah was lunas
   student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', 'outcome'],
-  // The fee tick is a payment fact, and the reasons are private
-  wisuda_record: ['feePaidAt', 'tidakIkutReason', 'batalReason'],
+  // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's)
+  wisuda_record: ['feePaidAt', 'tidakIkutReason', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
 }
 // A wisuda word (Belum bayar, Biaya kuliah belum lunas, Terdaftar) is a payment fact too
-const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['status', 'search'] }
+const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
 
 export async function listAuditLogs(q: {
   action?: string

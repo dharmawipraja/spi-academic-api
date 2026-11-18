@@ -5,28 +5,42 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { AppError } from '../../lib/errors.ts'
-import { witaDate } from '../../lib/time.ts'
+import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { kasirSyncedAt } from '../kasir/service.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaStatus } from './schema.ts'
+import { WISUDA_WORDS } from './words.ts'
+import type { WisudaWord } from './words.ts'
 
+// The ceremony and its place may wait until staff know them (left out or null)
 export const RoundInput = z.object({
   name: z.string().trim().min(1).max(100),
   registrationClosesOn: z.iso.date(),
   paymentInstructions: z.string().trim().min(1).max(2000),
-  ceremonyAt: z.iso.datetime({ offset: true }).nullable(),
-  location: z.string().trim().min(1).max(200).nullable(),
+  ceremonyAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  location: z.string().trim().min(1).max(200).nullable().optional(),
 }).strict().openapi('RoundInput')
 export type RoundInput = z.infer<typeof RoundInput>
 
 const Count = z.number().int()
+// The phase decides the gelombang's sentence and main button (spec §6.3): Pendaftaran dibuka until Pendaftaran tutup
+// (a WITA day) has passed, Pendaftaran ditutup until the ceremony's moment, then Upacara sudah lewat until closed
+export const RoundPhase = z.enum(['pendaftaran_dibuka', 'pendaftaran_ditutup', 'upacara_lewat', 'selesai']).openapi('RoundPhase')
+// An open gelombang counts its students by word; a closed one what its entries ended as: Hadir as sudah_diwisuda, then
+// tidak_hadir and tidak_ikut
+const COUNT_KEYS = [...WISUDA_WORDS, 'tidak_hadir'] as const
+type CountKey = (typeof COUNT_KEYS)[number]
 export const RoundSummary = RoundInput.extend({
   id: z.string(),
+  ceremonyAt: z.string().nullable(),
+  location: z.string().nullable(),
   closedAt: z.string().nullable(),
-  phase: z.enum(['pendaftaran', 'menunggu_wisuda', 'selesai']),
-  // An open gelombang counts its students' words; a closed one what its entries ended as (Hadir is Sudah diwisuda)
-  counts: z.object({ belumBayar: Count, belumLunas: Count, terdaftar: Count, tidakIkut: Count, sudahDiwisuda: Count }),
+  phase: RoundPhase,
+  counts: z.object(Object.fromEntries(COUNT_KEYS.map((k) => [k, Count])) as Record<CountKey, typeof Count>),
+  // When the payment figures were last read from kasir (null until the first sync since the API started)
+  kasirSyncedAt: z.string().nullable(),
 }).openapi('RoundSummary')
 export type RoundSummary = z.infer<typeof RoundSummary>
 
@@ -38,6 +52,13 @@ const notFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda ti
 const stillOpen = () => new AppError(409, 'ROUND_STILL_OPEN', 'Masih ada gelombang yang belum ditutup')
 const closedRound = () => new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup: hanya nama, waktu dan tempat upacaranya yang masih bisa diubah')
 const nameTaken = () => new AppError(409, 'ROUND_NAME_TAKEN', 'Nama gelombang sudah dipakai')
+
+// The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3)
+function assertCeremonyAfterRegistration(r: { registrationClosesOn: string; ceremonyAt?: string | null }) {
+  if (r.ceremonyAt && witaDate(new Date(r.ceremonyAt)) < r.registrationClosesOn) {
+    throw new AppError(400, 'CEREMONY_BEFORE_REGISTRATION', `Tanggal upacara harus pada atau setelah Pendaftaran tutup (${formatTanggal(r.registrationClosesOn)}).`)
+  }
+}
 
 const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
@@ -54,18 +75,22 @@ export const lockRounds = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact
 export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> =>
   (await tx.select().from(graduationRounds).where(isNull(graduationRounds.closedAt)))[0]
 
-// Students waiting for the next gelombang join this one at `now` (a JavaScript moment, like every wisuda moment): every
-// one, or with `laporanBy` those whose laporan came in on or before that day. Returns how many joined.
-async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy?: string): Promise<number> {
+// Students waiting for the next gelombang whose laporan came in on or before `laporanBy` (its Pendaftaran tutup) join it
+// at `now` (a JavaScript moment, like every wisuda moment): the one rule a Lulus joins by (joinableRound). Nobody leaves.
+// Returns how many joined.
+async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: string): Promise<number> {
   const waiting = await tx.select({ id: wisudaStatus.studentProfileId }).from(wisudaStatus)
-    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
-    .where(and(eq(wisudaStatus.word, 'menunggu'), laporanBy ? lte(latestMagang.laporanReceivedOn, laporanBy) : undefined))
+    .innerJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
+    .where(and(eq(wisudaStatus.word, 'menunggu'), lte(latestMagang.laporanReceivedOn, laporanBy)))
   if (waiting.length) await tx.insert(wisudaEntries).values(waiting.map((w) => ({ roundId, studentProfileId: w.id, joinedAt: now })))
   return waiting.length
 }
 
-const phaseOf = (r: Round, now: Date): RoundSummary['phase'] =>
-  r.closedAt ? 'selesai' : witaDate(now) > r.registrationClosesOn ? 'menunggu_wisuda' : 'pendaftaran'
+const phaseOf = (r: Round, now: Date): RoundSummary['phase'] => {
+  if (r.closedAt) return 'selesai'
+  if (r.ceremonyAt && r.ceremonyAt.getTime() <= now.getTime()) return 'upacara_lewat'
+  return witaDate(now) > r.registrationClosesOn ? 'pendaftaran_ditutup' : 'pendaftaran_dibuka'
+}
 
 async function summaries(where: SQL | undefined, now: Date, tx: DbOrTx): Promise<RoundSummary[]> {
   const rounds = await tx.select().from(graduationRounds).where(where).orderBy(sql`${graduationRounds.closedAt} is null desc`, desc(graduationRounds.registrationClosesOn))
@@ -76,9 +101,14 @@ async function summaries(where: SQL | undefined, now: Date, tx: DbOrTx): Promise
   const ended = await tx
     .select({ roundId: wisudaEntries.roundId, outcome: wisudaEntries.outcome, n: sql<number>`count(*)`.mapWith(Number) })
     .from(wisudaEntries).where(isNotNull(wisudaEntries.outcome)).groupBy(wisudaEntries.roundId, wisudaEntries.outcome)
+  const syncedAt = kasirSyncedAt()?.toISOString() ?? null
   return rounds.map((r) => {
-    const word = (w: string) => live.find((c) => c.roundId === r.id && c.word === w)?.n ?? 0
-    const result = (outcome: 'hadir' | 'tidak_ikut') => ended.find((e) => e.roundId === r.id && e.outcome === outcome)?.n ?? 0
+    const counts = Object.fromEntries(COUNT_KEYS.map((k) => [k, 0])) as Record<CountKey, number>
+    if (r.closedAt) {
+      for (const e of ended) if (e.roundId === r.id) counts[e.outcome === 'hadir' ? 'sudah_diwisuda' : e.outcome!] = e.n
+    } else {
+      for (const c of live) if (c.roundId === r.id) counts[c.word as WisudaWord] = c.n
+    }
     return {
       id: r.id,
       name: r.name,
@@ -88,9 +118,8 @@ async function summaries(where: SQL | undefined, now: Date, tx: DbOrTx): Promise
       location: r.location,
       closedAt: r.closedAt?.toISOString() ?? null,
       phase: phaseOf(r, now),
-      counts: r.closedAt
-        ? { belumBayar: 0, belumLunas: 0, terdaftar: 0, tidakIkut: result('tidak_ikut'), sudahDiwisuda: result('hadir') }
-        : { belumBayar: word('belum_bayar'), belumLunas: word('belum_lunas'), terdaftar: word('terdaftar'), tidakIkut: word('tidak_ikut'), sudahDiwisuda: 0 },
+      counts,
+      kasirSyncedAt: syncedAt,
     }
   })
 }
@@ -106,17 +135,21 @@ export async function listRounds(now = new Date()): Promise<z.infer<typeof Round
   return { rounds, waiting }
 }
 
-/** Opens a round and brings in everyone waiting for one. Only when every other round is closed. */
+/**
+ * Opens a round, only when every other round is closed, and brings in the waiting students whose laporan came in by its
+ * Pendaftaran tutup: with a day still to come that is everyone waiting (G-17).
+ */
 export async function createRound(input: RoundInput, actor: Actor): Promise<RoundSummary> {
+  assertCeremonyAfterRegistration(input)
   try {
     return await db.transaction(async (tx) => {
       await lockRounds(tx)
       if (await currentRound(tx)) throw stillOpen()
       const [round] = await tx
         .insert(graduationRounds)
-        .values({ ...input, ceremonyAt: input.ceremonyAt ? new Date(input.ceremonyAt) : null })
+        .values({ ...input, ceremonyAt: input.ceremonyAt ? new Date(input.ceremonyAt) : null, location: input.location ?? null })
         .returning({ id: graduationRounds.id })
-      await takeWaiting(tx, round.id, new Date())
+      await takeWaiting(tx, round.id, new Date(), input.registrationClosesOn)
       await recordAudit({ actorId: actor.id, action: 'graduation.round_created', entityType: 'graduation_round', entityId: round.id, after: input, ip: actor.ip }, tx)
       return (await summaryOf(round.id, tx))!
     })
@@ -135,7 +168,7 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       await lockRounds(tx)
       const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
       if (!round) throw notFound()
-      const current: RoundInput = { name: round.name, registrationClosesOn: round.registrationClosesOn, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
+      const current = { name: round.name, registrationClosesOn: round.registrationClosesOn, paymentInstructions: round.paymentInstructions, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, location: round.location }
       // The ceremony time compares as a moment, so the same time written with another offset isn't an edit
       const same = (k: keyof RoundInput) =>
         k === 'ceremonyAt' ? (patch.ceremonyAt ? new Date(patch.ceremonyAt).getTime() : null) === (current.ceremonyAt ? new Date(current.ceremonyAt).getTime() : null) : patch[k] === current[k]
@@ -145,13 +178,14 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       let joined = 0
       if (keys.length) {
         const next = { ...current, ...patch }
+        // Checked on the pair as it will be, so one request can move both
+        assertCeremonyAfterRegistration(next)
         await tx
           .update(graduationRounds)
           .set({ ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('ceremonyAt') ? { ceremonyAt: next.ceremonyAt ? new Date(next.ceremonyAt) : null } : {}), updatedAt: new Date() })
           .where(eq(graduationRounds.id, id))
-        // While a round is open, everyone waiting became Lulus after its old Pendaftaran tutup (carry-overs joined when it
-        // opened). The new day takes in those whose laporan came in by it, as if they had been on time (spec §6.3), even
-        // when that day has passed.
+        // While a round is open, everyone waiting has a laporan after its old Pendaftaran tutup. The new day takes in those
+        // whose laporan came in by it, as if they had been on time (spec §6.3), even when that day has passed.
         if (keys.includes('registrationClosesOn')) {
           joined = await takeWaiting(tx, id, new Date(), next.registrationClosesOn)
         }
@@ -164,4 +198,28 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
   } catch (err) {
     throw mapPgError(err)
   }
+}
+
+export const RoundDeleted = z.object({ returned: z.number().int(), tidakIkutDropped: z.number().int() }).openapi('RoundDeleted')
+
+/**
+ * Hapus gelombang (spec §6.3, G-16), only while it is open and before its ceremony: everyone in it goes back to waiting.
+ * Fee ticks live on the wisuda record, so none is lost; the Tidak ikut reasons recorded in it are dropped (their own audit
+ * rows keep them). The answer counts both, as the confirm did.
+ */
+export async function deleteRound(id: string, actor: Actor, now = new Date()): Promise<z.infer<typeof RoundDeleted>> {
+  return db.transaction(async (tx) => {
+    await lockRounds(tx)
+    const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
+    if (!round) throw notFound()
+    if (round.closedAt) throw new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup, jadi tidak bisa dihapus. Hasilnya diubah satu per satu lewat Koreksi kehadiran.')
+    if (round.ceremonyAt && round.ceremonyAt.getTime() <= now.getTime()) {
+      throw new AppError(409, 'ROUND_CEREMONY_PASSED', `Upacara ${round.name} sudah lewat (${formatTanggal(witaDate(round.ceremonyAt))}), jadi gelombangnya tidak bisa dihapus. Catat kehadiran dan tutup gelombangnya.`)
+    }
+    const entries = await tx.delete(wisudaEntries).where(eq(wisudaEntries.roundId, id)).returning({ tidakIkutReason: wisudaEntries.tidakIkutReason })
+    await tx.delete(graduationRounds).where(eq(graduationRounds.id, id))
+    const result = { returned: entries.length, tidakIkutDropped: entries.filter((e) => e.tidakIkutReason !== null).length }
+    await recordAudit({ actorId: actor.id, action: 'graduation.round_deleted', entityType: 'graduation_round', entityId: id, before: { name: round.name, registrationClosesOn: round.registrationClosesOn, ...result }, ip: actor.ip }, tx)
+    return result
+  })
 }

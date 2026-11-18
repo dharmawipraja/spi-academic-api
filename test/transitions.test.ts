@@ -114,24 +114,44 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'naik_d2_cuti') await patchD2({ status: 'cuti', statusReason: 'Sakit' }, 'cuti D2')
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx
 
-  // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang
-  const round = await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: state === 'round_future_ceremony' ? FUTURE : PAST })
+  // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang (lulus_after_tutup: after
+  // its Pendaftaran tutup, so waiting)
+  const afterTutup = state === 'lulus_after_tutup'
+  const round = await makeRound({ registrationClosesOn: afterTutup ? '2026-01-05' : '2099-03-31', ceremonyAt: state === 'round_future_ceremony' || afterTutup ? FUTURE : PAST })
   ctx.roundId = round.id
   await ok(upload(staf, s.profileId), 'upload')
   ctx.candidateId = (await q(sql`select id from wisuda_records where student_profile_id = ${s.profileId}`))[0].id as string
   const act = (action: string, extra: object = {}) => ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action, ids: [ctx.candidateId], ...extra } }), action)
-  if (['lulus_terdaftar', 'lulus_batal_paid', 'lulus_menunggu_paid', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_belum_lunas', 'round_belum_lunas'].includes(state)) await act('tandai_bayar')
+  const tidakHadir = state.startsWith('lulus_tidak_hadir')
+  const closedBelumLunas = state.startsWith('lulus_closed_belum_lunas')
+  const closedHadir = state === 'lulus_closed_round' || state === 'lulus_closed_round_reopened'
+  if (['lulus_terdaftar', 'lulus_batal_paid', 'lulus_menunggu_paid', 'round_future_ceremony', 'round_ready', 'lulus_belum_lunas', 'round_belum_lunas'].includes(state) || closedHadir || tidakHadir || closedBelumLunas) await act('tandai_bayar')
   // Kasir corrects the amounts after Lulus, which leaves biaya kuliah owing again
-  if (state === 'lulus_belum_lunas' || state === 'round_belum_lunas' || state === 'lulus_kasir_unpaid') {
+  if (state === 'lulus_belum_lunas' || state === 'round_belum_lunas' || state === 'lulus_kasir_unpaid' || closedBelumLunas) {
     fakeKasir.configured = true
     fakeKasir.accounts = [{ nim: base.nim, name: 'Test User', totalFee: 1000, paidAmount: 500 }]
     if (!(await syncKasir())) throw new Error('setting up "koreksi bayar": the kasir sync failed')
   }
   const waits = state === 'lulus_menunggu' || state === 'lulus_menunggu_paid' || state === 'lulus_batal_reopened'
   if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut' || waits) await act('tidak_ikut', { reason: 'Kerja' })
-  if (state === 'lulus_batal' || state === 'lulus_batal_paid') await act('batal', { reason: 'Salah unggah' })
+  if (state === 'lulus_batal' || state === 'lulus_batal_paid' || state === 'lulus_batal_closed') await act('batal', { reason: 'Salah unggah' })
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
-  if (state === 'lulus_closed_round' || waits) await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
+  // Catat kehadiran dan tutup: Hadir for closedHadir, everyone else as closing decides
+  const tutup = (roundId: string, hadir: string[]) => ok(call(app, 'POST', `/api/graduation-rounds/${roundId}/close`, { cookie: staf, json: { hadir } }), 'tutup')
+  if (closedHadir || waits || tidakHadir || closedBelumLunas || state === 'lulus_batal_closed') await tutup(round.id, closedHadir ? [ctx.candidateId] : [])
+  // After closing: kasir shows lunas (Koreksi reads it fresh), the tick removed, Batal wisuda
+  if (state === 'lulus_closed_belum_lunas_paid') fakeKasir.accounts = [{ nim: base.nim, name: 'Test User', totalFee: 1000, paidAmount: 1000 }]
+  if (state === 'lulus_tidak_hadir_unpaid') await act('hapus_tanda_bayar')
+  if (state === 'lulus_tidak_hadir_batal') await act('batal', { reason: 'Pindah kota' })
+  const openNext = async () => (await (await ok(call(app, 'POST', '/api/graduation-rounds', { cookie: staf, json: { name: 'Gelombang Berikutnya', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: null, location: null } }), 'buka gelombang')).json()).id as string
+  // A next gelombang opens (taking the waiting student in), and for later_closed its ceremony passes and it closes too;
+  // ctx.roundId stays the first, whose attendance Koreksi corrects
+  if (state === 'lulus_closed_round_reopened') await openNext()
+  if (state === 'lulus_tidak_hadir_later_closed') {
+    const next = await openNext()
+    await ok(call(app, 'PATCH', `/api/graduation-rounds/${next}`, { cookie: staf, json: { registrationClosesOn: '2026-01-05', ceremonyAt: PAST } }), 'upacara lewat')
+    await tutup(next, [])
+  }
   // Batal while waiting, then a gelombang opened through the API, which takes in those waiting but not a Batal student
   if (state === 'lulus_batal_reopened') {
     await act('batal', { reason: 'Salah klik' })
@@ -176,12 +196,17 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
     case 'urungkan_lulus': return post('/api/magang/lulus/undo', { studentProfileId: c.profileId })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [a.stale ? crypto.randomUUID() : c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
-    // The audit row the latest wisuda action on the student returned
+    // The audit row the latest wisuda action on the student returned (closing and Koreksi kehadiran have no Urungkan)
     case 'urungkan_wisuda': {
-      const [log] = await q(sql`select id from audit_logs where entity_type = 'wisuda_record' and entity_id = ${c.candidateId!} order by id desc limit 1`)
+      const [log] = await q(sql`select id from audit_logs where entity_type = 'wisuda_record' and entity_id = ${c.candidateId!}
+        and action not in ('graduation.attendance_recorded', 'graduation.attendance_fixed') order by id desc limit 1`)
       return post('/api/graduation-candidates/undo', { auditIds: [String(log.id)] })
     }
-    case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`)
+    case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`, { hadir: a.hadir ? [c.candidateId] : [] })
+    case 'koreksi': return post(`/api/graduation-rounds/${c.roundId}/attendance-fix`, { id: a.stale ? crypto.randomUUID() : c.candidateId, hadir: a.hadir, reason: 'Koreksi uji' })
+    case 'hapus_gelombang': return call(app, 'DELETE', `/api/graduation-rounds/${c.roundId}`, { cookie: c.staf })
+    case 'buka_gelombang': return post('/api/graduation-rounds', { name: 'Gelombang Uji', registrationClosesOn: a.tutup === 'past' ? '2026-01-05' : '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: null, location: null })
+    case 'ubah_gelombang': return call(app, 'PATCH', `/api/graduation-rounds/${c.roundId}`, { cookie: c.staf, json: a.change === 'tutup_later' ? { registrationClosesOn: '2099-03-31' } : { ceremonyAt: '2026-01-01T02:00:00.000Z' } })
     case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : '2026-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
     case 'lanjut_program': return lanjut(c.staf, c.profileId, a.level, a.jurusan)
     // The newer entry; a row whose state has none (a first entry) runs on its own entry, which is the 'no previous' case

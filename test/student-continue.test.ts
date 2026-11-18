@@ -264,8 +264,8 @@ test('a Total bayar raised for the next program does not hold back the finished 
   expect((await db.select().from(students).where(eq(students.id, s.studentId)))[0]).toMatchObject({ totalFee: 3000, outstandingBalance: 2000 })
   const wordOf = async () => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, c.id)))[0].word
   expect(await wordOf()).toBe('terdaftar')
-  const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie })
-  expect([close.status, (await close.json()).graduated]).toEqual([200, 1])
+  const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie, json: { hadir: [c.id] } })
+  expect([close.status, (await close.json()).diwisuda]).toEqual([200, 1])
   expect(await wordOf()).toBe('sudah_diwisuda')
 })
 

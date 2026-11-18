@@ -115,11 +115,21 @@ test('wisuda rows in the listing leave out the reasons, the fee tick and the lap
   expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ tidakIkutReason: 'Hamil' })
 })
 
-test('a Wisuda download row leaves out its status filter and search, which together would tell who has not paid', async () => {
+test('a Wisuda download row leaves out its word filter and search, which together would tell who has not paid', async () => {
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const id = crypto.randomUUID()
-  await recordAudit({ actorId: null, action: 'graduation.exported', entityType: 'graduation_round', entityId: id, after: { count: 1, filter: { status: 'belum_bayar', search: '24FBS1001' } }, ip: null })
+  await recordAudit({ actorId: null, action: 'graduation.exported', entityType: 'graduation_round', entityId: id, after: { count: 1, filter: { word: 'belum_bayar', search: '24FBS1001' } }, ip: null })
   await recordAudit({ actorId: null, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before: { name: 'G1' }, after: { name: 'G2' }, ip: null })
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
   expect(page.items.map((i: { after: unknown }) => i.after)).toEqual([{ name: 'G2' }, { count: 1, filter: {} }])
+})
+
+test('a Koreksi kehadiran row leaves out its reason and the Tidak ikut reason', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const id = crypto.randomUUID()
+  const roundId = crypto.randomUUID()
+  await recordAudit({ actorId: null, action: 'graduation.attendance_fixed', entityType: 'wisuda_record', entityId: id,
+    before: { roundId, outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas' }, after: { roundId, outcome: 'hadir', tidakIkutReason: null, reason: 'Kasir terlambat' }, ip: null })
+  const [item] = (await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()).items
+  expect([item.before, item.after]).toEqual([{ roundId, outcome: 'tidak_ikut' }, { roundId, outcome: 'hadir' }])
 })
