@@ -120,17 +120,23 @@ async function build(state: State): Promise<Ctx> {
   await ok(upload(staf, s.profileId), 'upload')
   ctx.candidateId = (await q(sql`select id from wisuda_records where student_profile_id = ${s.profileId}`))[0].id as string
   const act = (action: string, extra: object = {}) => ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action, ids: [ctx.candidateId], ...extra } }), action)
-  if (['lulus_terdaftar', 'lulus_batal_paid', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_belum_lunas', 'round_belum_lunas'].includes(state)) await act('tandai_bayar')
+  if (['lulus_terdaftar', 'lulus_batal_paid', 'lulus_menunggu_paid', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_belum_lunas', 'round_belum_lunas'].includes(state)) await act('tandai_bayar')
   // Kasir corrects the amounts after Lulus, which leaves biaya kuliah owing again
   if (state === 'lulus_belum_lunas' || state === 'round_belum_lunas' || state === 'lulus_kasir_unpaid') {
     fakeKasir.configured = true
     fakeKasir.accounts = [{ nim: base.nim, name: 'Test User', totalFee: 1000, paidAmount: 500 }]
     if (!(await syncKasir())) throw new Error('setting up "koreksi bayar": the kasir sync failed')
   }
-  if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut' || state === 'lulus_menunggu') await act('tidak_ikut', { reason: 'Kerja' })
+  const waits = state === 'lulus_menunggu' || state === 'lulus_menunggu_paid' || state === 'lulus_batal_reopened'
+  if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut' || waits) await act('tidak_ikut', { reason: 'Kerja' })
   if (state === 'lulus_batal' || state === 'lulus_batal_paid') await act('batal', { reason: 'Salah unggah' })
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
-  if (state === 'lulus_closed_round' || state === 'lulus_menunggu') await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
+  if (state === 'lulus_closed_round' || waits) await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
+  // Batal while waiting, then a gelombang opened through the API, which takes in those waiting but not a Batal student
+  if (state === 'lulus_batal_reopened') {
+    await act('batal', { reason: 'Salah klik' })
+    ctx.roundId = (await (await ok(call(app, 'POST', '/api/graduation-rounds', { cookie: staf, json: { name: 'Gelombang Baru', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: FUTURE, location: null } }), 'buka gelombang')).json()).id
+  }
   if (state === 'lulus_continued') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (state === 'lulus_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state === 'lulus_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
@@ -169,7 +175,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
     case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
     case 'urungkan_lulus': return post('/api/magang/lulus/undo', { studentProfileId: c.profileId })
-    case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
+    case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [a.stale ? crypto.randomUUID() : c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
     // The audit row the latest wisuda action on the student returned
     case 'urungkan_wisuda': {
       const [log] = await q(sql`select id from audit_logs where entity_type = 'wisuda_record' and entity_id = ${c.candidateId!} order by id desc limit 1`)

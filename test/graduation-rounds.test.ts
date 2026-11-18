@@ -94,7 +94,7 @@ test('moving Pendaftaran tutup later brings in students whose laporan came after
   const actor = { id: staff.id, ip: null }
   const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))
   expect(late.outcome).toBe('lulus_menunggu')
-  // A new Pendaftaran tutup that has also passed changes nothing
+  // A new Pendaftaran tutup before the laporan day changes nothing
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
   expect((await db.select().from(wisudaStatus))[0].roundId).toBeNull()
   // Staff are told how many came in, and the audit row keeps the count
@@ -102,6 +102,16 @@ test('moving Pendaftaran tutup later brings in students whose laporan came after
   expect((await db.select().from(wisudaStatus))[0].roundId).toBe(round.id)
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))
   expect(logs.map((l) => (l.after as { joined?: number }).joined).sort()).toEqual([0, 1])
+})
+
+test('a new Pendaftaran tutup that has passed still takes in those whose laporan came in by it', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-03-31' })
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  const actor = { id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null }
+  expect((await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))).outcome).toBe('lulus_menunggu')
+  // On 20 Apr staff set Pendaftaran tutup to 5 Apr: the laporan of 2 Apr was on time after all
+  expect((await updateRound(round.id, { registrationClosesOn: '2026-04-05' }, actor, new Date('2026-04-20T02:00:00Z'))).joined).toBe(1)
+  expect((await db.select().from(wisudaStatus))[0]).toMatchObject({ roundId: round.id, word: 'belum_bayar' })
 })
 
 test('the same ceremony time written another way is not an edit', async () => {

@@ -5,11 +5,13 @@ import { expect, test } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { checkData } from '../src/db/invariants.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { missingOf, tuitionLunas, wisudaStatus } from '../src/modules/graduation/words.ts'
 import { students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -45,11 +47,15 @@ const ok = async (res: Response) => {
 }
 const act = (json: object) => post('/api/graduation-candidates/actions', json)
 // Opened through the API, so it takes in everyone waiting
-const open = async (name: string) => {
-  const res = await post('/api/graduation-rounds', { name, paymentInstructions: 'Bayar', location: null, ...OPEN })
+const open = async (name: string, over: object = {}) => {
+  const res = await post('/api/graduation-rounds', { name, paymentInstructions: 'Bayar', location: null, ...OPEN, ...over })
   expect(res.status, await res.clone().text()).toBe(201)
   return (await res.json()) as { id: string }
 }
+const moveTutup = async (roundId: string, registrationClosesOn: string) =>
+  expect((await call(app, 'PATCH', `/api/graduation-rounds/${roundId}`, { cookie: await cookieFor(app), json: { registrationClosesOn } })).status).toBe(200)
+const YESTERDAY = witaDate(new Date(Date.now() - 86_400_000))
+const brokenRules = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const undo = (auditIds: string[]) => post('/api/graduation-candidates/undo', { auditIds })
 const close = (roundId: string) => post(`/api/graduation-rounds/${roundId}/close`)
 const statusOf = async (profileId: string) => (await db.select().from(wisudaStatus).where(eq(wisudaStatus.studentProfileId, profileId)))[0]
@@ -140,15 +146,15 @@ test('not in the open gelombang is menunggu, with why', async () => {
   ])
   expect((await ok(await act({ action: 'hapus_tanda_bayar', ids: [early.id] }))).changed).toBe(1)
 
-  // A laporan after the open gelombang's Pendaftaran tutup waits for the next one
-  const second = await makeRound({ name: 'Gelombang 2 · 2026', registrationClosesOn: '2026-01-31' })
+  // A laporan after the open gelombang's Pendaftaran tutup waits for the next one (opening it took in those waiting)
+  const second = await open('Gelombang 2 · 2026', { registrationClosesOn: '2026-01-31' })
+  expect((await statusOf(early.profileId)).roundId).toBe(second.id)
   const tooLate = await lulus()
   expect(await statusOf(tooLate.profileId)).toMatchObject({ word: 'menunggu', roundId: null, waitingBecause: 'lulus_setelah_tutup', lastRoundName: null })
   // Tidak hadir at a closed gelombang (written as facts: attendance closing is the next task's)
   const away = await makeStudent({ nim: '24FBS9001', jurusan: 'FBS', level: 'd1' })
   await makeCandidate({ profileId: away.profileId, roundId: first.id, outcome: 'tidak_hadir' })
   expect(await statusOf(away.profileId)).toMatchObject({ word: 'menunggu', waitingBecause: 'tidak_hadir', lastRoundName: 'Gelombang 1 · 2026', tidakIkutReason: null })
-  expect(second.id).not.toBe(first.id)
 })
 
 test('hadir at a closed gelombang is sudah_diwisuda', async () => {
@@ -277,6 +283,30 @@ test('Urungkan of Batal wisuda puts the student back in the gelombang, unless it
   expect((await statusOf(s.profileId)).word).toBe('batal')
 })
 
+test('Urungkan of Batal wisuda for a waiting student joins the gelombang that passed them over meanwhile', async () => {
+  // Waiting with no gelombang open, then Batal; a gelombang opens, which doesn't take a Batal student; then Urungkan
+  const s = await lulus()
+  const out = await ok(await act({ action: 'batal', ids: [s.id], reason: 'Salah klik' }))
+  const g = await open('Gelombang 1 · 2027')
+  expect((await statusOf(s.profileId)).word).toBe('batal')
+  expect(await ok(await undo(out.undo))).toEqual({ changed: 1, changedIds: [s.id], undo: [], skipped: [] })
+  expect(await statusOf(s.profileId)).toMatchObject({ word: 'belum_bayar', roundId: g.id })
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.urungkan'))
+  expect(log.after).toEqual({ roundId: g.id, batalReason: null, batalAt: null, joinedAt: expect.any(String), undoes: out.undo[0] })
+
+  // Waiting because the laporan came after Pendaftaran tutup, then Batal; Pendaftaran tutup moves past the laporan day
+  // (taking in those waiting, not a Batal student); then Urungkan
+  await moveTutup(g.id, YESTERDAY)
+  const late = await lulus()
+  expect((await statusOf(late.profileId)).waitingBecause).toBe('lulus_setelah_tutup')
+  const again = await ok(await act({ action: 'batal', ids: [late.id], reason: 'Salah klik' }))
+  await moveTutup(g.id, '2099-03-31')
+  expect((await statusOf(late.profileId)).word).toBe('batal')
+  await ok(await undo(again.undo))
+  expect(await statusOf(late.profileId)).toMatchObject({ word: 'belum_bayar', roundId: g.id })
+  expect(await brokenRules()).toEqual([])
+})
+
 test('a second Batal wisuda changes nothing', async () => {
   await makeRound(OPEN)
   const s = await lulus({ name: 'Fajar' })
@@ -291,13 +321,13 @@ test('a second Batal wisuda changes nothing', async () => {
 })
 
 test('the Mahasiswa filter, the gelombang list and the portal give the same word for the same student', async () => {
-  // Gelombang 1 has closed with one student there; one waits with no gelombang open; then Gelombang 2 opens with the rest
+  // Gelombang 1 has closed with one student there; Gelombang 2 opens with the rest, and once its Pendaftaran tutup is
+  // past, one more Lulus waits for the next
   const g1 = await makeRound({ ...OPEN, name: 'Gelombang 1 · 2026' })
   const diwisuda = await lulus()
   await ok(await act({ action: 'tandai_bayar', ids: [diwisuda.id] }))
   expect((await close(g1.id)).status).toBe(200)
-  const menunggu = await lulus()
-  const g2 = await makeRound({ ...OPEN, name: 'Gelombang 1 · 2027' })
+  const g2 = await open('Gelombang 1 · 2027')
   const belumBayar = await lulus()
   const belumLunas = await lulus()
   const terdaftar = await lulus()
@@ -307,6 +337,9 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   await owe(belumLunas.studentId, 500_000)
   await ok(await act({ action: 'tidak_ikut', ids: [tidakIkut.id], reason: 'Kerja' }))
   await ok(await act({ action: 'batal', ids: [batal.id], reason: 'Pindah ke luar negeri' }))
+  await moveTutup(g2.id, YESTERDAY)
+  const menunggu = await lulus()
+  expect(await brokenRules()).toEqual([])
   const want = new Map([
     [belumBayar, 'belum_bayar'], [belumLunas, 'belum_lunas'], [terdaftar, 'terdaftar'], [tidakIkut, 'tidak_ikut'],
     [menunggu, 'menunggu'], [diwisuda, 'sudah_diwisuda'], [batal, 'batal'],
@@ -346,4 +379,5 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ word: 'terdaftar', roundName: 'Gelombang 1 · 2027', waitingBecause: null, feePaid: true, lulusVia: 'unggah' })
   expect((await get(`/api/students/${diwisuda.profileId}`)).graduation).toMatchObject({ word: 'sudah_diwisuda', roundName: 'Gelombang 1 · 2026' })
   expect((await get(`/api/students/${menunggu.profileId}`)).graduation).toMatchObject({ word: 'menunggu', roundName: null, waitingBecause: 'lulus_setelah_tutup' })
-})
+  // Eight uploads, seven student logins and some thirty staff requests, each signing a staff user in (argon2)
+}, 30_000)

@@ -79,6 +79,21 @@ test('Ikutkan gelombang ini and Ikutkan wisuda lagi fit only their own state', a
   }
 })
 
+test('a tick on a ticked student, or Hapus tanda bayar with no tick, changes nothing and says so', async () => {
+  const round = await makeRound(OPEN)
+  const paid = await candidate({ roundId: round.id, name: 'Hana', feePaid: true })
+  const unpaid = await candidate({ roundId: round.id, name: 'Iwan' })
+  expect(await (await act({ action: 'tandai_bayar', ids: [paid.id] })).json()).toEqual({
+    changed: 0, changedIds: [], undo: [],
+    skipped: [{ id: paid.id, nim: paid.nim, name: 'Hana', reason: 'SUDAH_BAYAR', message: 'Biaya wisudanya sudah ditandai dibayar. Tidak ada yang diubah.' }],
+  })
+  expect(await (await act({ action: 'hapus_tanda_bayar', ids: [unpaid.id] })).json()).toEqual({
+    changed: 0, changedIds: [], undo: [],
+    skipped: [{ id: unpaid.id, nim: unpaid.nim, name: 'Iwan', reason: 'BELUM_BAYAR', message: 'Biaya wisudanya belum ditandai dibayar. Tidak ada yang diubah.' }],
+  })
+  expect([await wordOf(paid.id), await wordOf(unpaid.id)]).toEqual(['terdaftar', 'belum_bayar'])
+})
+
 test('only Staf Akademik may act or undo', async () => {
   const round = await makeRound(OPEN)
   const c = await candidate({ roundId: round.id })

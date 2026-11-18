@@ -184,7 +184,8 @@ const ACTION_AUDITS = WISUDA_ACTIONS.map((a) => `graduation.${a}`)
 /**
  * Urungkan of wisuda actions, by the audit rows they returned, newest first: each student's row goes back to `before`
  * only while what the step changed still equals its `after`, and a gelombang it puts them back in is still open.
- * Otherwise the student is skipped (LANGKAH_BERUBAH). Only a wisuda action's own row is taken.
+ * Otherwise the student is skipped (LANGKAH_BERUBAH). Only a wisuda action's own row is taken. A student back from Batal
+ * wisuda who was waiting joins the open gelombang their laporan day allows.
  */
 export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor): Promise<ActionResult> {
   return db.transaction(async (tx) => {
@@ -209,6 +210,12 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       if (!same || (to.roundId && to.roundId !== from.roundId && to.roundId !== open?.id)) {
         result.skipped.push(skipOf(r, 'LANGKAH_BERUBAH', BERUBAH))
         continue
+      }
+      // Back from Batal wisuda with no gelombang to go back to: they join as a fresh Lulus would, by the laporan day, so a
+      // gelombang opened or moved later since (which passed them over) takes them in
+      if (from.batalAt && !to.batalAt && !to.roundId) {
+        const round = await joinableRound(tx, r.laporanReceivedOn!)
+        if (round) Object.assign(to, { roundId: round.id, joinedAt: new Date().toISOString() })
       }
       await write(tx, r, from, to)
       const [before, restored] = changes(from, to)

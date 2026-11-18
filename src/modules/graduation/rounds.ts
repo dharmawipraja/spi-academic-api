@@ -1,4 +1,4 @@
-import { desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -8,6 +8,7 @@ import { AppError } from '../../lib/errors.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { latestMagang } from '../magang/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaStatus } from './schema.ts'
 
 export const RoundInput = z.object({
@@ -53,10 +54,12 @@ export const lockRounds = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact
 export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> =>
   (await tx.select().from(graduationRounds).where(isNull(graduationRounds.closedAt)))[0]
 
-// Every student waiting for the next gelombang joins this one, at `now` (as a JavaScript moment, like every wisuda
-// moment). Returns how many joined.
-async function takeWaiting(tx: DbOrTx, roundId: string, now: Date): Promise<number> {
-  const waiting = await tx.select({ id: wisudaStatus.studentProfileId }).from(wisudaStatus).where(eq(wisudaStatus.word, 'menunggu'))
+// Students waiting for the next gelombang join this one at `now` (a JavaScript moment, like every wisuda moment): every
+// one, or with `laporanBy` those whose laporan came in on or before that day. Returns how many joined.
+async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy?: string): Promise<number> {
+  const waiting = await tx.select({ id: wisudaStatus.studentProfileId }).from(wisudaStatus)
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
+    .where(and(eq(wisudaStatus.word, 'menunggu'), laporanBy ? lte(latestMagang.laporanReceivedOn, laporanBy) : undefined))
   if (waiting.length) await tx.insert(wisudaEntries).values(waiting.map((w) => ({ roundId, studentProfileId: w.id, joinedAt: now })))
   return waiting.length
 }
@@ -147,15 +150,16 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
           .set({ ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('ceremonyAt') ? { ceremonyAt: next.ceremonyAt ? new Date(next.ceremonyAt) : null } : {}), updatedAt: new Date() })
           .where(eq(graduationRounds.id, id))
         // While a round is open, everyone waiting became Lulus after its old Pendaftaran tutup (carry-overs joined when it
-        // opened). A later Pendaftaran tutup that hasn't passed takes them in, as if they had been on time.
-        if (keys.includes('registrationClosesOn') && witaDate(now) <= next.registrationClosesOn) {
-          joined = await takeWaiting(tx, id, new Date())
+        // opened). The new day takes in those whose laporan came in by it, as if they had been on time (spec §6.3), even
+        // when that day has passed.
+        if (keys.includes('registrationClosesOn')) {
+          joined = await takeWaiting(tx, id, new Date(), next.registrationClosesOn)
         }
         const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
         const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('registrationClosesOn') ? { joined } : {}) }
         await recordAudit({ actorId: actor.id, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before, after, ip: actor.ip }, tx)
       }
-      return { ...(await summaryOf(id, tx))!, joined }
+      return { ...(await summaryOf(id, tx, now))!, joined }
     })
   } catch (err) {
     throw mapPgError(err)

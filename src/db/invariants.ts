@@ -48,6 +48,12 @@ export const RULES: Rule[] = [
   { name: 'a Batal wisuda student in the open gelombang', broken: sql`
     select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id
     join graduation_rounds g on g.id = e.round_id where r.batal_at is not null and g.closed_at is null` },
+  // Lulus, opening a gelombang, moving its Pendaftaran tutup, Ikutkan wisuda lagi and Urungkan of Batal wisuda all join
+  // by the laporan day (spec 2026-11-18 §6.3): nobody waits whom the open gelombang would take
+  { name: 'a student waiting while the open gelombang takes their laporan day', broken: sql`
+    select w.record_id from wisuda_status w join graduation_rounds g on g.closed_at is null
+    join latest_magang lm on lm.student_profile_id = w.student_profile_id
+    where w.word = 'menunggu' and lm.laporan_received_on <= g.registration_closes_on` },
   // Closing makes Terdaftar Hadir, and Terdaftar needs the tick
   { name: 'Hadir without the wisuda fee ticked', broken: sql`
     select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id where e.outcome = 'hadir' and r.fee_paid_at is null` },

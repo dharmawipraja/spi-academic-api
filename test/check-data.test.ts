@@ -137,6 +137,15 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id, outcome: 'tidak_ikut' })
   }],
+  ['waiting while the open gelombang takes the laporan day', 'a student waiting while the open gelombang takes their laporan day', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+    const body = new FormData()
+    body.set('studentProfileId', s.profileId)
+    body.set('file', new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf'))
+    expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
+    // Opened past the API, which would have taken the waiting student in
+    await makeRound({ registrationClosesOn: '2099-03-31' })
+  }],
   ['a wisuda record on a student who is not Lulus', 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId })
