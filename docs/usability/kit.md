@@ -30,10 +30,17 @@ cd ../academic-web && pnpm dev:latihan     # terminal 2: the practice web on :51
 
 **What's real and what isn't:**
 - Gmail and Sentry are off.
-- A laporan or MoU uploaded in the session goes to your real Google Drive, but into the practice folders `Akademik/Latihan-Laporan` and `Akademik/Latihan-MoU`. Batalkan lulus moves the file to the Drive trash. Empty those folders after the sessions if you like.
+- A laporan or MoU uploaded in the session goes to your real Google Drive, but into the practice folders `Akademik/Latihan-Laporan` and `Akademik/Latihan-MoU`. Urungkan unggah laporan moves the file to the Drive trash. Empty those folders after the sessions if you like.
+- Check Drive before the day. On 2026-11-18 the practice copy could not reach Google Drive because its sign-in had expired. The upload stops with "Google Drive tidak bisa dihubungi. Coba lagi sebentar lagi, atau hubungi admin." and nothing is saved. Tasks 4, 5 and 6 need Drive, so sign in again first.
+- The practice data has 30 Mitra, so the Tempat magang picker has a long list to scroll and search.
 - The graduates already in the practice data have made-up laporan files, so "Buka di Drive" doesn't open for them. Say so if a participant clicks it.
 
-Every task was done once on 2026-11-14 on a fresh practice copy, through the API the screens use, and worked as described below. On 2026-11-16, after the Mahasiswa pages were redesigned, tasks 1, 3, 6 and 9 to 12 were also clicked through on screen. Tasks 1, 3 and 11 stopped just before their last save, so the practice data stayed as it was. Tasks 4 and 5 (the laporan upload) couldn't be run, because the practice copy's Google Drive access had expired, and tasks 2, 7 and 8 weren't part of that pass. A screen problem is still possible: that's what the sessions are for.
+Magang and Wisuda were rebuilt on 2026-11-18, so the tasks below were rewritten for the new screens. Here is what has been run.
+- Run in a browser on the practice copy on 2026-11-18: tasks 2, 4b, 7 and 8, and the refusal in task 6 (Luluskan on a student who owes biaya kuliah, tried on Wulan Sari, who is already in Menunggu lunas).
+- Not run on the practice copy yet:
+  - tasks 4, 5 and the upload in task 6, because Google Drive was unreachable (see above);
+  - tasks 1, 3 and 9 to 12. The rebuild did not touch those screens. They were last clicked through on 2026-11-16, before it.
+- A screen problem is still possible: that's what the sessions are for.
 
 ## 2. Premortem (60 min, before the sessions)
 
@@ -74,25 +81,25 @@ Send me everything at 3 and 4 first.
 
 ## 4. Tasks for participants
 
-Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the ones before them.
+Cut these out, one card per task, in this order. Task 5 needs task 4, and task 8 needs task 7. Task 6 stands alone.
 
 > **Tugas 1.** Ni Kadek Ayu Suryani baru mendaftar: F&B Service, D1, masuk 2026, angkatan 26, kelas A, NIM 26FBS1009, No HP 0812 3344 5566. Masukkan datanya.
 
-> **Tugas 2.** Ayu Lestari, I Made Wirawan dan Ni Luh Putu Sari mulai magang di Hotel Segara Nusa Dua, dibimbing Ibu Made Sari. Catat.
+> **Tugas 2.** Ayu Lestari, I Made Wirawan dan Ni Luh Putu Sari mulai magang di Hotel Segara Nusa Dua, dibimbing Ibu Made Sari, sejak hari ini. Catat.
 
 > **Tugas 3.** Kadek Dewi Anggreni cuti satu semester mulai 1 November 2026 karena sakit. Komang Adi Saputra mengundurkan diri dari SPI. Catat keduanya.
 
 > **Tugas 4.** Rizky Ramadhan sudah menyerahkan laporan akhir yang disetujui (file `laporan-akhir-contoh.pdf` di desktop). Catat bahwa dia lulus.
 
-> **Tugas 4b.** Fajar Nugroho sudah kembali dari hotel dan masih ikut kuliah. Catat.
+> **Tugas 4b.** Fajar Nugroho sudah kembali dari tempat magangnya dan masih ikut kuliah. Catat.
 
-> **Tugas 5.** Ternyata laporan tadi milik mahasiswa lain, bukan milik Rizky. Perbaiki data Rizky.
+> **Tugas 5.** Ternyata laporan tadi milik mahasiswa lain, bukan milik Rizky. Urungkan, supaya data Rizky kembali seperti sebelum laporan diunggah.
 
-> **Tugas 6.** Maria Fransiska juga menyerahkan laporan akhirnya (file yang sama). Catat bahwa dia lulus.
+> **Tugas 6.** Maria Fransiska juga menyerahkan laporan akhirnya (file yang sama). Catat. Lalu luluskan dia.
 
-> **Tugas 7.** Di Gelombang Latihan 2026: Yoga Pradana dan Nanda Permata sudah membayar biaya wisuda. Yoga, Agung Prasetya dan Citra Maharani ikut upacara. Nanda tidak ikut karena sudah bekerja, dan akan ikut gelombang berikutnya. Catat semuanya.
+> **Tugas 7.** Di Gelombang Latihan 2026: Yoga Pradana dan Nanda Permata sudah membayar biaya wisuda. Nanda tidak ikut karena sudah bekerja, dan akan ikut gelombang berikutnya. Catat keduanya.
 
-> **Tugas 8.** Upacara Gelombang Latihan 2026 sudah selesai. Selesaikan gelombang itu di aplikasi.
+> **Tugas 8.** Upacara Gelombang Latihan 2026 sudah selesai. Yang datang: Yoga Pradana, Agung Prasetya dan Citra Maharani. Catat kehadirannya dan tutup gelombang itu.
 
 > **Tugas 9.** Sari Wulandari (lulusan 2025) bekerja di The Mulia Resort sejak 1 November 2026. Catat.
 
@@ -107,18 +114,18 @@ Cut these out, one card per task, in this order. Tasks 5, 6 and 8 depend on the 
 | Task | Done when | Watch for |
 |---|---|---|
 | 1 | 26FBS1009 is in the list with Sisa Rp 15.000.000 (the figures come from the fake kasir, not from them), and her page (Simpan opens it) shows kelas A | On the Tambah page: after they type the NIM, does the name appear from kasir, and do they notice? Do they look for a place to type the amount, and do they find the figures on her page? Whether the kelas list makes sense; whether Angkatan and No HP read as required before they press Simpan; if Simpan finds a problem, whether they use the list at the top of the page |
-| 2 | All three are in the Sedang magang list (Training) at Hotel Segara Nusa Dua with Ibu Made Sari | Do they find the Magang page and its Belum magang list, or go through the students' pages one by one? Do they pick all three and fill in Mulai, tempat and pembimbing once? On a student's page, Ubah status perkuliahan doesn't offer Training; it points to Mulai magang on the Magang card |
+| 2 | All three are in the Sedang magang list (Training) at Hotel Segara Nusa Dua with Ibu Made Sari, Mulai today. The toast says "3 mahasiswa mulai magang" with Urungkan | Do they find the Magang page and its Belum magang list, or go through the students' pages one by one? Do they tick all three and fill in Tempat magang, Dosen pembimbing and Mulai once? In the Tempat magang picker: do they scroll or type to search (30 Mitra), and does the first click after choosing work? On a student's page, Ubah status perkuliahan doesn't offer Training; it points to Mulai magang on the Magang card |
 | 3 | Kadek Dewi is Cuti from 1 Nov 2026 with a reason; Komang is Keluar with a reason | Do they find Ubah status perkuliahan on each student's page, and "Sejak" in that dialog? Do they know Keluar needs a reason? |
-| 4 | Rizky is Lulus and Bisa wisuda | Where do they look: Unggah laporan akhir on his page (he is Sedang magang, Training), or the Wisuda page? |
-| 4b | Fajar is In house and in the Menunggu laporan list (his magang is Selesai, with a date). Staff then add him to this semester's kelas kuliah on the Kelas Kuliah page | Do they find Selesai magang (Magang page, or the Magang card on his page) rather than Ubah status perkuliahan? Do they remember he needs a kelas kuliah again, and where to add him? Do they understand Menunggu laporan is not a status of its own |
-| 5 | Rizky is back in Training, the wisuda record is gone | Do they find "Batalkan lulus…", a small link under the Perkuliahan buttons on his page? Do they understand what it does? |
-| 6 | **Refused**: Maria's biaya kuliah isn't lunas | Do they understand the message, and what would they do next? Do they look on the Pembayaran card on her page, and do they understand that the amount is corrected in kasir, not here? |
-| 7 | Yoga and Nanda paid; Yoga, Agung, Citra Wisuda; Nanda Tidak ikut with a reason | Ticking several at once; the difference between paid and Wisuda |
-| 8 | The gelombang is closed (Selesai); Nanda waits for the next one; all became Alumni | Do they read the summary before confirming? Do they understand closing is final? |
+| 4 | Rizky is Lulus and in Menunggu gelombang berikutnya (his laporan came after Pendaftaran tutup). The dialog said so before the upload: "Rizky Ramadhan Lulus dan menunggu gelombang berikutnya", with the button "Unggah dan luluskan Rizky Ramadhan". *Not run on the practice copy: Drive was unreachable.* | Where do they look: Unggah laporan akhir on the Magang page (his row's menu, he is Sedang magang), his own page, or the Wisuda page? Do they leave Tanggal kembali empty, and do they understand it means today? Do they read the line above the button? |
+| 4b | Fajar is In house and in the Menunggu laporan list (Kembali today, Biaya kuliah Lunas). The dialog said: "Masih ada kuliah? Tambahkan ke kelas kuliah HK D1 2025 A di halaman mahasiswa." Staff then add him to this semester's kelas kuliah with "Tambah ke kelas kuliah semester ini" on his page | Do they find Kembali dari tempat magang in the row's menu rather than Ubah status perkuliahan? Do they remember he needs a kelas kuliah again, and where to add him? Do they understand Menunggu laporan is a list, not a status |
+| 5 | Rizky is back in Training, his laporan is in the Drive trash and his wisuda record is gone. *Not run on the practice copy: needs task 4, which needs Drive.* | Do they find "Urungkan unggah laporan…", a small link under the Perkuliahan buttons on his page? Do they read what it does before confirming? |
+| 6 | The laporan is accepted and Maria is not Lulus: she stays In house and appears in Menunggu lunas with "sisa Rp 5.000.000". Luluskan is then refused with "Biaya kuliah belum lunas (sisa Rp 5.000.000). Luluskan setelah kasir mencatat lunas." *The refusal was run on the practice copy (on Wulan Sari, who is already in Menunggu lunas); the upload was not, because Drive was unreachable.* | Do they expect the upload to be refused, and do they understand it was accepted? Do they find Luluskan (Menunggu lunas list, or the Magang card on her page)? Do they understand the message, and what would they do next? Do they understand that the amount is corrected in kasir, not here? |
+| 7 | Yoga and Nanda are marked paid: the toast says "Biaya wisuda 2 mahasiswa ditandai sudah dibayar" with Urungkan. Nanda is Tidak ikut with the reason, and the bar then offers "Ikutkan gelombang ini" | Ticking several at once; the confirm names both students. Do they find Tidak ikut and write a reason, or press the button with the box empty? The toast covers the right part of the bar for a few seconds. Do they wait, or get stuck? |
+| 8 | On the attendance page, Agung and Citra start ticked (Terdaftar). Yoga starts unticked with "dicatat bayar setelah upacara", because his payment was noted after the ceremony. Dimas can't be ticked ("Biaya kuliah belum lunas… Menjadi Tidak ikut"). After ticking Yoga the counts read Hadir 3. The confirm says: "3 diwisuda. Tidak hadir: Sinta Dewi (1). 4 menunggu gelombang berikutnya. 7 menjadi Alumni: 6 yang lulus di gelombang ini, hadir atau tidak, dan 1 yang Batal wisuda." After closing, the gelombang shows Selesai with Diwisuda 3, Tidak hadir 1, Tidak ikut 3, and Koreksi kehadiran beside each student except Nanda and Eka | Do they notice Yoga is unticked and tick him? Do they find Catat kehadiran dan tutup on the gelombang's banner? Do they read the confirm before pressing? Do they understand closing is final except for Koreksi kehadiran, one student at a time? |
 | 9 | Sari is Landbase at The Mulia Resort from 1 Nov 2026 | Do they find Ubah status alumni in the Alumni step of her page? |
 | 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they find Ubah on the Program card of her page? Do they read the note above Simpan program that her kelas kuliah move too? |
 | 11 | Both students imported, after the check step; they found the template download | **This is the Excel rehearsal:** the first time a file saved by Excel goes back in. Note any error word for word. If the import fails on it, use `mahasiswa-baru.xlsx` to finish the task, note the failure as severity 4, and keep the Excel file for me. |
-| 12 | Gede has a D2 entry, In house, in kelas FBS D2 2026 A, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Batalkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program on his page (Naik program is not in the status list)? Do they find "Batalkan lanjut program…", a small link on the D2 tab, and understand that it only works while the new program is untouched? |
+| 12 | Gede has a D2 entry, In house, in kelas FBS D2 2026 A, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Urungkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program on his page (Naik program is not in the status list)? Do they find "Urungkan lanjut program…", a small link on the D2 tab, and understand that it only works while the new program is untouched? |
 
 ## 6. After the sessions
 
