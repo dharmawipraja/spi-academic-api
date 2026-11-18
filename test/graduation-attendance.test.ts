@@ -125,7 +125,11 @@ test('closing records hadir, tidak_hadir and the automatic Tidak ikut reasons, a
   const error = await errorOf(refused)
   expect(error).toMatchObject({ code: 'HADIR_NOT_ALLOWED', details: { ids: [citra.id] } })
   expect(error.message).toContain(`Citra (${citra.nim})`)
-  expect((await close(round.id, [crypto.randomUUID()])).status).toBe(400)
+  expect(error.message).toContain('Tanda hadir mereka sudah dihapus')
+  expect(error.message).not.toMatch(/muat ulang/i)
+  const gone = await close(round.id, [crypto.randomUUID()])
+  expect(gone.status).toBe(400)
+  expect((await errorOf(gone)).message).not.toMatch(/muat ulang/i)
   expect((await db.select().from(graduationRounds))[0].closedAt).toBeNull()
 
   const res = await close(round.id, [ayu.id])

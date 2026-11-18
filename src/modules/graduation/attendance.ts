@@ -184,8 +184,8 @@ export async function closeRound(id: string, body: z.infer<typeof CloseBody>, ac
       // With the NIM, since names repeat
       const named = rows.filter((r) => wrong.includes(r.id)).map((r) => `${r.name} (${r.nim})`)
       throw new AppError(400, 'HADIR_NOT_ALLOWED', named.length
-        ? `Hanya mahasiswa Terdaftar yang bisa ditandai hadir, bukan ${named.join(', ')}. Muat ulang daftar hadir, lalu simpan lagi.`
-        : 'Ada mahasiswa yang sudah tidak ada di gelombang ini. Muat ulang daftar hadir, lalu simpan lagi.', { ids: wrong })
+        ? `Hanya mahasiswa Terdaftar yang bisa ditandai hadir, bukan ${named.join(', ')}. Tanda hadir mereka sudah dihapus dari daftar; periksa daftarnya, lalu simpan lagi.`
+        : 'Ada mahasiswa yang sudah tidak ada di gelombang ini. Tanda hadir mereka sudah dihapus dari daftar; periksa daftarnya, lalu simpan lagi.', { ids: wrong })
     }
     const hadir = new Set(body.hadir)
     const ended = rows.map((r) => ({ r, end: endingOf(r, hadir) }))
