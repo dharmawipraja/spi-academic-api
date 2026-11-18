@@ -88,8 +88,9 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
   const q = selectTargets(tx).where(where).orderBy(asc(studentProfiles.id))
   if (!lock) return q
   const locked = await q.for('no key update', { of: studentProfiles })
-  // The status is in status_periods, which a lock that waited doesn't read again: read the rows again now they are ours
-  return locked.length ? selectTargets(tx).where(inArray(studentProfiles.id, locked.map((r) => r.id))).orderBy(asc(studentProfiles.id)) : []
+  // The status is in status_periods, which a lock that waited doesn't read again: read the rows again now they are ours,
+  // under the same filter, so one that stopped matching meanwhile is left out
+  return locked.length ? selectTargets(tx).where(and(inArray(studentProfiles.id, locked.map((r) => r.id)), where)).orderBy(asc(studentProfiles.id)) : []
 }
 
 // Counts what applyBulkStatus would do: it refuses Training as a target and leaves a Training student going to In house

@@ -310,6 +310,19 @@ test('import creates a selesai magang for an In house row with Selesai magang', 
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })
 
+// The row's one period is the In house its Selesai magang began: there is no Training period before it to go back to
+test('an imported row back from magang offers no Batalkan selesai magang, and the undo skips it', async () => {
+  await makeDosen({ name: 'I Made Sudarma' })
+  await makePartner('Hotel Mulia Bali')
+  expect(await (await run([inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' })])).json()).toMatchObject({ imported: 1 })
+  const [{ id }] = await db.select({ id: studentProfiles.id }).from(studentProfiles)
+  const cookie = await cookieFor(app)
+  expect((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).magangUndo).toBeNull()
+  const res = await call(app, 'POST', '/api/magang/undo', { cookie, json: { ids: [id], step: 'selesai' } })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ id, reason: 'LANGKAH_BERUBAH' }] })
+})
+
 test('import refuses placement on an In house row without Selesai magang', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')

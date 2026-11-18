@@ -215,8 +215,9 @@ async function lastStep(tx: DbOrTx, profileId: string) {
     const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(magangPlaces).where(eq(magangPlaces.magangId, m.id))
     // Mulai began the current period; an entry made as Training (the form or the import) has none before it to go back to
     step = n > 1 ? 'pindah' : p.magangId === m.id && p.seq > 1 ? 'mulai' : null
-  // An ended magang's end is the last step only while the current period is the one that end began
-  } else if (p.magangId !== m.id) step = null
+  // An ended magang's end is the last step only while the current period is the one that end began, and not an entry's
+  // first period (an imported row back from magang), which has no Training period to go back to
+  } else if (p.magangId !== m.id || p.seq === 1) step = null
   else if (m.endedAs === 'selesai') step = p.status === 'in_house' ? 'selesai' : null
   else step = isAway(p.status) ? 'berhenti' : null
   return step ? { step, p, m } : null

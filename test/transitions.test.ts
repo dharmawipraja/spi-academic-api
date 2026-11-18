@@ -58,7 +58,8 @@ async function build(state: State): Promise<Ctx> {
     ...base,
     ...(kelas ? { cohortId: kelas.a.id } : {}),
     ...(studying ? placed : {}),
-    ...(state === 'cuti' || state === 'keluar' ? { status: state } : {}),
+    ...(state === 'cuti' ? { status: 'cuti' as const } : state === 'keluar' || state === 'keluar_d2_studying' ? { status: 'keluar' as const } : {}),
+    ...(state === 'imported_training' ? { status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: partnerA.id, supervisorId: own.id } : {}),
     ...(state === 'training_unpaid' ? { outstandingBalance: 500 } : {}),
   })
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
@@ -67,6 +68,7 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'returned_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state === 'returned_naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
+  if (state === 'keluar_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
   if (state === 'training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
   if (state === 'training_round_open') ctx.roundId = (await makeRound({ paymentDeadline: '2099-03-31', ceremonyAt: FUTURE })).id
   if (kelas) {
@@ -116,7 +118,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
   switch (a.do) {
     case 'status': {
       const reason = a.reason ? 'Alasan uji' : undefined
-      const since = a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : undefined
+      const since = a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : a.since
       return a.via === 'bulk'
         ? post('/api/students/bulk-status', { target: { ids: [c.profileId] }, status: a.to, reason, since })
         : call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { status: a.to, statusReason: reason, statusSince: since } })
@@ -127,6 +129,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'ganti_pembimbing': return post('/api/magang/supervisor', { target: { ids: [c.profileId] }, supervisorId: (await q(sql`select id from users where name = ${a.same ? 'Dosen Pembimbing' : 'Dosen Lain'}`))[0].id })
     case 'pindah_by_dosen': return call(app, 'POST', '/api/me/supervised-students/move', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: { ids: [c.profileId], ojtPartnerId: c.partnerB } })
     case 'batalkan_magang': return post('/api/magang/undo', { ids: [c.profileId], step: a.step })
+    case 'sejak': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { statusSince: '2026-08-20' } })
     case 'perbaiki_status': {
       const [p] = await q(sql`select id from status_periods where student_profile_id = ${c.profileId} and current`)
       return call(app, 'PATCH', `/api/students/${c.profileId}/periods/${p.id as string}`, { cookie: c.staf, json: { startedOn: witaDate(new Date()) } })

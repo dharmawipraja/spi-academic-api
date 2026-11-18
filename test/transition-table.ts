@@ -18,6 +18,9 @@ export type State =
   // lulus_from_returned: returned, then the laporan (Lulus, Bisa wisuda); returned_dosen_off: returned, then Admin Sistem
   // switched the pembimbing off
   | 'cuti_from_training' | 'returned_naik' | 'lulus_from_returned' | 'returned_dosen_off'
+  // imported_training: Training as the entry's first period (made as Training, as the import does), with no period before
+  // its Mulai; keluar_d2_studying: a Keluar D1 whose student has since started an In house D2 entry
+  | 'imported_training' | 'keluar_d2_studying'
   | 'lulus_bisa' | 'lulus_bisa_paid' | 'lulus_wisuda' | 'lulus_tidak_ikut' | 'lulus_keluar_wisuda' | 'lulus_landbase'
   | 'round_future_ceremony' | 'round_calon_left' | 'round_ready' | 'round_with_tidak_ikut' | 'lulus_closed_round'
   | 'lulus_paid_tuition_unpaid' | 'round_ready_tuition_unpaid'
@@ -27,7 +30,9 @@ export type State =
   | 'naik' | 'lulus_continued' | 'naik_kelas' | 'naik_d2_classes' | 'naik_d2_ojt' | 'naik_d2_cuti'
 
 export type Action =
-  | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean }
+  | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean; since?: string }
+  // Only the Sejak, on the status form (PATCH /api/students/{id})
+  | { do: 'sejak' }
   | { do: 'mulai_magang' } | { do: 'selesai_magang'; on?: 'before_move' } | { do: 'pindah_tempat'; on?: 'before_start' } | { do: 'ganti_pembimbing'; same?: true } | { do: 'pindah_by_dosen'; whose: 'own' | 'other' } | { do: 'upload' } | { do: 'batalkan_lulus' }
   | { do: 'batalkan_magang'; step: 'mulai' | 'pindah' | 'selesai' | 'berhenti' }
   // Perbaiki on the status card: the current period's day, moved to today
@@ -68,6 +73,11 @@ export const ROWS: Row[] = [
   { situasi: 'Keluar', aksi: 'Ubah status ke In house (salah input)', oleh: STAF, hasil: 'Kembali In house', source: 'TS§3.1', state: 'keluar', action: { do: 'status', to: 'in_house' }, allowed: true, to: { study: 'in_house', reason: null } },
   { situasi: 'Lulus', aksi: 'Ubah status ke In house lewat formulir', oleh: STAF, hasil: 'Ditolak: status Lulus tidak bisa diubah tangan; jalan kembali hanya Batalkan lulus', source: 'TS§4', state: 'lulus_bisa', action: { do: 'status', to: 'in_house' }, allowed: false, answer: 'STATUS_LOCKED' },
   { situasi: 'Lulus', aksi: 'Ubah status massal ke Cuti', oleh: STAF, hasil: 'Dilewati dan disebut di hasil; mahasiswa lain tetap diubah', source: 'TS§4', state: 'lulus_bisa', action: { do: 'status', to: 'cuti', reason: true, via: 'bulk' }, allowed: false, answer: 'skipped:STATUS_LOCKED' },
+  { situasi: 'Training, sudah pindah tempat', aksi: 'Ubah status massal ke Cuti, tanggal sebelum tempat sekarang dimulai', oleh: STAF, hasil: 'Dilewati dan disebut di hasil dengan tanggal mulai tempatnya; mahasiswa lain tetap diubah', source: 'MW18§4', state: 'training_moved', action: { do: 'status', to: 'cuti', reason: true, via: 'bulk', since: '2026-09-15' }, allowed: false, answer: 'skipped:BEFORE_MAGANG_START' },
+  { situasi: 'Sudah selesai magang (In house)', aksi: 'Ubah status massal ke Cuti, tanggal sebelum status sekarang dimulai', oleh: STAF, hasil: 'Dilewati dan disebut di hasil dengan tanggal status sekarang; mahasiswa lain tetap diubah', source: 'MW18§4', state: 'returned', action: { do: 'status', to: 'cuti', reason: true, via: 'bulk', since: '2026-09-15' }, allowed: false, answer: 'skipped:PERIOD_DATE' },
+  { situasi: 'Keluar, sudah punya data program lain yang In house', aksi: 'Ubah status massal ke Cuti', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: satu mahasiswa hanya punya satu program yang berjalan; mahasiswa lain tetap diubah', source: 'MW18§4', state: 'keluar_d2_studying', action: { do: 'status', to: 'cuti', reason: true, via: 'bulk' }, allowed: false, answer: 'skipped:ANOTHER_PROFILE_ACTIVE' },
+  { situasi: 'Training', aksi: 'Ubah Sejak saja di formulir status', oleh: STAF, hasil: 'Ditolak: tanggal Training dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang', source: 'MW18§4', state: 'training', action: { do: 'sejak' }, allowed: false, answer: 'PERIOD_FROM_MAGANG' },
+  { situasi: 'Training sejak data dibuat (impor atau formulir)', aksi: 'Batalkan mulai magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: tidak ada status sebelum Mulai untuk dikembalikan; diperbaiki lewat Perbaiki di bagian Magang', source: 'MW18§4', state: 'imported_training', action: { do: 'batalkan_magang', step: 'mulai' }, allowed: false, answer: 'skipped:LANGKAH_BERUBAH' },
   { situasi: 'Cuti', aksi: 'Perbaiki tanggal status', oleh: STAF, hasil: 'Tanggal Cuti dipindah, di antara status sebelum dan sesudahnya', source: 'MW18§4', state: 'cuti', action: { do: 'perbaiki_status' }, allowed: true, to: { study: 'cuti' } },
   { situasi: 'Training', aksi: 'Perbaiki tanggal status', oleh: STAF, hasil: 'Ditolak: tanggal Training dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang', source: 'MW18§4', state: 'training', action: { do: 'perbaiki_status' }, allowed: false, answer: 'PERIOD_FROM_MAGANG' },
   { situasi: 'Lulus', aksi: 'Perbaiki tanggal status', oleh: STAF, hasil: 'Ditolak: tanggal Lulus tidak diperbaiki', source: 'MW18§4', state: 'lulus_bisa', action: { do: 'perbaiki_status' }, allowed: false, answer: 'PERIOD_LOCKED' },

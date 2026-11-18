@@ -4,7 +4,9 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, profileOf } from './helpers.ts'
+import { addPeriod } from '../src/modules/students/periods.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
 
 const app = createApp()
 let cookie: string
@@ -165,4 +167,28 @@ test('a person who continued to another program: their Lulus row is skipped and 
   expect([await statusOf(d1.profileId), await statusOf(d2.profileId), await statusOf(other.profileId)]).toEqual(['lulus', 'cuti', 'cuti'])
   // The same through a filter that matches both rows of the person
   expect(await (await post('', { target: { filter: { search: '25FBS1001' } }, status: 'in_house' })).json()).toMatchObject({ changed: 1, changedIds: [d2.profileId], skipped: [{ id: d1.profileId, reason: 'STATUS_LOCKED' }] })
+})
+
+// The status lives in status_periods, not on the row the action locks: after waiting for that lock, the rows are read
+// again under the same filter, so a student who stopped matching meanwhile is left out
+test('a student set to Keluar while a filtered bulk action waits for the lock is left out of it', async () => {
+  const leaving = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  const staying = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
+  let lockTaken!: () => void, release!: () => void
+  const taken = new Promise<void>((r) => (lockTaken = r))
+  const released = new Promise<void>((r) => (release = r))
+  const other = ownerDb.transaction(async (tx) => {
+    await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, leaving.profileId)).for('no key update')
+    await addPeriod(tx, leaving.profileId, { status: 'keluar', startedOn: witaDate(new Date()), reason: 'Pindah kampus' })
+    lockTaken()
+    await released
+  })
+  await taken
+  const bulk = post('', { target: { filter: { status: ['in_house'] } }, status: 'cuti', reason: 'Sakit' })
+  // Long enough for the bulk action to reach the lock and wait on it
+  await new Promise((r) => setTimeout(r, 300))
+  release()
+  await other
+  expect(await (await bulk).json()).toEqual({ changed: 1, changedIds: [staying.profileId], skipped: [] })
+  expect(await statusOf(leaving.profileId)).toBe('keluar')
 })
