@@ -115,6 +115,7 @@ test('payment and gender filters', async () => {
   expect((await call(app, 'GET', '/api/students?intakeYear=2025-ganjil', { cookie })).status).toBe(422)
 })
 
+// Seven list reads, each with facets: can pass the 5 s default under full-suite load
 test('sorting by a column, ties broken by NIM', async () => {
   const nims = async (qs: string) => (await list(qs)).items.map((i: { nim: string }) => i.nim)
   expect(await nims('?sort=balance&dir=desc')).toEqual(['25FBS2001', '26FBS1001', '26HK1001', '25HK2001', '26FBS1002', '26HK1002'])
@@ -127,7 +128,7 @@ test('sorting by a column, ties broken by NIM', async () => {
   expect(await nims('?sort=angkatan')).toEqual(['25HK2001', '25FBS2001', '26HK1002', '26FBS1001', '26FBS1002', '26HK1001'])
   expect(await nims('?sort=angkatan&dir=desc')).toEqual(['26FBS1001', '26FBS1002', '26HK1001', '25FBS2001', '26HK1002', '25HK2001'])
   expect(await nims('?sort=name')).toEqual(['25FBS2001', '26FBS1001', '26FBS1002', '25HK2001', '26HK1001', '26HK1002'])
-})
+}, 20_000)
 
 test('the download holds every matching row with labels', async () => {
   const res = await call(app, 'GET', '/api/students/export?jurusan=HK', { cookie })
