@@ -2,6 +2,7 @@
 -- imported magang may leave empty), a magang records whether the import made it, and Selesai becomes Kembali. A status
 -- period is tied by the database to its own entry and to its own entry's magang. Empties the student data first, as 0041
 -- does, so the new rules never meet old rows: there is no data to protect before the first deploy, and no code for old data.
+-- The TRUNCATE empties exactly these tables, through the foreign keys that point at students: students, student_profiles, cohort_memberships (kelas memberships), enrollments (kelas kuliah), magang, magang_places, status_periods, graduation_candidates and graduation_results.
 TRUNCATE "students" CASCADE;--> statement-breakpoint
 DROP VIEW "public"."latest_magang";--> statement-breakpoint
 ALTER TABLE "magang" DROP CONSTRAINT "magang_started_floor";--> statement-breakpoint

@@ -2,6 +2,7 @@
 -- recorded the Kembali), off the wisuda record. A gelombang's payment deadline is renamed Pendaftaran tutup. Empties the
 -- student data first, as 0041 and 0042 do, so no Lulus is left without its laporan: there is no data to protect before
 -- the first deploy, and no code for old data.
+-- The TRUNCATE empties exactly these tables, through the foreign keys that point at students: students, student_profiles, cohort_memberships (kelas memberships), enrollments (kelas kuliah), magang, magang_places, status_periods, graduation_candidates and graduation_results.
 TRUNCATE "students" CASCADE;--> statement-breakpoint
 DROP VIEW "public"."latest_magang";--> statement-breakpoint
 ALTER TABLE "graduation_candidates" DROP CONSTRAINT "graduation_candidates_laporan_uploaded_by_id_users_id_fk";

@@ -2,6 +2,7 @@
 -- gelombang joined (Tidak ikut, the outcome at closing); the view wisuda_status works out each student's word from them.
 -- graduation_candidates and graduation_results, with their stored status, go. Empties the student data first, as 0041,
 -- 0042, 0044, 0045 and 0046 do: there is no data to protect before the first deploy, and no code for old data.
+-- The TRUNCATE empties exactly these tables, through the foreign keys that point at students: students, student_profiles, cohort_memberships (kelas memberships), enrollments (kelas kuliah), magang, magang_places, status_periods, graduation_candidates and graduation_results.
 TRUNCATE "students" CASCADE;--> statement-breakpoint
 DROP TABLE "graduation_candidates" CASCADE;--> statement-breakpoint
 DROP TABLE "graduation_results" CASCADE;--> statement-breakpoint

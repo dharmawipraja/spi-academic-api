@@ -1,7 +1,6 @@
--- Empties the student data first, as 0041, 0042, 0044 and 0048 do: TRUNCATE "students" CASCADE clears students, their program
--- entries (student_profiles), status periods, magang and places, wisuda records and wisuda entries (users, partners and
--- gelombang stay). Nothing is backfilled: there is no data to protect before the first deploy, and the migrations are squashed
--- into one baseline later.
+-- The TRUNCATE empties exactly these tables, through the foreign keys that point at students: students, student_profiles, status_periods, cohort_memberships (kelas memberships), enrollments (kelas kuliah), magang, magang_places, wisuda_records and wisuda_entries (users, partners and gelombang stay).
+-- Empties the student data first, as 0041, 0042, 0044 and 0048 do. Nothing is backfilled: there is no data to protect before
+-- the first deploy, and the migrations are squashed into one baseline later.
 -- student_profiles.from_import: the Excel import made the entry. Only such an entry may have a first status period with no
 -- day (rule in src/db/invariants.ts).
 -- wisuda_entries.tidak_ikut_auto: closing wrote the Tidak ikut reason itself ("belum bayar biaya wisuda" or "biaya kuliah

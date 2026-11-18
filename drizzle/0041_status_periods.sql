@@ -2,6 +2,7 @@
 -- undo goes, since an undo now removes the latest period. Empties the student data first (students, student_profiles and
 -- everything that hangs off them: kelas memberships, kelas kuliah enrolments, magang, wisuda records and results), so
 -- the new rules never meet old rows: there is no data to protect before the first deploy, and no code for old data.
+-- The TRUNCATE empties exactly these tables, through the foreign keys that point at students: students, student_profiles, cohort_memberships (kelas memberships), enrollments (kelas kuliah), magang, magang_places, graduation_candidates and graduation_results.
 TRUNCATE "students" CASCADE;--> statement-breakpoint
 CREATE TABLE "status_periods" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
