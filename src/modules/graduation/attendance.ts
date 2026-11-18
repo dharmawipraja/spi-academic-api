@@ -15,7 +15,7 @@ import { joinableRound } from './join.ts'
 import { lockRounds } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
 import type { wisudaOutcomeEnum } from './schema.ts'
-import { WisudaWord, rupiah, wisudaStatus } from './words.ts'
+import { WisudaWord, laporanDayOf, rupiah, wisudaStatus } from './words.ts'
 
 // Tutup gelombang = attendance (spec 2026-11-18 §6.4): the attendance sheet, closing with who came, and Koreksi kehadiran.
 
@@ -144,9 +144,17 @@ export async function attendanceSheet(roundId: string): Promise<AttendanceSheet>
 
 // What closing records on a student's entry: Terdaftar ends Hadir or Tidak hadir; everyone else Tidak ikut, with their own
 // reason or the automatic one
-const endingOf = (r: InRound, hadir: Set<string>): { outcome: Outcome; tidakIkutReason: string | null } =>
-  r.word === 'terdaftar' ? { outcome: hadir.has(r.id) ? 'hadir' : 'tidak_hadir', tidakIkutReason: null }
-    : { outcome: 'tidak_ikut', tidakIkutReason: r.word === 'belum_bayar' ? BELUM_BAYAR_REASON : r.word === 'belum_lunas' ? BELUM_LUNAS_REASON : r.tidakIkutReason }
+// tidakIkutAuto marks the two reasons closing wrote itself, so a reason staff typed with the same words is not taken for one
+const endingOf = (r: InRound, hadir: Set<string>): { outcome: Outcome; tidakIkutReason: string | null; tidakIkutAuto: boolean } =>
+  r.word === 'terdaftar' ? { outcome: hadir.has(r.id) ? 'hadir' : 'tidak_hadir', tidakIkutReason: null, tidakIkutAuto: false }
+    : r.word === 'belum_bayar' ? { outcome: 'tidak_ikut', tidakIkutReason: BELUM_BAYAR_REASON, tidakIkutAuto: true }
+      : r.word === 'belum_lunas' ? { outcome: 'tidak_ikut', tidakIkutReason: BELUM_LUNAS_REASON, tidakIkutAuto: true }
+        : { outcome: 'tidak_ikut', tidakIkutReason: r.tidakIkutReason, tidakIkutAuto: false }
+
+// Koreksi kehadiran can change what an entry ended as: Hadir and Tidak hadir, and Tidak ikut only when closing wrote
+// "biaya kuliah belum lunas" itself
+const correctable = (e: { outcome: Outcome | null; tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
+  e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && e.tidakIkutAuto && e.tidakIkutReason === BELUM_LUNAS_REASON)
 
 /**
  * Catat kehadiran dan tutup (spec §6.4), after the ceremony. The students staff ticked become Hadir (Sudah diwisuda),
@@ -232,15 +240,15 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     if (!round.closedAt) throw new AppError(409, 'ROUND_NOT_CLOSED', `${round.name} belum ditutup. Kehadirannya dicatat lewat Catat kehadiran dan tutup.`)
     const [later] = await tx.select({ name: graduationRounds.name }).from(graduationRounds).where(gt(graduationRounds.closedAt, round.closedAt)).orderBy(asc(graduationRounds.closedAt)).limit(1)
     if (later) {
-      // The record stays as it is. Where the student sat in a later gelombang that is still the latest closed one, Koreksi
-      // kehadiran works there, so the refusal points to it; nowhere else.
+      // The record stays as it is. Where the student sat in a later gelombang that is still the latest closed one and
+      // Koreksi kehadiran would take that entry, the refusal points to it; nowhere else.
       const [owner] = await tx.select({ profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(eq(wisudaRecords.id, body.id))
       const [theirs] = owner
-        ? await tx.select({ name: graduationRounds.name, closedAt: graduationRounds.closedAt }).from(wisudaEntries).innerJoin(graduationRounds, eq(graduationRounds.id, wisudaEntries.roundId))
+        ? await tx.select({ name: graduationRounds.name, closedAt: graduationRounds.closedAt, outcome: wisudaEntries.outcome, tidakIkutReason: wisudaEntries.tidakIkutReason, tidakIkutAuto: wisudaEntries.tidakIkutAuto }).from(wisudaEntries).innerJoin(graduationRounds, eq(graduationRounds.id, wisudaEntries.roundId))
           .where(and(eq(wisudaEntries.studentProfileId, owner.profileId), gt(graduationRounds.closedAt, round.closedAt))).orderBy(desc(graduationRounds.closedAt)).limit(1)
         : []
       const [after] = theirs ? await tx.select({ id: graduationRounds.id }).from(graduationRounds).where(gt(graduationRounds.closedAt, theirs.closedAt!)).limit(1) : []
-      const there = theirs && !after ? ` Bila kehadirannya di ${theirs.name} salah, koreksi di sana.` : ''
+      const there = theirs && !after && correctable(theirs) ? ` Bila kehadirannya di ${theirs.name} salah, koreksi di sana.` : ''
       throw new AppError(409, 'LATER_ROUND_CLOSED', `Kehadiran di ${round.name} tetap seperti tercatat: ${later.name} sudah ditutup.${there}`)
     }
     // Locked as every wisuda action locks it, then read
@@ -257,10 +265,11 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     const from = entry.outcome!
     const to: Outcome = body.hadir ? 'hadir' : 'tidak_hadir'
     if (from === to) throw new AppError(400, 'FIX_NOT_ALLOWED', `Kehadirannya sudah tercatat ${OUTCOME_WORDS[to]} di ${round.name}. Tidak ada yang diubah.`)
-    if (from === 'tidak_ikut' && entry.tidakIkutReason === BELUM_LUNAS_REASON && to !== 'hadir') {
+    const automaticLunas = entry.tidakIkutAuto && entry.tidakIkutReason === BELUM_LUNAS_REASON
+    if (from === 'tidak_ikut' && automaticLunas && to !== 'hadir') {
       throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${BELUM_LUNAS_REASON}) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah kasir mencatat lunas.`)
     }
-    if (from === 'tidak_ikut' && entry.tidakIkutReason !== BELUM_LUNAS_REASON) {
+    if (from === 'tidak_ikut' && !automaticLunas) {
       throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}, jadi kehadirannya tidak bisa dikoreksi. Hanya Tidak ikut karena biaya kuliah belum lunas yang bisa menjadi Hadir.`)
     }
     const at = new Date()
@@ -284,13 +293,15 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
       }
     } else {
       // Waiting again: in the open gelombang if its Pendaftaran tutup takes the laporan day, as Ikutkan wisuda lagi does
-      const joined = await joinableRound(tx, state.laporanReceivedOn!)
+      const [who] = await tx.select({ nim: students.nim, name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId))
+        .innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, record.profileId))
+      const joined = await joinableRound(tx, laporanDayOf(state.laporanReceivedOn, who))
       if (joined) {
         await tx.insert(wisudaEntries).values({ roundId: joined.id, studentProfileId: record.profileId, joinedAt: at })
         Object.assign(audit.after, { joinedRoundId: joined.id, joinedAt: at.toISOString() })
       }
     }
-    await tx.update(wisudaEntries).set({ outcome: to, tidakIkutReason: null }).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId)))
+    await tx.update(wisudaEntries).set({ outcome: to, tidakIkutReason: null, tidakIkutAuto: false }).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId)))
     await recordAudit({ actorId: actor.id, action: 'graduation.attendance_fixed', entityType: 'wisuda_record', entityId: record.id, ...audit, ip: actor.ip }, tx)
   })
 }

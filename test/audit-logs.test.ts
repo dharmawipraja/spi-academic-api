@@ -53,20 +53,18 @@ test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'from=0000-01-0
   expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
 })
 
-test('student rows in the listing leave out the amounts, the NIK, the phone and the Cuti or Keluar reason', async () => {
+test('student rows in the listing leave out the NIK, the phone and the Cuti or Keluar reason', async () => {
   const admin = await createUser({ roles: ['admin_sistem'] })
   const adminCookie = await loginAs(app, admin)
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
   const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, nik: '5171014501070001', phone: '081234567890' } })).json()
   await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { status: 'cuti', statusReason: 'Sakit' } })
-  // A payment edit from before the amounts came from kasir
-  await recordAudit({ actorId: null, action: 'student.updated', entityType: 'student', entityId: created.id, before: { totalFee: 20_000_000, paidAmount: 15_500_000 }, after: { totalFee: 18_000_000, paidAmount: 18_000_000 }, ip: null })
 
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()
-  expect(page.items).toHaveLength(3)
+  expect(page.items).toHaveLength(2)
   for (const i of page.items) {
-    for (const key of ['totalFee', 'paidAmount', 'nik', 'phone', 'statusReason']) {
+    for (const key of ['nik', 'phone', 'statusReason']) {
       expect(i.before ?? {}).not.toHaveProperty(key)
       expect(i.after).not.toHaveProperty(key)
     }

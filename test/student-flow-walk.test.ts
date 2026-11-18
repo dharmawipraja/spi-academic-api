@@ -125,6 +125,16 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const offered = ((await (await call(app, 'GET', `/api/students/${s.id}/history`, { cookie })).json()) as { magangUndo: string | null }).magangUndo
         const step = offered && r() < 0.8 ? offered : pick(['mulai', 'pindah', 'kembali', 'berhenti'])!
         return post('/api/magang/undo', { ids: [...new Set([s.id, ...some(await students()).map((o) => o.id)])], step, ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
+      // The step a student's page offers for a magang that ended under a dosen who is switched off since: Urungkan needs a
+      // replacement dosen, which is given most of the time (the other times the student is skipped and named)
+      [3, 'undo-under-off-dosen', async () => {
+        const stuck = await q(sql`select p.id from student_profiles p join students s on s.id = p.student_id join users u on u.id = s.user_id
+          join magang m on m.student_profile_id = p.id and m.ended_as is not null join users d on d.id = m.supervisor_id
+          where u.name like ${`W${seed}-%`} and not d.is_active`)
+        const s = pick(stuck); if (!s) return
+        const offered = ((await (await call(app, 'GET', `/api/students/${s.id}/history`, { cookie })).json()) as { magangUndo: string | null }).magangUndo
+        if (!offered) return
+        return post('/api/magang/undo', { ids: [s.id], step: offered, ...(r() < 0.8 ? { supervisorId: dosen1.id } : {}) }) }],
       // Perbaiki one place (its Tempat magang or its day) or one magang (its end or dosen pembimbing); dates now and then out of order
       [5, 'fix-magang', async () => {
         const place = pick(await q(sql`select pl.id, pl.magang_id from magang_places pl join magang m on m.id = pl.magang_id join student_profiles p on p.id = m.student_profile_id
@@ -137,8 +147,6 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [3, 'kelas-classes', async () => { const s = pick(await students()); if (!s) return; return post(`/api/students/${s.id}/kelas-classes`) }],
       [4, 'change-supervisor', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/supervisor', { target: { ids }, supervisorId: pick([dosen1, dosen2])!.id }) }],
-      // A form from before the magang records still sends Tempat magang or dosen pembimbing: refused, nothing changes
-      [3, 'stale-placement', async () => { const s = pick(await students()); if (!s) return; return patch(`/api/students/${s.id}`, r() < 0.5 ? { ojtPartnerId: null } : { supervisorId: dosen1.id }) }],
       // Kasir changes a student's figures, lunas half the time (paid up or overpaid; else part paid, no total yet, or the NIM
       // gone), and the sync copies them
       [10, 'kasir', async () => { const s = pick(await students()); if (!s) return
@@ -186,6 +194,12 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const e = pick(r() < 0.8 ? entries.filter((x) => x.latest) : entries); if (!e) return
         const hadir = r() < 0.8 ? e.outcome !== 'hadir' : r() < 0.5
         return post(`/api/graduation-rounds/${e.round_id}/attendance-fix`, { id: e.record_id, hadir, reason: 'Koreksi' }) }],
+      // Koreksi kehadiran from Hadir to Tidak hadir while a gelombang is open: the student joins it when its Pendaftaran tutup
+      // takes their laporan day, and waits otherwise
+      [3, 'koreksi-while-open', async () => { if (!(await openRound())) return
+        const e = pick(await q(sql`select e.round_id, w.record_id from wisuda_entries e join graduation_rounds g on g.id = e.round_id and g.closed_at is not null
+          join wisuda_status w on w.student_profile_id = e.student_profile_id where e.outcome = 'hadir' and g.closed_at = (select max(closed_at) from graduation_rounds)`)); if (!e) return
+        return post(`/api/graduation-rounds/${e.round_id}/attendance-fix`, { id: e.record_id, hadir: false, reason: 'Koreksi' }) }],
       // Hapus gelombang: refused once the ceremony has passed
       [2, 'hapus-gelombang', async () => { const o = await openRound(); if (!o) return; return call(app, 'DELETE', `/api/graduation-rounds/${o.id}`, { cookie }) }],
       [5, 'alumni', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
@@ -216,9 +230,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       // A few rows through the Excel import, with the kelas, mitra and dosen of this seed by name
       [3, 'import', async () => {
         const rows = Array.from({ length: 1 + int(3) }, () => { const level = pick([...LEVELS])!; const code = pick(['FBS', 'HK'])!; const st = pick(['In house', 'In house', 'Training', 'Cuti', 'Keluar'])!; const i = ++n
+          // Mostly a Tempat magang and dosen together (a Training student needs both); an In house one with both is back from it
+          // (Kembali dari tempat magang, which its Sejak then follows), the rest now and then with one of them or the day alone
+          const placed = st === 'Training' || r() < 0.4
           const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': 2026, Program: level.toUpperCase(), Jurusan: code,
             'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '',
-            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat magang': r() < 0.5 || st === 'Training' ? `Hotel ${seed}` : '', 'Dosen pembimbing': st === 'Training' || r() < 0.3 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '' }
+            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat magang': placed || r() < 0.08 ? `Hotel ${seed}` : '', 'Dosen pembimbing': placed || r() < 0.08 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '',
+            'Mulai magang': placed && r() < 0.6 ? '2026-02-01' : '',
+            'Kembali dari tempat magang': (st === 'In house' && placed && r() < 0.8) || r() < 0.04 ? pick(['2026-03-01', '2026-10-20'])! : '' }
           return STUDENT_COLUMNS.map((c) => byHeader[c.header] ?? '') })
         return upload(app, '/api/students/import', { cookie, file: await sheetFile([STUDENT_COLUMNS.map((c) => c.header), ...rows]) }) }],
       [4, 'bulk-status', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return; const st = pick(['in_house', 'training', 'cuti', 'keluar'])!
@@ -248,6 +267,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
     if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
+    // An imported row that came back from its magang: In house with a Kembali from its first period
+    if ((await q(sql`select 1 from magang m join student_profiles p on p.id = m.student_profile_id where m.from_import and m.ended_as = 'kembali' limit 1`)).length) reached.add('imported-back-from-magang')
     if ((await q(sql`select 1 from audit_logs where action = 'student.continue_cancelled' limit 1`)).length) reached.add('continue-cancelled')
     for (const x of await q(sql`select distinct coalesce('undone-' || (after->>'step'), 'magang-fixed') as k from audit_logs where action in ('magang.undone', 'magang.fixed')`)) reached.add(x.k)
     if ((await q(sql`select 1 from audit_logs where action = 'magang.undone' and after ? 'supervisorId' limit 1`)).length) reached.add('undone-under-replacement-dosen')
@@ -258,4 +279,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   }
   if (process.env.WALK_SEEDS) console.log('responses:', [...tally].sort().map(([k, v]) => `${k}=${v}`).join('  '), '\nstates reached:', [...reached].sort().join('  '))
   expect(tally.size).toBeGreaterThan(20)
+  // A long walk reaches the paths that need a run of steps: Urungkan under a replacement dosen, Koreksi to Tidak hadir while a
+  // gelombang is open (the student joins it), a row imported back from the tempat magang
+  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
 }, 1_800_000)

@@ -753,6 +753,24 @@ test('undo berhenti reopens from Cuti', async () => {
   await loginAs(app, k)
 })
 
+// A student studies one program at a time: out of Keluar, back to Training, is refused while another program is studied
+test('undo berhenti from Keluar skips and names the student whose other program is studying, and undoes the rest', async () => {
+  const blocked = await training('26FBS1001')
+  const free = await training('26FBS1002')
+  for (const s of [blocked, free]) await patch(s.profileId, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-05' })
+  // The same person started a D2 meanwhile
+  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd2', userId: blocked.userId })
+  const res = await undo([blocked.profileId, free.profileId], 'berhenti')
+  expect(res.status, await res.clone().text()).toBe(200)
+  expect(await res.json()).toEqual({
+    changed: 1, changedIds: [free.profileId],
+    skipped: [skip(blocked, '26FBS1001', 'ANOTHER_PROFILE_ACTIVE', 'Sudah punya data program lain yang In house, Training atau Cuti, jadi tidak kembali Training. Ubah status data itu dulu, lalu urungkan lagi.')],
+  })
+  expect(await profile(blocked.profileId)).toMatchObject({ status: 'keluar' })
+  expect(await profile(free.profileId)).toMatchObject({ status: 'training' })
+  expect(await magangOf(blocked.profileId)).toMatchObject([{ ended_as: 'berhenti' }])
+})
+
 test('undo skips a student whose last step differs with LANGKAH_BERUBAH and changes nothing for them', async () => {
   const s = await training()
   const fresh = await makeStudent({ nim: '26FBS1002', ...fbs, name: 'Budi', statusSince: '2026-08-01' })
@@ -945,15 +963,34 @@ test('Perbaiki of an earlier magang leaves the newer one\'s Training sejak alone
   expect(await errorOf(await fixMagang(older, { endedOn: '2026-10-16' }))).toEqual([400, 'PERIOD_DATE'])
 })
 
-test('Perbaiki of the day a magang stopped moves the Cuti sejak it began with', async () => {
+// One owner per date (spec M-8): the day a magang stopped is the Cuti or Keluar's, which began that period
+test('the Berhenti day is the status card\'s: Perbaiki on the magang refuses it and points there, Perbaiki on the Cuti moves both', async () => {
   const s = await training()
   await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
   const [m] = await magangIds(s.profileId)
-  expect((await fixMagang(m, { endedOn: '2026-10-07' })).status).toBe(204)
+  const refused = await fixMagang(m, { endedOn: '2026-10-07' })
+  expect([refused.status, (await refused.json()).error]).toEqual([400, {
+    code: 'BERHENTI_DATE', message: 'Magang ini berhenti karena statusnya Cuti. Ubah tanggal berhentinya lewat Perbaiki pada status Cuti di riwayat status mahasiswa.',
+  }])
+  expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-05', ended_as: 'berhenti' }])
+  // The Cuti period on the status card carries the magang's end with it (the periods route, a Cuti that stopped a magang)
+  const [cuti] = await q(sql`select id from status_periods where student_profile_id = ${s.profileId} and status = 'cuti'`)
+  const res = await call(app, 'PATCH', `/api/students/${s.profileId}/periods/${cuti.id}`, { cookie: await cookieFor(app), json: { startedOn: '2026-10-07' } })
+  expect(res.status, await res.clone().text()).toBe(200)
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: '2026-10-07', ended_as: 'berhenti' }])
   expect(await profile(s.profileId)).toMatchObject({ status: 'cuti', statusSince: '2026-10-07' })
+  // Not before the place began, and a Keluar is the same
+  const before = await call(app, 'PATCH', `/api/students/${s.profileId}/periods/${cuti.id}`, { cookie: await cookieFor(app), json: { startedOn: '2026-08-15' } })
+  expect([before.status, (await before.json()).error.code]).toEqual([400, expect.stringMatching(/^(BEFORE_MAGANG_START|PERIOD_DATE)$/)])
   // So Urungkan berhenti is still on offer
   expect((await history(s.profileId)).magangUndo).toBe('berhenti')
+  const k = await training('26FBS1002')
+  await patch(k.profileId, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-05' })
+  expect((await fixMagang((await magangIds(k.profileId))[0], { endedOn: '2026-10-06' })).status).toBe(400)
+  // Kembali dari tempat magang is the magang's own, and Perbaiki on it still works
+  const t = await training('26FBS1003')
+  await back([t.profileId], '2026-10-10')
+  expect((await fixMagang((await magangIds(t.profileId))[0], { endedOn: '2026-10-12' })).status).toBe(204)
 })
 
 test('Perbaiki changes a place\'s Tempat magang, and writes nothing when nothing changes', async () => {

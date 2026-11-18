@@ -116,14 +116,15 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  * What the audit reader (Admin Sistem, who has no access to student or wisuda data) doesn't see of each entity type's
  * rows. It fails closed: a type missing here shows no before or after at all, so a new one is private until listed.
  *
- * Payment facts are hidden wherever hiding works (ruling R16): the amounts, the wisuda fee tick, and the download filters
- * that would tell who owes today (payment, the wisuda word). Whether biaya kuliah was lunas at a step is shown on the rows
+ * Payment facts are hidden wherever hiding works (ruling R16): the wisuda fee tick, and the download filters that would tell
+ * who owes today (payment, the wisuda word). No audit row of a student holds an amount: the figures come from kasir and
+ * are never written by a step staff take. Whether biaya kuliah was lunas at a step is shown on the rows
  * of that step (the upload's outcome, a Lulus, Koreksi's Tidak ikut to Hadir): every Lulus means it was, and the order of
  * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone and the
  * laporan file are hidden too.
  */
 const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
+  student: ['nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
   // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's)
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
@@ -131,6 +132,7 @@ const HIDDEN: Record<string, readonly string[]> = {
   user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [], partner: [],
 }
 // Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
+// (the `magang` filter stays visible: Menunggu lunas is a laporan fact, the laporan being in, not a kasir one)
 const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
 
 export async function listAuditLogs(q: {

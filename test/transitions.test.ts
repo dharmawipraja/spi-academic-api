@@ -4,6 +4,7 @@
 import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
+import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
 import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
@@ -17,6 +18,10 @@ const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 const PAST = '2026-01-10T02:00:00.000Z'
 const FUTURE = '2099-06-12T01:00:00.000Z'
+// A ceremony that has passed, for a gelombang that still takes today's laporan: the ceremony's day is on or after
+// Pendaftaran tutup (a rule), so both are today, the ceremony at the start of it
+const TODAY = witaDate(new Date())
+const CEREMONY_TODAY = new Date(`${TODAY}T00:00:00+08:00`).toISOString()
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 
 type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string; termId?: string; kelasA?: string; kelasB?: string; newProfileId?: string }
@@ -48,7 +53,7 @@ async function build(state: State): Promise<Ctx> {
   const placed = { statusSince: '2026-08-01' }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
   const waitsForLunas = state.startsWith('menunggu_lunas') || state.startsWith('diluluskan')
-  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_returned' || waitsForLunas
+  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state === 'keluar_from_training_d2_studying' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_returned' || waitsForLunas
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -71,11 +76,20 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'returned_naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (state === 'back_from_cuti') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'in_house' } }), 'kembali dari cuti')
   if (state === 'cuti_from_training') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Alasan awal' } }), 'cuti')
+  if (state === 'keluar_from_training_d2_studying') {
+    await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'keluar', statusReason: 'Pindah' } }), 'keluar')
+    await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
+  }
   if (state === 'keluar_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
   if (state === 'training_moved' || state === 'imported_training_moved') await ok(call(app, 'POST', '/api/magang/move', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerB.id, on: '2026-10-01' } }), 'pindah tempat')
   if (state === 'training_round_open') ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
   // The laporan before lunas (the upload records Kembali), then kasir's copy shows lunas and a gelombang is open, then Luluskan
   if (waitsForLunas) await ok(upload(staf, s.profileId), 'unggah laporan')
+  // The laporan came in on 20 Oct, five days after the Kembali (written past the API, which stamps both with today)
+  if (state === 'menunggu_lunas_early') {
+    await ownerDb.execute(sql`update magang set ended_on = '2026-10-15', laporan_received_on = '2026-10-20', laporan_received_at = '2026-10-20T03:00:00Z' where student_profile_id = ${s.profileId}`)
+    await ownerDb.execute(sql`update status_periods set started_on = '2026-10-15' where student_profile_id = ${s.profileId} and current`)
+  }
   if (state === 'menunggu_lunas_paid' || state.startsWith('diluluskan')) {
     await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
     ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
@@ -117,7 +131,7 @@ async function build(state: State): Promise<Ctx> {
   // Lulus the way it happens: a laporan uploaded for a Training student, into the open gelombang (lulus_after_tutup: after
   // its Pendaftaran tutup, so waiting)
   const afterTutup = state === 'lulus_after_tutup'
-  const round = await makeRound({ registrationClosesOn: afterTutup ? '2026-01-05' : '2099-03-31', ceremonyAt: state === 'round_future_ceremony' || afterTutup ? FUTURE : PAST })
+  const round = await makeRound({ registrationClosesOn: afterTutup ? '2026-01-05' : state === 'round_future_ceremony' ? '2099-03-31' : TODAY, ceremonyAt: state === 'round_future_ceremony' || afterTutup ? FUTURE : CEREMONY_TODAY })
   ctx.roundId = round.id
   await ok(upload(staf, s.profileId), 'upload')
   ctx.candidateId = (await q(sql`select id from wisuda_records where student_profile_id = ${s.profileId}`))[0].id as string
@@ -132,8 +146,8 @@ async function build(state: State): Promise<Ctx> {
     fakeKasir.accounts = [{ nim: base.nim, name: 'Test User', totalFee: 1000, paidAmount: 500 }]
     if (!(await syncKasir())) throw new Error('setting up "koreksi bayar": the kasir sync failed')
   }
-  const waits = state === 'lulus_menunggu' || state === 'lulus_menunggu_paid' || state === 'lulus_batal_reopened'
-  if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut' || waits) await act('tidak_ikut', { reason: 'Kerja' })
+  const waits = state === 'lulus_menunggu' || state === 'lulus_menunggu_paid' || state === 'lulus_batal_reopened' || state === 'lulus_tidak_ikut_typed'
+  if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut' || waits) await act('tidak_ikut', { reason: state === 'lulus_tidak_ikut_typed' ? 'biaya kuliah belum lunas' : 'Kerja' })
   if (state === 'lulus_batal' || state === 'lulus_batal_paid' || state === 'lulus_batal_closed') await act('batal', { reason: 'Salah unggah' })
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
   // Catat kehadiran dan tutup: Hadir for closedHadir, everyone else as closing decides
@@ -185,6 +199,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
       return call(app, 'PATCH', `/api/students/${c.profileId}/periods/${p.id as string}`, { cookie: c.staf, json: { startedOn: witaDate(new Date()) } })
     }
     case 'perbaiki_magang': {
+      if (a.end) {
+        const [latest] = await q(sql`select id from magang where student_profile_id = ${c.profileId} order by created_at desc limit 1`)
+        return call(app, 'PATCH', `/api/magang/${latest.id as string}`, { cookie: c.staf, json: { endedOn: a.end } })
+      }
       const [place] = await q(sql`select pl.id, pl.magang_id from magang_places pl join magang g on g.id = pl.magang_id where g.student_profile_id = ${c.profileId}
         order by g.created_at desc, ${a.first ? sql`pl.started_on asc nulls first` : sql`pl.started_on desc nulls last`} limit 1`)
       return a.supervisor
@@ -208,7 +226,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'koreksi': return post(`/api/graduation-rounds/${c.roundId}/attendance-fix`, { id: a.stale ? crypto.randomUUID() : c.candidateId, hadir: a.hadir, reason: 'Koreksi uji' })
     case 'hapus_gelombang': return call(app, 'DELETE', `/api/graduation-rounds/${c.roundId}`, { cookie: c.staf })
     case 'buka_gelombang': return post('/api/graduation-rounds', { name: 'Gelombang Uji', registrationClosesOn: a.tutup === 'past' ? '2026-01-05' : '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: null, location: null })
-    case 'ubah_gelombang': return call(app, 'PATCH', `/api/graduation-rounds/${c.roundId}`, { cookie: c.staf, json: a.change === 'tutup_later' ? { registrationClosesOn: '2099-03-31' } : { ceremonyAt: '2026-01-01T02:00:00.000Z' } })
+    case 'ubah_gelombang': return call(app, 'PATCH', `/api/graduation-rounds/${c.roundId}`, { cookie: c.staf, json: a.change === 'tutup_later' ? { registrationClosesOn: '2099-03-31' } : a.change === 'ceremony_later' ? { ceremonyAt: FUTURE } : { ceremonyAt: '2026-01-01T02:00:00.000Z' } })
     case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : '2026-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
     case 'lanjut_program': return lanjut(c.staf, c.profileId, a.level, a.jurusan)
     // The newer entry; a row whose state has none (a first entry) runs on its own entry, which is the 'no previous' case
@@ -256,4 +274,6 @@ test.each(ROWS.map((r, i) => [`${i + 1}. ${r.situasi} | ${r.aksi} (${r.oleh})`, 
     const why = res.status === 200 ? ['skipped', body.skipped?.[0]?.reason].filter(Boolean).join(':') : [body.error?.code, filled].filter(Boolean).join(':')
     expect(why, answer).toBe(row.answer)
   }
+  // Whatever the row did or refused, every rule in src/db/invariants.ts holds, the fixture's gelombang included
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name), answer).toEqual([])
 })

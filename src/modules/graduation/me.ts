@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { hasLaterEntry } from '../students/filter.ts'
-import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
+import { currentPeriods, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
 import { graduationRounds, wisudaRecords } from './schema.ts'
 import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.ts'
 
@@ -13,8 +13,10 @@ import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.
 // for lunas. reason: the Tidak ikut or Batal wisuda reason the word is about. round: the open gelombang the student is in,
 // or for Sudah diwisuda the closed one they were diwisuda in; null for a waiting or Batal student, whose last gelombang's
 // Pendaftaran tutup and payment are over. lastRoundName: the latest closed gelombang they were in, for a waiting
-// student's sentence (waitingBecause). feePaidOn: the WITA day of the fee tick.
+// student's sentence (waitingBecause). feePaidOn: the WITA day of the fee tick. status: the entry's status now, so the card
+// can say what holds a Cuti student's laporan back (Luluskan refuses them) before any word applies.
 export const MyGraduation = z.object({
+  status: z.enum(studentStatusEnum.enumValues),
   lulusOn: z.string().nullable(),
   laporanReceivedOn: z.string().nullable(),
   sisa: z.number().int().nullable(),
@@ -72,6 +74,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
   if (!row) return null
   const { round } = row
   return {
+    status: row.status,
     lulusOn: row.status === 'lulus' ? row.since : null,
     laporanReceivedOn: row.laporanReceivedOn,
     sisa: tuitionLunas(row) ? null : row.outstandingBalance,

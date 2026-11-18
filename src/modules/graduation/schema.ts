@@ -48,6 +48,9 @@ export const wisudaEntries = pgTable('wisuda_entries', {
   studentProfileId: uuid().notNull(),
   joinedAt: timestamp({ withTimezone: true }).notNull(),
   tidakIkutReason: text(),
+  // The reason is the one closing wrote itself ("belum bayar biaya wisuda", "biaya kuliah belum lunas"), not one staff typed:
+  // only an automatic "biaya kuliah belum lunas" can be corrected to Hadir (Koreksi kehadiran)
+  tidakIkutAuto: boolean().notNull().default(false),
   outcome: wisudaOutcomeEnum(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -57,6 +60,9 @@ export const wisudaEntries = pgTable('wisuda_entries', {
   index('wisuda_entries_student').on(t.studentProfileId),
   // A Tidak ikut outcome keeps the reason it was recorded with
   check('wisuda_entries_tidak_ikut_reason', sql`${t.outcome} is distinct from 'tidak_ikut' or ${t.tidakIkutReason} is not null`),
+  // ...and Hadir or Tidak hadir carries none: an entry's reason is only ever a Tidak ikut one
+  check('wisuda_entries_reason_only_tidak_ikut', sql`${t.outcome} is null or ${t.outcome} = 'tidak_ikut' or ${t.tidakIkutReason} is null`),
+  check('wisuda_entries_auto_is_tidak_ikut', sql`not ${t.tidakIkutAuto} or (${t.outcome} is not distinct from 'tidak_ikut' and ${t.tidakIkutReason} is not null)`),
 ])
 
 /**

@@ -54,6 +54,38 @@ test(`magang never starts under a dosen who is switched off or loses the role at
   expect(await count(underInactiveDosen)).toBe(0)
 }, TIMEOUT)
 
+// Urungkan kembali reopens the magang under a replacement dosen, who is share-locked and checked; switching that dosen off
+// takes the lock the other way. Exactly one wins, and no Training student is left under a dosen who is switched off.
+test(`Urungkan kembali under a replacement dosen and switching that dosen off at once never leave Training under an inactive dosen (x${N})`, async () => {
+  const staff = await cookieFor(app)
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const hotel = await makePartner()
+  for (let i = 0; i < N; i++) {
+    const old = await makeDosen({ name: `Dosen E${i}` })
+    const replacement = await makeDosen({ name: `Dosen F${i}` })
+    const s = await makeStudent({ nim: `26FBS3${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: hotel.id, supervisorId: old.id })
+    // Back from the tempat magang, then the old dosen is switched off (allowed: the magang has ended)
+    expect((await call(app, 'POST', '/api/magang/return', { cookie: staff, json: { target: { ids: [s.profileId] } } })).status).toBe(200)
+    expect((await call(app, 'PATCH', `/api/users/${old.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
+    const undoIt = () => call(app, 'POST', '/api/magang/undo', { cookie: staff, json: { ids: [s.profileId], step: 'kembali', supervisorId: replacement.id } })
+    const off = () => call(app, 'PATCH', `/api/users/${replacement.id}`, { cookie: admin, json: { isActive: false } })
+    // Odd rounds hold the undo back, even rounds the switch-off, so each gets to lock the dosen first
+    const [undone, switched] = await Promise.all(i % 2 ? [after(i, undoIt), off()] : [undoIt(), after(i, off)])
+    const answers = `${await undone.clone().text()} ${await switched.clone().text()}`
+    for (const r of [undone, switched]) expect(r.status, answers).toBeLessThan(500)
+    if (undone.status === 200 && (await undone.clone().json()).changed === 1) {
+      // The undo first: the magang runs under the replacement, who then can't be switched off
+      expect([switched.status, (await switched.json()).error.code], answers).toEqual([409, 'STILL_SUPERVISING'])
+    } else {
+      // The switch-off first: the replacement is no dosen to put the student under, and the student stays In house
+      expect([switched.status, undone.status], answers).toEqual([200, 400])
+      expect(await count(sql`select 1 from current_periods where student_profile_id = ${s.profileId} and status = 'in_house'`), answers).toBe(1)
+    }
+    expect(await count(underInactiveDosen)).toBe(0)
+    expect(await broken(), answers).toEqual([])
+  }
+}, TIMEOUT)
+
 test(`Tandai sudah bayar and Catat kehadiran dan tutup on the same students never deadlock, and leave one outcome (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)

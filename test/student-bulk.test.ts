@@ -7,6 +7,7 @@ import { witaDate } from '../src/lib/time.ts'
 import { addPeriod } from '../src/modules/students/periods.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
+import { makeCandidate } from './graduation-helpers.ts'
 
 const app = createApp()
 let cookie: string
@@ -105,7 +106,7 @@ test('Lulus students are skipped and named', async () => {
   expect((await (await post('/preview', { target: body.target, status: body.status })).json()).changing).toBe(1)
   expect(await (await post('', body)).json()).toEqual({
     changed: 1, changedIds: [a.profileId],
-    skipped: [{ id: b.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, urungkan dulu di halaman mahasiswa.' }],
+    skipped: [{ id: b.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan lulus di halaman mahasiswa.' }],
   })
   expect(await statusOf(b.profileId)).toBe('lulus')
 })
@@ -131,7 +132,7 @@ test('the preview takes the apply\'s day and reason and names the same skips, so
   expect(applied.skipped).toEqual(expect.arrayContaining([
     { id: d1.profileId, nim: '25FBS1001', name: 'Ayu', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' },
     { id: late.profileId, nim: '26FBS1001', name: 'Budi', reason: 'PERIOD_DATE', message: 'Statusnya sekarang sejak 1 Okt 2026. Pilih tanggal pada atau setelahnya.' },
-    { id: lulus.profileId, nim: '24FBS1001', name: 'Citra', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, urungkan dulu di halaman mahasiswa.' },
+    { id: lulus.profileId, nim: '24FBS1001', name: 'Citra', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan lulus di halaman mahasiswa.' },
     { id: naik.profileId, nim: '24FBS1002', name: 'Dewi', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' },
   ]))
   // A Keluar needs its reason in the apply; the preview takes it too, and counts without it while it is being typed
@@ -219,4 +220,12 @@ test('a student set to Keluar while a filtered bulk action waits for the lock is
   await other
   expect(await (await bulk).json()).toEqual({ changed: 1, changedIds: [staying.profileId], skipped: [] })
   expect(await statusOf(leaving.profileId)).toBe('keluar')
+})
+
+test('a Lulus skip names the Urungkan of the step that made the Lulus', async () => {
+  const s = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Budi' })
+  await makeCandidate({ profileId: s.profileId, via: 'unggah' })
+  const res = await (await post('', { target: { ids: [s.profileId] }, status: 'cuti', reason: 'Sakit' })).json()
+  expect(res.skipped).toEqual([{ id: s.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED',
+    message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan unggah laporan di halaman mahasiswa.' }])
 })

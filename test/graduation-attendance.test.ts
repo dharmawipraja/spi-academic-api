@@ -1,7 +1,7 @@
 // Tutup gelombang = attendance (spec 2026-11-18 §6.3 to §6.5): the gelombang's phase, Hapus gelombang, the attendance
 // sheet, closing with who came, Koreksi kehadiran, and the Excel downloads.
 import { expect, test } from 'vitest'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -445,4 +445,59 @@ test('the Excel download is named for the gelombang and filter, with biaya kulia
     ['Komang', 'FBS', 'D1', '081234567890', 'Tidak ikut Gelombang 1 · 2027 (belum bayar biaya wisuda)', 'Belum'],
     ['Made', 'FBS', 'D1', '081234567890', 'Tidak ikut Gelombang 1 · 2027 (biaya kuliah belum lunas)', 'Sudah'],
   ])
+})
+
+test('closing marks the reasons it writes itself, so a staff reason with the same words is never corrected to Hadir', async () => {
+  const round = await makeRound({ ...PASSED, name: 'Gelombang 1' })
+  const auto = await student(round.id, { name: 'Ayu', feePaid: true, owes: 4_500_000 })
+  const typed = await student(round.id, { name: 'Budi', tidakIkut: 'biaya kuliah belum lunas' })
+  const unpaid = await student(round.id, { name: 'Citra' })
+  expect((await close(round.id, [])).status).toBe(200)
+  expect(await entryOf(round.id, auto.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas', tidakIkutAuto: true })
+  expect(await entryOf(round.id, unpaid.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'belum bayar biaya wisuda', tidakIkutAuto: true })
+  expect(await entryOf(round.id, typed.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas', tidakIkutAuto: false })
+  // Kasir now shows everyone lunas
+  await ownerDb.execute(sql`update students set paid_amount = total_fee`)
+  const refused = await fix(round.id, { id: typed.id, hadir: true, reason: 'Ternyata lunas' })
+  expect(refused.status).toBe(400)
+  expect(await errorOf(refused)).toMatchObject({ code: 'FIX_NOT_ALLOWED', message: expect.stringContaining('Tercatat Tidak ikut (biaya kuliah belum lunas)') })
+  // The automatic one is corrected, and the marker goes with the outcome
+  expect((await fix(round.id, { id: auto.id, hadir: true, reason: 'Ternyata lunas' })).status).toBe(204)
+  expect(await entryOf(round.id, auto.profileId)).toMatchObject({ outcome: 'hadir', tidakIkutReason: null, tidakIkutAuto: false })
+})
+
+test('the pointer to a later gelombang is offered only where Koreksi would take that entry', async () => {
+  const first = await makeRound({ ...PASSED, name: 'Gelombang 1' })
+  const away = await student(first.id, { name: 'Ayu', feePaid: true })
+  const typed = await student(first.id, { name: 'Budi', feePaid: true })
+  const auto = await student(first.id, { name: 'Citra', feePaid: true })
+  await close(first.id, [])
+  const second = await makeRound({ ...PASSED, name: 'Gelombang 2', closed: true })
+  for (const [s, e] of [[away, { outcome: 'tidak_hadir' }], [typed, { outcome: 'tidak_ikut', tidakIkutReason: 'Sakit' }], [auto, { outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas', tidakIkutAuto: true }]] as const) {
+    await db.insert(wisudaEntries).values({ roundId: second.id, studentProfileId: s.profileId, joinedAt: new Date(), ...e })
+  }
+  const late = async (s: { id: string }) => (await errorOf(await fix(first.id, { id: s.id, hadir: true, reason: 'Ternyata hadir' }))).message
+  const pointer = ' Bila kehadirannya di Gelombang 2 salah, koreksi di sana.'
+  expect(await late(away)).toContain(pointer)
+  // Koreksi would refuse Budi's own typed reason there, and the gelombang's own refusal says the same
+  expect(await late(typed)).not.toContain(pointer)
+  expect(await late(auto)).toContain(pointer)
+})
+
+test('a closed gelombang is filtered by what each student ended as, not by today\'s word', async () => {
+  const round = await makeRound({ ...PASSED, name: 'Gelombang 1', closed: true })
+  const names: [string, 'hadir' | 'tidak_hadir' | 'tidak_ikut'][] = [['Ayu', 'hadir'], ['Budi', 'tidak_hadir'], ['Citra', 'tidak_ikut']]
+  for (const [name, outcome] of names) {
+    const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name, status: 'lulus', alumniStatus: 'alumni' })
+    await makeCandidate({ profileId: s.profileId, roundId: round.id, outcome, ...(outcome === 'tidak_ikut' && { tidakIkut: 'Sakit' }) })
+  }
+  const download = async (query: string) => call(app, 'GET', `/api/graduation-rounds/${round.id}/export${query}`, { cookie: await cookieFor(app) })
+  const namesIn = async (query: string) => (await readXlsx(await download(query))).slice(1).map((r) => r[1])
+  expect(await namesIn('')).toEqual(['Ayu', 'Budi', 'Citra'])
+  expect(await namesIn('?word=sudah_diwisuda')).toEqual(['Ayu'])
+  expect(await namesIn('?word=tidak_hadir')).toEqual(['Budi'])
+  // Citra waits now (menunggu) but ended Tidak ikut: the filter follows the outcome
+  expect(await namesIn('?word=tidak_ikut')).toEqual(['Citra'])
+  expect(await namesIn('?word=menunggu')).toEqual([])
+  expect((await download('?word=tidak_hadir')).headers.get('content-disposition')).toBe('attachment; filename="wisuda-gelombang-1-tidak-hadir.xlsx"')
 })

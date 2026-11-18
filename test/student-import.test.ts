@@ -11,7 +11,7 @@ import { checkData } from '../src/db/invariants.ts'
 const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
-// Sudah dibayar are an old file's columns, which the import ignores.
+// Sudah dibayar are extra columns, which the import ignores (as any column it doesn't know).
 const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Kembali dari tempat magang']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
@@ -76,7 +76,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 3, column: 'NIK', message: 'NIK harus 16 angka' },
     { row: 3, column: 'Angkatan', message: 'Angkatan harus angka 1-999, contoh 25' },
     { row: 4, column: 'Program', message: 'Program harus D1, D2 atau D3' },
-    { row: 5, column: 'Jurusan', message: 'Jurusan tidak ditemukan' },
+    { row: 5, column: 'Jurusan', message: 'Jurusan ABC tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.' },
     { row: 6, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
     { row: 7, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
     { row: 8, column: 'NIM', message: 'Wajib diisi' },
@@ -97,7 +97,7 @@ test('an existing NIM, a NIM twice in the file, or an unknown kelas is a row err
     { row: 2, column: 'NIM', message: 'NIM ini sudah dipakai Test User. Untuk program berikutnya, gunakan Lanjut program.' },
     { row: 4, column: 'NIM', message: 'NIM 26FBS1002 muncul lebih dari sekali' },
     { row: 5, column: 'Email', message: 'Email sudah digunakan' },
-    { row: 6, column: 'Kelas', message: 'Kelas FBS D1 2026 Z tidak ditemukan' },
+    { row: 6, column: 'Kelas', message: 'Kelas FBS D1 2026 Z tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom Kelas, lalu impor lagi.' },
   ])
 })
 
@@ -114,7 +114,7 @@ test('the template has no payment columns', async () => {
   expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang'])
 })
 
-test('an old file with Total bayar and Sudah dibayar columns still imports and ignores them', async () => {
+test('extra columns, such as Total bayar and Sudah dibayar, are ignored', async () => {
   const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 20000000, 'Rp 15.500.000'], ['26FBS1002', 'Budi', 'L', 2026, '', 'D1', 'FBS', 'In house', 'abc', -200]])
   expect(await res.json()).toMatchObject({ imported: 2 })
   expect((await db.select().from(students)).map((r) => [r.totalFee, r.paidAmount, r.balanceUpdatedAt])).toEqual([[null, null, null], [null, null, null]])
@@ -332,10 +332,11 @@ test('import refuses placement on an In house row without Kembali dari tempat ma
     inHouseRow('26FBS1005', { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Kembali dari tempat magang': '2026-10-20', Sejak: '2026-10-01' }),
   ])
   expect(res.status).toBe(422)
-  const placement = 'In house dengan Tempat magang perlu tanggal Kembali dari tempat magang. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.'
+  const placement = (what: string) => `In house dengan ${what} perlu tanggal Kembali dari tempat magang. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.`
   expect(await errorsOf(res)).toEqual([
-    { row: 2, column: 'Status perkuliahan', message: placement },
-    { row: 3, column: 'Status perkuliahan', message: placement },
+    { row: 2, column: 'Status perkuliahan', message: placement('Tempat magang') },
+    // A row with only a Dosen pembimbing is told so, not that it has a Tempat magang
+    { row: 3, column: 'Status perkuliahan', message: placement('Dosen pembimbing') },
     { row: 4, column: 'Kembali dari tempat magang', message: 'Kembali dari tempat magang hanya untuk status In house. Kosongkan tanggalnya, atau ubah statusnya.' },
     { row: 5, column: 'Kembali dari tempat magang', message: 'Kembali dari tempat magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' },
     { row: 6, column: 'Sejak', message: 'Sejak harus sama dengan Kembali dari tempat magang, atau dikosongkan.' },

@@ -37,7 +37,7 @@ test('reads a comma CSV with quoted cells', async () => {
 })
 
 test.each([
-  ['a missing column', () => sheetFile([['Kode', 'Nama'], ['MK01', 'Budi']]), 1, 'Kolom "No HP" tidak ada'],
+  ['a missing column', () => sheetFile([['Kode', 'Nama'], ['MK01', 'Budi']]), 1, 'Kolom "No HP" tidak ada. Unduh template terbaru dari halaman impor ini (Unduh template), lalu salin datanya ke sana.'],
   ['headers without data', () => sheetFile([['Kode', 'Nama', 'No HP']]), 0, 'File tidak berisi data'],
   ['more than 2000 rows', () => sheetFile([['Kode', 'Nama', 'No HP'], ...Array.from({ length: 2001 }, (_, i) => [`MK${i}`, 'x', ''])]), 0, 'Maksimal 2000 baris per impor'],
   ['a broken xlsx', async () => new File(['not a zip'], 'data.xlsx'), 0, 'File tidak dapat dibaca'],

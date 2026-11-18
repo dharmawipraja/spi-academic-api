@@ -1682,6 +1682,19 @@
         ],
         "additionalProperties": false
       },
+      "ExportWord": {
+        "type": "string",
+        "enum": [
+          "belum_bayar",
+          "belum_lunas",
+          "terdaftar",
+          "tidak_ikut",
+          "menunggu",
+          "sudah_diwisuda",
+          "batal",
+          "tidak_hadir"
+        ]
+      },
       "JurusanPage": {
         "type": "object",
         "properties": {
@@ -2579,6 +2592,17 @@
           "null"
         ],
         "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "in_house",
+              "training",
+              "cuti",
+              "keluar",
+              "lulus",
+              "naik_program"
+            ]
+          },
           "lulusOn": {
             "type": [
               "string",
@@ -2669,6 +2693,7 @@
           }
         },
         "required": [
+          "status",
           "lulusOn",
           "laporanReceivedOn",
           "sisa",
@@ -8105,7 +8130,7 @@
         },
         "responses": {
           "200": {
-            "description": "Urungkan tindakan wisuda: yang dikembalikan (changed dan changedIds menghitung mahasiswa, masing-masing sekali), dan yang dilewati karena datanya sudah berubah sejak itu (id: id data wisudanya)",
+            "description": "Urungkan tindakan wisuda: yang dikembalikan (changed dan changedIds menghitung mahasiswa, masing-masing sekali), dan yang dilewati karena datanya sudah berubah sejak itu atau data wisudanya sudah dihapus (id: id data wisudanya; yang dihapus tanpa nama dan NIM). Mahasiswa yang berubah karena satu langkah tidak pernah ikut dilewati karena langkah lain: ia dihitung berubah saja",
             "content": {
               "application/json": {
                 "schema": {
@@ -8408,7 +8433,7 @@
             }
           },
           "409": {
-            "description": "Gelombang sudah ditutup, atau nama gelombang sudah dipakai",
+            "description": "Gelombang sudah ditutup, nama gelombang sudah dipakai, atau upacaranya sudah lewat dan mau dipindah ke hari yang akan datang (CEREMONY_PASSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8901,7 +8926,7 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/WisudaWord"
+              "$ref": "#/components/schemas/ExportWord"
             },
             "required": false,
             "name": "word",
@@ -8919,7 +8944,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama), dinamai wisuda-<gelombang>[-<status>].xlsx",
+            "description": "Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama). Gelombang yang sudah ditutup difilter menurut hasilnya: sudah_diwisuda (Hadir), tidak_hadir atau tidak_ikut, dinamai wisuda-<gelombang>[-<status>].xlsx",
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
@@ -10325,7 +10350,7 @@
         },
         "responses": {
           "200": {
-            "description": "Langkah magang terakhir diurungkan: mulai (magangnya dihapus, kembali ke status sebelumnya), pindah (tempat terbaru dihapus), kembali atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), magang dari impor (MAGANG_DARI_IMPOR), atau dosen pembimbing magang yang dibuka lagi tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF)",
+            "description": "Langkah magang terakhir diurungkan: mulai (magangnya dihapus, kembali ke status sebelumnya), pindah (tempat terbaru dihapus), kembali atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), magang dari impor (MAGANG_DARI_IMPOR), dosen pembimbing magang yang dibuka lagi tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF), atau mahasiswa yang Keluar dan datanya yang lain sedang aktif (ANOTHER_PROFILE_ACTIVE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10356,16 +10381,6 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Kembali Training dari Keluar padahal data lain mahasiswa itu berstatus In house, Training atau Cuti (ANOTHER_PROFILE_ACTIVE); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -10521,7 +10536,7 @@
             "description": "Magang yang sudah berakhir diperbaiki; tanggal status yang dimulai oleh akhir magang itu ikut berubah"
           },
           "400": {
-            "description": "Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START) atau setelah laporannya diterima (LAPORAN_BEFORE_END); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER)",
+            "description": "Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START) atau setelah laporannya diterima (LAPORAN_BEFORE_END); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER); tanggal berhenti magang yang dihentikan Cuti atau Keluar diubah lewat Perbaiki di status itu (BERHENTI_DATE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11616,15 +11631,10 @@
           },
           {
             "schema": {
-              "type": [
-                "array",
-                "null"
-              ],
+              "type": "array",
               "items": {
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "string",
+                "pattern": "^\\d{1,3}$"
               }
             },
             "required": false,
@@ -12163,15 +12173,10 @@
           },
           {
             "schema": {
-              "type": [
-                "array",
-                "null"
-              ],
+              "type": "array",
               "items": {
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "string",
+                "pattern": "^\\d{1,3}$"
               }
             },
             "required": false,

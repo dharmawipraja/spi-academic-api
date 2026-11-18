@@ -26,6 +26,7 @@ test('a student sees their word, what is left of biaya kuliah, the deadline and 
   const s = await student({ owes: 4_500_000 })
   await makeCandidate({ profileId: s.profileId, roundId: round.id })
   expect(await mine(s.cookie)).toEqual({
+    status: 'lulus',
     lulusOn: TODAY,
     // The wisuda record here is written straight to the database, with no laporan on a magang
     laporanReceivedOn: null,
@@ -73,11 +74,12 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   body.set('studentProfileId', s.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
-  const waiting = { lulusOn: null, laporanReceivedOn: TODAY, sisa: 500_000, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
+  const waiting = { status: 'in_house', lulusOn: null, laporanReceivedOn: TODAY, sisa: 500_000, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
   expect(await mine(s.cookie)).toEqual(waiting)
-  // Cuti after the laporan came in: the laporan is still theirs to see; only before any laporan is there nothing
+  // Cuti after the laporan came in: the laporan is still theirs to see, and the card can say it is Cuti that holds Luluskan
+  // back; only before any laporan is there nothing
   expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { status: 'cuti', statusReason: 'Sakit' } })).status).toBe(200)
-  expect(await mine(s.cookie)).toEqual(waiting)
+  expect(await mine(s.cookie)).toEqual({ ...waiting, status: 'cuti' })
   // An entry left for a later program never shows: the new one has no laporan yet
   expect((await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: await cookieFor(app), json: await lanjutBody({ level: 'd2' }) })).status).toBe(201)
   expect(await mine(s.cookie)).toBeNull()

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -9,9 +9,11 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { kasirSyncedAt } from '../kasir/service.ts'
+import { users } from '../auth/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaStatus } from './schema.ts'
-import { WISUDA_WORDS } from './words.ts'
+import { WISUDA_WORDS, laporanDayOf } from './words.ts'
 import type { WisudaWord } from './words.ts'
 
 // The ceremony and its place may wait until staff know them (left out or null)
@@ -51,6 +53,9 @@ type Round = typeof graduationRounds.$inferSelect
 const notFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
 const stillOpen = () => new AppError(409, 'ROUND_STILL_OPEN', 'Masih ada gelombang yang belum ditutup')
 const closedRound = () => new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup: hanya nama, waktu dan tempat upacaranya yang masih bisa diubah')
+// Once the ceremony has passed it stays in the past: moving it forward would reopen Hapus gelombang for a gelombang whose
+// ceremony already happened
+const ceremonyPassed = (r: Round) => new AppError(409, 'CEREMONY_PASSED', `Upacara ${r.name} sudah berlangsung (${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggalnya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal yang sudah lewat, lalu catat kehadiran dan tutup gelombangnya.`)
 const nameTaken = () => new AppError(409, 'ROUND_NAME_TAKEN', 'Nama gelombang sudah dipakai')
 
 // The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3)
@@ -79,9 +84,14 @@ export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> 
 // at `now` (a JavaScript moment, like every wisuda moment): the one rule a Lulus joins by (joinableRound). Nobody leaves.
 // Returns how many joined.
 async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: string): Promise<number> {
-  const waiting = await tx.select({ id: wisudaStatus.studentProfileId }).from(wisudaStatus)
-    .innerJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
-    .where(and(eq(wisudaStatus.word, 'menunggu'), lte(latestMagang.laporanReceivedOn, laporanBy)))
+  const everyone = await tx.select({ id: wisudaStatus.studentProfileId, laporanOn: latestMagang.laporanReceivedOn, nim: students.nim, name: users.name }).from(wisudaStatus)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
+    .where(eq(wisudaStatus.word, 'menunggu'))
+  // A waiting student is Lulus, so has a laporan; one without is stopped, not skipped over
+  const waiting = everyone.filter((w) => laporanDayOf(w.laporanOn, w) <= laporanBy)
   if (waiting.length) await tx.insert(wisudaEntries).values(waiting.map((w) => ({ roundId, studentProfileId: w.id, joinedAt: now })))
   return waiting.length
 }
@@ -178,6 +188,7 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       let joined = 0
       if (keys.length) {
         const next = { ...current, ...patch }
+        if (keys.includes('ceremonyAt') && round.ceremonyAt && round.ceremonyAt.getTime() <= now.getTime() && (!next.ceremonyAt || new Date(next.ceremonyAt).getTime() > now.getTime())) throw ceremonyPassed(round)
         // Checked on the pair as it will be, so one request can move both
         assertCeremonyAfterRegistration(next)
         await tx

@@ -60,7 +60,7 @@ const SORT_COLUMNS = {
 
 // Often empty, so the filled rows lead in both directions. Not Mulai: its "longest first" (ascending) puts an unknown
 // Mulai first, so staff check it (spec §5.1)
-const EMPTY_LAST: readonly StudentSort[] = ['angkatan', 'ojtPartner', 'supervisor', 'magangEndedOn']
+const EMPTY_LAST: readonly StudentSort[] = ['ojtPartner', 'supervisor', 'magangEndedOn']
 
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   ...SORT_COLUMNS[sort].map((c) =>

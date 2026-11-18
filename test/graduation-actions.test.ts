@@ -113,3 +113,20 @@ test('the bodies are checked: a reason for Tidak ikut and Batal, none for the ot
     expect((await call(app, 'POST', '/api/graduation-candidates/undo', { cookie: await cookieFor(app), json })).status, JSON.stringify(json)).toBe(422)
   }
 })
+
+// A Lulus entry always has a laporan (src/db/invariants.ts); a record written without one stops the actions that join a
+// gelombang by the laporan day, with a message, instead of leaving the student out without a word
+test('Ikutkan wisuda lagi and opening a gelombang stop with a clear message for a Lulus record that has no laporan', async () => {
+  const waiting = await candidate({ roundId: null, name: 'Gita' })
+  expect((await (await act({ action: 'batal', ids: [waiting.id], reason: 'Pindah' })).json()).changed).toBe(1)
+  const res = await act({ action: 'ikutkan_wisuda', ids: [waiting.id] })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error).toEqual({ code: 'LAPORAN_TIDAK_ADA',
+    message: `Laporan akhir Gita (${waiting.nim}) tidak tercatat, padahal ia Lulus. Urungkan lulus untuk mahasiswa ini, lalu unggah laporan akhirnya lagi.` })
+  expect(await wordOf(waiting.id)).toBe('batal')
+  // The same for a waiting student when a gelombang opens: not skipped over
+  const other = await candidate({ roundId: null, name: 'Hadi' })
+  const opened = await call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json: { name: 'Gelombang 1', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar' } })
+  expect([opened.status, (await opened.json()).error.code]).toEqual([409, 'LAPORAN_TIDAK_ADA'])
+  expect(await wordOf(other.id)).toBe('menunggu')
+})

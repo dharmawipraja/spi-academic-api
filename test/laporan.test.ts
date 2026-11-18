@@ -28,7 +28,9 @@ const pdf = (name = 'laporan.pdf') => new File([PDF], name)
 const TODAY = witaDate(new Date())
 // Far in the future, so "on or before Pendaftaran tutup" holds whenever the suite runs
 const OPEN = { registrationClosesOn: '2099-03-31' }
-const PAST = '2026-01-10T02:00:00.000Z'
+// A ceremony that has passed, in a gelombang that still takes today's laporan: its day is on or after Pendaftaran tutup,
+// so both are today, the ceremony at the start of it
+const PASSED = { registrationClosesOn: TODAY, ceremonyAt: new Date(`${TODAY}T00:00:00+08:00`).toISOString() }
 
 const send = async (studentProfileId: string, o: { file?: File; returnedOn?: string } = {}) => {
   const body = new FormData()
@@ -327,7 +329,7 @@ test('each undo refusal names its one cause', async () => {
   const act = async (action: string, profileId: string, extra: object = {}) =>
     expect((await post('/api/graduation-candidates/actions', { action, ids: [(await candidateOf(profileId)).id], ...extra })).status).toBe(200)
   // Diwisuda at a gelombang that has closed (which also gave a Status alumni: attendance is the cause named)
-  const first = await makeRound({ name: 'Gelombang 1 · 2026', ...OPEN, ceremonyAt: PAST })
+  const first = await makeRound({ name: 'Gelombang 1 · 2026', ...PASSED })
   const attended = await lulus('24FBS100')
   for (const s of attended) await act('tandai_bayar', s.profileId)
   expect((await closeAllHadir(app, await cookieFor(app), first.id)).status).toBe(200)
@@ -516,7 +518,7 @@ test('uploading again replaces the laporan: file only, and the day it came in st
 })
 
 test('a graduate\'s laporan can be replaced after the gelombang closed: only the file changes', async () => {
-  const closed = await makeRound({ name: 'Gelombang 2 · 2026', ...OPEN, ceremonyAt: PAST })
+  const closed = await makeRound({ name: 'Gelombang 2 · 2026', ...PASSED })
   const s = await returned({ nim: '24FBS1001' })
   expect((await send(s.profileId)).status).toBe(200)
   const c = await candidateOf(s.profileId)
@@ -729,4 +731,34 @@ test('Perbaiki can\'t move the Kembali day past the day the laporan came in', as
   expect((await fix('2026-10-22')).status).toBe(204)
   expect(await magangOf(s.profileId)).toMatchObject([{ endedOn: '2026-10-22', laporanReceivedOn: '2026-10-25' }])
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-22' })
+})
+
+// Total bayar belum diisi: kasir has no figure to measure biaya kuliah by, so it is not lunas
+test('with no Total bayar at kasir the upload waits for lunas and Luluskan skips the student, saying the Total bayar is not filled in', async () => {
+  const s = await returned({ nim: '24FBS1001', name: 'Ayu', totalFee: null })
+  const res = await send(s.profileId)
+  expect(res.status, await res.clone().text()).toBe(200)
+  expect(await res.json()).toEqual(synced({ outcome: 'belum_lunas', roundName: null, sisa: null }))
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house' })
+  const pressed = await luluskanIds([s.profileId])
+  expect(await pressed.json()).toMatchObject({ changed: 0, skipped: [{ id: s.profileId, nim: '24FBS1001', name: 'Ayu', reason: 'BIAYA_KULIAH_BELUM_LUNAS',
+    message: 'Biaya kuliah belum lunas (Total bayar belum diisi di kasir). Luluskan setelah kasir mencatat lunas.' }] })
+})
+
+test('a laporan for a student who is Keluar is refused before the file goes to Drive, saying what to do', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'keluar', statusSince: '2026-08-01' })
+  const res = await send(s.profileId)
+  expect(res.status).toBe(409)
+  expect((await res.json()).error).toEqual({ code: 'NOT_STUDYING', message: 'Statusnya Keluar. Ubah statusnya ke In house dulu, lalu unggah laporan akhir.' })
+  expect(fakeDrive.uploads).toEqual([])
+})
+
+test('a Tanggal kembali sent for a Lulus student is refused naming the Kembali already recorded, and nothing is uploaded', async () => {
+  const s = await returned({ nim: '24FBS1001', totalFee: 20_000_000 })
+  expect((await send(s.profileId)).status).toBe(200)
+  expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus' })
+  const res = await send(s.profileId, { returnedOn: '2026-10-25' })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error).toEqual({ code: 'TANGGAL_KEMBALI_BUKAN_TRAINING', message: 'Kembali dari tempat magangnya sudah tercatat 20 Okt 2026. Kosongkan Tanggal kembali, lalu unggah lagi.' })
+  expect(fakeDrive.uploads).toHaveLength(1)
 })

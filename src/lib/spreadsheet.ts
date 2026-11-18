@@ -144,7 +144,7 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
     else headerCells.set(key, col)
   })
   const missing = columns.filter((c) => !headerCells.has(norm(c.header)))
-  if (missing.length) throw importFailed(missing.map((c) => ({ row: 1, message: `Kolom "${c.header}" tidak ada` })))
+  if (missing.length) throw importFailed(missing.map((c) => ({ row: 1, message: `Kolom "${c.header}" tidak ada. Unduh template terbaru dari halaman impor ini (Unduh template), lalu salin datanya ke sana.` })))
   // Two columns with one header: which one staff meant can't be known
   const repeated = columns.filter((c) => twice.has(norm(c.header)))
   if (repeated.length) throw importFailed(repeated.map((c) => ({ row: 1, message: `Kolom "${c.header}" ada dua kali` })))

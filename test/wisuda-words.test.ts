@@ -17,7 +17,9 @@ import { closeAllHadir, makeCandidate, makeRound } from './graduation-helpers.ts
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 // Takes today's laporan, and can be closed: its ceremony has passed
-const OPEN = { registrationClosesOn: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' }
+// The ceremony is on or after Pendaftaran tutup (a rule); close() moves both into the past
+const OPEN = { registrationClosesOn: '2099-03-31', ceremonyAt: '2099-06-12T01:00:00.000Z' }
+const PAST = '2026-01-10T02:00:00.000Z'
 const BERUBAH = 'Data sudah berubah sejak itu; muat ulang lalu cek lagi.'
 let nim = 1000
 
@@ -59,7 +61,7 @@ const brokenRules = async () => (await checkData(ownerDb)).filter((r) => r.statu
 const undo = (auditIds: string[]) => post('/api/graduation-candidates/undo', { auditIds })
 // Time passes: Pendaftaran tutup and the ceremony go by; then every Terdaftar student is marked Hadir
 const close = async (roundId: string) => {
-  expect((await call(app, 'PATCH', `/api/graduation-rounds/${roundId}`, { cookie: await cookieFor(app), json: { registrationClosesOn: '2026-01-05', ceremonyAt: OPEN.ceremonyAt } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/graduation-rounds/${roundId}`, { cookie: await cookieFor(app), json: { registrationClosesOn: '2026-01-05', ceremonyAt: PAST } })).status).toBe(200)
   return closeAllHadir(app, await cookieFor(app), roundId)
 }
 const statusOf = async (profileId: string) => (await db.select().from(wisudaStatus).where(eq(wisudaStatus.studentProfileId, profileId)))[0]
@@ -406,3 +408,28 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   expect((await get(`/api/students/${menunggu.profileId}`)).graduation).toMatchObject({ word: 'menunggu', roundName: null, waitingBecause: 'lulus_setelah_tutup' })
   // Eight uploads, seven student logins and some thirty staff requests, each signing a staff user in (argon2)
 }, 30_000)
+
+// A student some step changed is never also a skip
+test('Urungkan of two steps on one student, the older one stale by then, counts the student as changed and not as a skip', async () => {
+  await makeRound(OPEN)
+  const s = await lulus({ name: 'Gita' })
+  const first = await ok(await act({ action: 'tandai_bayar', ids: [s.id] }))
+  await ok(await act({ action: 'hapus_tanda_bayar', ids: [s.id] }))
+  const third = await ok(await act({ action: 'tandai_bayar', ids: [s.id] }))
+  // The newest step goes back; the older tick is not the one in the row now, so it would have been stale
+  const out = await ok(await undo([...first.undo, ...third.undo]))
+  expect(out).toEqual({ changed: 1, changedIds: [s.id], undo: [], skipped: [] })
+  expect(await statusOf(s.profileId)).toMatchObject({ word: 'belum_bayar', feePaidAt: null })
+})
+
+test('Urungkan of a step on a student whose Lulus was undone since skips it with a message that explains why', async () => {
+  await makeRound(OPEN)
+  const s = await lulus({ name: 'Hadi' })
+  const paid = await ok(await act({ action: 'tandai_bayar', ids: [s.id] }))
+  await ok(await act({ action: 'hapus_tanda_bayar', ids: [s.id] }))
+  // The upload's Urungkan takes the wisuda record with it
+  expect((await post('/api/magang/laporan/undo', { studentProfileId: s.profileId })).status).toBe(204)
+  const out = await ok(await undo(paid.undo))
+  expect(out).toEqual({ changed: 0, changedIds: [], undo: [], skipped: [{ id: s.id, nim: '', name: '', reason: 'LANGKAH_BERUBAH',
+    message: 'Data wisudanya sudah dihapus (Urungkan lulus atau Urungkan unggah laporan), jadi langkah ini tidak diurungkan. Tidak ada yang diubah.' }] })
+})

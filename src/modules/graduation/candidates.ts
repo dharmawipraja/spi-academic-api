@@ -15,9 +15,13 @@ import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaOutcomeEnum, wisudaRecords } from './schema.ts'
-import { WISUDA_WORD_LABELS, WaitingBecause, WisudaWord, missingOf, wisudaStatus } from './words.ts'
+import { WISUDA_WORDS, WISUDA_WORD_LABELS, WaitingBecause, WisudaWord, missingOf, wisudaStatus } from './words.ts'
 
 export const WisudaOutcome = z.enum(wisudaOutcomeEnum.enumValues).openapi('WisudaOutcome')
+// The export's status filter. An open gelombang filters by each student's word; a closed one by what each ended as, so
+// today's word (waiting, Sudah diwisuda...) never stands in for the outcome: Sudah diwisuda is Hadir.
+export const ExportWord = z.enum([...WISUDA_WORDS, 'tidak_hadir']).openapi('ExportWord')
+export type ExportWord = z.infer<typeof ExportWord>
 
 // A student on the Wisuda page's lists: the word and what's missing (wisuda_status), with what the page shows beside it.
 // id is the wisuda record's, which the actions take. lunas: biaya kuliah, as the word reads it. sisa: what is left of
@@ -148,11 +152,11 @@ const slug = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]
  * The gelombang's list as filtered on the page (word chip and search box), for staff to message students themselves,
  * named for the gelombang and the filter (spec §6.5). A closed gelombang lists what each student ended it as.
  */
-export async function exportCandidates(roundId: string, filter: { word?: WisudaWord; search?: string }, actor: Actor): Promise<{ bytes: Uint8Array; filename: string }> {
+export async function exportCandidates(roundId: string, filter: { word?: ExportWord; search?: string }, actor: Actor): Promise<{ bytes: Uint8Array; filename: string }> {
   const round = await roundOf(roundId)
   const term = filter.search?.trim().toLowerCase()
   const rows = (await candidatesOf(round))
-    .filter((c) => !filter.word || c.word === filter.word)
+    .filter((c) => !filter.word || (round.closedAt ? (c.outcome === 'hadir' ? 'sudah_diwisuda' : c.outcome) : c.word) === filter.word)
     .filter((c) => !term || c.name.toLowerCase().includes(term) || c.nim.toLowerCase().includes(term))
   await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', entityId: roundId, after: { count: rows.length, filter }, ip: actor.ip })
   const bytes = round.closedAt

@@ -14,7 +14,7 @@ import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
 import { addPeriod, currentPeriod, fixPeriodStart, removeLatestPeriod } from '../students/periods.ts'
-import { STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
+import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforeMagangStart, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
 import { latestMagang, magang, magangPlaces } from './schema.ts'
@@ -325,6 +325,15 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
             replacement = input.supervisorId
           }
         }
+        // Out of Keluar, back to Training: a student studies one program at a time, and may have started another since
+        if (last.step === 'berhenti' && p.status === 'keluar') {
+          const [other] = await tx.select({ id: statusPeriods.studentProfileId }).from(statusPeriods)
+            .where(and(eq(statusPeriods.studentId, r.studentId), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES]), ne(statusPeriods.studentProfileId, r.id)))
+          if (other) {
+            skipped.push(skipOf(r, 'ANOTHER_PROFILE_ACTIVE', 'Sudah punya data program lain yang In house, Training atau Cuti, jadi tidak kembali Training. Ubah status data itu dulu, lalu urungkan lagi.'))
+            continue
+          }
+        }
         const place = (await placesOf(tx, [m.id])).at(-1)!
         // Every step but Pindah began the current period: it goes, and the one before is current again with its own day.
         // Before the magang is deleted, which the period names.
@@ -363,6 +372,8 @@ const placeDateOrder = (after: string | null | undefined, before: string | null 
 const placeAfterEnd = (end: string) => new AppError(400, 'PLACE_DATE_ORDER', `Magang ini berakhir ${day(end)}. Pilih tanggal pada atau sebelum itu, atau perbaiki tanggal berakhirnya dulu.`)
 const samePlace = (side: 'sebelum' | 'sesudah') => new AppError(400, 'TEMPAT_SAMA', `Tempat magang ini sama dengan tempat ${side}nya. Bila pindahnya salah, pakai Urungkan pindah.`)
 const laporanBeforeEnd = (on: string) => new AppError(400, 'LAPORAN_BEFORE_END', `Laporan akhirnya diterima ${day(on)}. Pilih tanggal kembali pada atau sebelum itu.`)
+// The Berhenti day is the Cuti or Keluar's (one owner per date): Perbaiki on that status moves it, and the magang's end with it
+const berhentiDate = (status: StudentStatus) => new AppError(400, 'BERHENTI_DATE', `Magang ini berhenti karena statusnya ${label(status)}. Ubah tanggal berhentinya lewat Perbaiki pada status ${label(status)} di riwayat status mahasiswa.`)
 const notADosen = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
 
 /**
@@ -451,6 +462,10 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
       const supervisorId = keys.includes('supervisorId') ? patch.supervisorId : undefined
       if (supervisorId && !m.endedAs) throw useGantiDosen()
       if (endedOn && !m.endedAs) throw noEndDate()
+      if (endedOn && m.endedAs === 'berhenti') {
+        const [stopper] = await tx.select({ status: statusPeriods.status }).from(statusPeriods).where(and(eq(statusPeriods.magangId, m.id), ne(statusPeriods.status, 'training')))
+        throw berhentiDate(stopper?.status ?? 'cuti')
+      }
       if (supervisorId) {
         // An ended magang records who supervised it, even someone switched off since; never someone who was no dosen
         const [dosen] = await tx.select({ name: users.name, role: userRoles.role }).from(users)

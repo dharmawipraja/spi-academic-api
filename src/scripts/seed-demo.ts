@@ -222,13 +222,14 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const lulus = status === 'lulus'
           const endDate = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
           endDate.setUTCMonth(endDate.getUTCMonth() + PROGRAM_MONTHS[level])
-          const draw = lulus ? gradRng() * 0.95 : 1 // the old finished-student thresholds
+          const draw = lulus ? gradRng() * 0.95 : 1
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           // Training and Lulus students start In house: their magang is made below, by the service
           const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
           const first = status === 'training' || lulus ? 'in_house' : status
-          await firstPeriod(tx, profile.id, student.id, { status: first, startedOn: null, reason: first === 'cuti' ? 'Sakit' : first === 'keluar' ? 'Mengundurkan diri' : null })
+          // From the day their intake began: every row the app makes has a day (only the import may leave one unknown)
+          await firstPeriod(tx, profile.id, student.id, { status: first, startedOn: notAfterToday(entry), reason: first === 'cuti' ? 'Sakit' : first === 'keluar' ? 'Mengundurkan diri' : null })
           await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
           if (status === 'training') {
             const input = { ojtPartnerId: pick(partnerIds), supervisorId: pick(lecturerIds), since: daysBefore(today, 30 + dateRng() * 90 | 0) }

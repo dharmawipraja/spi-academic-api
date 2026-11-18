@@ -5,7 +5,7 @@
 //   pnpm latihan:api     the API on :3100 (with a fake kasir on :3199), for the web's `pnpm dev:latihan` on :5174
 // Participants sign in as peserta1@latihan.local, peserta2@… and peserta3@… with LATIHAN_PASSWORD below.
 import { spawn, spawnSync } from 'node:child_process'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
@@ -17,10 +17,14 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
-import { moveMagang, returnMagang, startMagang } from '../modules/magang/service.ts'
+import { applyAction } from '../modules/graduation/actions.ts'
+import { closeRound } from '../modules/graduation/attendance.ts'
+import { createRound } from '../modules/graduation/rounds.ts'
+import { WISUDA_WORDS } from '../modules/graduation/words.ts'
+import { insertMagang, moveMagang, returnMagang, startMagang } from '../modules/magang/service.ts'
 import type { MagangBulkResult } from '../modules/magang/service.ts'
 import { witaDate } from '../lib/time.ts'
-import { seedGraduate } from './seed-graduate.ts'
+import { seedGraduate, seedLaporan } from './seed-graduate.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
 import type { Role } from '../types.ts'
 
@@ -59,7 +63,7 @@ async function reset() {
     await seedReferenceData(db)
     // The magang states are made by the magang service, which talks to the database in DATABASE_URL: a child process
     // pointed at the practice database, so the service and these inserts meet in one place
-    const child = spawnSync(process.execPath, ['--env-file=.env', 'src/scripts/latihan.ts', 'scenario'], { stdio: 'inherit', env: { ...process.env, DATABASE_URL: u.app } })
+    const child = spawnSync(process.execPath, ['--env-file=.env', 'src/scripts/latihan.ts', 'scenario'], { stdio: 'inherit', env: { ...process.env, DATABASE_URL: u.app, KASIR_URL: '', KASIR_API_KEY: '' } })
     if (child.status !== 0) throw new Error('Latihan data could not be made')
     console.log(`Latihan siap. Masuk sebagai peserta1@latihan.local (atau peserta2, peserta3) dengan kata sandi di src/scripts/latihan.ts.`)
   } finally {
@@ -88,7 +92,7 @@ async function scenario() {
 
 // The starting situation every task in the session kit needs (docs/usability/kit.md)
 async function seedScenario(db: Db) {
-  const { users, userRoles, students, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, jurusan } = schema
+  const { users, userRoles, students, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, jurusan, wisudaRecords } = schema
   const staffHash = await hashPassword(LATIHAN_PASSWORD)
   const account = async (name: string, email: string, roles: Role[]) => {
     const [u] = await db.insert(users).values({ name, email, passwordHash: staffHash, mustChangePassword: false }).returning({ id: users.id })
@@ -107,6 +111,9 @@ async function seedScenario(db: Db) {
     // More mitra, so the Tempat magang picker has a long list to scroll
     ...['Kuta Bay Hotel', 'Sanur Sunrise Resort', 'Legian Palm Hotel', 'Canggu Surf Lodge', 'Uluwatu Cliff Resort', 'Nusa Dua Grand Suites'].map((name) => ({ name, type: 'hotel' as const, startDate: '2025-05-01', endDate: '2028-04-30' })),
     ...['Dapur Bali Kita', 'Warung Sari Rasa', 'Kedai Kopi Ubud', 'Restoran Pantai Melasti', 'Bakso & Mie Denpasar', 'Cafe Tepi Sawah'].map((name) => ({ name, type: 'restaurant' as const, startDate: '2025-05-01', endDate: '2028-04-30' })),
+    // 25 or more in all (a real list is longer than a screen, and the picker searches on the server)
+    ...['Tanjung Benoa Beach Hotel', 'Ubud Sawah Villas', 'Pecatu Hills Resort', 'Seminyak Square Hotel', 'Kintamani View Lodge', 'Lovina Sunset Hotel', 'Amed Dive Resort', 'Candidasa Bay Hotel'].map((name) => ({ name, type: 'hotel' as const, startDate: '2025-06-01', endDate: '2028-05-31' })),
+    ...['Warung Nasi Bu Dewi', 'Restoran Teras Kuta', 'Kopi Kintamani Sanur', 'Dapur Laut Tuban', 'Cafe Pasar Sukawati', 'Kedai Jaja Bali'].map((name) => ({ name, type: 'restaurant' as const, startDate: '2025-06-01', endDate: '2028-05-31' })),
   ]).returning({ id: partners.id })
 
   await db.insert(terms).values({ academicYear: 2025, kind: 'genap' })
@@ -139,15 +146,22 @@ async function seedScenario(db: Db) {
   const ago = (days: number) => witaDate(new Date(Date.now() - days * 86_400_000))
   const actor = { id: null, ip: null }
   type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; since?: string }
+  // Their first status begins with their intake (September), never after today: every row the app makes has a day
+  const intakeDay = (year: number) => { const d = `${year}-09-01`; return d > ago(0) ? ago(0) : d }
   // Every student starts In house (or Cuti); magang and graduation go through the services below
-  const student = async (s: S) => {
+  const student = async (s: S, imported?: { place: number; dosen: number }) => {
     // Made-up numbers, one per student
     const [u] = await db.insert(users).values({ name: s.name, email: null, phone: `0812000${String(++phones).padStart(5, '0')}`, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
+    await db.insert(userRoles).values({ userId: u.id, role: 'mahasiswa' })
     const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
-      studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000,
+      studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000, fromImport: !!imported,
     }).returning({ id: studentProfiles.id })
-    await firstPeriod(db, p.id, st.id, { status: s.status ?? 'in_house', startedOn: s.since ?? null, reason: s.reason ?? null })
+    // The one entry the Excel import made mid-magang: Training from its first status, with a first place and no Mulai known
+    if (imported) {
+      const magangId = await insertMagang(db, { profileId: p.id, supervisorId: dosen[imported.dosen], partnerId: mitra[imported.place].id, startedOn: null, fromImport: true })
+      await firstPeriod(db, p.id, st.id, { status: 'training', startedOn: null, magangId })
+    } else await firstPeriod(db, p.id, st.id, { status: s.status ?? 'in_house', startedOn: s.since ?? intakeDay(s.year), reason: s.reason ?? null })
     await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year) })
     return p.id
   }
@@ -196,26 +210,27 @@ async function seedScenario(db: Db) {
   await mulai(tari, 3, 110)
   await kembali(tari, 7)
 
-  // A gelombang whose ceremony has passed: settle everyone, then close it
-  const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', registrationClosesOn: ago(12), paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 5 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
-  const feeDay = new Date(Date.now() - 16 * 86_400_000)
-  // Training, then the laporan: the same placement an upload makes. The laporan ended their magang, so Urungkan unggah laporan takes them back to Training.
-  const graduate = async (s: S, wisuda: { round: { id: string; registrationClosesOn: string }; uploadedAgo?: number; fee?: boolean; alumniSince?: string }) => {
+  // Laporan in, biaya kuliah not lunas (Menunggu lunas); and the one student the Excel import made mid-magang, no Mulai known
+  const wulan = await student({ nim: '25HK1004', name: 'Wulan Sari', gender: 'p', code: 'HK', year: 2025, paid: 15_000_000 })
+  await mulai(wulan, 1, 120)
+  await seedLaporan(db, { profileId: wulan, uploadedOn: ago(10), laporanName: '25HK1004 - Wulan Sari - D1 HK - Laporan akhir.pdf' })
+  await student({ nim: '25FBS1005', name: 'Surya Dharma', gender: 'l', code: 'FBS', year: 2025 }, { place: 2, dosen: 1 })
+
+  // Wisuda. A graduate: Training, then the laporan, the same placement an upload makes (the laporan ended their magang, so
+  // Urungkan unggah laporan takes them back to Training). Not lunas when `paid` is below the total.
+  const feeDay = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000)
+  type G = { round: { id: string; registrationClosesOn: string }; uploadedAgo: number; feeAgo?: number; alumniSince?: string }
+  const graduate = async (s: S, g: G) => {
     const id = await student(s)
-    const uploadedAgo = wisuda.uploadedAgo ?? 28
-    await mulai(id, 0, uploadedAgo + 120)
+    await mulai(id, 0, g.uploadedAgo + 120)
     await seedGraduate(db, {
-      profileId: id, uploadedOn: ago(uploadedAgo), round: wisuda.round, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`,
-      feePaidAt: wisuda.fee || wisuda.alumniSince ? feeDay : null,
-      alumni: wisuda.alumniSince ? { status: 'alumni', since: wisuda.alumniSince, workplace: null } : undefined,
+      profileId: id, uploadedOn: ago(g.uploadedAgo), round: g.round, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`,
+      feePaidAt: g.feeAgo !== undefined ? feeDay(g.feeAgo) : g.alumniSince ? feeDay(g.uploadedAgo - 1) : null,
+      alumni: g.alumniSince ? { status: 'alumni', since: g.alumniSince, workplace: null } : undefined,
     })
+    return id
   }
-  const open = { id: round.id, registrationClosesOn: ago(12) }
-  await graduate({ nim: '25FBP1001', name: 'Yoga Pradana', gender: 'l', code: 'FBP', year: 2025 }, { round: open })
-  await graduate({ nim: '25FBP1002', name: 'Nanda Permata', gender: 'p', code: 'FBP', year: 2025 }, { round: open })
-  await graduate({ nim: '25FBP1003', name: 'Agung Prasetya', gender: 'l', code: 'FBP', year: 2025 }, { round: open, fee: true })
-  await graduate({ nim: '25FBP1004', name: 'Citra Maharani', gender: 'p', code: 'FBP', year: 2025 }, { round: open, fee: true })
-  await graduate({ nim: '25FBP1005', name: 'Dimas Saputra', gender: 'l', code: 'FBP', year: 2025 }, { round: open, fee: true })
+  const recordOf = async (profileId: string) => (await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)))[0].id
 
   // Last year's graduates, already Alumni
   const oldDeadline = ago(377)
@@ -223,6 +238,39 @@ async function seedScenario(db: Db) {
   const closed = { round: { id: old.id, registrationClosesOn: oldDeadline }, uploadedAgo: 398, alumniSince: ago(341) }
   await graduate({ nim: '24FBS1001', name: 'Sari Wulandari', gender: 'p', code: 'FBS', year: 2024 }, closed)
   await graduate({ nim: '24HK1001', name: 'Bayu Nugraha', gender: 'l', code: 'HK', year: 2024 }, closed)
+
+  // A gelombang closed by Catat kehadiran dan tutup, through the service: one student came (Sudah diwisuda), the other
+  // was Terdaftar and did not (Tidak hadir, waiting for the next gelombang, which takes them in below)
+  const earlyDeadline = ago(80)
+  const [early] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan Awal', registrationClosesOn: earlyDeadline, paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 70 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
+  const earlyRound = { round: { id: early.id, registrationClosesOn: earlyDeadline }, uploadedAgo: 100, feeAgo: 75 }
+  const came = await graduate({ nim: '25FBP2001', name: 'Rama Wijaya', gender: 'l', code: 'FBP', year: 2025 }, earlyRound)
+  await graduate({ nim: '25FBP2002', name: 'Sinta Dewi', gender: 'p', code: 'FBP', year: 2025 }, earlyRound)
+  const closing = await closeRound(early.id, { hadir: [await recordOf(came)] }, actor)
+  if (closing.diwisuda !== 1 || closing.tidakHadir !== 1) throw new Error(`Latihan closing: ${JSON.stringify(closing)}`)
+
+  // The open gelombang, whose ceremony has passed (Catat kehadiran dan tutup), made by the service, which takes in the
+  // student who was Tidak hadir. Its words: Belum bayar, Terdaftar, Biaya kuliah belum lunas, Tidak ikut, Batal wisuda
+  // and (laporan after Pendaftaran tutup) Menunggu.
+  const openDeadline = ago(12)
+  const open = await createRound({ name: 'Gelombang Latihan 2026', registrationClosesOn: openDeadline, paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 5 * 86_400_000).toISOString(), location: 'Aula SPI' }, actor)
+  const inOpen = { round: { id: open.id, registrationClosesOn: openDeadline }, uploadedAgo: 28 }
+  await graduate({ nim: '25FBP1001', name: 'Yoga Pradana', gender: 'l', code: 'FBP', year: 2025 }, inOpen)
+  await graduate({ nim: '25FBP1002', name: 'Nanda Permata', gender: 'p', code: 'FBP', year: 2025 }, inOpen)
+  await graduate({ nim: '25FBP1003', name: 'Agung Prasetya', gender: 'l', code: 'FBP', year: 2025 }, { ...inOpen, feeAgo: 16 })
+  await graduate({ nim: '25FBP1004', name: 'Citra Maharani', gender: 'p', code: 'FBP', year: 2025 }, { ...inOpen, feeAgo: 16 })
+  await graduate({ nim: '25FBP1005', name: 'Dimas Saputra', gender: 'l', code: 'FBP', year: 2025, paid: 15_000_000 }, { ...inOpen, feeAgo: 16 })
+  const eka = await graduate({ nim: '25FBP1006', name: 'Eka Putra', gender: 'l', code: 'FBP', year: 2025 }, inOpen)
+  const gita = await graduate({ nim: '25FBP1007', name: 'Gita Lestari', gender: 'p', code: 'FBP', year: 2025 }, inOpen)
+  await graduate({ nim: '25FBP1008', name: 'Hendra Wijaya', gender: 'l', code: 'FBP', year: 2025 }, { ...inOpen, uploadedAgo: 5 })
+  // Tidak ikut and Batal wisuda, through the wisuda actions the screens use
+  for (const [profileId, body] of [
+    [eka, { action: 'tidak_ikut' as const, reason: 'Bekerja di luar daerah' }],
+    [gita, { action: 'batal' as const, reason: 'Pindah ke kampus lain' }],
+  ] as const) {
+    const r = await applyAction({ ...body, ids: [await recordOf(profileId)] }, actor)
+    if (r.changed !== 1) throw new Error(`Latihan wisuda action skipped: ${JSON.stringify(r.skipped)}`)
+  }
 }
 
 // Every rule holds, and every task finds what it needs; a reset that can't promise both stops here
@@ -243,10 +291,16 @@ async function selfCheck(db: Db) {
     ['Menunggu laporan (In house, the latest magang ended Kembali)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'kembali'`, 2],
     ['Training who has moved once (Pindah tempat done, Urungkan pindah)', sql`select count(*) as n from magang m where m.ended_as is null and (select count(*) from magang_places pl where pl.magang_id = m.id) = 2`, 1],
     ['Training with a known Mulai', sql`select count(*) as n from magang m where m.ended_as is null and not exists (select 1 from magang_places pl where pl.magang_id = m.id and pl.started_on is null)`, 4],
-    ['Mitra to scroll in the Tempat magang picker', sql`select count(*) as n from partners`, 15],
+    ['Mitra to scroll in the Tempat magang picker', sql`select count(*) as n from partners`, 25],
+    ['Students holding the mahasiswa role (all of them)', sql`select (not exists (select 1 from students s where not exists (select 1 from user_roles r where r.user_id = s.user_id and r.role = 'mahasiswa')))::int as n`, 1],
+    ['Sedang magang with no Mulai known (an imported Training student)', sql`select count(*) as n from magang m join magang_places pl on pl.magang_id = m.id where m.from_import and m.ended_as is null and pl.started_on is null`, 1],
+    ['Menunggu lunas (laporan in, In house, biaya kuliah not lunas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join latest_magang lm on lm.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'in_house' and lm.ended_as = 'kembali' and lm.laporan_drive_id is not null and s.paid_amount < s.total_fee`, 1],
+    ['A closed gelombang with one Tidak hadir (Koreksi kehadiran)', sql`select count(*) as n from wisuda_entries e join graduation_rounds g on g.id = e.round_id where g.closed_at is not null and e.outcome = 'tidak_hadir'`, 1],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],
   ]
+  // Every wisuda word has a student, and a task for it
+  for (const w of WISUDA_WORDS) needs.push([`Wisuda: ${w}`, sql`select count(*) as n from wisuda_status where word = ${w}`, 1])
   for (const [task, q, min] of needs) {
     const n = await count(q)
     if (n < min) throw new Error(`Latihan task without its data: ${task} (${n} < ${min})`)

@@ -143,7 +143,8 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // payment stay as they are), and made from these options the first time.
 // A Training student given both ojtPartnerId and supervisorId gets a running magang from statusSince, made as the import
 // makes it (fromImport: its Mulai may be unknown, and Urungkan never deletes it); otherwise the two are ignored.
-// The entry gets one status period, from statusSince (unknown when left out, as an imported one's may be); a Cuti or
+// The entry gets one status period, from statusSince (unknown when left out, as an imported one's may be: such an entry is
+// marked as made by the import); a Cuti or
 // Keluar one gets a reason.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
@@ -170,6 +171,8 @@ export async function makeStudent(opts: {
       level: cohort?.level ?? opts.level!,
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       angkatan: (opts.intakeYear ?? cohort?.intakeYear ?? 2026) % 100,
+      // No statusSince is an unknown Sejak, which only an entry the import made may have
+      fromImport: opts.statusSince === undefined,
     })
     .returning({ id: studentProfiles.id })
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })

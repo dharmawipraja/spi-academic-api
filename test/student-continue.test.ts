@@ -253,7 +253,7 @@ test('two Lanjut program at once make one entry', async () => {
 test('a Total bayar raised for the next program does not hold back the finished program\'s wisuda', async () => {
   const cookie = await cookieFor(app)
   const s = await d1({ status: 'lulus', totalFee: 1000 })
-  const round = await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: '2026-01-10T02:00:00.000Z' })
+  const round = await makeRound({ registrationClosesOn: '2026-01-05', ceremonyAt: '2026-01-10T02:00:00.000Z' })
   const c = await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })
   expect((await lanjut(s.profileId)).status).toBe(201)
   // Kasir raises the total for the next program

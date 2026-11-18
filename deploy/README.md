@@ -209,7 +209,7 @@ The web's workflow can run on the laptop with [act](https://github.com/nektos/ac
 The deployment's log in Coolify names the step that failed.
 
 - **`backup` failed:** usually `DATABASE_OWNER_URL` is wrong or the server's disk is full. Fix that, then press Redeploy.
-- **`migrate` failed:** usually data that a new database rule refuses. Each release below lists a query that finds such rows before deploying. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release, push `main` and press Deploy: the older code's migrations are already applied, so its deploy goes through.
+- **`migrate` failed:** usually data that a new database rule refuses. A release's section above lists a query that finds such rows before deploying, when it needs one. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release, push `main` and press Deploy: the older code's migrations are already applied, so its deploy goes through.
 
 ## Rolling back
 
@@ -218,69 +218,15 @@ The deployment's log in Coolify names the step that failed.
 
 Neither one undoes the database. Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). If a migration damaged data, revert first, then restore the pre-deploy dump taken just before the bad release (see [Restore](#restore)). In that order, the restore's migrate step runs the reverted code's migrations, so the bad one isn't applied again. Anything saved after that dump is lost.
 
-### The three statuses release
+## First deploy
 
-- Deploy the API first and wait for it to finish, then the web. The new web reads fields the older API doesn't send.
-- Deploy it when no staff are working. The migration keeps the old `status` column following the new columns, but only one way: what the older release writes while it runs (between migrate and restart, or for as long as a rollback lasts) never reaches the new columns.
-- After any rollback that is followed by rolling forward again, run this once. It is safe to run again. Without it, a laporan uploaded by the older release leaves a wisuda record on a student who is not Lulus, and "Tutup gelombang" fails on a database check.
+This is the only deploy that has no older release to stay compatible with: there is no production data yet. Every migration before it is written for an empty database (their first lines say which tables they empty), so there is nothing to check or fix first and no query to run.
 
-```sql
-UPDATE student_profiles p SET study_status = 'lulus',
-  status_since = coalesce(p.status_since, (c.laporan_uploaded_at AT TIME ZONE 'Asia/Makassar')::date)
-FROM graduation_candidates c WHERE c.student_profile_id = p.id AND p.study_status <> 'lulus';
-```
-
-- Then check by hand any student whose status the older release changed meanwhile. The statement does not copy those edits over.
-
-### The flow fixes release
-
-- Deploy the API first and wait for it to finish, then the web. The new web calls routes the older API doesn't have (Lanjut program, Batalkan keluar wisuda).
-- Migration 0023 creates the `btree_gist` extension, so the database owner must be allowed to create extensions. The `academic` user Coolify makes for the database is a superuser, so there is nothing to set up. If the migrate container fails on `CREATE EXTENSION`, the owner is a different user: run `CREATE EXTENSION btree_gist;` once as a superuser, then redeploy.
-- The rules that change for staff: a laporan is only taken from a Training student whose biaya kuliah is lunas, Training needs a tempat OJT and a dosen pembimbing, Cuti and Keluar need a reason, and a student who is Keluar can no longer log in.
-- The Staf Keuangan role is gone: SPI has no such role in this system. An account that only had it can still log in but sees no menu, so give it another role or deactivate it on the Pengguna page. Staf Akademik enters Total bayar and Sudah dibayar. The role's name stays in the database type, unused, until a later release drops it.
-- Migration 0024 adds a database check that a Wisuda student always has the wisuda fee ticked. If an existing row breaks it, the migrate container fails and the API stays down until they're corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first with `select count(*) from graduation_candidates where status in ('wisuda','sudah_diwisuda') and fee_paid_at is null`, and tick the fee on those rows.
-- The student import template has two new columns, Alasan and Sejak. A sheet made from the old template is refused with "Kolom ... tidak ada", so staff download the template again.
-- A dosen who still supervises Training students can't be deactivated or lose the dosen role. Give those students another pembimbing on the Magang page first.
-- No data needs fixing. Students who are already Lulus stay Lulus, and Training students without a tempat OJT or pembimbing stay as they are until someone changes their status.
-
-### The second audit release
-
-- Deploy the API first and wait for it to finish, then the web. The new web checks an import with `?dryRun=1` first, which the older API ignores: it would import the file on the check itself.
-- Migration 0026 adds a database rule that one NIK belongs to one person. If two students already share a NIK, the migrate container fails and the API stays down until they're corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first with `select nik from student_profiles where nik is not null group by nik having count(distinct user_id) > 1`, and correct those rows.
-- The rules that change for staff: a gelombang can only be closed after its ceremony has taken place, so the Tanggal wisuda must be filled in first. Closing is final, but the name, date and place of a closed gelombang can still be corrected. A student who changes kelas leaves the old kelas's kelas kuliah of the running semester and joins the new one's. Every import shows what it found before anything is saved.
-- The laporan akhir in Google Drive is now named with the program, for example "24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf". Files uploaded before keep their old name.
-- One thing the screens can't correct: Program or Jurusan entered wrongly on a student who is already Lulus. The form locks both, and Batalkan lulus only works before the wisuda fee is ticked. After that it takes a change in the database by the developer, so check both before the laporan is uploaded.
-
-### The third audit release
-
-- Deploy the API first and wait for it to finish, then the web. The new web shows the number of students a later payment deadline takes in, which the older API doesn't send.
-- Migration 0027 adds a database rule that a person has one record per program (jurusan and level), unless they left it (Keluar). If a person already has two such records, the migrate container fails and the API stays down until they're corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first with `select user_id, jurusan_id, level from student_profiles where study_status <> 'keluar' group by 1, 2, 3 having count(*) > 1`, and correct those rows.
-- The rules that change for staff: Buat kelas kuliah needs an active semester, and so does moving a student who already has kelas kuliah to another kelas. Between semesters, activate the new semester first, then make its classes and move students. A semester can now be switched off (Nonaktifkan) on the Semester page.
-- Admin Sistem no longer sees NIMs on wisuda rows of the audit log, the status filter and search of a Wisuda download, or the Wisuda filter of a Mahasiswa download.
-- The Kelas and Kurikulum import templates say Program and Tahun masuk instead of Jenjang and Angkatan, as the Mahasiswa screens do. A sheet made from an old template is refused with "Kolom ... tidak ada", so staff download the template again.
-- No data needs fixing.
-
-### The walkthrough release
-
-- Deploy the API first, then the web.
-- A Sejak date after today, or before 2000, is now refused everywhere: the form, Ubah status massal, Mulai magang, the import and Status alumni. Staff record a status on the day it starts. Mulai magang now takes the day magang started.
-- Older releases accepted such dates. Before deploying, list them read-only: `select nim, status_since, alumni_since from student_profiles where greatest(status_since, alumni_since) > (now() at time zone 'Asia/Makassar')::date or least(status_since, alumni_since) < '2000-01-01'`. After the deploy, correct each one on the student's record: Ubah status perkuliahan, or Ubah status alumni. The nightly data check reports them until then.
-- The nightly data check no longer reports a kelas kuliah added by hand from another kelas (a retake). Wait for this release before setting up its scheduled task.
-
-### The required Angkatan and No HP release
-
-- Deploy the web first, then the API. The new web already asks for both fields and works with the older API. The older web on the new API would get a save without them refused.
-- Migration 0031 makes the database refuse a student without an Angkatan or a No HP, and a No HP that isn't written as 08... or +62... with 8 to 13 digits after the 0 or +62. If an existing row breaks this, the migrate container fails and the API stays down until it's corrected (see [When an API deploy fails](#when-an-api-deploy-fails)). Check first, read-only. All three numbers must be 0:
-
-```sql
-select (select count(*) from student_profiles where angkatan is null) as tanpa_angkatan,
-  (select count(*) from students s join users u on u.id = s.user_id where u.phone is null) as tanpa_no_hp,
-  (select count(*) from users where phone !~ '^([+]62|0)[0-9]{8,13}$') as no_hp_salah_format;
-```
-
-  Before deploying, fill in what's missing on the student's record (Ubah data). A badly written No HP on a staff account is corrected on the Pegawai page.
-- The rules that change for staff: Tambah mahasiswa, Ubah, the import and Lanjut program need an Angkatan, and all but Lanjut program a No HP. Neither can be emptied later. Kelas can still be left empty. The import template marks both columns Wajib; a sheet made from the old one still has the same columns, but a row missing either is refused.
-- After a rollback the older release still lets staff leave both fields empty, and the database then refuses that save with a general error. Fill in both every time until the release is back.
+- Deploy the API first and wait for it to finish, then the web. The web calls routes the API only has from this release.
+- The `migrate` container builds the whole database. If it fails, the API stays down: read the log, see [When an API deploy fails](#when-an-api-deploy-fails). Once something is in production, every migration must keep the previous release working (see `ARCHITECTURE.md`), and a release that needs steps gets its own section here.
+- After the deploy, set up the [nightly data check](#nightly-data-check) and press **Execute Now** once: every rule should show pass or skipped.
+- Staf Akademik download the student import template again. It has the columns Mulai magang and Kembali dari tempat magang, and a sheet made from an older template is refused with "Kolom ... tidak ada". A Mulai magang or Sejak left empty in the import is stored as unknown, and the import is the only way a date can be unknown: everything staff enter in the screens has a date.
+- What staff will find: the Magang lists (Belum magang, Sedang magang, Menunggu laporan, Menunggu lunas), the laporan akhir that makes a student Lulus once biaya kuliah is lunas (or Luluskan after it), a dated status history on every program entry with its own Urungkan, one open gelombang at a time with attendance recorded when it closes, and Mitra names that can't repeat.
 
 ## Backups
 
@@ -321,7 +267,7 @@ Set it up once, in Coolify:
 
 1. The API resource → **Scheduled Tasks** → **+ Add**.
 2. **Name** `Pemeriksaan data`. **Command** `node --import ./src/instrument.ts src/scripts/check-data.ts`. **Container** `api`. **Frequency** `0 19 * * *`, which is 03:00 WITA if the server's timezone is the default UTC (Coolify reads the frequency in the server's timezone). Leave **Run in a shell** on and the timeout at 300 seconds.
-3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it. On data from before the flow fixes release, the first run may report Training students without a tempat OJT or pembimbing; give them both on their record, or change their status.
+3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it.
 4. Coolify → Notifications → each channel you use → **Notification events**: turn on **Scheduled task failure**.
 
 A broken rule means data the screens should never have produced. Read the run's output for the rows, find how they got that way in the audit log, and fix the cause before the data. Coolify sends at most one failure notification a day while failures continue. After 10 failed runs in a row it also disables the task, so the check stops: once the cause is fixed, check that the task is still on.

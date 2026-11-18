@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
-import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -87,8 +87,10 @@ test('a period after today, before the one before it, or with no day after the f
   expect(await brokenNames()).toEqual([PERIOD_ORDER])
   await ownerDb.execute(sql`update status_periods set started_on = null where student_profile_id = ${s.profileId} and seq = 2`)
   expect(await brokenNames()).toEqual([PERIOD_ORDER])
-  // Only the first period may have no day (an imported entry's)
+  // Only the first period may have no day, and only an entry the import made
   await ownerDb.execute(sql`update status_periods set started_on = case seq when 1 then null else '2026-04-01'::date end where student_profile_id = ${s.profileId}`)
+  expect(await brokenNames()).toEqual(['an undated first status period on an entry the import did not make'])
+  await ownerDb.execute(sql`update student_profiles set from_import = true where id = ${s.profileId}`)
   expect(await brokenNames()).toEqual([])
 })
 
@@ -110,7 +112,12 @@ test('an entry with no current period or a current period that is not the latest
 test('an alumni Sejak after today is broken', async () => {
   const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
   await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-10-01', alumniStatus: 'landbase', alumniSince: tomorrow })
-  expect(await brokenNames()).toContain('an alumni Sejak after today or before 2000')
+  expect(await brokenNames()).toContain('an alumni Sejak after today')
+})
+
+test('the table refuses an alumni Sejak before 2000', async () => {
+  await expect(makeStudent({ nim: '24FBS1003', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-10-01', alumniStatus: 'alumni', alumniSince: '0202-08-01' }))
+    .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_alumni_since_floor' } })
 })
 
 // Every wisuda rule against facts that break it, written past the API (spec 2026-11-18 §9). 'a student with more than one
@@ -178,13 +185,6 @@ const UNDATED = 'a magang place with no day that is not the first place of an im
 const OVERLAP = 'a magang that starts before the previous magang of its entry ended'
 const LULUS_LAPORAN = 'Lulus whose latest magang has no laporan akhir'
 const LAPORAN_DAY = 'a laporan received on a day that is not the WITA day of the moment it came in'
-// Every magang and dosen pembimbing rule, by name: each needs a broken case below
-const MAGANG_RULES = [
-  ONGOING, TRAINING_DAY, END_DAY, PEMBIMBING, SAME_PLACE, UNDATED, OVERLAP, LULUS_LAPORAN, LAPORAN_DAY,
-  'a magang with no place',
-  'a magang place that starts after its magang\'s ended_on',
-  'a magang, place or laporan date after today',
-]
 // The base: a Training student made as the import makes one (from_import), Mulai 1 Sep 2026. `otherId` is a second
 // student, In house with no magang, for the rules that reach across profiles.
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
@@ -258,7 +258,143 @@ test('a Training profile with no known Sejak and a magang with no known Mulai ag
   expect(await brokenNames()).toEqual([])
 })
 
-test('every magang rule has a broken case above', () => {
-  expect(MAGANG_RULES.filter((name) => !RULES.some((r) => r.name === name))).toEqual([])
-  expect([...new Set(MAGANG_BREAKS.map(([, name]) => name))].sort()).toEqual([...MAGANG_RULES].sort())
+// Every rule in RULES has a broken case (the brief's Step 1): a rule only ever seen passing could be wrong. The cases are
+// WISUDA_BREAKS and MAGANG_BREAKS above and OTHER_BREAKS below; HELD ones are rules the database itself keeps, whose broken
+// row it refuses, so the rule is the nightly run's backstop.
+const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
+const PERIOD_DAYS = 'a period that starts before the one before it, after today, or with no day after the first'
+const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
+  ['no current period', 'an entry without exactly one current period', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+    await ownerDb.execute(sql`update status_periods set current = false where student_profile_id = ${s.profileId}`)
+  }],
+  ['a current period that is not the latest', 'a current period that is not its entry\'s latest', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+    await ownerDb.execute(sql`insert into status_periods (student_profile_id, student_id, seq, status, reason, started_on, current) values (${s.profileId}, ${s.studentId}, 2, 'cuti', 'Sakit', '2026-04-01', false)`)
+  }],
+  ['a period after today', PERIOD_DAYS, () => makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti', statusSince: tomorrow })],
+  ['an undated first period on an entry the app made', 'an undated first status period on an entry the import did not make', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    await ownerDb.execute(sql`update student_profiles set from_import = false where id = ${s.profileId}`)
+  }],
+  ['Batal wisuda on a student who was Hadir', 'a Batal wisuda record with a Hadir entry', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', alumniStatus: 'alumni', status: 'lulus' })
+    const r = await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id, outcome: 'hadir' })
+    await ownerDb.execute(sql`update wisuda_records set batal_reason = 'Pindah', batal_at = now() where id = ${r.id}`)
+  }],
+  ['a ceremony the day before Pendaftaran tutup', 'a gelombang whose ceremony is before its Pendaftaran tutup', () => makeRound({ registrationClosesOn: '2026-05-10', ceremonyAt: '2026-05-09T02:00:00.000Z' })],
+  // 23:30 WITA on the 10th is 15:30 UTC: its WITA day is the 10th, so it is not before a Pendaftaran tutup of the 10th
+  ['a ceremony the day of Pendaftaran tutup is fine, broken only a day earlier', 'a gelombang whose ceremony is before its Pendaftaran tutup', async () => {
+    await makeRound({ name: 'Gelombang 1', registrationClosesOn: '2026-05-10', ceremonyAt: '2026-05-10T15:30:00.000Z' })
+    await ownerDb.execute(sql`update graduation_rounds set closed_at = now() where name = 'Gelombang 1'`)
+    await makeRound({ name: 'Gelombang 2', registrationClosesOn: '2026-05-10', ceremonyAt: '2026-05-09T15:30:00.000Z' })
+  }],
+  ['an alumni Sejak after today', 'an alumni Sejak after today', () => makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-10-01', alumniStatus: 'landbase', alumniSince: tomorrow })],
+  ['a class held after leaving its kelas', 'a class of the term under way, or a later one, held in a kelas the student is not in', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+    const a = await makeCohort({ intakeYear: 2026, label: 'A' })
+    const b = await makeCohort({ intakeYear: 2026, label: 'B' })
+    const s = await makeStudent({ nim: '26FBS1001', cohortId: a.id })
+    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${a.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
+    await ownerDb.execute(sql`update cohort_memberships set ended_at = now() where student_profile_id = ${s.profileId}`)
+    await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${b.id})`)
+  }],
+  ['one course twice in a term', 'two classes of one course in one term for one student', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+    const course = await makeCourse('MK101')
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    for (const label of ['A', 'B']) {
+      const k = await makeCohort({ intakeYear: 2026, label })
+      const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[]
+      await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
+    }
+  }],
+  ['in a kelas of another program', 'a student in two kelas at once, or in a kelas of another program', async () => {
+    const hk = await makeCohort({ jurusan: 'HK', level: 'd1', intakeYear: 2026, label: 'A' })
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${hk.id})`)
+  }],
+  ['an entry changed with no audit row', 'a student changed without an audit row', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    await ownerDb.execute(sql`update student_profiles set updated_at = created_at + interval '1 hour' where id = ${s.profileId}`)
+  }],
+  ['Naik program with no entry after it', 'a Naik program entry that no entry continues from', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await setStatus(s.profileId, 'naik_program')
+  }],
+  ['continued from an In house entry', 'an entry continued from one that is not Lulus or Naik program, from another jurusan, or from a level not lower', async () => {
+    const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1' })
+    const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId, status: 'keluar' })
+    await ownerDb.execute(sql`update student_profiles set previous_profile_id = ${d1.profileId} where id = ${d2.profileId}`)
+  }],
+  ['Naik program, still in a kelas', 'a Naik program entry still in a kelas', async () => {
+    const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+    const s = await makeStudent({ nim: '26FBS1001', cohortId: k.id })
+    await setStatus(s.profileId, 'naik_program')
+  }],
+]
+// [what breaks, the rule, the constraint that refuses it, the statement]
+const HELD: [string, string, string, () => Promise<unknown>][] = [
+  ['a laporan on a magang that did not end Kembali', 'a laporan akhir on a magang that did not end Kembali', 'magang_laporan_kembali', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+    return ownerDb.execute(sql`update magang set laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = '2026-10-05', laporan_received_at = '2026-10-05T03:00:00Z' where student_profile_id = ${s.profileId}`)
+  }],
+  ['two open gelombang', 'a student with more than one entry in an open gelombang', 'graduation_rounds_one_open', async () => {
+    await makeRound({ name: 'Gelombang 1' })
+    return makeRound({ name: 'Gelombang 2' })
+  }],
+  ['two studying entries of one person', 'one person with two profiles in In house, Training or Cuti', 'status_periods_one_studying', async () => {
+    const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'keluar' })
+    await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
+    return ownerDb.execute(sql`update status_periods set status = 'in_house', reason = null where student_profile_id = ${d1.profileId}`)
+  }],
+  ['a Total bayar with no Sudah bayar', 'a student with a Total bayar but no Sudah bayar', 'students_total_needs_paid', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    return ownerDb.execute(sql`update students set total_fee = 1000, paid_amount = null where id = ${s.studentId}`)
+  }],
+  ['a negative Total bayar', 'a negative Total bayar', 'students_total_min', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    return ownerDb.execute(sql`update students set total_fee = -1000, paid_amount = 0 where id = ${s.studentId}`)
+  }],
+]
+const COVERED = () => new Set([...WISUDA_BREAKS, ...MAGANG_BREAKS, ...OTHER_BREAKS, ...HELD].map(([, name]) => name))
+
+test('every rule in RULES has a broken case', () => {
+  expect(RULES.filter((r) => !COVERED().has(r.name)).map((r) => r.name)).toEqual([])
+  expect([...COVERED()].filter((name) => !RULES.some((r) => r.name === name))).toEqual([])
+})
+
+test.each(OTHER_BREAKS)('broken: %s', async (_, name, breakIt) => {
+  const rule = RULES.filter((r) => r.name === name)
+  expect(rule).toHaveLength(1)
+  await breakIt()
+  expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken' })
+})
+
+test.each(HELD)('held by the database: %s', async (_, name, constraint, breakIt) => {
+  const rule = RULES.filter((r) => r.name === name)
+  expect(rule).toHaveLength(1)
+  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+  await expect(breakIt(), constraint).rejects.toMatchObject({ cause: { constraint_name: constraint } })
+  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+})
+
+test('the database keeps a Tidak ikut reason off an entry that ended Hadir or Tidak hadir, and the automatic mark on Tidak ikut', async () => {
+  const round = await makeRound({ closed: true })
+  const hadir = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', alumniStatus: 'alumni', status: 'lulus' })
+  const absent = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', alumniStatus: 'alumni', status: 'lulus' })
+  await makeCandidate({ profileId: hadir.profileId, roundId: round.id, outcome: 'hadir' })
+  await makeCandidate({ profileId: absent.profileId, roundId: round.id, outcome: 'tidak_hadir' })
+  for (const s of [hadir, absent]) {
+    await expect(ownerDb.execute(sql`update wisuda_entries set tidak_ikut_reason = 'Kerja' where student_profile_id = ${s.profileId}`))
+      .rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'wisuda_entries_reason_only_tidak_ikut' } })
+    await expect(ownerDb.execute(sql`update wisuda_entries set tidak_ikut_auto = true where student_profile_id = ${s.profileId}`))
+      .rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'wisuda_entries_auto_is_tidak_ikut' } })
+  }
+  // A reason with no outcome yet (the open gelombang) is allowed, and an automatic one needs the Tidak ikut outcome and its reason
+  const open = await makeStudent({ nim: '24FBS1003', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: open.profileId, roundId: (await makeRound({ name: 'Gelombang 2' })).id, tidakIkut: 'Kerja' })
+  await expect(ownerDb.execute(sql`update wisuda_entries set tidak_ikut_auto = true where student_profile_id = ${open.profileId}`))
+    .rejects.toMatchObject({ cause: { constraint_name: 'wisuda_entries_auto_is_tidak_ikut' } })
 })

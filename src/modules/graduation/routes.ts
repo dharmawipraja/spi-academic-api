@@ -6,10 +6,9 @@ import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { allow, requireAuth } from '../auth/middleware.ts'
 import { ActionResult, CandidateAction, UndoBody, applyAction, undoActions } from './actions.ts'
 import { AttendanceFixBody, AttendanceSheet, CloseBody, CloseResult, attendanceSheet, closeRound, fixAttendance } from './attendance.ts'
-import { Candidate, exportCandidates, exportWaiting, listBatal, listCandidates, listWaiting } from './candidates.ts'
+import { Candidate, ExportWord, exportCandidates, exportWaiting, listBatal, listCandidates, listWaiting } from './candidates.ts'
 import { MyGraduation, myGraduation } from './me.ts'
 import { RoundDeleted, RoundInput, RoundList, RoundSummary, RoundUpdated, createRound, deleteRound, listRounds, updateRound } from './rounds.ts'
-import { WisudaWord } from './words.ts'
 
 // Wisuda is Staf Akademik's work
 const common = { tags: ['graduation'], security, middleware: allow('staf_akademik') }
@@ -45,7 +44,7 @@ const updateRoundRoute = createRoute({
     ...authErrors,
     400: errors('Tanggal upacara sebelum Pendaftaran tutup (CEREMONY_BEFORE_REGISTRATION)'),
     404: errors('Gelombang tidak ditemukan'),
-    409: errors('Gelombang sudah ditutup, atau nama gelombang sudah dipakai'),
+    409: errors('Gelombang sudah ditutup, nama gelombang sudah dipakai, atau upacaranya sudah lewat dan mau dipindah ke hari yang akan datang (CEREMONY_PASSED)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -118,8 +117,8 @@ const exportRoute = createRoute({
   ...common,
   method: 'get',
   path: '/{id}/export',
-  request: { params: IdParam, query: z.object({ word: WisudaWord.optional(), search: z.string().max(200).optional() }) },
-  responses: { 200: { content: xlsxContent, description: 'Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama), dinamai wisuda-<gelombang>[-<status>].xlsx' }, ...authErrors, 404: errors('Gelombang tidak ditemukan') },
+  request: { params: IdParam, query: z.object({ word: ExportWord.optional(), search: z.string().max(200).optional() }) },
+  responses: { 200: { content: xlsxContent, description: 'Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama). Gelombang yang sudah ditutup difilter menurut hasilnya: sudah_diwisuda (Hadir), tidak_hadir atau tidak_ikut, dinamai wisuda-<gelombang>[-<status>].xlsx' }, ...authErrors, 404: errors('Gelombang tidak ditemukan') },
 })
 
 const waitingExportRoute = createRoute({
@@ -161,7 +160,7 @@ const undoRoute = createRoute({
   path: '/undo',
   request: { body: { content: json(UndoBody), required: true } },
   responses: {
-    200: { content: json(ActionResult), description: 'Urungkan tindakan wisuda: yang dikembalikan (changed dan changedIds menghitung mahasiswa, masing-masing sekali), dan yang dilewati karena datanya sudah berubah sejak itu (id: id data wisudanya)' },
+    200: { content: json(ActionResult), description: 'Urungkan tindakan wisuda: yang dikembalikan (changed dan changedIds menghitung mahasiswa, masing-masing sekali), dan yang dilewati karena datanya sudah berubah sejak itu atau data wisudanya sudah dihapus (id: id data wisudanya; yang dihapus tanpa nama dan NIM). Mahasiswa yang berubah karena satu langkah tidak pernah ikut dilewati karena langkah lain: ia dihitung berubah saja' },
     ...authErrors,
     404: errors('Ada id yang bukan langkah wisuda (LANGKAH_TIDAK_DITEMUKAN); tidak ada yang diubah'),
     422: errors('Data tidak valid'),

@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi'
+import { AppError } from '../../lib/errors.ts'
 
 // The wisuda words (spec 2026-11-18 §6.2). The view that decides them, wisuda_status, is in schema.ts so drizzle-kit
 // sees it; it is re-exported here. Nothing here imports the students module, which reads these.
@@ -39,4 +40,13 @@ export function missingOf(r: { feePaidAt: Date | null; lunas: boolean; sisa: num
     ...(r.feePaidAt ? [] : ['Biaya wisuda']),
     ...(r.lunas ? [] : [`Biaya kuliah · ${r.sisa === null ? 'Total bayar belum diisi' : `sisa ${rupiah(r.sisa)}`}`]),
   ]
+}
+
+/**
+ * The day a Lulus entry's laporan came in. Every Lulus entry has one (src/db/invariants.ts), so a missing day is a record
+ * written by hand: it stops the action with a message that says what to do, instead of guessing a gelombang.
+ */
+export function laporanDayOf(day: string | null, who: { nim: string; name: string }): string {
+  if (day) return day
+  throw new AppError(409, 'LAPORAN_TIDAK_ADA', `Laporan akhir ${who.name} (${who.nim}) tidak tercatat, padahal ia Lulus. Urungkan lulus untuk mahasiswa ini, lalu unggah laporan akhirnya lagi.`)
 }

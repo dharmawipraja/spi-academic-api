@@ -83,12 +83,16 @@ export const studentProfiles = pgTable('student_profiles', {
   // The lower program a student entered fresh at a higher program came from (Asal); null when none, and always null on a
   // continued entry, whose previous entry says it
   cameFromLevel: levelEnum(),
+  // Made by the Excel import: only such an entry may have a first status period with no day (Sejak unknown); the rule is
+  // in src/db/invariants.ts, since a check can't read status_periods
+  fromImport: boolean().notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
   check('student_profiles_angkatan_range', sql`${t.angkatan} between 1 and 999`),
   // A Status alumni needs a Lulus entry: the trigger student_profiles_alumni_needs_lulus holds it, since it reads status_periods
+  check('student_profiles_alumni_since_floor', sql`${t.alumniSince} >= '2000-01-01'`),
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),
   check('student_profiles_workplace_fits', sql`${t.workplace} is null or (${t.alumniStatus} is not null and ${t.alumniStatus} in ('landbase', 'on_board') and ${t.workplace} = btrim(${t.workplace}) and ${t.workplace} <> '')`),
   // A Status alumni always has its day, and Landbase and Onboard always say where. Named to sort after the checks above:

@@ -14,6 +14,7 @@ import { studentProfiles, students } from '../students/schema.ts'
 import { joinableRound } from './join.ts'
 import { currentRound, lockRounds } from './rounds.ts'
 import { wisudaEntries, wisudaRecords, wisudaStatus } from './schema.ts'
+import { laporanDayOf } from './words.ts'
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length
 const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Mahasiswa yang sama dipilih dua kali.')
@@ -48,6 +49,8 @@ const KEYS = ['roundId', 'feePaidAt', 'batalReason', 'batalAt', 'joinedAt', 'tid
 const iso = (d: Date | null) => d?.toISOString() ?? null
 const date = (s: string | null) => (s === null ? null : new Date(s))
 const BERUBAH = 'Data sudah berubah sejak itu; muat ulang lalu cek lagi.'
+// No name or NIM: with the record gone, nothing in the step names the student
+const WISUDA_DIHAPUS = 'Data wisudanya sudah dihapus (Urungkan lulus atau Urungkan unggah laporan), jadi langkah ini tidak diurungkan. Tidak ada yang diubah.'
 const SUDAH_DIWISUDA = 'Sudah diwisuda. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran.'
 
 /**
@@ -143,7 +146,7 @@ async function next(tx: DbOrTx, body: CandidateAction, s: State, r: Row, now: st
     case 'batal': return { ...s, batalReason: body.reason, batalAt: now, roundId: null, joinedAt: null, tidakIkutReason: null }
     case 'ikutkan_wisuda': {
       // Joins like a fresh Lulus: by its laporan day, which every Lulus has (src/db/invariants.ts)
-      const round = await joinableRound(tx, r.laporanReceivedOn!)
+      const round = await joinableRound(tx, laporanDayOf(r.laporanReceivedOn, r))
       return { ...s, batalReason: null, batalAt: null, roundId: round?.id ?? null, joinedAt: round ? now : null }
     }
   }
@@ -189,7 +192,8 @@ const ACTION_AUDITS = WISUDA_ACTIONS.map((a) => `graduation.${a}`)
  * Otherwise the student is skipped (LANGKAH_BERUBAH), and a Sudah diwisuda student always is (SUDAH_DIWISUDA). Only a
  * wisuda action's own row is taken: an id that names none names no student either, so the request is refused whole. A
  * student back from Batal wisuda who was waiting joins the open gelombang their laporan day allows. The result counts
- * students, as every bulk result does: each changed record once, and a skip by its record id.
+ * students, as every bulk result does: each changed record once, and a skip by its record id. A student some step changed
+ * is never also a skip, whatever other step of theirs was stale.
  */
 export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor): Promise<ActionResult> {
   return db.transaction(async (tx) => {
@@ -207,9 +211,9 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
     for (const auditId of ids) {
       const log = logs.get(auditId)!
       const r = rows.get(log.entityId!)
-      // The record is gone (Urungkan lulus took it)
+      // The record is gone (Urungkan lulus or Urungkan unggah laporan took it)
       if (!r) {
-        skip({ id: log.entityId!, nim: '', name: '', reason: 'LANGKAH_BERUBAH', message: BERUBAH })
+        skip({ id: log.entityId!, nim: '', name: '', reason: 'LANGKAH_BERUBAH', message: WISUDA_DIHAPUS })
         continue
       }
       // Sudah diwisuda is final, except through Koreksi kehadiran: no Urungkan changes such a student's record, even one
@@ -229,7 +233,7 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       // Back from Batal wisuda with no gelombang to go back to: they join as a fresh Lulus would, by the laporan day, so a
       // gelombang opened or moved later since (which passed them over) takes them in
       if (from.batalAt && !to.batalAt && !to.roundId) {
-        const round = await joinableRound(tx, r.laporanReceivedOn!)
+        const round = await joinableRound(tx, laporanDayOf(r.laporanReceivedOn, r))
         if (round) Object.assign(to, { roundId: round.id, joinedAt: new Date().toISOString() })
       }
       await write(tx, r, from, to)
@@ -240,6 +244,8 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       const [again] = await load(tx, [r.id])
       rows.set(r.id, again)
     }
+    // A student whose newer step was undone and whose older step then was stale is changed, not skipped
+    result.skipped = result.skipped.filter((k) => !changed.has(k.id))
     result.changedIds = [...changed]
     result.changed = changed.size
     return result

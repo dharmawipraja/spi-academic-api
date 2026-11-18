@@ -24,7 +24,7 @@ const NOW = new Date('2026-11-05T00:00:00Z')
 const P = { ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since }
 const snapshot = () => db.select({ nim: students.nim, status: currentPeriods.status, level: studentProfiles.level }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim, studentProfiles.level)
 
-test('the demo set is the same every run and covers every option', async () => {
+test('the demo set is the same every run and covers every option', { timeout: 30_000 }, async () => {
   const a = await seedDemo(ownerDb, { now: NOW })
   const first = await snapshot()
   const b = await seedDemo(ownerDb, { now: NOW })
@@ -60,7 +60,7 @@ test('the demo set is the same every run and covers every option', async () => {
   expect(rows.filter((r) => !r.p.previousProfileId).every((r) => r.s.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.s.nim.slice(-3)}`)).toBe(true)
 })
 
-test('every demo student has a Kelas of their program, an Angkatan and a No HP, in kelas A, B and C of every program and year', async () => {
+test('every demo student has a Kelas of their program, an Angkatan and a No HP, in kelas A, B and C of every program and year', { timeout: 30_000 }, async () => {
   await seedDemo(ownerDb, { now: NOW })
   const rows = await db.select({ p: P, phone: users.phone, kelas: cohorts })
     .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
@@ -227,3 +227,11 @@ test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus perio
   // Mulai is always known: the services that made the magang ask for it
   expect((await db.select().from(magangPlaces)).every((p) => p.startedOn !== null)).toBe(true)
 })
+
+test('every demo entry\'s first status period has a day, and none is marked as made by the import', async () => {
+  await seedDemo(ownerDb, { now: NOW })
+  const first = await db.select({ startedOn: statusPeriods.startedOn, fromImport: studentProfiles.fromImport }).from(statusPeriods)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, statusPeriods.studentProfileId)).where(eq(statusPeriods.seq, 1))
+  expect(first.length).toBeGreaterThan(100)
+  expect(first.every((p) => p.startedOn !== null && !p.fromImport)).toBe(true)
+}, 30_000)

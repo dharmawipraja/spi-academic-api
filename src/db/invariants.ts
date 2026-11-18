@@ -15,11 +15,14 @@ export const RULES: Rule[] = [
   { name: 'a current period that is not its entry\'s latest', broken: sql`
     select sp.student_profile_id, sp.seq from status_periods sp where sp.current
     and exists (select 1 from status_periods o where o.student_profile_id = sp.student_profile_id and o.seq > sp.seq)` },
-  // Only an imported entry's first period may have no day (the import's unknown Sejak); the year-2000 floor is a table check
+  // Only a first period may have no day (the import's unknown Sejak, the next rule); the year-2000 floor is a table check
   { name: 'a period that starts before the one before it, after today, or with no day after the first', broken: sql`
     select student_profile_id, seq, started_on from (
       select sp.student_profile_id, sp.seq, sp.started_on, lag(sp.started_on) over (partition by sp.student_profile_id order by sp.seq) as before from status_periods sp) x
     where started_on < before or started_on > (now() at time zone 'Asia/Makassar')::date or (started_on is null and seq > 1)` },
+  // ...and only on an entry the import made (Global Constraints): every row the app creates has a day
+  { name: 'an undated first status period on an entry the import did not make', broken: sql`
+    select p.id from student_profiles p join status_periods sp on sp.student_profile_id = p.id and sp.seq = 1 where sp.started_on is null and not p.from_import` },
   // A wisuda record ⇔ Lulus (spec 2026-11-18 §9)
   { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
     select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
@@ -54,10 +57,17 @@ export const RULES: Rule[] = [
     select w.record_id from wisuda_status w join graduation_rounds g on g.closed_at is null
     join latest_magang lm on lm.student_profile_id = w.student_profile_id
     where w.word = 'menunggu' and lm.laporan_received_on <= g.registration_closes_on` },
-  // Sudah diwisuda is final: such a student never joins a gelombang again, and Koreksi kehadiran to Hadir takes them out
+  // Sudah diwisuda (Hadir at any closed gelombang) is final: such a student never joins a gelombang again, and Koreksi kehadiran to Hadir takes them out
   // of the one they joined meanwhile
   { name: 'a Sudah diwisuda student in the open gelombang', broken: sql`
     select record_id from wisuda_status where word = 'sudah_diwisuda' and round_id is not null` },
+  // Sudah diwisuda is final, so Batal wisuda never reaches such a student (Batal skips them, and Koreksi to Hadir refuses a Batal one)
+  { name: 'a Batal wisuda record with a Hadir entry', broken: sql`
+    select r.id from wisuda_records r where r.batal_at is not null
+    and exists (select 1 from wisuda_entries e where e.student_profile_id = r.student_profile_id and e.outcome = 'hadir')` },
+  // The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3): the API refuses both orders
+  { name: 'a gelombang whose ceremony is before its Pendaftaran tutup', broken: sql`
+    select id from graduation_rounds where ceremony_at is not null and (ceremony_at at time zone 'Asia/Makassar')::date < registration_closes_on` },
   // Closing makes Terdaftar Hadir, and Terdaftar needs the tick
   { name: 'Hadir without the wisuda fee ticked', broken: sql`
     select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id where e.outcome = 'hadir' and r.fee_paid_at is null` },
@@ -98,11 +108,11 @@ export const RULES: Rule[] = [
   { name: 'a magang, place or laporan date after today', broken: sql`
     select m.id from magang m left join magang_places pl on pl.magang_id = m.id
     where greatest(m.ended_on, pl.started_on, m.laporan_received_on) > (now() at time zone 'Asia/Makassar')::date` },
-  // An alumni status begins on the day staff record it or earlier (the owner, 2026-11-14), and the year 2000 floor
-  // catches a typo such as 0202; the old release took both, so this also finds what it left behind
-  { name: 'an alumni Sejak after today or before 2000', broken: sql`
+  // An alumni status begins on the day staff record it or earlier (the owner, 2026-11-14); the year-2000 floor, which
+  // catches a typo such as 0202, is a table check (student_profiles_alumni_since_floor)
+  { name: 'an alumni Sejak after today', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id
-    where p.alumni_since > (now() at time zone 'Asia/Makassar')::date or p.alumni_since < '2000-01-01'` },
+    where p.alumni_since > (now() at time zone 'Asia/Makassar')::date` },
   { name: 'one person with two profiles in In house, Training or Cuti', broken: sql`
     select student_id from status_periods where current and status in ('in_house', 'training', 'cuti') group by student_id having count(*) > 1` },
   // The dosen pembimbing is the running magang's

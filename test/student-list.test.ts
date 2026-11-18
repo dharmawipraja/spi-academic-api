@@ -365,3 +365,34 @@ test('the Magang list export has that list\'s columns', async () => {
   // Two lists at once is no one list: the whole student file, as before
   expect((await call(app, 'GET', '/api/students/export?magang=sedang&magang=belum', { cookie })).headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
 })
+
+test('the Belum magang and Menunggu lunas exports have their own columns', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  const ubud = await makePartner('Ubud Garden Resort')
+  // Belum magang: In house, no magang or the latest one stopped (Berhenti), which names where
+  await insertMagang(db, { profileId: await idOf('26HK1001'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-07-01', endedAs: 'berhenti' })
+  const belum = await call(app, 'GET', '/api/students/export?magang=belum', { cookie })
+  expect(belum.headers.get('content-disposition')).toContain('magang-belum.xlsx')
+  expect(await readXlsx(belum)).toEqual([
+    ['NIM', 'Nama', 'Program', 'Jurusan', 'Kelas', 'Angkatan', 'Pernah berhenti di'],
+    ['25HK2001', 'Citra Wulan', 'D2', 'HK', '', '25', ''],
+    ['26FBS1001', 'Ayu Lestari', 'D1', 'FBS', '', '26', ''],
+    ['26HK1001', 'Dani Putra', 'D1', 'HK', '', '26', 'Ubud Garden Resort'],
+    ['26HK1002', 'Eka Sari', 'D1', 'HK', '', '26', ''],
+  ])
+  // Menunggu lunas: back from the tempat magang with the laporan in; biaya kuliah owing, lunas, or with no Total bayar yet
+  for (const nim of ['26FBS1001', '25HK2001', '26HK1002']) {
+    const profileId = await idOf(nim)
+    await insertMagang(db, { profileId, supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-09-01', endedAs: 'kembali' })
+    await db.update(magang).set({ laporanDriveId: `drive-${nim}`, laporanName: 'x.pdf', laporanReceivedOn: '2026-09-10', laporanReceivedAt: new Date('2026-09-10T02:00:00Z') }).where(eq(magang.studentProfileId, profileId))
+  }
+  await db.update(students).set({ totalFee: null }).where(eq(students.nim, '26HK1002'))
+  const lunas = await call(app, 'GET', '/api/students/export?magang=menunggu_lunas', { cookie })
+  expect(lunas.headers.get('content-disposition')).toContain('magang-menunggu_lunas.xlsx')
+  expect(await readXlsx(lunas)).toEqual([
+    ['NIM', 'Nama', 'Program', 'Jurusan', 'Kelas', 'Angkatan', 'Tempat magang', 'Dosen pembimbing', 'Laporan diterima', 'Biaya kuliah'],
+    ['25HK2001', 'Citra Wulan', 'D2', 'HK', '', '25', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', 'Lunas'],
+    ['26FBS1001', 'Ayu Lestari', 'D1', 'FBS', '', '26', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', 'sisa Rp 4.500.000'],
+    ['26HK1002', 'Eka Sari', 'D1', 'HK', '', '26', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', 'Total bayar belum diisi'],
+  ])
+})

@@ -65,7 +65,8 @@ export const StudentFilterQuery = z.object({
   magang: many(MagangState),
   partner: many(z.uuid()),
   kelas: many(z.uuid()),
-  angkatan: many(z.coerce.number().int()),
+  // A string in the query like Tahun masuk (z.coerce.number() would show in the OpenAPI as integer or null)
+  angkatan: many(z.string().regex(/^\d{1,3}$/).transform(Number)),
   lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 })
 

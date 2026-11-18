@@ -11,6 +11,7 @@ import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { wisudaRecords } from '../graduation/schema.ts'
 import { wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
@@ -75,6 +76,8 @@ const selectTargets = (tx: DbOrTx) =>
       placeSince: latestMagang.placeSince,
       // The latest magang's end: Mulai magang can't start before it
       magangEndedOn: latestMagang.endedOn,
+      // The step that made a Lulus entry Lulus: the Urungkan that takes it back
+      lulusVia: wisudaRecords.lulusVia,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
@@ -87,6 +90,7 @@ const selectTargets = (tx: DbOrTx) =>
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
+    .leftJoin(wisudaRecords, eq(wisudaRecords.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
 
@@ -114,7 +118,7 @@ function decide(rows: Target[], studying: Map<string, string>, body: z.infer<typ
   const holder = new Map(studying)
   const skipOf = (r: Target): Omit<Skip, 'id' | 'nim' | 'name'> | null => {
     if (r.status === 'naik_program') return { reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' }
-    if (r.status === 'lulus') return { reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, urungkan dulu di halaman mahasiswa.' }
+    if (r.status === 'lulus') return { reason: 'STATUS_LOCKED', message: `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${r.lulusVia === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'} di halaman mahasiswa.` }
     if (sedangMagang(r, body.status)) return { reason: 'SEDANG_MAGANG', message: 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.' }
     const held = holder.get(r.studentId)
     if (studies && held && held !== r.id) return { reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }

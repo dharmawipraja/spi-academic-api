@@ -105,7 +105,7 @@ export type StudentSummary = z.infer<typeof StudentSummary>
 
 // `undo` names the Urungkan that takes back a Lulus: the step that made it
 const statusLocked = (status: StudentStatus, undo: string) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
-  ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
+  ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya. Bila lanjut programnya keliru, pakai Urungkan lanjut program di data programnya yang baru.'
   : `Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai ${undo} dulu.`)
 const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
@@ -333,7 +333,7 @@ type Placement = { ojtPartnerId: string; supervisorId: string; startedOn: string
 // The account, its student row, its profile, its first status period, a magang with a placement and, with a kelas, an
 // open membership, inside the caller's transaction; returns the profile ID. The password is random and never shown: staff
 // hand out accounts later, so no one knows it.
-async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string; placement: Placement | null }, actor: Actor): Promise<string> {
+async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string; placement: Placement | null; fromImport?: boolean }, actor: Actor): Promise<string> {
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [student] = await tx
     .insert(students)
@@ -348,6 +348,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
       cameFromLevel: s.cameFromLevel,
       jurusanId: s.jurusanId,
       level: s.level,
+      fromImport: s.fromImport ?? false,
     })
     .returning({ id: studentProfiles.id })
   // Training began with this magang's Mulai, and an In house row back from magang with its end (Kembali)
@@ -885,7 +886,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     }
     const jurusanId = jurusanByCode.get(data.jurusan)
     if (!jurusanId) {
-      extra.push({ row, column: header('jurusan'), message: 'Jurusan tidak ditemukan' })
+      extra.push({ row, column: header('jurusan'), message: `Jurusan ${data.jurusan} tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.` })
       continue
     }
     let cohortId: string | null = null
@@ -893,7 +894,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       const name = cohortName({ jurusanCode: data.jurusan, level: data.level, intakeYear: data.intakeYear, label: data.label })
       cohortId = cohortByName.get(name) ?? null
       if (!cohortId) {
-        extra.push({ row, column: header('label'), message: `Kelas ${name} tidak ditemukan` })
+        extra.push({ row, column: header('label'), message: `Kelas ${name} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` })
         continue
       }
     }
@@ -938,7 +939,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     if (data.status === 'in_house' && (ojtPartnerId || supervisorId) && !data.magangEnd) {
-      extra.push({ row, column: header('status'), message: `In house dengan Tempat magang perlu tanggal ${back}. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.` })
+      extra.push({ row, column: header('status'), message: `In house dengan ${[ojtPartnerId && 'Tempat magang', supervisorId && 'Dosen pembimbing'].filter(Boolean).join(' dan ')} perlu tanggal ${back}. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.` })
       continue
     }
     if (data.magangEnd && !(ojtPartnerId && supervisorId)) {
@@ -984,7 +985,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       // The dosen were looked up before this transaction: one switched off since then must not get a student
       for (const id of [...new Set(targets.flatMap((t) => (t.placement ? [t.placement.supervisorId] : [])))].sort()) await assertLecturer(tx, id)
       // Mulai is the row's Mulai magang, or Sejak for Training; unknown when the sheet has neither
-      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH }, actor)
+      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH, fromImport: true }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
     })
   } catch (err) {

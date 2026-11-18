@@ -191,3 +191,23 @@ test('the database keeps a Status alumni only on an entry whose current period i
     .rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'student_profiles_alumni_needs_lulus' } })
   expect((await periods(s.profileId))[0].status).toBe('lulus')
 })
+
+test('Perbaiki refuses a reason for a status that keeps none', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+  const [first] = await periods(s.profileId)
+  const res = await fixPeriod(cookie, s.profileId, first.id, { startedOn: '2026-03-02', reason: 'Sakit' })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error).toEqual({ code: 'PERIOD_REASON', message: 'Alasan hanya untuk Cuti dan Keluar. Kosongkan alasannya, lalu simpan lagi.' })
+  expect((await periods(s.profileId))[0]).toMatchObject({ startedOn: '2026-03-01', reason: null })
+})
+
+test('bulk Cuti from Training ends the magang on that day and ties the Cuti period to it', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId))
+  const res = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId] }, status: 'cuti', reason: 'Sakit', since: '2026-10-05' } })
+  expect(await res.json()).toMatchObject({ changed: 1, skipped: [] })
+  expect((await rows(s.profileId)).sort((a, b) => a.seq - b.seq)).toMatchObject([{ status: 'training', magangId: m.id }, { seq: 2, status: 'cuti', startedOn: '2026-10-05', reason: 'Sakit', magangId: m.id, current: true }])
+  expect(await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId))).toMatchObject([{ endedOn: '2026-10-05', endedAs: 'berhenti' }])
+})
