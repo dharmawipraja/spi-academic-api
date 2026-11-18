@@ -45,7 +45,7 @@ async function assertNameFree(tx: DbOrTx, name: string, exceptId?: string): Prom
 
 // Two saves racing past the check land on the index
 // (the failed transaction is over, so the existing Mitra can be read to name it)
-async function mapNameRace(err: unknown, name: string): Promise<unknown> {
+export async function mapNameRace(err: unknown, name: string): Promise<unknown> {
   if (pgError(err).constraint !== 'partners_name_unique') return err
   const [taken] = await db.select({ name: partners.name }).from(partners).where(sql`${nameKey(partners.name)} = ${nameKey(sql`${name}`)}`)
   return nameTaken(taken?.name ?? name)

@@ -5,6 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
+import { mapNameRace } from '../src/modules/partners/service.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
@@ -144,12 +145,30 @@ test('the Mitra list counts running magang', async () => {
   expect((await (await call(app, 'GET', '/api/partners?search=hotel%20b', { cookie })).json()).items).toHaveLength(1)
 })
 
-test('two saves of the same name at the same instant leave one Mitra and a 409, and the index refuses a variant directly', async () => {
+const hotel = (name: string) => ({ name, type: 'hotel' as const, startDate: '2026-01-01', endDate: '2027-12-31' })
+
+test('two saves of the same name at the same instant leave one Mitra and a 409', async () => {
   const cookie = await cookieFor(app)
   const res = await Promise.all(['Hotel Kuta', ' hotel  KUTA '].map((name) => call(app, 'POST', '/api/partners', { cookie, json: { ...mulia, name } })))
   expect(res.map((r) => r.status).sort()).toEqual([201, 409])
-  const lost = res.find((r) => r.status === 409)!
-  expect((await lost.json()).error).toMatchObject({ code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
-  // Past the service's check, the database itself refuses (the same index the race lands on)
-  await expect(db.insert(partners).values({ name: 'HOTEL KUTA', type: 'hotel', startDate: '2026-01-01', endDate: '2027-12-31' })).rejects.toMatchObject({ cause: { constraint_name: 'partners_name_unique' } })
+  expect((await res.find((r) => r.status === 409)!.json()).error).toMatchObject({ code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
+})
+
+// The race handler on its own, fed the error the database really raises (the service's pre-check would stop these first)
+test('an insert that loses the race to the index becomes 409 PARTNER_NAME_TAKEN naming the existing Mitra', async () => {
+  await db.insert(partners).values(hotel('Hotel Kuta'))
+  const err = await db.insert(partners).values(hotel(' HOTEL  kuta ')).catch((e: unknown) => e)
+  expect(await mapNameRace(err, 'HOTEL kuta')).toMatchObject({ status: 409, code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
+})
+
+test('a rename that loses the race to the index becomes 409 PARTNER_NAME_TAKEN naming the existing Mitra', async () => {
+  await db.insert(partners).values(hotel('Hotel Kuta'))
+  const [other] = await db.insert(partners).values(hotel('Hotel Sanur')).returning()
+  const err = await db.update(partners).set({ name: 'hotel kuta' }).where(eq(partners.id, other.id)).catch((e: unknown) => e)
+  expect(await mapNameRace(err, 'hotel kuta')).toMatchObject({ status: 409, code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
+})
+
+test('any other error passes through the race handler unchanged', async () => {
+  const boom = new Error('boom')
+  expect(await mapNameRace(boom, 'Hotel Kuta')).toBe(boom)
 })
