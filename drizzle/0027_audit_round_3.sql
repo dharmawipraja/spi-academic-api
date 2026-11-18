@@ -1,1 +1,0 @@
-CREATE UNIQUE INDEX "student_profiles_one_per_program" ON "student_profiles" USING btree ("user_id","jurusan_id","level") WHERE "student_profiles"."study_status" <> 'keluar';

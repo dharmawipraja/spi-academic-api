@@ -1,1 +1,0 @@
-ALTER TABLE "student_profiles" ADD CONSTRAINT "student_profiles_nim_format" CHECK ("student_profiles"."nim" ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$');

@@ -1,1 +1,0 @@
-CREATE INDEX "magang_profile_latest" ON "magang" USING btree ("student_profile_id","created_at");

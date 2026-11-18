@@ -1,2 +1,0 @@
-ALTER TABLE "class_offerings" ADD COLUMN "semester" integer NOT NULL;--> statement-breakpoint
-ALTER TABLE "class_offerings" ADD CONSTRAINT "class_offerings_semester_min" CHECK ("class_offerings"."semester" >= 1);

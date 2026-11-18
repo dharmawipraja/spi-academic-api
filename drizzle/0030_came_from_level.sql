@@ -1,4 +1,0 @@
--- No production yet, so no data to carry over and no need to keep the previous release working (Asal: came_from_level).
-ALTER TABLE "student_profiles" ADD COLUMN "came_from_level" "level";--> statement-breakpoint
-ALTER TABLE "student_profiles" ADD CONSTRAINT "student_profiles_came_from_alone" CHECK ("student_profiles"."came_from_level" is null or "student_profiles"."previous_profile_id" is null);--> statement-breakpoint
-ALTER TABLE "student_profiles" ADD CONSTRAINT "student_profiles_came_from_lower" CHECK ("student_profiles"."came_from_level" is null or "student_profiles"."came_from_level" < "student_profiles"."level");
