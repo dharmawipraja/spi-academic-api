@@ -99,7 +99,7 @@ drizzle/     generated migrations
 | Server state | `@tanstack/react-query` | All API data goes through queries and mutations. No other state library. |
 | API client | `openapi-fetch`, `openapi-typescript` | Types are generated from `../academic-api/openapi.json` with `pnpm gen:api`. Nothing is hand-typed. |
 | Components | shadcn/ui on Tailwind CSS v4 with Radix primitives (`shadcn init --base radix`), `lucide-react` icons, `sonner` toasts | Use a shadcn component before writing your own. Radix is the most widely documented base, so agents get it wrong less often. Base UI and React Aria aren't used, which means composition uses `asChild`, never `render`. |
-| Searchable pickers | `cmdk` through shadcn's Command | Tempat OJT, pembimbing and student search. Keyboard navigation, filtering and listbox roles would take well over 20 lines by hand. |
+| Searchable pickers | `cmdk` through shadcn's Command | Tempat magang, pembimbing and student search. Keyboard navigation, filtering and listbox roles would take well over 20 lines by hand. |
 | Forms | `react-hook-form`, `@hookform/resolvers`, `zod` | Through shadcn's `Field` components, wired with react-hook-form's `Controller` (shadcn's current pattern; its old `form` component is gone). |
 | Tables | shadcn Table | Server-side pagination. |
 | Charts | shadcn charts (Recharts) | Only the Pimpinan dashboard. |

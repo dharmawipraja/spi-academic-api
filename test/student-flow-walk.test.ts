@@ -165,7 +165,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [3, 'urungkan-laporan', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus' || x.status === 'in_house') : all); if (!s) return
         return post('/api/magang/laporan/undo', { studentProfileId: s.id, ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
       [3, 'urungkan-lulus', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus') : all); if (!s) return
-        return post('/api/magang/lulus/undo', { studentProfileId: s.id }) }],
+        return post('/api/magang/lulus/undo', { ids: [s.id] }) }],
       [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, registrationClosesOn: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: pick([null, PAST, FUTURE]), location: null })],
       [2, 'move-deadline', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { registrationClosesOn: r() < 0.5 ? '2099-06-30' : '2020-06-30' }) }],
       [2, 'set-ceremony', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: pick([null, PAST, FUTURE]) }) }],

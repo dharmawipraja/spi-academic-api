@@ -66,7 +66,7 @@ test('only studying students can be added', async () => {
   const cuti = await makeStudent({ cohortId: b.id, nim: '25FBS2002', status: 'cuti' })
   const res = await enroll(cookie, m1, cuti.profileId)
   expect(res.status).toBe(400)
-  expect((await res.json()).error).toEqual({ code: 'STUDENT_NOT_STUDYING', message: 'Mahasiswa tidak berstatus In house' })
+  expect((await res.json()).error).toEqual({ code: 'STUDENT_NOT_STUDYING', message: 'Statusnya Cuti. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.' })
   const missing = await enroll(cookie, m1, crypto.randomUUID())
   expect(missing.status).toBe(404)
   expect((await missing.json()).error.code).toBe('STUDENT_NOT_FOUND')

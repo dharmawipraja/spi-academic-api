@@ -1,0 +1,2 @@
+ALTER TABLE "magang_places" ADD COLUMN "moved_by_id" uuid;--> statement-breakpoint
+ALTER TABLE "magang_places" ADD CONSTRAINT "magang_places_moved_by_id_users_id_fk" FOREIGN KEY ("moved_by_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;

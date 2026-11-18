@@ -10,7 +10,7 @@ import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.
 
 // lulusOn: the day the Lulus period began. laporanReceivedOn: the WITA day the laporan came in. sisa: what is left of
 // biaya kuliah while it isn't lunas (null when kasir has no Total bayar). word: null before Lulus, while the laporan waits
-// for lunas. reason: the Tidak ikut or Batal wisuda reason the word is about. round: the open gelombang the student is in,
+// for lunas. reason: the Tidak ikut reason (null for Batal wisuda: staff's reason isn't shown to the student). round: the open gelombang the student is in,
 // or for Sudah diwisuda the closed one they were diwisuda in; null for a waiting or Batal student, whose last gelombang's
 // Pendaftaran tutup and payment are over. lastRoundName: the latest closed gelombang they were in, for a waiting
 // student's sentence (waitingBecause). feePaidOn: the WITA day of the fee tick. status: the entry's status now, so the card
@@ -79,7 +79,8 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
     laporanReceivedOn: row.laporanReceivedOn,
     sisa: tuitionLunas(row) ? null : row.outstandingBalance,
     word: row.word,
-    reason: row.word === 'batal' ? row.batalReason : row.tidakIkutReason,
+    // The Batal reason is staff's note; the student's sentence carries none
+    reason: row.word === 'batal' ? null : row.tidakIkutReason,
     waitingBecause: row.waitingBecause,
     lastRoundName: row.lastRoundName,
     round: round ? { ...round, ceremonyAt: round.ceremonyAt?.toISOString() ?? null } : null,

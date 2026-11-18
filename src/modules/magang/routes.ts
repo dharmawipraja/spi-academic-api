@@ -151,10 +151,8 @@ const lulusUndoRoute = createRoute({
   path: '/lulus/undo',
   request: { body: { content: json(LulusUndoBody), required: true } },
   responses: {
-    204: { description: 'Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas' },
+    200: { content: json(MagangBulkResult), description: 'Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)' },
     ...authErrors,
-    404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -276,8 +274,7 @@ export const magangRoutes = createRouter()
     return c.body(null, 204)
   })
   .openapi(lulusUndoRoute, async (c) => {
-    await undoLulus(c.req.valid('json'), actorOf(c))
-    return c.body(null, 204)
+    return c.json(await undoLulus(c.req.valid('json'), actorOf(c)), 200)
   })
   .openapi(startRoute, async (c) => {
     const { target, ...input } = c.req.valid('json')

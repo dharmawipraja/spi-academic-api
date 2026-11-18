@@ -30,14 +30,33 @@ test('a second round waits until the first is closed', async () => {
   expect((await create()).status).toBe(201)
   const second = await create({ ...body, name: 'Gelombang 2 · 2027' })
   expect(second.status).toBe(409)
-  expect((await second.json()).error.code).toBe('ROUND_STILL_OPEN')
+  const { error } = await second.json()
+  expect(error.code).toBe('ROUND_STILL_OPEN')
+  expect(error.message).toBe('Gelombang 1 · 2027 masih terbuka. Tutup Gelombang 1 · 2027 dulu setelah upacaranya, lalu buka gelombang baru.')
 })
 
 test('a round name is used once', async () => {
   await makeRound({ name: body.name, closed: true })
   const res = await create()
   expect(res.status).toBe(409)
-  expect((await res.json()).error.code).toBe('ROUND_NAME_TAKEN')
+  const { error } = await res.json()
+  expect(error.code).toBe('ROUND_NAME_TAKEN')
+  expect(error.message).toBe('Nama Gelombang 1 · 2027 sudah dipakai gelombang lain. Pakai nama yang berbeda, misalnya dengan tahun atau nomor urutnya.')
+})
+
+test('a gelombang that is not there says to reload', async () => {
+  const res = await patch(crypto.randomUUID(), { name: 'X' })
+  expect(res.status).toBe(404)
+  expect((await res.json()).error).toEqual({ code: 'ROUND_NOT_FOUND', message: 'Gelombang wisuda tidak ditemukan. Muat ulang halaman Wisuda, lalu coba lagi.' })
+})
+
+test('on a closed gelombang the ceremony date can not move back to the future, and the message says the gelombang is closed', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-01-05', ceremonyAt: '2026-01-10T02:00:00.000Z', closed: true })
+  const res = await patch(round.id, { ceremonyAt: '2099-06-12T01:00:00.000Z' })
+  expect(res.status).toBe(409)
+  const { error } = await res.json()
+  expect(error.code).toBe('CEREMONY_PASSED')
+  expect(error.message).toBe('Gelombang 1 · 2027 sudah ditutup (upacaranya 10 Jan 2026), jadi tanggal upacaranya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal lain yang sudah lewat.')
 })
 
 test('creating a round brings in everyone waiting, but not those who are Batal wisuda', async () => {

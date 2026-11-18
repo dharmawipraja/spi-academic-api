@@ -125,8 +125,8 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  */
 const HIDDEN: Record<string, readonly string[]> = {
   student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
-  // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's)
-  wisuda_record: ['feePaidAt', 'tidakIkutReason', 'batalReason', 'reason'],
+  // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's); tidakIkutAuto marks a payment-caused Tidak ikut
+  wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
   user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [], partner: [],

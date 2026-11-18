@@ -212,7 +212,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'upload': return upload(c.staf, c.profileId, a.returnedOn)
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
     case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
-    case 'urungkan_lulus': return post('/api/magang/lulus/undo', { studentProfileId: c.profileId })
+    case 'urungkan_lulus': return post('/api/magang/lulus/undo', { ids: [c.profileId] })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [a.stale ? crypto.randomUUID() : c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
     // The audit row the latest wisuda action on the student returned (closing and Koreksi kehadiran have no Urungkan)
     case 'urungkan_wisuda': {

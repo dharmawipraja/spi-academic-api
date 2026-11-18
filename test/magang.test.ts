@@ -259,11 +259,11 @@ test('history lists magang newest first with dated places', async () => {
     {
       id: running.id, endedAs: null, startedOn: '2026-10-01', endedOn: null, supervisor: sari,
       places: [
-        { id: expect.any(String), partner: { id: b.id, name: 'Hotel B' }, from: '2026-10-01', to: '2026-11-01' },
-        { id: expect.any(String), partner: { id: a.id, name: 'Hotel A' }, from: '2026-11-01', to: null },
+        { id: expect.any(String), partner: { id: b.id, name: 'Hotel B' }, from: '2026-10-01', to: '2026-11-01', movedBy: null },
+        { id: expect.any(String), partner: { id: a.id, name: 'Hotel A' }, from: '2026-11-01', to: null, movedBy: null },
       ],
     },
-    { id: earlier, endedAs: 'berhenti', startedOn: '2026-03-01', endedOn: '2026-04-01', supervisor: sari, places: [{ id: expect.any(String), partner: { id: a.id, name: 'Hotel A' }, from: '2026-03-01', to: '2026-04-01' }] },
+    { id: earlier, endedAs: 'berhenti', startedOn: '2026-03-01', endedOn: '2026-04-01', supervisor: sari, places: [{ id: expect.any(String), partner: { id: a.id, name: 'Hotel A' }, from: '2026-03-01', to: '2026-04-01', movedBy: null }] },
   ])
 })
 
@@ -513,9 +513,15 @@ test('dosen moves only own Training students and gets no name of another dosen\'
   expect(await (await move([mine.profileId])).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(mine, '26FBS1001', 'TEMPAT_SAMA', 'Sudah di Hotel B. Pilih tempat magang lain.')] })
   // Only a dosen
   expect((await post('/api/me/supervised-students/move', { ids: [mine.profileId], ojtPartnerId: hotel.id })).status).toBe(403)
+  // The history says who moved the place: the dosen's own move names them, the first place and staff's moves name no one (R26)
+  const hist = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}/history`, { cookie: await cookieFor(app) })).json()).magang[0].places.map((p: { movedBy: unknown }) => p.movedBy)
+  expect(await hist(mine.profileId)).toEqual([null, { name: 'Bu Sari' }])
+  const c = await makePartner('Hotel C')
+  expect((await post('/api/magang/move', { target: { ids: [mine.profileId] }, ojtPartnerId: c.id, on: '2026-10-12' })).status).toBe(200)
+  expect(await hist(mine.profileId)).toEqual([null, { name: 'Bu Sari' }, null])
   // The list the dosen reads carries Mulai and the day of the move
   const list = await (await call(app, 'GET', '/api/me/supervised-students', { cookie })).json()
-  expect(list.items).toMatchObject([{ id: mine.profileId, startedOn: '2026-09-01', placeSince: '2026-10-10' }])
+  expect(list.items).toMatchObject([{ id: mine.profileId, startedOn: '2026-09-01', placeSince: '2026-10-12' }])
 })
 
 test('the dosen sees the phone only of their own running magang students', async () => {

@@ -213,7 +213,7 @@ test('the Wisuda and Alumni filters combine, each with its counts', async () => 
   expect(counts(all.facets.status)).toEqual({ in_house: 4, training: 1, cuti: 0, keluar: 1, lulus: 4, naik_program: 0 }) // the six from beforeEach, after Task 1
   const picked = await list('?status=lulus&wisuda=tidak_ikut&alumni=on_board')
   expect(picked.items.map((s: { nim: string }) => s.nim)).toEqual(['24FBS1003'])
-  expect(picked.items[0].graduation).toEqual({ recordId: expect.any(String), word: 'tidak_ikut', roundName: round.name, waitingBecause: null, feePaid: false, lulusVia: 'luluskan' })
+  expect(picked.items[0].graduation).toEqual({ recordId: expect.any(String), word: 'tidak_ikut', roundName: round.name, lastRoundName: null, reason: expect.any(String), batalReason: null, waitingBecause: null, feePaid: false, lulusVia: 'luluskan' })
   expect(counts(picked.facets.alumni)).toEqual({ alumni: 0, landbase: 0, on_board: 1 }) // a facet's counts follow the other filters
   expect(picked.total).toBe(1)
   // a student with no wisuda record never matches a Wisuda filter

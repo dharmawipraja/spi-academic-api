@@ -24,7 +24,7 @@ import { beforePlaceStart, isAway, mapPgError, useMulaiMagang } from './service.
 
 const Status = z.enum(MANUAL_STATUSES)
 
-const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Mahasiswa yang sama dipilih dua kali.')
+export const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Mahasiswa yang sama dipilih dua kali.')
 export const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
 export type BulkTarget = z.infer<typeof BulkTarget>
 
@@ -61,8 +61,9 @@ export type BulkStatusResult = z.infer<typeof BulkStatusResult>
 // Training goes back to In house only through Kembali dari tempat magang
 const sedangMagang = (r: { status: StudentStatus }, to: StudentStatus) => r.status === 'training' && to === 'in_house'
 
-const selectTargets = (tx: DbOrTx) =>
-  tx
+// `wisuda`: the filter reads the wisuda word, so the view is joined (it is left out otherwise: it selects nothing here)
+const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
+  const q = tx
     .select({
       id: studentProfiles.id,
       studentId: studentProfiles.studentId,
@@ -89,20 +90,23 @@ const selectTargets = (tx: DbOrTx) =>
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaRecords, eq(wisudaRecords.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
+    .$dynamic()
+  return wisuda ? q.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : q
+}
 
 // Ids that match nothing (or fall outside `scope`) are skipped, like rows a filter no longer matches
 export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, scope?: SQL) {
   const where = and('ids' in target ? inArray(studentProfiles.id, target.ids) : studentWhere(target.filter), scope)
-  const q = selectTargets(tx).where(where).orderBy(asc(studentProfiles.id))
+  const wisuda = 'filter' in target && !!target.filter.wisuda?.length
+  const q = selectTargets(tx, wisuda).where(where).orderBy(asc(studentProfiles.id))
   if (!lock) return q
   const locked = await q.for('no key update', { of: studentProfiles })
   // The status is in status_periods, which a lock that waited doesn't read again: read the rows again now they are ours,
   // under the same filter, so one that stopped matching meanwhile is left out
-  return locked.length ? selectTargets(tx).where(and(inArray(studentProfiles.id, locked.map((r) => r.id)), where)).orderBy(asc(studentProfiles.id)) : []
+  return locked.length ? selectTargets(tx, wisuda).where(and(inArray(studentProfiles.id, locked.map((r) => r.id)), where)).orderBy(asc(studentProfiles.id)) : []
 }
 
 type Target = Awaited<ReturnType<typeof targets>>[number]

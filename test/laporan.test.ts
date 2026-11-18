@@ -43,7 +43,7 @@ const preview = async (id: string) => call(app, 'GET', `/api/magang/laporan/prev
 const post = async (path: string, json: unknown) => call(app, 'POST', path, { cookie: await cookieFor(app), json })
 const luluskanIds = (ids: string[]) => post('/api/magang/luluskan', { target: { ids } })
 const undoUpload = (studentProfileId: string) => post('/api/magang/laporan/undo', { studentProfileId })
-const undoLulus = (studentProfileId: string) => post('/api/magang/lulus/undo', { studentProfileId })
+const undoLulus = (studentProfileId: string) => post('/api/magang/lulus/undo', { ids: [studentProfileId] })
 // A result as it should answer: with the time kasir's figures last came in (read after the call that synced them)
 const synced = <T extends object>(o: T) => ({ ...o, kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null })
 const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
@@ -303,7 +303,7 @@ test('Urungkan lulus after Luluskan keeps the laporan and returns the student to
   await db.update(students).set({ paidAmount: 20_000_000 }).where(eq(students.id, s.studentId))
   expect(await (await luluskanIds([s.profileId])).json()).toMatchObject({ changed: 1 })
   const res = await undoLulus(s.profileId)
-  expect(res.status, await res.clone().text()).toBe(204)
+  expect([res.status, await res.json()]).toEqual([200, { changed: 1, changedIds: [s.profileId], skipped: [] }])
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
   expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: 'kembali', laporanDriveId: 'drive-1', laporanReceivedOn: TODAY }])
   expect(await db.select().from(wisudaRecords)).toEqual([])
@@ -351,12 +351,13 @@ test('each undo refusal names its one cause', async () => {
     [later, 'UNDO_LATER_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya dari kelulusan ini. Urungkan lanjut program dulu, lalu Urungkan lagi.'],
   ]
   for (const [[byUpload, byLuluskan], code, message] of cases) {
-    for (const [undo, s] of [[undoUpload, byUpload], [undoLulus, byLuluskan]] as const) {
-      const res = await undo(s.profileId)
-      expect(res.status, code).toBe(409)
-      expect((await res.json()).error, code).toEqual({ code, message })
-      expect((await profileOf(s.profileId)).status).toBe('lulus')
-    }
+    const res = await undoUpload(byUpload.profileId)
+    expect(res.status, code).toBe(409)
+    expect((await res.json()).error, code).toEqual({ code, message })
+    // Urungkan lulus answers the same cause as a skip that names the student
+    const bulk = await undoLulus(byLuluskan.profileId)
+    expect([bulk.status, await bulk.json()], code).toEqual([200, { changed: 0, changedIds: [], skipped: [{ id: byLuluskan.profileId, nim: expect.any(String), name: expect.any(String), reason: code, message }] }])
+    for (const s of [byUpload, byLuluskan]) expect((await profileOf(s.profileId)).status).toBe('lulus')
   }
   expect(await db.select().from(wisudaRecords)).toHaveLength(10)
   expect(fakeDrive.trashed).toEqual([])
@@ -391,9 +392,6 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
   const useLaporan = 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.'
   const refusals: [() => Promise<Response>, string, string][] = [
     [() => undoUpload(inHouse.profileId), 'LANGKAH_BERUBAH', changed],
-    [() => undoLulus(inHouse.profileId), 'LANGKAH_BERUBAH', changed],
-    [() => undoLulus(fromTraining.profileId), 'USE_URUNGKAN_LAPORAN', useLaporan],
-    [() => undoLulus(fromReturned.profileId), 'USE_URUNGKAN_LAPORAN', useLaporan],
     [() => undoUpload(byLuluskan.profileId), 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.'],
     [() => undoUpload(thenCuti.profileId), 'LANGKAH_BERUBAH', `Statusnya In house sejak ${formatTanggal(TODAY)}, setelah laporan ini diterima, jadi unggahannya tidak bisa diurungkan. Bila filenya salah, unggah yang benar untuk menggantinya.`],
   ]
@@ -402,6 +400,15 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
     expect(res.status, code).toBe(409)
     expect((await res.json()).error, code).toEqual({ code, message })
   }
+  // Urungkan lulus names each refusal as a skip, and still undoes the one it can: one request for all of them
+  const mixed = await (await post('/api/magang/lulus/undo', { ids: [inHouse.profileId, fromTraining.profileId, fromReturned.profileId, byLuluskan.profileId, crypto.randomUUID()] })).json()
+  expect(mixed).toMatchObject({ changed: 1, changedIds: [byLuluskan.profileId] })
+  expect(mixed.skipped.map((k: { reason: string }) => k.reason).sort()).toEqual(['LANGKAH_BERUBAH', 'TIDAK_DITEMUKAN', 'USE_URUNGKAN_LAPORAN', 'USE_URUNGKAN_LAPORAN'].sort())
+  expect(mixed.skipped.find((k: { reason: string }) => k.reason === 'LANGKAH_BERUBAH').message).toBe(changed)
+  expect(mixed.skipped.find((k: { reason: string }) => k.reason === 'USE_URUNGKAN_LAPORAN').message).toBe(useLaporan)
+  // Back to Lulus for the steps below
+  await db.update(students).set({ paidAmount: 20_000_000 }).where(eq(students.id, byLuluskan.studentId))
+  expect(await (await luluskanIds([byLuluskan.profileId])).json()).toMatchObject({ changed: 1 })
   for (const s of [fromTraining, fromReturned, byLuluskan]) expect((await profileOf(s.profileId)).status).toBe('lulus')
   expect(await magangOf(thenCuti.profileId)).toMatchObject([{ laporanDriveId: expect.any(String) }])
   expect(fakeDrive.trashed).toEqual([])
@@ -410,7 +417,7 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
   expect(await magangOf(cutiFirst.profileId)).toMatchObject([{ endedAs: 'kembali', laporanDriveId: null }])
   expect(await profileOf(cutiFirst.profileId)).toMatchObject({ status: 'in_house' })
   // Each step's own Urungkan works, in order: Urungkan lulus, then Urungkan unggah laporan
-  expect((await undoLulus(byLuluskan.profileId)).status).toBe(204)
+  expect((await (await undoLulus(byLuluskan.profileId)).json()).changed).toBe(1)
   expect((await undoUpload(byLuluskan.profileId)).status).toBe(204)
   expect(await magangOf(byLuluskan.profileId)).toMatchObject([{ endedAs: 'kembali', laporanDriveId: null }])
 })
@@ -641,7 +648,7 @@ test('Urungkan unggah laporan reopens the magang under its dosen pembimbing only
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone'))
   expect([log.before, log.after]).toMatchObject([{ supervisorId: dosen.id }, { supervisorId: sari.id }])
   // Urungkan lulus never reopens a magang, so its body takes no dosen
-  const strict = await post('/api/magang/lulus/undo', { studentProfileId: s.profileId, supervisorId: sari.id })
+  const strict = await post('/api/magang/lulus/undo', { ids: [s.profileId], supervisorId: sari.id })
   expect([strict.status, (await strict.json()).error.code]).toEqual([422, 'VALIDATION_ERROR'])
 })
 

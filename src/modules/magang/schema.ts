@@ -54,6 +54,8 @@ export const magangPlaces = pgTable('magang_places', {
   // The day the student started here; null only on the first place of an imported magang (magang_places_one_undated
   // below, and src/db/invariants.ts for the rest)
   startedOn: date({ mode: 'string' }),
+  // The dosen who made this place with their own Pindah tempat; null for the first place and for staff's moves
+  movedById: uuid().references(() => users.id),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('magang_places_started_floor', sql`${t.startedOn} >= '2000-01-01'`),

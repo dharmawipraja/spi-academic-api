@@ -69,8 +69,8 @@ test('a Status alumni set by a wrong click can be taken away again, which frees 
   await makeCandidate({ profileId: s.profileId })
   const target = { ids: [s.profileId] }
   await post({ target, alumniStatus: 'landbase', workplace: 'Hotel A', since: '2026-01-05' })
-  const cancel = async () => call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
-  expect((await cancel()).status).toBe(409)
+  const cancel = async () => call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { ids: [s.profileId] } })
+  expect(await (await cancel()).json()).toMatchObject({ changed: 0, skipped: [{ reason: 'UNDO_ALUMNI' }] })
 
   const clear = { target, alumniStatus: null, workplace: null, since: null }
   expect(await (await post(clear)).json()).toEqual({ changed: 1, skipped: [] })
@@ -80,7 +80,7 @@ test('a Status alumni set by a wrong click can be taken away again, which frees 
   // Nothing left to take away
   expect((await (await post(clear)).json()).changed).toBe(0)
   expect((await post(clear, 'pimpinan')).status).toBe(403)
-  expect((await cancel()).status).toBe(204)
+  expect((await (await cancel()).json()).changed).toBe(1)
 })
 
 test('once a student has been through a closed gelombang, the Status alumni stays', async () => {

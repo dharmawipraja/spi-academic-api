@@ -1,4 +1,4 @@
-import { and, asc, count, eq, getTableColumns, ilike, ne, sql } from 'drizzle-orm'
+import { and, asc, count, eq, ilike, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -71,10 +71,14 @@ const view = (r: typeof partners.$inferSelect): Partner => ({
 export async function listPartners(q: { search?: string; page: number; pageSize: number }) {
   const where = searchWhere(q.search)
   const [{ total }] = await db.select({ total: count() }).from(partners).where(where)
-  // Running magang at this Mitra: the student's current place, on a magang not yet ended
-  const activeMagang = sql<number>`(select count(*) from ${latestMagang} where ${latestMagang.partnerId} = ${partners.id} and ${latestMagang.endedAs} is null)`.mapWith(Number)
-  const rows = await db.select({ ...getTableColumns(partners), activeMagang }).from(partners).where(where).orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
-  return { items: rows.map((r) => ({ ...view(r), activeMagang: r.activeMagang })), page: q.page, pageSize: q.pageSize, total }
+  const rows = await db.select().from(partners).where(where).orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  // Running magang at each Mitra of the page: the student's current place, on a magang not yet ended
+  const running = rows.length
+    ? await db.select({ partnerId: latestMagang.partnerId, n: count() }).from(latestMagang)
+      .where(and(inArray(latestMagang.partnerId, rows.map((r) => r.id)), isNull(latestMagang.endedAs))).groupBy(latestMagang.partnerId)
+    : []
+  const activeMagang = new Map(running.map((r) => [r.partnerId, r.n]))
+  return { items: rows.map((r) => ({ ...view(r), activeMagang: activeMagang.get(r.id) ?? 0 })), page: q.page, pageSize: q.pageSize, total }
 }
 
 export async function listPartnerOptions(q: { search?: string; page: number; pageSize: number }) {

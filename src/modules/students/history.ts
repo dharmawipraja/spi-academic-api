@@ -49,7 +49,8 @@ export const StudentHistory = z.object({
     startedOn: z.string().nullable(),
     endedOn: z.string().nullable(),
     supervisor: z.object({ id: z.string(), name: z.string() }),
-    places: z.array(z.object({ id: z.string(), partner: z.object({ id: z.string(), name: z.string() }), from: z.string().nullable(), to: z.string().nullable() })),
+    // movedBy: the dosen whose own Pindah tempat made this place ("Dipindah oleh ..."), null otherwise
+    places: z.array(z.object({ id: z.string(), partner: z.object({ id: z.string(), name: z.string() }), from: z.string().nullable(), to: z.string().nullable(), movedBy: z.object({ name: z.string() }).nullable() })),
   })),
   // The last magang step Urungkan can undo on this entry (POST /api/magang/undo), or null
   magangUndo: MagangUndoStep.nullable(),
@@ -109,15 +110,16 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .orderBy(desc(magang.createdAt))
   const places = records.length
     ? await db
-      .select({ id: magangPlaces.id, magangId: magangPlaces.magangId, partner: { id: partners.id, name: partners.name }, startedOn: magangPlaces.startedOn })
+      .select({ id: magangPlaces.id, magangId: magangPlaces.magangId, partner: { id: partners.id, name: partners.name }, startedOn: magangPlaces.startedOn, movedByName: users.name })
       .from(magangPlaces)
       .innerJoin(partners, eq(partners.id, magangPlaces.partnerId))
+      .leftJoin(users, eq(users.id, magangPlaces.movedById))
       .where(inArray(magangPlaces.magangId, records.map((m) => m.id)))
       .orderBy(sql`${magangPlaces.startedOn} asc nulls first`)
     : []
   const withPlaces = records.map(({ id, endedAs, endedOn, supervisor }) => {
     const own = places.filter((p) => p.magangId === id)
-    return { id, endedAs, startedOn: own[0].startedOn, endedOn, supervisor, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.startedOn, to: own[i + 1]?.startedOn ?? endedOn })) }
+    return { id, endedAs, startedOn: own[0].startedOn, endedOn, supervisor, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.startedOn, to: own[i + 1]?.startedOn ?? endedOn, movedBy: p.movedByName ? { name: p.movedByName } : null })) }
   })
 
   // A period and the audit row of the step that made it are written in one transaction, so they share its now()

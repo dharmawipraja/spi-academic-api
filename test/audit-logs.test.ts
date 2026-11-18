@@ -125,12 +125,12 @@ test('a Wisuda download row leaves out its word filter and search, which togethe
   expect(page.items.map((i: { after: unknown }) => i.after)).toEqual([{ name: 'G2' }, { count: 1, filter: {} }])
 })
 
-test('a Koreksi kehadiran row leaves out its reason and the Tidak ikut reason', async () => {
+test('a Koreksi kehadiran row leaves out its reason, the Tidak ikut reason and the automatic mark', async () => {
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const id = crypto.randomUUID()
   const roundId = crypto.randomUUID()
   await recordAudit({ actorId: null, action: 'graduation.attendance_fixed', entityType: 'wisuda_record', entityId: id,
-    before: { roundId, outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas' }, after: { roundId, outcome: 'hadir', tidakIkutReason: null, reason: 'Kasir terlambat' }, ip: null })
+    before: { roundId, outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas', tidakIkutAuto: true }, after: { roundId, outcome: 'hadir', tidakIkutReason: null, tidakIkutAuto: false, reason: 'Kasir terlambat' }, ip: null })
   const [item] = (await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()).items
   expect([item.before, item.after]).toEqual([{ roundId, outcome: 'tidak_ikut' }, { roundId, outcome: 'hadir' }])
 })

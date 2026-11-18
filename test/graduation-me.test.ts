@@ -85,10 +85,10 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   expect(await mine(s.cookie)).toBeNull()
 })
 
-test('a Batal wisuda student is told so, with the reason', async () => {
+test('a Batal wisuda student is told so, without the reason staff wrote', async () => {
   const s = await student()
   await makeCandidate({ profileId: s.profileId, batal: 'Laporan salah orang' })
-  expect(await mine(s.cookie)).toMatchObject({ word: 'batal', reason: 'Laporan salah orang', round: null })
+  expect(await mine(s.cookie)).toMatchObject({ word: 'batal', reason: null, round: null })
 })
 
 test('a student only ever sees their own wisuda', async () => {

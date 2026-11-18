@@ -98,6 +98,11 @@ export const StudentSummary = z.object({
     recordId: z.string(),
     word: WisudaWord,
     roundName: z.string().nullable(),
+    // The latest closed gelombang the student was in (a waiting student's "sejak ..."); null when none
+    lastRoundName: z.string().nullable(),
+    // The Tidak ikut reason; null for any other word. batalReason: the Batal wisuda reason, for staff only (the portal shows none)
+    reason: z.string().nullable(),
+    batalReason: z.string().nullable(),
     waitingBecause: WaitingBecause.nullable(),
     feePaid: z.boolean(),
     lulusVia: z.enum(lulusViaEnum.enumValues),
@@ -238,6 +243,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
         roundName: graduationRounds.name,
         lastRoundName: wisudaStatus.lastRoundName,
         waitingBecause: wisudaStatus.waitingBecause,
+        tidakIkutReason: wisudaStatus.tidakIkutReason,
+        batalReason: wisudaRecords.batalReason,
         feePaidAt: wisudaStatus.feePaidAt,
         lulusVia: wisudaRecords.lulusVia,
         recordId: wisudaRecords.id,
@@ -272,7 +279,9 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
   graduation: g?.word && g.lulusVia && g.recordId
-    ? { recordId: g.recordId, word: g.word, roundName: g.roundName ?? g.lastRoundName, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null, lulusVia: g.lulusVia }
+    ? {
+      recordId: g.recordId, word: g.word, roundName: g.roundName ?? g.lastRoundName, lastRoundName: g.lastRoundName, reason: g.word === 'batal' ? null : g.tidakIkutReason,
+      batalReason: g.word === 'batal' ? g.batalReason : null, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null, lulusVia: g.lulusVia }
     : null,
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
@@ -565,9 +574,10 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
   }
 }
 
-const notInHouse = (status: StudentStatus) => new AppError(400, 'NOT_IN_HOUSE', status === 'training'
+export const notInHouseMessage = (status: StudentStatus) => status === 'training'
   ? 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.'
-  : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.`)
+  : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.`
+const notInHouse = (status: StudentStatus) => new AppError(400, 'NOT_IN_HOUSE', notInHouseMessage(status))
 const noKelas = () => new AppError(400, 'NO_KELAS', 'Mahasiswa ini belum punya kelas. Pilih kelasnya dulu di halaman mahasiswa, lalu coba lagi.')
 
 /**

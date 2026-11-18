@@ -72,16 +72,17 @@ const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
 
 // One grouped query over every student: the group set is what exists, the count is what matches the other filters
 async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typeof sql<string>>): Promise<Map<string, number>> {
-  const rows = await db
+  const q = db
     .select({ value: expr, count: sql<number>`count(*) filter (where ${studentWhere(f, key) ?? sql`true`})`.mapWith(Number) })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
-    .groupBy(expr)
+    .$dynamic()
+  // The wisuda view is joined only where its word is read: the Wisuda facet, or a wisuda filter in the other counts
+  const rows = await (key === 'wisuda' || f.wisuda?.length ? q.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : q).groupBy(expr)
   return new Map(rows.map((r) => [r.value, r.count]))
 }
 
@@ -148,6 +149,26 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
 
 export async function listStudents(q: StudentFilter & Sorting & { page: number; pageSize: number }): Promise<StudentPage> {
   const where = studentWhere(q)
+  // The wisuda view is joined only when a wisuda filter reads its word
+  const wisuda = !!q.wisuda?.length
+  const distinctStudents = db
+    .selectDistinctOn([students.id], { totalFee: students.totalFee, outstandingBalance: students.outstandingBalance })
+    .from(studentProfiles)
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
+    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .$dynamic()
+  const counted = db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(studentProfiles)
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
+    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .$dynamic()
   const [[t], [{ n: total }], rows, facet] = await Promise.all([
     // One row per distinct student among the matching rows: payment is one account per student
     db
@@ -157,30 +178,9 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
         belumDiisi: sql<number>`count(*) filter (where m.total_fee is null)`.mapWith(Number),
         outstanding: sql<number>`coalesce(sum(greatest(m.outstanding_balance, 0)), 0)`.mapWith(Number),
       })
-      .from(
-        db
-          .selectDistinctOn([students.id], { totalFee: students.totalFee, outstandingBalance: students.outstandingBalance })
-          .from(studentProfiles)
-          .innerJoin(students, eq(students.id, studentProfiles.studentId))
-          .innerJoin(users, eq(users.id, students.userId))
-          .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-          .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-          .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
-          .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
-          // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
-          .where(studentWhere(q, 'payment'))
-          .as('m'),
-      ),
-    db
-      .select({ n: sql<number>`count(*)`.mapWith(Number) })
-      .from(studentProfiles)
-      .innerJoin(students, eq(students.id, studentProfiles.studentId))
-      .innerJoin(users, eq(users.id, students.userId))
-      .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-      .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
-      .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
-      .where(where),
+      // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
+      .from((wisuda ? distinctStudents.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : distinctStudents).where(studentWhere(q, 'payment')).as('m')),
+    (wisuda ? counted.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : counted).where(where),
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     facets(q),
   ])

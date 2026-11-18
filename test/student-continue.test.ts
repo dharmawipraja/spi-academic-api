@@ -215,8 +215,8 @@ test('Urungkan lulus is refused once a later program exists', async () => {
   const s = await d1({ status: 'lulus' })
   await makeCandidate({ profileId: s.profileId })
   expect((await lanjut(s.profileId)).status).toBe(201)
-  const res = await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId } })
-  await refused(res, 409, 'UNDO_LATER_PROGRAM')
+  const res = await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { ids: [s.profileId] } })
+  expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ reason: 'UNDO_LATER_PROGRAM' }] })
   expect((await profile(s.profileId)).status).toBe('lulus')
 })
 

@@ -214,7 +214,7 @@ export async function moveMagang(
       }
       for (const r of moving) {
         const m = running.get(r.id)!
-        await tx.insert(magangPlaces).values({ magangId: m.id, partnerId: input.ojtPartnerId, startedOn: on })
+        await tx.insert(magangPlaces).values({ magangId: m.id, partnerId: input.ojtPartnerId, startedOn: on, movedById: supervisorOf ? actor.id : null })
         await recordAudit({
           actorId: actor.id, action: 'magang.moved', entityType: 'student', entityId: r.id,
           before: { ojtPartnerId: m.place.partnerId }, after: { ojtPartnerId: input.ojtPartnerId, startedOn: on }, ip: actor.ip,

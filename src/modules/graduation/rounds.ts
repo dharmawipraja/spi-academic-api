@@ -50,13 +50,15 @@ export const RoundList = z.object({ rounds: z.array(RoundSummary), waiting: Coun
 
 type Round = typeof graduationRounds.$inferSelect
 
-const notFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
-const stillOpen = () => new AppError(409, 'ROUND_STILL_OPEN', 'Masih ada gelombang yang belum ditutup')
+const notFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan. Muat ulang halaman Wisuda, lalu coba lagi.')
+const stillOpen = (name: string) => new AppError(409, 'ROUND_STILL_OPEN', `${name} masih terbuka. Tutup ${name} dulu setelah upacaranya, lalu buka gelombang baru.`)
 const closedRound = () => new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup: hanya nama, waktu dan tempat upacaranya yang masih bisa diubah')
 // Once the ceremony has passed it stays in the past: moving it forward would reopen Hapus gelombang for a gelombang whose
 // ceremony already happened
-const ceremonyPassed = (r: Round) => new AppError(409, 'CEREMONY_PASSED', `Upacara ${r.name} sudah berlangsung (${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggalnya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal yang sudah lewat, lalu catat kehadiran dan tutup gelombangnya.`)
-const nameTaken = () => new AppError(409, 'ROUND_NAME_TAKEN', 'Nama gelombang sudah dipakai')
+const ceremonyPassed = (r: Round) => new AppError(409, 'CEREMONY_PASSED', r.closedAt
+  ? `${r.name} sudah ditutup (upacaranya ${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggal upacaranya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal lain yang sudah lewat.`
+  : `Upacara ${r.name} sudah berlangsung (${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggalnya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal yang sudah lewat, lalu catat kehadiran dan tutup gelombangnya.`)
+const nameTaken = (name: string) => new AppError(409, 'ROUND_NAME_TAKEN', `Nama ${name} sudah dipakai gelombang lain. Pakai nama yang berbeda, misalnya dengan tahun atau nomor urutnya.`)
 
 // The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3)
 function assertCeremonyAfterRegistration(r: { registrationClosesOn: string; ceremonyAt?: string | null }) {
@@ -65,11 +67,12 @@ function assertCeremonyAfterRegistration(r: { registrationClosesOn: string; cere
   }
 }
 
-const mapPgError = (err: unknown): unknown => {
+// `name` is the name the request tried to use; the open gelombang is read after the failed transaction
+const mapPgError = async (err: unknown, name?: string): Promise<unknown> => {
   const { code, constraint } = pgError(err)
   if (code !== '23505') return err
-  if (constraint === 'graduation_rounds_one_open') return stillOpen()
-  if (constraint === 'graduation_rounds_name_unique') return nameTaken()
+  if (constraint === 'graduation_rounds_one_open') return stillOpen((await currentRound())?.name ?? 'Gelombang yang terbuka')
+  if (constraint === 'graduation_rounds_name_unique') return nameTaken(name ?? 'itu')
   return err
 }
 
@@ -154,7 +157,8 @@ export async function createRound(input: RoundInput, actor: Actor): Promise<Roun
   try {
     return await db.transaction(async (tx) => {
       await lockRounds(tx)
-      if (await currentRound(tx)) throw stillOpen()
+      const open = await currentRound(tx)
+      if (open) throw stillOpen(open.name)
       const [round] = await tx
         .insert(graduationRounds)
         .values({ ...input, ceremonyAt: input.ceremonyAt ? new Date(input.ceremonyAt) : null, location: input.location ?? null })
@@ -164,7 +168,7 @@ export async function createRound(input: RoundInput, actor: Actor): Promise<Roun
       return (await summaryOf(round.id, tx))!
     })
   } catch (err) {
-    throw mapPgError(err)
+    throw await mapPgError(err, input.name)
   }
 }
 
@@ -207,7 +211,7 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       return { ...(await summaryOf(id, tx, now))!, joined }
     })
   } catch (err) {
-    throw mapPgError(err)
+    throw await mapPgError(err, patch.name)
   }
 }
 

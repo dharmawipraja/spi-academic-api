@@ -20,7 +20,7 @@ import { rupiah, tuitionLunas } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { kasirSyncedAt, syncKasir } from '../kasir/service.ts'
 import { partners } from '../partners/schema.ts'
-import { targets } from '../students/bulk.ts'
+import { Ids, targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
 import { hasLaterEntry } from '../students/filter.ts'
 import { addPeriod, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
@@ -260,8 +260,8 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
 
 // supervisorId: an active dosen who takes over the magang the undo reopens, when its own dosen is no longer active (M-11)
 export const LaporanUndoBody = z.object({ studentProfileId: z.uuid(), supervisorId: z.uuid().optional() }).strict().openapi('LaporanUndoBody')
-// Urungkan lulus never reopens a magang, so it takes no dosen
-export const LulusUndoBody = z.object({ studentProfileId: z.uuid() }).strict().openapi('LulusUndoBody')
+// Urungkan lulus never reopens a magang, so it takes no dosen. ids: program entries, one for the student page
+export const LulusUndoBody = z.object({ ids: Ids }).strict().openapi('LulusUndoBody')
 
 type UndoRecord = { feePaidAt: Date | null } | undefined
 
@@ -390,19 +390,35 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
 /**
  * Urungkan lulus, after a separate Luluskan: the Lulus period and the wisuda record go, and the laporan stays, so the
  * student is back to waiting for Luluskan (Menunggu lunas). A Lulus the upload made is undone with Urungkan unggah
- * laporan instead.
+ * laporan instead. Each student is undone or skipped and named with the one cause, so a refusal never stops the others;
+ * a refusal is raised before anything is written for that student.
  */
-export async function undoLulus(input: z.infer<typeof LulusUndoBody>, actor: Actor): Promise<void> {
+export async function undoLulus(input: z.infer<typeof LulusUndoBody>, actor: Actor): Promise<MagangBulkResult> {
   try {
-    await db.transaction(async (tx) => {
-      const entry = await lockEntry(tx, input.studentProfileId)
-      const was = await currentPeriod(tx, entry.id)
-      if (was.status !== 'lulus') throw stepChanged()
-      const { current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'luluskan')
-      await recordAudit({
-        actorId: actor.id, action: 'student.lulus_undone', entityType: 'student', entityId: entry.id,
-        before: { status: 'lulus', statusSince: was.startedOn }, after: { status: current.status, statusSince: current.startedOn }, ip: actor.ip,
-      }, tx)
+    return await db.transaction(async (tx) => {
+      // The rounds lock, then the entries: the order every wisuda write takes
+      await lockRounds(tx)
+      const rows = await targets({ ids: input.ids }, tx, true)
+      const skipped: Skip[] = []
+      const changed: string[] = []
+      for (const r of rows) {
+        try {
+          const was = await currentPeriod(tx, r.id)
+          if (was.status !== 'lulus') throw stepChanged()
+          const { current } = await removeLulus(tx, r.id, r.alumniStatus, 'luluskan')
+          await recordAudit({
+            actorId: actor.id, action: 'student.lulus_undone', entityType: 'student', entityId: r.id,
+            before: { status: 'lulus', statusSince: was.startedOn }, after: { status: current.status, statusSince: current.startedOn }, ip: actor.ip,
+          }, tx)
+          changed.push(r.id)
+        } catch (err) {
+          if (!(err instanceof AppError)) throw err
+          skipped.push(skipOf(r, err.code, err.message))
+        }
+      }
+      const found = new Set(rows.map((r) => r.id))
+      for (const id of input.ids) if (!found.has(id)) skipped.push({ id, nim: '', name: '', reason: 'TIDAK_DITEMUKAN', message: 'Mahasiswa tidak ditemukan. Muat ulang halaman, lalu coba lagi.' })
+      return { changed: changed.length, changedIds: changed, skipped }
     })
   } catch (err) {
     throw mapPgError(err)

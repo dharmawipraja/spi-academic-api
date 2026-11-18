@@ -10,6 +10,7 @@ import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { missingOf, tuitionLunas, wisudaStatus } from '../src/modules/graduation/words.ts'
+import { paymentOf } from '../src/modules/students/filter.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 import { closeAllHadir, makeCandidate, makeRound } from './graduation-helpers.ts'
@@ -222,6 +223,28 @@ test('the view\'s lunas is tuitionLunas, including a program the student went on
   expect((await statusOf(d1.profileId)).lunas).toBe(true)
 })
 
+// Three places say "lunas": tuitionLunas (the portal and Luluskan), the view's lunas (the word) and paymentOf (the Pembayaran filter)
+test('tuitionLunas, the view\'s lunas and paymentOf agree; a later program is lunas for the entry, while the account stays as kasir has it', async () => {
+  const cases: [string, { totalFee: number | null; outstandingBalance: number }, boolean, string][] = [
+    ['lunas', { totalFee: 1_000, outstandingBalance: 0 }, true, 'lunas'],
+    ['kelebihan bayar', { totalFee: 1_000, outstandingBalance: -500 }, true, 'lunas'],
+    ['belum lunas', { totalFee: 1_000, outstandingBalance: 500 }, false, 'belum'],
+    ['belum diisi', { totalFee: null, outstandingBalance: 0 }, false, 'belum_diisi'],
+  ]
+  for (const [label, c, lunas, payment] of cases) {
+    const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', ...c })
+    await makeCandidate({ profileId: s.profileId })
+    const [row] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf }).from(students).where(eq(students.id, s.studentId))
+    expect([tuitionLunas(row), (await statusOf(s.profileId)).lunas, row.payment === 'lunas'], label).toEqual([lunas, lunas, lunas])
+    expect(row.payment, label).toBe(payment)
+  }
+  const d1 = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', totalFee: 1_000, outstandingBalance: 500 })
+  await makeCandidate({ profileId: d1.profileId })
+  expect((await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  const [acct] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf }).from(students).where(eq(students.id, d1.studentId))
+  expect([tuitionLunas({ ...acct, hasLaterProgram: true }), (await statusOf(d1.profileId)).lunas, acct.payment]).toEqual([true, true, 'belum'])
+})
+
 test('Urungkan of Hapus tanda bayar restores the same date', async () => {
   const round = await makeRound(OPEN)
   const s = await lulus({ name: 'Eka' })
@@ -406,7 +429,7 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   // recordId is what the wisuda actions take (the Candidate id), so the student page can act on its own wisuda record
   const terdaftarId = inG2.find((c) => c.studentProfileId === terdaftar.profileId)?.id
   expect(terdaftarId).toBeTruthy()
-  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', waitingBecause: null, feePaid: true, lulusVia: 'unggah' })
+  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: true, lulusVia: 'unggah' })
   expect((await get(`/api/students/${diwisuda.profileId}`)).graduation).toMatchObject({ word: 'sudah_diwisuda', roundName: 'Gelombang 1 · 2026' })
   expect((await get(`/api/students/${menunggu.profileId}`)).graduation).toMatchObject({ word: 'menunggu', roundName: null, waitingBecause: 'lulus_setelah_tutup' })
   // Eight uploads, seven student logins and some thirty staff requests, each signing a staff user in (argon2)
