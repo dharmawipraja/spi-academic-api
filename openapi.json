@@ -3472,6 +3472,9 @@
               "null"
             ],
             "properties": {
+              "recordId": {
+                "type": "string"
+              },
               "word": {
                 "$ref": "#/components/schemas/WisudaWord"
               },
@@ -3496,6 +3499,7 @@
               }
             },
             "required": [
+              "recordId",
               "word",
               "roundName",
               "waitingBecause",

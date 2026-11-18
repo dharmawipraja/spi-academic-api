@@ -94,6 +94,8 @@ export const StudentSummary = z.object({
   // else the latest closed one they were in. lulusVia: the step that made the entry Lulus, so the page offers its own
   // Urungkan (Urungkan unggah laporan or Urungkan lulus).
   graduation: z.object({
+    // The wisuda record's id: what the wisuda actions (POST /api/graduation-candidates/actions) take
+    recordId: z.string(),
     word: WisudaWord,
     roundName: z.string().nullable(),
     waitingBecause: WaitingBecause.nullable(),
@@ -238,6 +240,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
         waitingBecause: wisudaStatus.waitingBecause,
         feePaidAt: wisudaStatus.feePaidAt,
         lulusVia: wisudaRecords.lulusVia,
+        recordId: wisudaRecords.id,
       },
     })
     .from(studentProfiles)
@@ -268,8 +271,8 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
-  graduation: g?.word && g.lulusVia
-    ? { word: g.word, roundName: g.roundName ?? g.lastRoundName, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null, lulusVia: g.lulusVia }
+  graduation: g?.word && g.lulusVia && g.recordId
+    ? { recordId: g.recordId, word: g.word, roundName: g.roundName ?? g.lastRoundName, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null, lulusVia: g.lulusVia }
     : null,
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,

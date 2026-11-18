@@ -384,7 +384,7 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   expect(mahasiswa).toEqual(want)
 
   // The Wisuda page's lists
-  type Item = { studentProfileId: string; word: string; missing: string[] }
+  type Item = { id: string; studentProfileId: string; word: string; missing: string[] }
   const lists = [`/api/graduation-rounds/${g2.id}/candidates`, `/api/graduation-rounds/${g1.id}/candidates`, '/api/graduation-candidates/waiting', '/api/graduation-candidates/batal']
   const wisuda = new Map<string, string>()
   for (const path of lists) for (const c of (await get(path)) as Item[]) wisuda.set(c.studentProfileId, c.word)
@@ -403,7 +403,10 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   expect(portal).toEqual(want)
 
   // The student page knows which Urungkan fits a Lulus, from the step that made it
-  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ word: 'terdaftar', roundName: 'Gelombang 1 · 2027', waitingBecause: null, feePaid: true, lulusVia: 'unggah' })
+  // recordId is what the wisuda actions take (the Candidate id), so the student page can act on its own wisuda record
+  const terdaftarId = inG2.find((c) => c.studentProfileId === terdaftar.profileId)?.id
+  expect(terdaftarId).toBeTruthy()
+  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', waitingBecause: null, feePaid: true, lulusVia: 'unggah' })
   expect((await get(`/api/students/${diwisuda.profileId}`)).graduation).toMatchObject({ word: 'sudah_diwisuda', roundName: 'Gelombang 1 · 2026' })
   expect((await get(`/api/students/${menunggu.profileId}`)).graduation).toMatchObject({ word: 'menunggu', roundName: null, waitingBecause: 'lulus_setelah_tutup' })
   // Eight uploads, seven student logins and some thirty staff requests, each signing a staff user in (argon2)
