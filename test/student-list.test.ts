@@ -7,8 +7,6 @@ import { insertMagang } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
-import { wisudaStatusOf } from '../src/modules/graduation/status.ts'
-import type { CandidateState } from '../src/modules/graduation/schema.ts'
 
 const app = createApp()
 // The profiles of the students holding these NIMs
@@ -200,49 +198,33 @@ test('the Wisuda and Alumni filters combine, each with its counts', async () => 
     const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'lulus', ...(alumni ? { alumniStatus: alumni, ...(alumni === 'on_board' ? { workplace: 'Kapal Ocean Pearl' } : {}) } : {}) })
     await makeCandidate({ profileId: s.profileId, ...c })
   }
-  await mk('24FBS1001', { roundId: round.id })                                         // Bisa wisuda
-  await mk('24FBS1002', {})                                                            // Bisa wisuda, waiting
-  await mk('24FBS1003', { roundId: round.id, status: 'tidak_ikut', reason: 'Sakit' }, 'on_board')
-  await mk('24FBS1004', { status: 'dikeluarkan', reason: 'Tidak akan ikut' }, 'alumni')
+  await mk('24FBS1001', { roundId: round.id })                                         // Belum bayar
+  await mk('24FBS1002', {})                                                            // Menunggu
+  await mk('24FBS1003', { roundId: round.id, tidakIkut: 'Sakit' }, 'on_board')
+  await mk('24FBS1004', { batal: 'Tidak akan ikut' }, 'alumni')
   const all = await list()
-  expect(all.facets.wisuda).toEqual([{ value: 'bisa_wisuda', count: 2 }, { value: 'wisuda', count: 0 }, { value: 'tidak_ikut', count: 1 }, { value: 'keluar_wisuda', count: 1 }])
+  expect(all.facets.wisuda).toEqual([
+    { value: 'belum_bayar', count: 1 }, { value: 'belum_lunas', count: 0 }, { value: 'terdaftar', count: 0 }, { value: 'tidak_ikut', count: 1 },
+    { value: 'menunggu', count: 1 }, { value: 'sudah_diwisuda', count: 0 }, { value: 'batal', count: 1 },
+  ])
   expect(all.facets.alumni).toEqual([{ value: 'alumni', count: 1 }, { value: 'landbase', count: 0 }, { value: 'on_board', count: 1 }])
   expect(counts(all.facets.status)).toEqual({ in_house: 4, training: 1, cuti: 0, keluar: 1, lulus: 4, naik_program: 0 }) // the six from beforeEach, after Task 1
   const picked = await list('?status=lulus&wisuda=tidak_ikut&alumni=on_board')
   expect(picked.items.map((s: { nim: string }) => s.nim)).toEqual(['24FBS1003'])
-  expect(picked.items[0].graduation).toMatchObject({ wisudaStatus: 'tidak_ikut', feePaid: false, reason: 'Sakit', skipped: [] })
+  expect(picked.items[0].graduation).toEqual({ word: 'tidak_ikut', roundName: round.name, waitingBecause: null, feePaid: false, lulusVia: 'luluskan' })
   expect(counts(picked.facets.alumni)).toEqual({ alumni: 0, landbase: 0, on_board: 1 }) // a facet's counts follow the other filters
   expect(picked.total).toBe(1)
   // a student with no wisuda record never matches a Wisuda filter
-  expect((await list('?wisuda=bisa_wisuda&wisuda=wisuda&wisuda=tidak_ikut&wisuda=keluar_wisuda')).total).toBe(4)
+  expect((await list(`?${['belum_bayar', 'belum_lunas', 'terdaftar', 'tidak_ikut', 'menunggu', 'sudah_diwisuda', 'batal'].map((w) => `wisuda=${w}`).join('&')}`)).total).toBe(4)
 })
 
 test('the download has the three statuses, the workplace and the dates', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-10-14', alumniStatus: 'landbase', alumniSince: '2027-01-05', workplace: 'The Mulia Resort' })
-  await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ name: 'Gelombang 2', closed: true })).id, status: 'sudah_diwisuda' })
+  await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ name: 'Gelombang 2', closed: true })).id, outcome: 'hadir' })
   const [head, row] = await readXlsx(await call(app, 'GET', '/api/students/export?search=24FBS1001', { cookie }))
   const cell = (h: string) => row[head.indexOf(h)]
   expect([cell('Status perkuliahan'), cell('Sejak'), cell('Status wisuda'), cell('Gelombang'), cell('Status alumni'), cell('Tempat kerja'), cell('Alumni sejak')])
-    .toEqual(['Lulus', '2026-10-14', 'Wisuda', 'Gelombang 2', 'Landbase', 'The Mulia Resort', '2027-01-05'])
-})
-
-test('the Wisuda filter agrees with the four-word reading for every stage', async () => {
-  const round = await makeRound({ registrationClosesOn: '2099-03-31' })
-  const stages: [CandidateState, { roundId: string | null; reason?: string }][] = [
-    ['calon', { roundId: null }],
-    ['wisuda', { roundId: round.id }],
-    ['tidak_ikut', { roundId: round.id, reason: 'Sakit' }],
-    ['sudah_diwisuda', { roundId: round.id }],
-    ['dikeluarkan', { roundId: null, reason: 'Tidak akan ikut' }],
-  ]
-  for (const [i, [status, extra]] of stages.entries()) {
-    const nim = `24FBS200${i}`
-    const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'lulus' })
-    await makeCandidate({ profileId: s.profileId, status, ...extra })
-    const page = await list(`?wisuda=${wisudaStatusOf(status)}&search=${nim}`)
-    expect(page.items.map((x: { nim: string }) => x.nim)).toEqual([nim])
-    expect(page.items[0].graduation.wisudaStatus).toBe(wisudaStatusOf(status))
-  }
+    .toEqual(['Lulus', '2026-10-14', 'Sudah diwisuda', 'Gelombang 2', 'Landbase', 'The Mulia Resort', '2027-01-05'])
 })
 
 test('two programs of one person share a NIM and still each land on one page', async () => {

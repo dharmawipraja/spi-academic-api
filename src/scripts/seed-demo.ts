@@ -5,7 +5,7 @@ import { auditLogs } from '../modules/audit/schema.ts'
 import { cohorts } from '../modules/cohorts/schema.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
-import { graduationCandidates, graduationResults, graduationRounds } from '../modules/graduation/schema.ts'
+import { graduationRounds, wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
 import { magang } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
 import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
@@ -78,11 +78,11 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'student'), inArray(auditLogs.entityId, profileIds)))
       await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
-      await tx.delete(graduationResults).where(inArray(graduationResults.studentProfileId, profileIds))
-      // The seed's laporan audit rows, which name the wisuda record
-      const candidateIds = (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))).map((c) => c.id)
-      if (candidateIds.length) await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'graduation_candidate'), inArray(auditLogs.entityId, candidateIds)))
-      await tx.delete(graduationCandidates).where(inArray(graduationCandidates.studentProfileId, profileIds))
+      await tx.delete(wisudaEntries).where(inArray(wisudaEntries.studentProfileId, profileIds))
+      // The wisuda actions' audit rows, which name the wisuda record
+      const recordIds = (await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(inArray(wisudaRecords.studentProfileId, profileIds))).map((c) => c.id)
+      if (recordIds.length) await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'wisuda_record'), inArray(auditLogs.entityId, recordIds)))
+      await tx.delete(wisudaRecords).where(inArray(wisudaRecords.studentProfileId, profileIds))
       // A Status alumni keeps its Lulus period (a trigger), and a period names the magang that began it
       await tx.update(studentProfiles).set({ alumniStatus: null, alumniSince: null, workplace: null }).where(inArray(studentProfiles.id, profileIds))
       await tx.delete(statusPeriods).where(inArray(statusPeriods.studentProfileId, profileIds))
@@ -244,7 +244,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
             }
             magangLater.push(async () => {
               await began(profile.id, { ...input, since: daysBefore(lulusOn, 90) })
-              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, round: { id: round.id, registrationClosesOn: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, status: 'sudah_diwisuda', feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
+              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, round: { id: round.id, registrationClosesOn: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
             })
           }
           created++

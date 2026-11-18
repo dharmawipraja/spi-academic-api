@@ -200,13 +200,13 @@ async function seedScenario(db: Db) {
   const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan 2026', registrationClosesOn: ago(12), paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 5 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
   const feeDay = new Date(Date.now() - 16 * 86_400_000)
   // Training, then the laporan: the same placement an upload makes. The laporan ended their magang, so Urungkan unggah laporan takes them back to Training.
-  const graduate = async (s: S, wisuda: { round: { id: string; registrationClosesOn: string }; uploadedAgo?: number; fee?: boolean; status?: 'wisuda' | 'sudah_diwisuda'; alumniSince?: string }) => {
+  const graduate = async (s: S, wisuda: { round: { id: string; registrationClosesOn: string }; uploadedAgo?: number; fee?: boolean; alumniSince?: string }) => {
     const id = await student(s)
     const uploadedAgo = wisuda.uploadedAgo ?? 28
     await mulai(id, 0, uploadedAgo + 120)
     await seedGraduate(db, {
       profileId: id, uploadedOn: ago(uploadedAgo), round: wisuda.round, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`,
-      status: wisuda.status, feePaidAt: wisuda.fee || wisuda.status ? feeDay : null,
+      feePaidAt: wisuda.fee || wisuda.alumniSince ? feeDay : null,
       alumni: wisuda.alumniSince ? { status: 'alumni', since: wisuda.alumniSince, workplace: null } : undefined,
     })
   }
@@ -215,12 +215,12 @@ async function seedScenario(db: Db) {
   await graduate({ nim: '25FBP1002', name: 'Nanda Permata', gender: 'p', code: 'FBP', year: 2025 }, { round: open })
   await graduate({ nim: '25FBP1003', name: 'Agung Prasetya', gender: 'l', code: 'FBP', year: 2025 }, { round: open, fee: true })
   await graduate({ nim: '25FBP1004', name: 'Citra Maharani', gender: 'p', code: 'FBP', year: 2025 }, { round: open, fee: true })
-  await graduate({ nim: '25FBP1005', name: 'Dimas Saputra', gender: 'l', code: 'FBP', year: 2025 }, { round: open, status: 'wisuda' })
+  await graduate({ nim: '25FBP1005', name: 'Dimas Saputra', gender: 'l', code: 'FBP', year: 2025 }, { round: open, fee: true })
 
   // Last year's graduates, already Alumni
   const oldDeadline = ago(377)
   const [old] = await db.insert(graduationRounds).values({ name: 'Gelombang 2025', registrationClosesOn: oldDeadline, paymentInstructions: 'Transfer ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 342 * 86_400_000), location: 'Aula SPI', closedAt: new Date(Date.now() - 341 * 86_400_000) }).returning({ id: graduationRounds.id })
-  const closed = { round: { id: old.id, registrationClosesOn: oldDeadline }, uploadedAgo: 398, status: 'sudah_diwisuda' as const, alumniSince: ago(341) }
+  const closed = { round: { id: old.id, registrationClosesOn: oldDeadline }, uploadedAgo: 398, alumniSince: ago(341) }
   await graduate({ nim: '24FBS1001', name: 'Sari Wulandari', gender: 'p', code: 'FBS', year: 2024 }, closed)
   await graduate({ nim: '24HK1001', name: 'Bayu Nugraha', gender: 'l', code: 'HK', year: 2024 }, closed)
 }
@@ -234,8 +234,8 @@ async function selfCheck(db: Db) {
     ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where cp.status = 'in_house' and not exists (select 1 from magang g where g.student_profile_id = p.id)`, 8],
     ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount = s.total_fee`, 2],
     ['Training, belum lunas', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount < s.total_fee`, 1],
-    ['Bisa wisuda, biaya wisuda belum dibayar, in the open gelombang', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is null`, 2],
-    ['Bisa wisuda, biaya wisuda sudah dibayar', sql`select count(*) as n from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.closed_at is null and c.status = 'calon' and c.fee_paid_at is not null`, 2],
+    ['Belum bayar, in the open gelombang', sql`select count(*) as n from wisuda_status where word = 'belum_bayar'`, 2],
+    ['Terdaftar (biaya wisuda sudah dibayar, biaya kuliah lunas)', sql`select count(*) as n from wisuda_status where word = 'terdaftar'`, 2],
     ['Open gelombang whose ceremony has passed (Tutup gelombang)', sql`select count(*) as n from graduation_rounds where closed_at is null and ceremony_at < now()`, 1],
     ['Alumni from a closed gelombang (Landbase)', sql`select count(*) as n from student_profiles where alumni_status = 'alumni'`, 2],
     ['Belum magang (In house, no magang or the latest ended Berhenti)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'kembali'`, 8],

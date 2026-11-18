@@ -16,7 +16,7 @@ export const MagangUndoStep = z.enum(['mulai', 'pindah', 'kembali', 'berhenti'])
 export type MagangUndoStep = z.infer<typeof MagangUndoStep>
 
 // Only an In house or Training entry is in a list, so a Lulus or Naik program entry never shows. Literals are inline
-// because a bound value would break a GROUP BY on it (as wisudaStatusSql). The query joins currentPeriods and latestMagang (filter.ts).
+// because a bound value would break a GROUP BY on it. The query joins currentPeriods and latestMagang (filter.ts).
 export const magangStateSql: SQL<string | null> = sql<string | null>`case ${currentPeriods.status}
   when 'training' then 'sedang'
   when 'in_house' then case when ${latestMagang.endedAs} is distinct from 'kembali' then 'belum'

@@ -1,140 +1,224 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
-import { AppError } from '../../lib/errors.ts'
+import type { DbOrTx } from '../../db/client.ts'
 import { Reason } from '../../lib/fields.ts'
-import { witaDate } from '../../lib/time.ts'
+import { Skip, skipOf } from '../../lib/skip.ts'
 import type { Actor } from '../../types.ts'
+import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
-import { syncKasir } from '../kasir/service.ts'
-import type { AuditAction } from '../audit/service.ts'
-import { alreadyGraduated, selectCandidates } from './candidates.ts'
-import type { CandidateRow } from './candidates.ts'
+import { users } from '../auth/schema.ts'
+import { latestMagang } from '../magang/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
+import { joinableRound } from './join.ts'
 import { currentRound, lockRounds } from './rounds.ts'
-import { graduationCandidates } from './schema.ts'
-import { tuitionLunas } from './status.ts'
+import { wisudaEntries, wisudaRecords, wisudaStatus } from './schema.ts'
 
-const Ids = z.array(z.uuid()).min(1).max(500).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
+const unique = (ids: string[]) => new Set(ids).size === ids.length
+const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Id tidak boleh ganda')
 export { Reason }
 
+// The wisuda actions (spec 2026-11-18 §6.3), on wisuda record ids: Tandai sudah bayar, Hapus tanda bayar, Tidak ikut,
+// Ikutkan gelombang ini, Batal wisuda and Ikutkan wisuda lagi
+export const WISUDA_ACTIONS = ['tandai_bayar', 'hapus_tanda_bayar', 'tidak_ikut', 'ikutkan_gelombang', 'batal', 'ikutkan_wisuda'] as const
+type WisudaAction = (typeof WISUDA_ACTIONS)[number]
 export const CandidateAction = z.discriminatedUnion('action', [
-  z.object({ action: z.enum(['tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'batalkan_wisuda', 'batalkan_tidak_ikut']), ids: Ids }).strict(),
-  z.object({ action: z.literal('tidak_ikut'), ids: Ids, reason: Reason }).strict(),
+  z.object({ action: z.enum(['tandai_bayar', 'hapus_tanda_bayar', 'ikutkan_gelombang', 'ikutkan_wisuda']), ids: Ids }).strict(),
+  z.object({ action: z.enum(['tidak_ikut', 'batal']), ids: Ids, reason: Reason }).strict(),
 ]).openapi('CandidateAction')
 export type CandidateAction = z.infer<typeof CandidateAction>
 
-export const SkipReason = z.enum(['BIAYA_KULIAH_BELUM_LUNAS', 'BIAYA_WISUDA_BELUM', 'TIDAK_DI_GELOMBANG_INI', 'STATUS_TIDAK_SESUAI'])
+// changedIds: the records changed. undo: one audit row id per changed student, which Urungkan sends back.
 export const ActionResult = z.object({
-  updated: z.number().int(),
-  skipped: z.array(z.object({ id: z.string(), name: z.string(), nim: z.string(), reason: SkipReason })),
+  changed: z.number().int(),
+  changedIds: z.array(z.string()),
+  undo: z.array(z.string()),
+  skipped: z.array(Skip),
 }).openapi('CandidateActionResult')
 export type ActionResult = z.infer<typeof ActionResult>
 
-const AUDIT: Record<CandidateAction['action'], AuditAction> = {
-  tandai_bayar: 'graduation.fee_paid',
-  tandai_belum_bayar: 'graduation.fee_unpaid',
-  tetapkan_wisuda: 'graduation.wisuda_set',
-  batalkan_wisuda: 'graduation.wisuda_cancelled',
-  tidak_ikut: 'graduation.tidak_ikut',
-  batalkan_tidak_ikut: 'graduation.tidak_ikut_cancelled',
+export const UndoBody = z.object({ auditIds: z.array(z.string().regex(/^\d{1,15}$/)).min(1).max(500).refine(unique, 'Id tidak boleh ganda') }).strict().openapi('CandidateUndoBody')
+
+// What the actions change: the record's facts and its entry in the open gelombang (roundId null: none). Moments are ISO
+// strings, as the audit row keeps them, and always come from a JavaScript Date, so putting one back matches to the millisecond.
+type State = { feePaidAt: string | null; batalReason: string | null; batalAt: string | null; roundId: string | null; joinedAt: string | null; tidakIkutReason: string | null }
+const KEYS = ['roundId', 'feePaidAt', 'batalReason', 'batalAt', 'joinedAt', 'tidakIkutReason'] as const
+
+const iso = (d: Date | null) => d?.toISOString() ?? null
+const date = (s: string | null) => (s === null ? null : new Date(s))
+const BERUBAH = 'Data sudah berubah sejak itu; muat ulang lalu cek lagi.'
+
+/**
+ * The records, locked, with what the rules read. The lock comes first and the read second: a lock that waited doesn't
+ * read joined rows again, and the word is worked out from several tables.
+ */
+async function load(tx: DbOrTx, ids: string[]) {
+  if (!ids.length) return []
+  await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(inArray(wisudaRecords.id, ids)).orderBy(asc(wisudaRecords.id)).for('update')
+  return tx
+    .select({
+      id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId, nim: students.nim, name: users.name, word: wisudaStatus.word,
+      feePaidAt: wisudaRecords.feePaidAt, batalReason: wisudaRecords.batalReason, batalAt: wisudaRecords.batalAt,
+      roundId: wisudaEntries.roundId, joinedAt: wisudaEntries.joinedAt, tidakIkutReason: wisudaEntries.tidakIkutReason,
+      laporanReceivedOn: latestMagang.laporanReceivedOn,
+    })
+    .from(wisudaRecords)
+    .innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id))
+    .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaRecords.studentProfileId))
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
+    .leftJoin(wisudaEntries, and(eq(wisudaEntries.roundId, wisudaStatus.roundId), eq(wisudaEntries.studentProfileId, wisudaRecords.studentProfileId)))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaRecords.studentProfileId))
+    .where(inArray(wisudaRecords.id, ids))
+}
+type Row = Awaited<ReturnType<typeof load>>[number]
+
+const stateOf = (r: Row): State => ({
+  feePaidAt: iso(r.feePaidAt), batalReason: r.batalReason, batalAt: iso(r.batalAt), roundId: r.roundId, joinedAt: iso(r.joinedAt), tidakIkutReason: r.tidakIkutReason,
+})
+
+// The audit row's before and after: the fields that changed, plus the gelombang entry they apply to, so an Urungkan after
+// the student left or joined a gelombang finds the row changed
+function changes(from: State, to: State): [Partial<State>, Partial<State>] {
+  const keys = KEYS.filter((k) => k === 'roundId' || from[k] !== to[k])
+  return [Object.fromEntries(keys.map((k) => [k, from[k]])), Object.fromEntries(keys.map((k) => [k, to[k]]))]
 }
 
-type Change = Partial<typeof graduationCandidates.$inferInsert>
-
-// What one action does to one candidate: the change to write, nothing (already so), or why it's skipped
-function decide(body: CandidateAction, row: CandidateRow, actorId: string | null): Change | null | z.infer<typeof SkipReason> {
-  const { c } = row
-  switch (body.action) {
-    case 'tandai_bayar':
-      if (c.status !== 'calon') return 'STATUS_TIDAK_SESUAI'
-      return c.feePaidAt ? null : { feePaidAt: new Date(), feePaidById: actorId }
-    case 'tandai_belum_bayar':
-      if (c.status !== 'calon') return 'STATUS_TIDAK_SESUAI'
-      return c.feePaidAt ? { feePaidAt: null, feePaidById: null } : null
-    case 'tetapkan_wisuda':
-      if (c.status !== 'calon') return 'STATUS_TIDAK_SESUAI'
-      // Biaya kuliah comes first: the owner's rule with no exceptions
-      if (!tuitionLunas(row)) return 'BIAYA_KULIAH_BELUM_LUNAS'
-      if (!c.feePaidAt) return 'BIAYA_WISUDA_BELUM'
-      return { status: 'wisuda' }
-    case 'batalkan_wisuda':
-      return c.status === 'wisuda' ? { status: 'calon' } : 'STATUS_TIDAK_SESUAI'
-    case 'tidak_ikut':
-      return c.status === 'calon' || c.status === 'wisuda' ? { status: 'tidak_ikut', reason: body.reason } : 'STATUS_TIDAK_SESUAI'
-    case 'batalkan_tidak_ikut':
-      return c.status === 'tidak_ikut' ? { status: 'calon', reason: null } : 'STATUS_TIDAK_SESUAI'
+async function write(tx: DbOrTx, r: Row, from: State, to: State) {
+  await tx.update(wisudaRecords).set({ feePaidAt: date(to.feePaidAt), batalReason: to.batalReason, batalAt: date(to.batalAt), updatedAt: new Date() }).where(eq(wisudaRecords.id, r.id))
+  const entry = (roundId: string) => and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, r.profileId))
+  if (from.roundId && from.roundId !== to.roundId) await tx.delete(wisudaEntries).where(entry(from.roundId))
+  if (to.roundId && from.roundId !== to.roundId) {
+    await tx.insert(wisudaEntries).values({ roundId: to.roundId, studentProfileId: r.profileId, joinedAt: date(to.joinedAt)!, tidakIkutReason: to.tidakIkutReason })
+  } else if (to.roundId && from.tidakIkutReason !== to.tidakIkutReason) {
+    await tx.update(wisudaEntries).set({ tidakIkutReason: to.tidakIkutReason }).where(entry(to.roundId))
   }
 }
 
+const WAITING: Record<'tandai_bayar' | 'tidak_ikut' | 'ikutkan_gelombang', string> = {
+  tandai_bayar: 'Menunggu gelombang berikutnya. Tandai sudah bayar setelah ia masuk gelombang yang dibuka.',
+  tidak_ikut: 'Menunggu gelombang berikutnya. Catat Tidak ikut setelah ia masuk gelombang yang dibuka.',
+  ikutkan_gelombang: 'Menunggu gelombang berikutnya. Ia ikut otomatis saat gelombang baru dibuka.',
+}
+
 /**
- * Applies one action to the ticked candidates of the open round, one by one: those it fits change, the rest come back
- * in `skipped` with the reason. The fee tick also works for students waiting for the next round, since it carries over.
+ * Why the action leaves this student as they are, or null when it fits (spec §6.3): the one rule the bulk bar, the
+ * student's own actions and the API share. Each skip says what to do next (G-18).
+ */
+function skipFor(action: WisudaAction, r: Row): Skip | null {
+  const skip = (reason: string, message: string) => skipOf(r, reason, message)
+  const { word } = r
+  if (word === 'sudah_diwisuda') return skip('SUDAH_DIWISUDA', 'Sudah diwisuda. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran.')
+  switch (action) {
+    // Any state before Sudah diwisuda (G-8), a waiting student's too (G-32)
+    case 'hapus_tanda_bayar': return r.feePaidAt ? null : skip('BELUM_BAYAR', 'Biaya wisudanya belum ditandai dibayar. Tidak ada yang diubah.')
+    // A second Batal is nothing to do (G-9)
+    case 'batal': return word === 'batal' ? skip('SUDAH_BATAL', 'Sudah Batal wisuda. Tidak ada yang diubah.') : null
+    case 'ikutkan_wisuda': return word === 'batal' ? null : skip('BUKAN_BATAL', 'Tidak sedang Batal wisuda. Tidak ada yang diubah.')
+  }
+  // The rest act in the open gelombang only: the payment instructions belong to it
+  if (word === 'batal') return skip('BATAL_WISUDA', 'Sedang Batal wisuda. Pilih Ikutkan wisuda lagi dulu.')
+  if (word === 'menunggu') return skip('MENUNGGU_GELOMBANG', WAITING[action])
+  switch (action) {
+    // In the open gelombang with no tick, Tidak ikut too: the tick records money that came in (G-6)
+    case 'tandai_bayar':
+      return r.feePaidAt ? skip('SUDAH_BAYAR', 'Biaya wisudanya sudah ditandai dibayar. Tidak ada yang diubah.') : null
+    // A new reason goes through Ikutkan gelombang ini, then Tidak ikut again
+    case 'tidak_ikut':
+      return word === 'tidak_ikut' ? skip('SEDANG_TIDAK_IKUT', 'Sedang Tidak ikut. Pilih Ikutkan gelombang ini dulu.') : null
+    case 'ikutkan_gelombang':
+      return word === 'tidak_ikut' ? null : skip('BUKAN_TIDAK_IKUT', 'Sudah ikut gelombang ini. Tidak ada yang diubah.')
+  }
+}
+
+async function next(tx: DbOrTx, body: CandidateAction, s: State, r: Row, now: string): Promise<State> {
+  switch (body.action) {
+    case 'tandai_bayar': return { ...s, feePaidAt: now }
+    case 'hapus_tanda_bayar': return { ...s, feePaidAt: null }
+    case 'tidak_ikut': return { ...s, tidakIkutReason: body.reason }
+    case 'ikutkan_gelombang': return { ...s, tidakIkutReason: null }
+    // Out of the open gelombang: a Batal student never joins one (its Tidak ikut reason stays in the audit row)
+    case 'batal': return { ...s, batalReason: body.reason, batalAt: now, roundId: null, joinedAt: null, tidakIkutReason: null }
+    case 'ikutkan_wisuda': {
+      // Joins like a fresh Lulus: by its laporan day, which every Lulus has (src/db/invariants.ts)
+      const round = await joinableRound(tx, r.laporanReceivedOn!)
+      return { ...s, batalReason: null, batalAt: null, roundId: round?.id ?? null, joinedAt: round ? now : null }
+    }
+  }
+}
+
+const notFound = (id: string): Skip => ({ id, nim: '', name: '', reason: 'TIDAK_DITEMUKAN', message: 'Data wisudanya tidak ditemukan. Muat ulang halaman, lalu coba lagi.' })
+
+/**
+ * One wisuda action on the ticked students: those it fits change, each with its own audit row (before and after of what
+ * changed, which Urungkan puts back); the rest are skipped and named. The rounds lock comes first, as in every wisuda
+ * write, so closing a gelombang or a Lulus can't cross it.
  */
 export async function applyAction(body: CandidateAction, actor: Actor): Promise<ActionResult> {
-  // Before the transaction, which share-locks student rows the sync updates; a false answer leaves the copy to decide
-  if (body.action === 'tetapkan_wisuda') await syncKasir()
   return db.transaction(async (tx) => {
-    // The rounds lock first, like closing a round: the two then never hold rows the other is waiting for
     await lockRounds(tx)
-    const round = await currentRound(tx)
-    const rows = await selectCandidates(tx).where(inArray(graduationCandidates.id, body.ids)).for('update', { of: graduationCandidates })
-    const byId = new Map(rows.map((r) => [r.c.id, r]))
-    const feeAction = body.action === 'tandai_bayar' || body.action === 'tandai_belum_bayar'
-    const result: ActionResult = { updated: 0, skipped: [] }
+    const rows = new Map((await load(tx, body.ids)).map((r) => [r.id, r]))
+    const now = new Date().toISOString()
+    const result: ActionResult = { changed: 0, changedIds: [], undo: [], skipped: [] }
     for (const id of body.ids) {
-      const row = byId.get(id)
-      const inRound = !!row && !!round && row.c.roundId === round.id
-      const waiting = !!row && row.c.roundId === null && row.c.status === 'calon'
-      if (!row || !(inRound || (feeAction && waiting))) {
-        result.skipped.push({ id, name: row?.name ?? '', nim: row?.nim ?? '', reason: 'TIDAK_DI_GELOMBANG_INI' })
+      const r = rows.get(id)
+      const skip = r ? skipFor(body.action, r) : notFound(id)
+      if (!r || skip) {
+        result.skipped.push(skip!)
         continue
       }
-      const change = decide(body, row, actor.id)
-      if (typeof change === 'string') {
-        result.skipped.push({ id, name: row.name, nim: row.nim, reason: change })
-        continue
-      }
-      if (!change) continue
-      await tx.update(graduationCandidates).set({ ...change, updatedAt: new Date() }).where(eq(graduationCandidates.id, id))
-      const before = { status: row.c.status, feePaid: row.c.feePaidAt !== null, reason: row.c.reason }
-      const after = {
-        status: change.status ?? before.status,
-        feePaid: 'feePaidAt' in change ? change.feePaidAt !== null : before.feePaid,
-        reason: 'reason' in change ? change.reason : before.reason,
-        nim: row.nim,
-      }
-      await recordAudit({ actorId: actor.id, action: AUDIT[body.action], entityType: 'graduation_candidate', entityId: id, before, after, ip: actor.ip }, tx)
-      result.updated++
+      const from = stateOf(r)
+      const to = await next(tx, body, from, r, now)
+      await write(tx, r, from, to)
+      const [before, after] = changes(from, to)
+      result.undo.push(String(await recordAudit({ actorId: actor.id, action: `graduation.${body.action}`, entityType: 'wisuda_record', entityId: id, before, after, ip: actor.ip }, tx)))
+      result.changedIds.push(id)
     }
+    result.changed = result.changedIds.length
     return result
   })
 }
 
-/** Keluarkan dari wisuda: out of the current round and every later one, until a laporan is uploaded again */
-export async function removeCandidate(id: string, reason: string, actor: Actor): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [c] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.id, id)).for('update')
-    if (!c) throw new AppError(404, 'CANDIDATE_NOT_FOUND', 'Data wisuda mahasiswa tidak ditemukan')
-    if (c.status === 'sudah_diwisuda') throw alreadyGraduated()
-    await tx.update(graduationCandidates).set({ status: 'dikeluarkan', roundId: null, removedFromRoundId: c.roundId, reason, updatedAt: new Date() }).where(eq(graduationCandidates.id, id))
-    await recordAudit({ actorId: actor.id, action: 'graduation.removed', entityType: 'graduation_candidate', entityId: id, before: { status: c.status, roundId: c.roundId }, after: { status: 'dikeluarkan', reason }, ip: actor.ip }, tx)
-  })
-}
+const ACTION_AUDITS = WISUDA_ACTIONS.map((a) => `graduation.${a}`)
 
 /**
- * Batalkan keluar wisuda, for a student taken out by a wrong click: back to Bisa wisuda with the fee tick they had, and
- * back where they were. Into the round they were taken out of while it is still open (even past its Pendaftaran tutup),
- * otherwise the open round while its Pendaftaran tutup hasn't passed, else waiting for the next one.
+ * Urungkan of wisuda actions, by the audit rows they returned, newest first: each student's row goes back to `before`
+ * only while what the step changed still equals its `after`, and a gelombang it puts them back in is still open.
+ * Otherwise the student is skipped (LANGKAH_BERUBAH). Only a wisuda action's own row is taken.
  */
-export async function restoreCandidate(studentProfileId: string, actor: Actor): Promise<void> {
-  await db.transaction(async (tx) => {
+export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor): Promise<ActionResult> {
+  return db.transaction(async (tx) => {
     await lockRounds(tx)
-    const [c] = await tx.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, studentProfileId)).for('update')
-    if (!c) throw new AppError(404, 'CANDIDATE_NOT_FOUND', 'Data wisuda mahasiswa tidak ditemukan')
-    if (c.status !== 'dikeluarkan') throw new AppError(409, 'NOT_REMOVED', 'Mahasiswa ini tidak berstatus Keluar wisuda')
-    const round = await currentRound(tx)
-    const roundId = round && (round.id === c.removedFromRoundId || witaDate(new Date()) <= round.registrationClosesOn) ? round.id : null
-    await tx.update(graduationCandidates).set({ status: 'calon', roundId, removedFromRoundId: null, reason: null, updatedAt: new Date() }).where(eq(graduationCandidates.id, c.id))
-    await recordAudit({ actorId: actor.id, action: 'graduation.removal_cancelled', entityType: 'graduation_candidate', entityId: c.id, before: { status: 'dikeluarkan', reason: c.reason }, after: { status: 'calon', roundId }, ip: actor.ip }, tx)
+    const ids = body.auditIds.map(Number).sort((a, b) => b - a)
+    const logs = new Map((await tx.select().from(auditLogs)
+      .where(and(inArray(auditLogs.id, ids), eq(auditLogs.entityType, 'wisuda_record'), inArray(auditLogs.action, ACTION_AUDITS)))).map((l) => [l.id, l]))
+    const rows = new Map((await load(tx, [...new Set([...logs.values()].map((l) => l.entityId!))])).map((r) => [r.id, r]))
+    const open = await currentRound(tx)
+    const result: ActionResult = { changed: 0, changedIds: [], undo: [], skipped: [] }
+    for (const auditId of ids) {
+      const log = logs.get(auditId)
+      const r = log && rows.get(log.entityId!)
+      if (!log || !r) {
+        result.skipped.push({ id: String(auditId), nim: '', name: '', reason: 'LANGKAH_BERUBAH', message: BERUBAH })
+        continue
+      }
+      const after = log.after as Partial<State>
+      const from = stateOf(r)
+      const to: State = { ...from, ...(log.before as Partial<State>) }
+      const same = Object.entries(after).every(([k, v]) => from[k as keyof State] === v)
+      if (!same || (to.roundId && to.roundId !== from.roundId && to.roundId !== open?.id)) {
+        result.skipped.push(skipOf(r, 'LANGKAH_BERUBAH', BERUBAH))
+        continue
+      }
+      await write(tx, r, from, to)
+      const [before, restored] = changes(from, to)
+      await recordAudit({ actorId: actor.id, action: 'graduation.urungkan', entityType: 'wisuda_record', entityId: r.id, before, after: { ...restored, undoes: String(auditId) }, ip: actor.ip }, tx)
+      result.changedIds.push(r.id)
+      // Read again: another of the ids may be an earlier step on the same student
+      const [again] = await load(tx, [r.id])
+      rows.set(r.id, again)
+    }
+    result.changed = result.changedIds.length
+    return result
   })
 }

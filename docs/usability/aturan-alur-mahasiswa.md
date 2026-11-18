@@ -78,19 +78,19 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 60 | Training, biaya kuliah lunas, belum ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus hari itu dan Bisa wisuda; magangnya berakhir Kembali pada hari itu; menunggu gelombang berikutnya | | |
-| 61 | Menunggu laporan (sudah kembali dari tempat magang), biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan Bisa wisuda; magangnya tetap berakhir Kembali seperti dicatat | | |
-| 62 | Training, biaya kuliah lunas, ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan Bisa wisuda, langsung masuk gelombang itu | | |
+| 60 | Training, biaya kuliah lunas, belum ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus hari itu; magangnya berakhir Kembali pada hari itu; Menunggu gelombang berikutnya | | |
+| 61 | Menunggu laporan (sudah kembali dari tempat magang), biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Menjadi Lulus; magangnya tetap berakhir Kembali seperti dicatat; belum ada gelombang terbuka, jadi Menunggu gelombang berikutnya | | |
+| 62 | Training, biaya kuliah lunas, ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan langsung masuk gelombang itu sebagai Belum bayar | | |
 | 63 | Training, biaya kuliah belum lunas | Unggah laporan akhir | Staf Akademik | Laporannya diterima dan disimpan; magangnya berakhir Kembali pada hari itu; tetap In house, di daftar Menunggu lunas | | |
 | 64 | Training, sudah pindah ke Hotel B | Unggah laporan akhir dengan tanggal kembali sebelum mulai di Hotel B | Staf Akademik | Ditolak sebelum file dikirim ke Drive: tanggal kembali tidak boleh sebelum tempat magangnya sekarang dimulai | | |
 | 65 | In house, belum pernah magang | Unggah laporan akhir | Staf Akademik | Ditolak: belum magang; mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang | | |
 | 66 | Cuti | Unggah laporan akhir | Staf Akademik | Ditolak, dengan alasannya | | |
 | 67 | Naik program | Unggah laporan akhir | Staf Akademik | Ditolak: program yang ditinggalkan karena Naik program tidak diluluskan | | |
 | 68 | Menunggu lunas (laporan sudah diterima) | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti, tanggal diterimanya tetap; masih belum lunas, jadi tetap Menunggu lunas | | |
-| 69 | Lulus, Bisa wisuda | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti; tetap Lulus dan Bisa wisuda, tanggal lulus tidak berubah | | |
-| 70 | Lulus, Keluar wisuda | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Hanya filenya yang diganti; tetap Keluar wisuda (unggah ulang tidak mengembalikannya ke wisuda) | | |
+| 69 | Lulus, Belum bayar | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti; tetap Lulus dan Belum bayar, tanggal lulus tidak berubah | | |
+| 70 | Lulus, Batal wisuda | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Hanya filenya yang diganti; tetap Batal wisuda (yang mengembalikannya hanya Ikutkan wisuda lagi) | | |
 | 71 | Lulus, gelombangnya sudah ditutup (Sudah diwisuda) | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti; tetap Sudah diwisuda | | |
-| 72 | Menunggu lunas, lalu kasir mencatat lunas; ada gelombang terbuka | Luluskan | Staf Akademik | Menjadi Lulus hari ini dan Bisa wisuda; masuk gelombang itu karena laporannya diterima sebelum Pendaftaran tutup | | |
+| 72 | Menunggu lunas, lalu kasir mencatat lunas; ada gelombang terbuka | Luluskan | Staf Akademik | Menjadi Lulus hari ini; masuk gelombang itu sebagai Belum bayar karena laporannya diterima sebelum Pendaftaran tutup | | |
 | 73 | Menunggu lunas, biaya kuliah masih belum lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil, dengan sisa biaya kuliahnya | | |
 | 74 | Menunggu laporan (sudah kembali dari tempat magang) | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: laporan akhirnya belum diterima | | |
 | 75 | Training | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: unggah laporan akhir dulu | | |
@@ -100,10 +100,10 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 77 | Lulus dari Training (laporan yang mengakhiri magangnya), Bisa wisuda | Urungkan unggah laporan | Staf Akademik | Kembali Training dengan tanggal sejaknya semula; magang yang diakhiri laporan berjalan lagi; data wisuda dihapus, laporan ke tempat sampah Drive | | |
-| 78 | Lulus setelah kembali dari tempat magang (In house), Bisa wisuda | Urungkan unggah laporan | Staf Akademik | Kembali In house dengan tanggal sejaknya semula (Menunggu laporan); magangnya tetap berakhir Kembali; data wisuda dihapus, laporan ke tempat sampah Drive | | |
+| 77 | Lulus dari Training (laporan yang mengakhiri magangnya), Belum bayar | Urungkan unggah laporan | Staf Akademik | Kembali Training dengan tanggal sejaknya semula; magang yang diakhiri laporan berjalan lagi; data wisuda dihapus, laporan ke tempat sampah Drive | | |
+| 78 | Lulus setelah kembali dari tempat magang (In house), Belum bayar | Urungkan unggah laporan | Staf Akademik | Kembali In house dengan tanggal sejaknya semula (Menunggu laporan); magangnya tetap berakhir Kembali; data wisuda dihapus, laporan ke tempat sampah Drive | | |
 | 79 | Menunggu lunas (laporan yang mengakhiri magangnya) | Urungkan unggah laporan | Staf Akademik | Kembali Training sejak Mulai magang; magangnya berjalan lagi; laporan ke tempat sampah Drive | | |
-| 80 | Lulus lewat Luluskan, Bisa wisuda | Urungkan lulus | Staf Akademik | Kembali In house, Menunggu lunas; laporannya tetap; data wisuda dihapus | | |
+| 80 | Lulus lewat Luluskan, Belum bayar | Urungkan lulus | Staf Akademik | Kembali In house, Menunggu lunas; laporannya tetap; data wisuda dihapus | | |
 | 81 | Lulus dari Training (laporan yang mengakhiri magangnya) | Urungkan lulus | Staf Akademik | Ditolak: Lulus ini tercatat bersama unggah laporan; pakai Urungkan unggah laporan | | |
 | 82 | In house | Urungkan lulus (layar yang belum diperbarui) | Staf Akademik | Ditolak: langkah terakhirnya sudah berubah | | |
 | 83 | Menunggu laporan (belum ada laporan) | Urungkan unggah laporan (layar yang belum diperbarui) | Staf Akademik | Ditolak: langkah terakhirnya sudah berubah | | |
@@ -114,86 +114,96 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 88 | Lulus setelah kembali dari tempat magang (In house), lewat unggah laporan | Urungkan lulus | Staf Akademik | Ditolak: Lulus ini tercatat bersama unggah laporan; pakai Urungkan unggah laporan | | |
 | 89 | Menunggu lunas, lalu Cuti dan kembali In house | Urungkan unggah laporan | Staf Akademik | Ditolak: langkah terakhirnya sudah bukan unggah laporan | | |
 | 90 | Lulus dari Training, lalu data D2 mahasiswa itu dibuat dan berstatus In house | Urungkan unggah laporan | Staf Akademik | Ditolak: satu orang hanya studi di satu program | | |
-| 91 | Lulus, biaya wisuda sudah dicentang | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus tanda bayar dulu | | |
-| 92 | Lulus, Wisuda (biaya wisuda sudah dicentang) | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus tanda bayar dulu | | |
-| 93 | Lulus, Tidak ikut | Urungkan unggah laporan | Staf Akademik | Ditolak: pilih Ikutkan gelombang ini dulu | | |
-| 94 | Lulus, sudah punya status alumni (Landbase) | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus status alumni dulu | | |
-| 95 | Lulus D1, sudah lanjut ke D2 | Urungkan unggah laporan | Staf Akademik | Ditolak: program D2 dimulai berdasarkan kelulusan D1; urungkan lanjut program dulu | | |
-| 96 | Lulus, gelombangnya sudah ditutup (Sudah diwisuda) | Urungkan unggah laporan | Staf Akademik | Ditolak: kehadirannya sudah dicatat di gelombang yang ditutup | | |
+| 91 | Lulus, Terdaftar (biaya wisuda sudah dicentang) | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus tanda bayar dulu | | |
+| 92 | Lulus, Tidak ikut | Urungkan unggah laporan | Staf Akademik | Ditolak: pilih Ikutkan gelombang ini dulu | | |
+| 93 | Lulus, sudah punya status alumni (Landbase) | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus status alumni dulu | | |
+| 94 | Lulus D1, sudah lanjut ke D2 | Urungkan unggah laporan | Staf Akademik | Ditolak: program D2 dimulai berdasarkan kelulusan D1; urungkan lanjut program dulu | | |
+| 95 | Lulus, gelombangnya sudah ditutup (Sudah diwisuda) | Urungkan unggah laporan | Staf Akademik | Ditolak: kehadirannya sudah dicatat di gelombang yang ditutup | | |
 
 ## Status wisuda
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 97 | Bisa wisuda | Tandai biaya wisuda sudah dibayar | Staf Akademik | Biaya wisuda tercentang; tetap Bisa wisuda | | |
-| 98 | Bisa wisuda, biaya wisuda sudah dibayar, biaya kuliah lunas | Tetapkan Wisuda | Staf Akademik | Menjadi Wisuda | | |
-| 99 | Bisa wisuda, biaya wisuda belum dibayar | Tetapkan Wisuda | Staf Akademik | Dilewati: biaya wisuda harus dibayar dulu | | |
-| 100 | Wisuda | Batalkan Wisuda | Staf Akademik | Kembali Bisa wisuda; biaya wisuda tetap tercentang | | |
-| 101 | Bisa wisuda | Tidak ikut, dengan alasan | Staf Akademik | Menjadi Tidak ikut | | |
-| 102 | Bisa wisuda, biaya wisuda sudah dibayar, tetapi biaya kuliah ternyata belum lunas (kasir mengoreksi jumlahnya) | Tetapkan Wisuda | Staf Akademik | Dilewati: biaya kuliah harus lunas, tanpa pengecualian | | |
-| 103 | Wisuda | Tidak ikut, dengan alasan (mundur setelah ditetapkan) | Staf Akademik | Menjadi Tidak ikut | | |
-| 104 | Tidak ikut | Batalkan Tidak ikut | Staf Akademik | Kembali Bisa wisuda | | |
-| 105 | Bisa wisuda | Keluarkan dari wisuda, dengan alasan | Staf Akademik | Menjadi Keluar wisuda; tidak pernah ikut gelombang lagi | | |
-| 106 | Keluar wisuda | Batalkan keluar wisuda | Staf Akademik | Kembali Bisa wisuda, di tempatnya semula: gelombang yang sama bila masih terbuka; kalau tidak, seperti laporan yang baru diunggah | | |
+| 96 | Belum bayar | Tandai sudah bayar | Staf Akademik | Terdaftar: biaya wisuda dicentang dan biaya kuliah lunas | | |
+| 97 | Belum bayar, lalu kasir mencatat biaya kuliahnya belum lunas | Tandai sudah bayar | Staf Akademik | Uangnya dicatat; menjadi Biaya kuliah belum lunas, belum terdaftar | | |
+| 98 | Tidak ikut, biaya wisuda belum dicentang | Tandai sudah bayar | Staf Akademik | Uangnya dicatat; tetap Tidak ikut | | |
+| 99 | Menunggu gelombang berikutnya (tidak ikut gelombang yang sudah ditutup) | Tandai sudah bayar | Staf Akademik | Dilewati: tanda bayar dicatat setelah masuk gelombang yang dibuka | | |
+| 100 | Batal wisuda | Tandai sudah bayar | Staf Akademik | Dilewati: pilih Ikutkan wisuda lagi dulu | | |
+| 101 | Terdaftar | Hapus tanda bayar | Staf Akademik | Kembali Belum bayar | | |
+| 102 | Batal wisuda, biaya wisuda sudah dicentang | Hapus tanda bayar | Staf Akademik | Tanda bayar dihapus; tetap Batal wisuda | | |
+| 103 | Sudah diwisuda | Hapus tanda bayar | Staf Akademik | Dilewati: sudah diwisuda; kehadiran salah diperbaiki lewat Koreksi kehadiran | | |
+| 104 | Belum bayar | Tidak ikut, dengan alasan | Staf Akademik | Menjadi Tidak ikut | | |
+| 105 | Terdaftar | Tidak ikut, dengan alasan (mundur setelah terdaftar) | Staf Akademik | Menjadi Tidak ikut; biaya wisuda tetap tercentang | | |
+| 106 | Tidak ikut | Tidak ikut lagi, dengan alasan lain | Staf Akademik | Dilewati: untuk mengganti alasannya, pilih Ikutkan gelombang ini dulu | | |
+| 107 | Tidak ikut | Ikutkan gelombang ini | Staf Akademik | Kembali Belum bayar di gelombang itu; alasannya tetap ada di catatan audit | | |
+| 108 | Belum bayar | Ikutkan gelombang ini | Staf Akademik | Dilewati: sudah ikut gelombang ini | | |
+| 109 | Belum bayar | Batal wisuda, dengan alasan | Staf Akademik | Menjadi Batal wisuda: keluar dari gelombang dan tidak ikut gelombang mana pun | | |
+| 110 | Batal wisuda | Batal wisuda lagi | Staf Akademik | Dilewati: sudah Batal wisuda, tidak ada yang diubah | | |
+| 111 | Sudah diwisuda | Batal wisuda | Staf Akademik | Dilewati: sudah diwisuda | | |
+| 112 | Batal wisuda, laporannya diterima sebelum Pendaftaran tutup gelombang yang terbuka | Ikutkan wisuda lagi | Staf Akademik | Masuk gelombang itu seperti Lulus yang baru: Belum bayar | | |
+| 113 | Belum bayar | Ikutkan wisuda lagi | Staf Akademik | Dilewati: tidak sedang Batal wisuda | | |
+| 114 | Tidak ikut | Urungkan tidak ikut | Staf Akademik | Kembali Belum bayar; alasannya hilang dari data wisuda, tetap ada di catatan audit | | |
+| 115 | Terdaftar | Urungkan tandai sudah bayar | Staf Akademik | Tanda bayar yang sama dihapus: kembali Belum bayar | | |
+| 116 | Tidak ikut, lalu gelombangnya ditutup (menunggu gelombang berikutnya) | Urungkan tidak ikut | Staf Akademik | Dilewati: datanya sudah berubah sejak itu | | |
 
 ## Tutup gelombang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 107 | Gelombang dengan mahasiswa Wisuda, upacara belum berlangsung | Tutup gelombang | Staf Akademik | Ditolak: gelombang ditutup setelah upacara | | |
-| 108 | Gelombang yang upacaranya sudah lewat, masih ada yang Bisa wisuda | Tutup gelombang | Staf Akademik | Ditolak: semua harus Wisuda atau Tidak ikut dulu | | |
-| 109 | Gelombang yang upacaranya sudah lewat, mahasiswa ini Wisuda tetapi biaya kuliahnya belum lunas | Tutup gelombang | Staf Akademik | Ditolak: jumlahnya perlu dikoreksi di kasir, atau batalkan Wisuda-nya dulu | | |
-| 110 | Gelombang yang upacaranya sudah lewat, mahasiswa ini Wisuda | Tutup gelombang | Staf Akademik | Tercatat Wisuda di gelombang itu (final); status alumni menjadi Alumni | | |
-| 111 | Gelombang yang upacaranya sudah lewat, mahasiswa ini Tidak ikut | Tutup gelombang | Staf Akademik | Pindah ke gelombang berikutnya sebagai Bisa wisuda; status alumni menjadi Alumni | | |
+| 117 | Gelombang dengan mahasiswa Terdaftar, upacara belum berlangsung | Tutup gelombang | Staf Akademik | Ditolak: gelombang ditutup setelah upacara | | |
+| 118 | Gelombang yang upacaranya sudah lewat, masih ada yang Belum bayar | Tutup gelombang | Staf Akademik | Ditolak: semua harus Terdaftar atau Tidak ikut dulu | | |
+| 119 | Gelombang yang upacaranya sudah lewat, mahasiswa ini Biaya kuliah belum lunas | Tutup gelombang | Staf Akademik | Ditolak: jumlahnya perlu dikoreksi di kasir, atau mahasiswa ini dicatat Tidak ikut dulu | | |
+| 120 | Gelombang yang upacaranya sudah lewat, mahasiswa ini Terdaftar | Tutup gelombang | Staf Akademik | Sudah diwisuda di gelombang itu (final); status alumni menjadi Alumni | | |
+| 121 | Gelombang yang upacaranya sudah lewat, mahasiswa ini Tidak ikut | Tutup gelombang | Staf Akademik | Menunggu gelombang berikutnya, alasannya tercatat di gelombang itu; status alumni menjadi Alumni | | |
 
 ## Status alumni
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 112 | Lulus, Bisa wisuda | Ubah status alumni ke Landbase dengan tempat kerja | Staf Akademik | Menjadi Landbase (boleh sebelum wisuda) | | |
-| 113 | Lulus, Bisa wisuda | Ubah status alumni ke Landbase dengan tempat kerja, Sejak besok | Staf Akademik | Ditolak: Sejak tidak boleh melewati hari ini; status alumni dicatat pada harinya | | |
-| 114 | In house | Ubah status alumni ke Landbase | Staf Akademik | Dilewati: status alumni hanya untuk mahasiswa Lulus | | |
-| 115 | Lulus, gelombangnya sudah ditutup | Hapus status alumni | Staf Akademik | ⚠ Ditolak: lulusan gelombang yang ditutup tetap punya status alumni | | |
+| 122 | Lulus, Belum bayar | Ubah status alumni ke Landbase dengan tempat kerja | Staf Akademik | Menjadi Landbase (boleh sebelum wisuda) | | |
+| 123 | Lulus, Belum bayar | Ubah status alumni ke Landbase dengan tempat kerja, Sejak besok | Staf Akademik | Ditolak: Sejak tidak boleh melewati hari ini; status alumni dicatat pada harinya | | |
+| 124 | In house | Ubah status alumni ke Landbase | Staf Akademik | Dilewati: status alumni hanya untuk mahasiswa Lulus | | |
+| 125 | Lulus, gelombangnya sudah ditutup | Hapus status alumni | Staf Akademik | ⚠ Ditolak: lulusan gelombang yang ditutup tetap punya status alumni | | |
 
 ## Program
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 116 | In house D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 In house dengan NIM yang sama; data D1 menjadi Naik program dan keluar dari kelasnya | | |
-| 117 | Cuti D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 In house; data D1 menjadi Naik program, alasan cuti dihapus | | |
-| 118 | Lulus D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 dengan NIM yang sama; data D1 tetap Lulus | | |
-| 119 | Training | Lanjut program | Staf Akademik | Ditolak: catat Kembali dari tempat magang dulu | | |
-| 120 | Keluar | Lanjut program | Staf Akademik | Ditolak | | |
-| 121 | In house D1 | Lanjut program ke D1 | Staf Akademik | Ditolak: program baru harus lebih tinggi | | |
-| 122 | In house D1 FBS | Lanjut program ke D2 HK | Staf Akademik | Ditolak: program baru harus di jurusan yang sama | | |
-| 123 | In house D1 | Lanjut program ke D3 | Staf Akademik | Boleh melompati satu program; data D1 menjadi Naik program | | |
-| 124 | Naik program (D1, sudah lanjut ke D2) | Lanjut program dari data D1 | Staf Akademik | Ditolak | | |
-| 125 | Lulus D1, sudah lanjut ke D2 | Lanjut program dari data D1 | Staf Akademik | Ditolak: lanjut program hanya dari data program terbaru | | |
-| 126 | In house D1 di kelas A, sudah punya kelas kuliah semester ini | Lanjut program ke D2 | Staf Akademik | Data D1 menjadi Naik program, keluar dari kelas A dan dari kelas kuliahnya mulai semester ini | | |
-| 127 | Naik program D1, sudah lanjut ke D2 | Batalkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 kembali In house | | |
-| 128 | Lulus D1, sudah lanjut ke D2 | Batalkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 tetap Lulus | | |
-| 129 | In house, data pertama (bukan hasil Lanjut program) | Batalkan lanjut program | Staf Akademik | Ditolak: tidak ada yang dibatalkan | | |
-| 130 | Naik program D1, data D2 sudah punya kelas kuliah | Batalkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
-| 131 | Naik program D1, data D2 sudah mulai magang | Batalkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
-| 132 | Naik program D1, data D2 sudah Cuti | Batalkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru bukan In house lagi | | |
-| 133 | Naik program | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program data Naik program tidak diubah | | |
-| 134 | Lulus | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program yang sudah diselesaikan tidak diubah; gunakan Lanjut program | | |
-| 135 | In house | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Program berubah | | |
-| 136 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program hanya bisa dikoreksi sebelum ada kelas kuliah | | |
+| 126 | In house D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 In house dengan NIM yang sama; data D1 menjadi Naik program dan keluar dari kelasnya | | |
+| 127 | Cuti D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 In house; data D1 menjadi Naik program, alasan cuti dihapus | | |
+| 128 | Lulus D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 dengan NIM yang sama; data D1 tetap Lulus | | |
+| 129 | Training | Lanjut program | Staf Akademik | Ditolak: catat Kembali dari tempat magang dulu | | |
+| 130 | Keluar | Lanjut program | Staf Akademik | Ditolak | | |
+| 131 | In house D1 | Lanjut program ke D1 | Staf Akademik | Ditolak: program baru harus lebih tinggi | | |
+| 132 | In house D1 FBS | Lanjut program ke D2 HK | Staf Akademik | Ditolak: program baru harus di jurusan yang sama | | |
+| 133 | In house D1 | Lanjut program ke D3 | Staf Akademik | Boleh melompati satu program; data D1 menjadi Naik program | | |
+| 134 | Naik program (D1, sudah lanjut ke D2) | Lanjut program dari data D1 | Staf Akademik | Ditolak | | |
+| 135 | Lulus D1, sudah lanjut ke D2 | Lanjut program dari data D1 | Staf Akademik | Ditolak: lanjut program hanya dari data program terbaru | | |
+| 136 | In house D1 di kelas A, sudah punya kelas kuliah semester ini | Lanjut program ke D2 | Staf Akademik | Data D1 menjadi Naik program, keluar dari kelas A dan dari kelas kuliahnya mulai semester ini | | |
+| 137 | Naik program D1, sudah lanjut ke D2 | Batalkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 kembali In house | | |
+| 138 | Lulus D1, sudah lanjut ke D2 | Batalkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 tetap Lulus | | |
+| 139 | In house, data pertama (bukan hasil Lanjut program) | Batalkan lanjut program | Staf Akademik | Ditolak: tidak ada yang dibatalkan | | |
+| 140 | Naik program D1, data D2 sudah punya kelas kuliah | Batalkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
+| 141 | Naik program D1, data D2 sudah mulai magang | Batalkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
+| 142 | Naik program D1, data D2 sudah Cuti | Batalkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru bukan In house lagi | | |
+| 143 | Naik program | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program data Naik program tidak diubah | | |
+| 144 | Lulus | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program yang sudah diselesaikan tidak diubah; gunakan Lanjut program | | |
+| 145 | In house | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Program berubah | | |
+| 146 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program hanya bisa dikoreksi sebelum ada kelas kuliah | | |
 
 ## Kelas dan kelas kuliah
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 137 | In house di kelas A, sudah punya kelas kuliah semester ini | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B; keluar dari kelas kuliah kelas A dan masuk ke kelas kuliah kelas B | | |
-| 138 | Naik program D1, dulu di kelas A | Pindah ke kelas B | Staf Akademik | Ditolak: data Naik program tidak masuk kelas lagi | | |
-| 139 | In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif | Pindah ke kelas B | Staf Akademik | Ditolak: aktifkan semester dulu, agar kelas kuliahnya ikut pindah dengan benar | | |
-| 140 | In house di kelas A, kelas kuliahnya belum dibuat | Buat kelas kuliah untuk kelas A | Staf Akademik | Kelas kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya | | |
-| 141 | In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif | Buat kelas kuliah untuk kelas A | Staf Akademik | Ditolak: aktifkan semester dulu | | |
-| 142 | In house di kelas A, baru kembali dari tempat magang, belum ikut kelas kuliah kelas A semester ini | Tambah ke kelas kuliah semester ini | Staf Akademik | Masuk ke kelas kuliah kelas A semester aktif yang belum diikutinya | | |
-| 143 | Training | Tambah ke kelas kuliah semester ini | Staf Akademik | Ditolak: hanya mahasiswa In house; catat Kembali dari tempat magang dulu | | |
-| 144 | In house tanpa kelas | Tambah ke kelas kuliah semester ini | Staf Akademik | Ditolak: pilih kelasnya dulu | | |
-| 145 | In house di kelas A, tidak ada semester aktif | Tambah ke kelas kuliah semester ini | Staf Akademik | Ditolak: aktifkan semester dulu | | |
+| 147 | In house di kelas A, sudah punya kelas kuliah semester ini | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B; keluar dari kelas kuliah kelas A dan masuk ke kelas kuliah kelas B | | |
+| 148 | Naik program D1, dulu di kelas A | Pindah ke kelas B | Staf Akademik | Ditolak: data Naik program tidak masuk kelas lagi | | |
+| 149 | In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif | Pindah ke kelas B | Staf Akademik | Ditolak: aktifkan semester dulu, agar kelas kuliahnya ikut pindah dengan benar | | |
+| 150 | In house di kelas A, kelas kuliahnya belum dibuat | Buat kelas kuliah untuk kelas A | Staf Akademik | Kelas kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya | | |
+| 151 | In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif | Buat kelas kuliah untuk kelas A | Staf Akademik | Ditolak: aktifkan semester dulu | | |
+| 152 | In house di kelas A, baru kembali dari tempat magang, belum ikut kelas kuliah kelas A semester ini | Tambah ke kelas kuliah semester ini | Staf Akademik | Masuk ke kelas kuliah kelas A semester aktif yang belum diikutinya | | |
+| 153 | Training | Tambah ke kelas kuliah semester ini | Staf Akademik | Ditolak: hanya mahasiswa In house; catat Kembali dari tempat magang dulu | | |
+| 154 | In house tanpa kelas | Tambah ke kelas kuliah semester ini | Staf Akademik | Ditolak: pilih kelasnya dulu | | |
+| 155 | In house di kelas A, tidak ada semester aktif | Tambah ke kelas kuliah semester ini | Staf Akademik | Ditolak: aktifkan semester dulu | | |
 
 ## Siapa boleh melakukan apa
 
@@ -205,7 +215,7 @@ Pengguna dengan peran lain mendapat penolakan. Pimpinan dan calon mahasiswa belu
 
 **Admin Sistem:** Tambah pengguna · Ubah atau nonaktifkan pengguna · Atur peran pengguna · Reset kata sandi · Tambah pegawai · Ubah pegawai · Impor pegawai
 
-**Staf Akademik:** Tambah jurusan · Ubah jurusan · Hapus jurusan · Tambah mata kuliah · Ubah mata kuliah · Hapus mata kuliah · Impor mata kuliah · Atur paket kurikulum · Impor kurikulum · Tambah kelas · Ubah kelas · Hapus kelas · Impor kelas · Tambah semester · Aktifkan semester · Nonaktifkan semester · Hapus semester · Buat kelas kuliah · Hapus kelas kuliah · Atur dosen kelas kuliah · Atur jadwal kelas kuliah · Tambah mahasiswa ke kelas kuliah · Keluarkan mahasiswa dari kelas kuliah · Tambah mitra · Ubah mitra · Unggah MoU mitra · Tambah mahasiswa · Ubah data atau status mahasiswa · Perbaiki tanggal di riwayat status · Impor mahasiswa · Pratinjau ubah status massal · Ubah status perkuliahan massal · Ubah status alumni · Lanjut program · Batalkan lanjut program · Tambah ke kelas kuliah semester ini · Mulai magang · Kembali dari tempat magang · Pindah tempat · Ganti dosen pembimbing · Urungkan langkah magang terakhir · Perbaiki tempat magang · Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing) · Unggah laporan akhir (Lulus bila biaya kuliah lunas) · Luluskan · Urungkan unggah laporan · Urungkan lulus · Tindakan wisuda (bayar, wisuda, tidak ikut) · Keluarkan dari wisuda · Batalkan keluar wisuda · Buka gelombang wisuda · Ubah gelombang wisuda · Tutup gelombang wisuda
+**Staf Akademik:** Tambah jurusan · Ubah jurusan · Hapus jurusan · Tambah mata kuliah · Ubah mata kuliah · Hapus mata kuliah · Impor mata kuliah · Atur paket kurikulum · Impor kurikulum · Tambah kelas · Ubah kelas · Hapus kelas · Impor kelas · Tambah semester · Aktifkan semester · Nonaktifkan semester · Hapus semester · Buat kelas kuliah · Hapus kelas kuliah · Atur dosen kelas kuliah · Atur jadwal kelas kuliah · Tambah mahasiswa ke kelas kuliah · Keluarkan mahasiswa dari kelas kuliah · Tambah mitra · Ubah mitra · Unggah MoU mitra · Tambah mahasiswa · Ubah data atau status mahasiswa · Perbaiki tanggal di riwayat status · Impor mahasiswa · Pratinjau ubah status massal · Ubah status perkuliahan massal · Ubah status alumni · Lanjut program · Batalkan lanjut program · Tambah ke kelas kuliah semester ini · Mulai magang · Kembali dari tempat magang · Pindah tempat · Ganti dosen pembimbing · Urungkan langkah magang terakhir · Perbaiki tempat magang · Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing) · Unggah laporan akhir (Lulus bila biaya kuliah lunas) · Luluskan · Urungkan unggah laporan · Urungkan lulus · Tindakan wisuda (Tandai sudah bayar, Hapus tanda bayar, Tidak ikut, Ikutkan gelombang ini, Batal wisuda, Ikutkan wisuda lagi) · Urungkan tindakan wisuda · Buka gelombang wisuda · Ubah gelombang wisuda · Tutup gelombang wisuda
 
 **Dosen:** Dosen memindahkan tempat magang mahasiswa bimbingannya
 

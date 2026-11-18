@@ -7,7 +7,7 @@ import { many } from '../../lib/fields.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { WISUDA_STATUSES, wisudaStatusSql } from '../graduation/status.ts'
+import { WISUDA_WORDS, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
 import { alumniStatusEnum, cohortMemberships, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
@@ -17,7 +17,7 @@ const Level = z.enum(LEVELS)
 const Status = z.enum(studentStatusEnum.enumValues)
 export const PAYMENTS = ['lunas', 'belum', 'belum_diisi'] as const
 const Payment = z.enum(PAYMENTS)
-const Wisuda = z.enum(WISUDA_STATUSES)
+const Wisuda = z.enum(WISUDA_WORDS)
 const Alumni = z.enum(alumniStatusEnum.enumValues)
 const Gender = z.enum(genderEnum.enumValues)
 const Origin = z.enum(['baru', 'lanjut'])
@@ -72,8 +72,8 @@ export const StudentFilterQuery = z.object({
 export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
-// jurusan, currentPeriods (the status), graduation_candidates, and left-joins latestMagang (on its student_profile_id), where
-// Tempat magang and dosen pembimbing live
+// jurusan, currentPeriods (the status), and left-joins wisudaStatus (the wisuda word) and latestMagang (each on its
+// student_profile_id), where Tempat magang and dosen pembimbing live
 export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
 
 // The student went on to a later program from this entry (Lanjut program)
@@ -119,7 +119,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     payment ? inArray(paymentOf, payment) : undefined,
     gender ? inArray(students.gender, gender) : undefined,
     supervisor ? inArray(runningSupervisor, supervisor) : undefined,
-    wisuda ? inArray(wisudaStatusSql, wisuda) : undefined,
+    wisuda ? inArray(wisudaStatus.word, wisuda) : undefined,
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
     origin ? inArray(originOf, origin) : undefined,
     magang ? inArray(magangStateSql, magang) : undefined,

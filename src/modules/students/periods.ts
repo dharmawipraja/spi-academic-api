@@ -131,7 +131,7 @@ export async function fixStudentPeriod(profileId: string, periodId: string, fix:
       if (changed) {
         await recordAudit({ actorId: actor.id, action: 'student.period_fixed', entityType: 'student', entityId: profileId, before: { periodId, ...changed.before }, after: { periodId, ...changed.after }, ip: actor.ip }, tx)
       }
-      return (await summaries(await selectSummaries(tx).where(eq(studentProfiles.id, profileId)), tx))[0]
+      return summaries(await selectSummaries(tx).where(eq(studentProfiles.id, profileId)))[0]
     })
   } catch (err) {
     throw mapPgError(err)

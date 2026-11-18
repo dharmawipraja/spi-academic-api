@@ -4,7 +4,7 @@
 // only the Tempat magang of their own Training students); P1 = the owner on 2026-11-12 (phase 1 is Staf Akademik only, no
 // Staf Keuangan, student logins later); MW17 = 2026-11-17-magang-wisuda-redesign-design.md (the magang actions are Staf
 // Akademik's); MW18 = 2026-11-18-magang-wisuda-v2-design.md; V2 = the same 2026-11-18 design, for the laporan, Luluskan
-// and their Urungkan (§5.2).
+// and their Urungkan (§5.2), and the wisuda actions and their Urungkan (§6.3).
 import type { Role } from '../src/types.ts'
 
 export type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
@@ -75,9 +75,8 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/magang/luluskan', label: 'Luluskan', roles: STAF, source: 'V2§5.2' },
   { op: 'POST /api/magang/laporan/undo', label: 'Urungkan unggah laporan', roles: STAF, source: 'V2§5.2' },
   { op: 'POST /api/magang/lulus/undo', label: 'Urungkan lulus', roles: STAF, source: 'V2§5.2' },
-  { op: 'POST /api/graduation-candidates/actions', label: 'Tindakan wisuda (bayar, wisuda, tidak ikut)', roles: STAF, source: 'D5, P1' },
-  { op: 'POST /api/graduation-candidates/{id}/remove', label: 'Keluarkan dari wisuda', roles: STAF, source: 'D5, P1' },
-  { op: 'POST /api/graduation-candidates/cancel-removal', label: 'Batalkan keluar wisuda', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/graduation-candidates/actions', label: 'Tindakan wisuda (Tandai sudah bayar, Hapus tanda bayar, Tidak ikut, Ikutkan gelombang ini, Batal wisuda, Ikutkan wisuda lagi)', roles: STAF, source: 'D5, P1, V2§6.3' },
+  { op: 'POST /api/graduation-candidates/undo', label: 'Urungkan tindakan wisuda', roles: STAF, source: 'V2§6.3' },
   { op: 'POST /api/graduation-rounds', label: 'Buka gelombang wisuda', roles: STAF, source: 'D5, P1' },
   { op: 'PATCH /api/graduation-rounds/{id}', label: 'Ubah gelombang wisuda', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/graduation-rounds/{id}/close', label: 'Tutup gelombang wisuda', roles: STAF, source: 'D5, P1' },

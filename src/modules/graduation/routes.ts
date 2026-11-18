@@ -4,12 +4,12 @@ import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../
 import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { allow, requireAuth } from '../auth/middleware.ts'
-import { ActionResult, CandidateAction, Reason, applyAction, removeCandidate, restoreCandidate } from './actions.ts'
-import { Candidate, exportCandidates, listCandidates, listWaiting } from './candidates.ts'
+import { ActionResult, CandidateAction, UndoBody, applyAction, undoActions } from './actions.ts'
+import { Candidate, exportCandidates, listBatal, listCandidates, listWaiting } from './candidates.ts'
 import { ClosePreview, CloseResult, closeRound, previewClose } from './close.ts'
 import { MyGraduation, myGraduation } from './me.ts'
 import { RoundInput, RoundList, RoundSummary, RoundUpdated, createRound, listRounds, updateRound } from './rounds.ts'
-import { GraduationStatus } from './status.ts'
+import { WisudaWord } from './words.ts'
 
 // Wisuda is Staf Akademik's work
 const common = { tags: ['graduation'], security, middleware: allow('staf_akademik') }
@@ -53,7 +53,7 @@ const roundCandidatesRoute = createRoute({
   method: 'get',
   path: '/{id}/candidates',
   request: { params: IdParam },
-  responses: { 200: { content: json(z.array(Candidate)), description: 'Mahasiswa di gelombang ini, urut NIM' }, ...authErrors, 404: errors('Gelombang tidak ditemukan') },
+  responses: { 200: { content: json(z.array(Candidate)), description: 'Mahasiswa di gelombang ini, urut NIM; gelombang yang sudah ditutup: semua yang pernah di dalamnya' }, ...authErrors, 404: errors('Gelombang tidak ditemukan') },
 })
 
 const closeRoundRoute = createRoute({
@@ -62,10 +62,10 @@ const closeRoundRoute = createRoute({
   path: '/{id}/close',
   request: { params: IdParam },
   responses: {
-    200: { content: json(CloseResult), description: 'Gelombang ditutup: Wisuda menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni' },
+    200: { content: json(CloseResult), description: 'Gelombang ditutup: Terdaftar menjadi Sudah diwisuda, Tidak ikut menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni' },
     ...authErrors,
     404: errors('Gelombang tidak ditemukan'),
-    409: errors('Gelombang sudah ditutup, atau belum bisa ditutup; details.pending dan details.unpaidTuition berisi nama mahasiswanya'),
+    409: errors('Gelombang sudah ditutup, atau belum bisa ditutup; details.pending (Belum bayar) dan details.unpaidTuition (Biaya kuliah belum lunas) berisi nama mahasiswanya'),
   },
 })
 
@@ -86,7 +86,7 @@ const exportRoute = createRoute({
   ...common,
   method: 'get',
   path: '/{id}/export',
-  request: { params: IdParam, query: z.object({ status: GraduationStatus.optional(), search: z.string().max(200).optional() }) },
+  request: { params: IdParam, query: z.object({ status: WisudaWord.optional(), search: z.string().max(200).optional() }) },
   responses: { 200: { content: xlsxContent, description: 'Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama)' }, ...authErrors, 404: errors('Gelombang tidak ditemukan') },
 })
 
@@ -97,38 +97,33 @@ const waitingRoute = createRoute({
   responses: { 200: { content: json(z.array(Candidate)), description: 'Mahasiswa yang menunggu gelombang berikutnya, urut NIM' }, ...authErrors },
 })
 
+const batalRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/batal',
+  responses: { 200: { content: json(z.array(Candidate)), description: 'Mahasiswa yang Batal wisuda, urut NIM' }, ...authErrors },
+})
+
 const actionRoute = createRoute({
   ...common,
   method: 'post',
   path: '/actions',
   request: { body: { content: json(CandidateAction), required: true } },
-  responses: { 200: { content: json(ActionResult), description: 'Jumlah yang berubah, dan yang dilewati beserta alasannya' }, ...authErrors, 422: errors('Data tidak valid') },
-})
-
-const removeRoute = createRoute({
-  ...common,
-  method: 'post',
-  path: '/{id}/remove',
-  request: { params: IdParam, body: { content: json(z.object({ reason: Reason }).strict()), required: true } },
   responses: {
-    204: { description: 'Mahasiswa dikeluarkan dari wisuda' },
+    200: { content: json(ActionResult), description: 'Yang berubah (dengan id baris audit untuk Urungkan), dan yang dilewati beserta alasan dan langkah berikutnya' },
     ...authErrors,
-    404: errors('Data wisuda mahasiswa tidak ditemukan'),
-    409: errors('Mahasiswa ini sudah diwisuda'),
     422: errors('Data tidak valid'),
   },
 })
 
-const cancelRemovalRoute = createRoute({
+const undoRoute = createRoute({
   ...common,
   method: 'post',
-  path: '/cancel-removal',
-  request: { body: { content: json(z.object({ studentProfileId: z.uuid() }).strict()), required: true } },
+  path: '/undo',
+  request: { body: { content: json(UndoBody), required: true } },
   responses: {
-    204: { description: 'Keluar wisuda dibatalkan: mahasiswa kembali Bisa wisuda, di gelombang yang terbuka atau menunggu gelombang berikutnya' },
+    200: { content: json(ActionResult), description: 'Urungkan tindakan wisuda: yang dikembalikan, dan yang dilewati karena datanya sudah berubah sejak itu' },
     ...authErrors,
-    404: errors('Data wisuda mahasiswa tidak ditemukan'),
-    409: errors('Mahasiswa ini tidak berstatus Keluar wisuda'),
     422: errors('Data tidak valid'),
   },
 })
@@ -140,22 +135,16 @@ const myGraduationRoute = createRoute({
   middleware: [...requireAuth] as const,
   method: 'get',
   path: '/graduation',
-  responses: { 200: { content: json(MyGraduation.nullable()), description: 'Wisuda mahasiswa yang masuk, atau null sebelum Lulus' }, ...authErrors },
+  responses: { 200: { content: json(MyGraduation.nullable()), description: 'Wisuda mahasiswa yang masuk, atau null sebelum laporan akhirnya diterima' }, ...authErrors },
 })
 
 export const graduationMeRoutes = createRouter().openapi(myGraduationRoute, async (c) => c.json(await myGraduation(c.get('user').id), 200))
 
 export const graduationCandidateRoutes = createRouter()
   .openapi(waitingRoute, async (c) => c.json(await listWaiting(), 200))
+  .openapi(batalRoute, async (c) => c.json(await listBatal(), 200))
   .openapi(actionRoute, async (c) => c.json(await applyAction(c.req.valid('json'), actorOf(c)), 200))
-  .openapi(removeRoute, async (c) => {
-    await removeCandidate(c.req.valid('param').id, c.req.valid('json').reason, actorOf(c))
-    return c.body(null, 204)
-  })
-  .openapi(cancelRemovalRoute, async (c) => {
-    await restoreCandidate(c.req.valid('json').studentProfileId, actorOf(c))
-    return c.body(null, 204)
-  })
+  .openapi(undoRoute, async (c) => c.json(await undoActions(c.req.valid('json'), actorOf(c)), 200))
 
 export const graduationRoundRoutes = createRouter()
   .openapi(listRoundsRoute, async (c) => c.json(await listRounds(), 200))

@@ -11,7 +11,7 @@ import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { graduationCandidates } from '../graduation/schema.ts'
+import { wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { endMagangForStatus } from '../magang/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
@@ -81,7 +81,7 @@ const selectTargets = (tx: DbOrTx) =>
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+    .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
 
 // Ids that match nothing (or fall outside `scope`) are skipped, like rows a filter no longer matches

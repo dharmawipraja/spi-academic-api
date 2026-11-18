@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -6,7 +6,7 @@ import { StatusSince } from '../../lib/fields.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { lockRounds } from '../graduation/rounds.ts'
-import { graduationResults } from '../graduation/schema.ts'
+import { graduationRounds, wisudaEntries } from '../graduation/schema.ts'
 import { BulkTarget, targets } from './bulk.ts'
 import { alumniStatusEnum, studentProfiles } from './schema.ts'
 import { mapPgError } from './service.ts'
@@ -44,7 +44,9 @@ export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): P
       if (!changing.length) return { changed: 0, skipped }
       // Closing a gelombang makes its students Alumni for good: taking that away would leave a graduate with no Status alumni
       if (next.alumniStatus === null) {
-        const closed = new Set((await tx.select({ id: graduationResults.studentProfileId }).from(graduationResults).where(inArray(graduationResults.studentProfileId, changing.map((r) => r.id)))).map((r) => r.id))
+        const closed = new Set((await tx.select({ id: wisudaEntries.studentProfileId }).from(wisudaEntries)
+          .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNotNull(graduationRounds.closedAt)))
+          .where(inArray(wisudaEntries.studentProfileId, changing.map((r) => r.id)))).map((r) => r.id))
         const nims = [...new Set(changing.filter((r) => closed.has(r.id)).map((r) => r.nim))].sort()
         if (nims.length) throw new AppError(409, 'ALUMNI_LOCKED', 'Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup', { nims })
       }

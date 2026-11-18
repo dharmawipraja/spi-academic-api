@@ -3,7 +3,6 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { graduationResults } from '../src/modules/graduation/schema.ts'
 import type { Role } from '../src/types.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
@@ -89,10 +88,9 @@ test('once a student has been through a closed gelombang, the Status alumni stay
   const wisuda = await lulus('24FBS1001', 'Ayu')
   const skipped = await lulus('24FBS1002', 'Budi')
   const fresh = await lulus('24FBS1003', 'Citra')
-  await db.insert(graduationResults).values([
-    { roundId: round.id, studentProfileId: wisuda.profileId, outcome: 'sudah_diwisuda' },
-    { roundId: round.id, studentProfileId: skipped.profileId, outcome: 'tidak_ikut', reason: 'Kerja' },
-  ])
+  // Through the closed gelombang: diwisuda, and Tidak ikut with its reason
+  await makeCandidate({ profileId: wisuda.profileId, roundId: round.id, outcome: 'hadir' })
+  await makeCandidate({ profileId: skipped.profileId, roundId: round.id, outcome: 'tidak_ikut', tidakIkut: 'Kerja' })
   const ids = [wisuda.profileId, skipped.profileId, fresh.profileId]
   await post({ target: { ids }, alumniStatus: 'alumni', workplace: null, since: '2026-01-05' })
   const res = await post({ target: { ids }, alumniStatus: null, workplace: null, since: null })

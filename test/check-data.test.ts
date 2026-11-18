@@ -6,6 +6,7 @@ import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
 import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 const brokenNames = async () => (await runCheck(db, () => {})).results.filter((r) => r.status === 'broken').map((r) => r.name)
@@ -110,6 +111,46 @@ test('an alumni Sejak after today is broken', async () => {
   const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
   await makeStudent({ nim: '26FBS1003', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-10-01', alumniStatus: 'landbase', alumniSince: tomorrow })
   expect(await brokenNames()).toContain('an alumni Sejak after today or before 2000')
+})
+
+// Every wisuda rule against facts that break it, written past the API (spec 2026-11-18 §9). 'a student with more than one
+// entry in an open gelombang' has none: one open gelombang and the entry's primary key already hold it.
+const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
+  ['an outcome in the open gelombang', 'an outcome on an entry of an open gelombang, or none on one of a closed gelombang', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, roundId: (await makeRound()).id, outcome: 'hadir' })
+  }],
+  ['no outcome in a closed gelombang', 'an outcome on an entry of an open gelombang, or none on one of a closed gelombang', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', alumniStatus: 'alumni', status: 'lulus' })
+    await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id })
+  }],
+  ['Batal wisuda in the open gelombang', 'a Batal wisuda student in the open gelombang', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, roundId: (await makeRound()).id, batal: 'Pindah' })
+  }],
+  ['Hadir without the tick', 'Hadir without the wisuda fee ticked', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', alumniStatus: 'alumni', status: 'lulus' })
+    const r = await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id, outcome: 'hadir' })
+    await ownerDb.execute(sql`update wisuda_records set fee_paid_at = null where id = ${r.id}`)
+  }],
+  ['a closed gelombang without Status alumni', 'a student who went through a closed round but has no Status alumni', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, roundId: (await makeRound({ closed: true })).id, outcome: 'tidak_ikut' })
+  }],
+  ['a wisuda record on a student who is not Lulus', 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId })
+    await ownerDb.execute(sql`delete from status_periods where student_profile_id = ${s.profileId} and status = 'lulus'`)
+    await ownerDb.execute(sql`update status_periods set current = true where student_profile_id = ${s.profileId}`)
+  }],
+]
+
+test.each(WISUDA_BREAKS)('broken: %s', async (_, name, breakIt) => {
+  const rule = RULES.filter((r) => r.name === name)
+  expect(rule).toHaveLength(1)
+  expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'pass' })
+  await breakIt()
+  expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken', count: 1 })
 })
 
 // Every magang rule against a row that breaks it, written as the owner past the API (and within the table checks): a

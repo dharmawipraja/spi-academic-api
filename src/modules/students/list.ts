@@ -11,8 +11,7 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { graduationCandidates } from '../graduation/schema.ts'
-import { WISUDA_STATUSES, WISUDA_STATUS_LABELS, wisudaStatusSql } from '../graduation/status.ts'
+import { WISUDA_WORDS, WISUDA_WORD_LABELS, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MAGANG_STATES, magangStateSql } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
@@ -77,7 +76,7 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+    .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .groupBy(expr)
   return new Map(rows.map((r) => [r.value, r.count]))
@@ -104,7 +103,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'payment', paymentOf),
     facetCounts(f, 'gender', sql<string>`${students.gender}::text`),
     supervisorFacet(f),
-    facetCounts(f, 'wisuda', wisudaStatusSql),
+    facetCounts(f, 'wisuda', sql<string>`${wisudaStatus.word}`),
     facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
     facetCounts(f, 'origin', originOf),
     // Its null group (no list) is left out by withZeros, as wisuda's is
@@ -120,7 +119,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     payment: withZeros(PAYMENTS, payment),
     gender: withZeros(genderEnum.enumValues, gender),
     supervisor,
-    wisuda: withZeros(WISUDA_STATUSES, wisuda),
+    wisuda: withZeros(WISUDA_WORDS, wisuda),
     alumni: withZeros(alumniStatusEnum.enumValues, alumni),
     origin: withZeros(['baru', 'lanjut'], origin),
     magang: withZeros(MAGANG_STATES, magang),
@@ -146,7 +145,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
           .innerJoin(users, eq(users.id, students.userId))
           .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
           .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-          .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+          .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
           .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
           // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
           .where(studentWhere(q, 'payment'))
@@ -159,13 +158,13 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       .innerJoin(users, eq(users.id, students.userId))
       .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
       .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-      .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+      .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
       .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
       .where(where),
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     facets(q),
   ])
-  return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
+  return { items: summaries(rows), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
 }
 
 const EXPORT_COLUMNS: Column[] = [
@@ -204,7 +203,7 @@ function originText({ kind, fromLevel, fromStatus }: StudentSummary['origin']) {
 }
 
 export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): Promise<Uint8Array> {
-  const rows = await summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
+  const rows = summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
   // The file leaves with NIK, phone and payments in it, so who took it and how much is kept
   const { sort: _sort, dir: _dir, ...filter } = q
   await recordAudit({ actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip })
@@ -220,7 +219,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     jurusan: s.jurusan.code,
     status: STUDENT_STATUS_LABELS[s.status],
     statusSince: s.statusSince ?? '',
-    wisuda: s.graduation ? WISUDA_STATUS_LABELS[s.graduation.wisudaStatus] : '',
+    wisuda: s.graduation ? WISUDA_WORD_LABELS[s.graduation.word] : '',
     round: s.graduation?.roundName ?? '',
     alumni: s.alumni ? ALUMNI_STATUS_LABELS[s.alumni.status] : '',
     workplace: s.alumni?.workplace ?? '',

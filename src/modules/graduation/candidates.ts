@@ -14,81 +14,102 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
-import { waitingCandidates } from './rounds.ts'
-import { graduationCandidates, graduationResults, graduationRounds } from './schema.ts'
-import { GRADUATION_STATUS_LABELS, GraduationStatus, displayStatus, tuitionLunas } from './status.ts'
-import { hasLaterEntry } from '../students/filter.ts'
+import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
+import { WISUDA_WORD_LABELS, WaitingBecause, WisudaWord, missingOf, wisudaStatus } from './words.ts'
 
-
+// A student on the Wisuda page's lists: the word and what's missing (wisuda_status), with what the page shows beside it.
+// id is the wisuda record's, which the actions take. sisa: what is left of biaya kuliah while it isn't lunas (null when
+// lunas, or when kasir has no Total bayar). round: the gelombang the row is in. laporan is null only on data that breaks
+// "Lulus has a laporan" (src/db/invariants.ts).
 export const Candidate = z.object({
   id: z.string(),
   studentProfileId: z.string(),
   nim: z.string(),
   name: z.string(),
-  jurusanCode: z.string(),
+  jurusan: z.string(),
   level: z.enum(LEVELS),
   phone: z.string().nullable(),
-  // The laporan in Google Drive, on the latest magang (who may open it is decided by the folder's sharing); receivedOn
-  // is the WITA day it came in. Null only on data that breaks "Lulus has a laporan" (src/db/invariants.ts).
-  laporan: z.object({ driveId: z.string(), name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
-  tuition: z.object({ totalFee: z.number().int().nullable(), outstandingBalance: z.number().int().nullable(), lunas: z.boolean() }),
+  word: WisudaWord,
+  missing: z.array(z.string()),
   feePaidAt: z.string().nullable(),
-  status: GraduationStatus,
-  reason: z.string().nullable(),
+  tidakIkutReason: z.string().nullable(),
+  batalReason: z.string().nullable(),
+  waitingBecause: WaitingBecause.nullable(),
+  lastRoundName: z.string().nullable(),
+  laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+  sisa: z.number().int().nullable(),
+  round: z.object({ id: z.string(), name: z.string() }).nullable(),
 }).openapi('GraduationCandidate')
 export type Candidate = z.infer<typeof Candidate>
 
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
-export const alreadyGraduated = () => new AppError(409, 'ALREADY_GRADUATED', 'Mahasiswa ini sudah diwisuda')
 
-export const selectCandidates = (tx: DbOrTx = db) =>
+const selectCandidates = (tx: DbOrTx = db) =>
   tx
     .select({
-      c: graduationCandidates,
+      id: wisudaStatus.recordId,
+      studentProfileId: wisudaStatus.studentProfileId,
       nim: students.nim,
       name: users.name,
-      phone: users.phone,
-      jurusanCode: jurusan.code,
+      jurusan: jurusan.code,
       level: studentProfiles.level,
-      totalFee: students.totalFee,
+      phone: users.phone,
+      word: wisudaStatus.word,
+      feePaidAt: wisudaStatus.feePaidAt,
+      lunas: wisudaStatus.lunas,
       outstandingBalance: students.outstandingBalance,
-      // The student went on to another program (Lanjut program) from this one
-      hasLaterProgram: hasLaterEntry,
+      tidakIkutReason: wisudaStatus.tidakIkutReason,
+      batalReason: wisudaRecords.batalReason,
+      waitingBecause: wisudaStatus.waitingBecause,
+      lastRoundName: wisudaStatus.lastRoundName,
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
+      round: { id: graduationRounds.id, name: graduationRounds.name },
     })
-    .from(graduationCandidates)
-    .innerJoin(studentProfiles, eq(studentProfiles.id, graduationCandidates.studentProfileId))
+    .from(wisudaStatus)
+    .innerJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
+    .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, graduationCandidates.studentProfileId))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
+    .leftJoin(graduationRounds, eq(graduationRounds.id, wisudaStatus.roundId))
 
-export type CandidateRow = Awaited<ReturnType<typeof selectCandidates>>[number]
+type CandidateRow = Awaited<ReturnType<typeof selectCandidates>>[number]
 
-export const toCandidate = ({ c, totalFee, outstandingBalance, hasLaterProgram, laporan: l, ...r }: CandidateRow): Candidate => ({
-  ...r,
-  id: c.id,
-  studentProfileId: c.studentProfileId,
-  laporan: l?.driveId && l.name && l.receivedOn ? { driveId: l.driveId, name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
-  tuition: { totalFee, outstandingBalance, lunas: tuitionLunas({ totalFee, outstandingBalance, hasLaterProgram }) },
-  feePaidAt: c.feePaidAt?.toISOString() ?? null,
-  status: displayStatus(c),
-  reason: c.reason,
-})
+const toCandidate = ({ lunas, outstandingBalance, laporan: l, round, feePaidAt, ...r }: CandidateRow): Candidate => {
+  const sisa = lunas ? null : outstandingBalance
+  return {
+    ...r,
+    missing: missingOf({ feePaidAt, lunas, sisa }),
+    feePaidAt: feePaidAt?.toISOString() ?? null,
+    laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
+    sisa,
+    round: round?.id ? round : null,
+  }
+}
 
 const candidatesWhere = async (where: SQL, tx: DbOrTx = db) => (await selectCandidates(tx).where(where).orderBy(asc(students.nim))).map(toCandidate)
 
-/** The students in a round, by NIM. A closed round lists what each ended as, even after they moved on to a later round. */
+/**
+ * The students in a gelombang, by NIM. A closed one lists everyone who was in it, with their word now and the Tidak ikut
+ * reason they ended it with.
+ */
 export async function listCandidates(roundId: string): Promise<Candidate[]> {
-  const [round] = await db.select({ id: graduationRounds.id, closedAt: graduationRounds.closedAt }).from(graduationRounds).where(eq(graduationRounds.id, roundId))
+  const [round] = await db.select({ id: graduationRounds.id, name: graduationRounds.name, closedAt: graduationRounds.closedAt }).from(graduationRounds).where(eq(graduationRounds.id, roundId))
   if (!round) throw roundNotFound()
-  if (!round.closedAt) return candidatesWhere(eq(graduationCandidates.roundId, roundId))
-  const results = await db.select().from(graduationResults).where(eq(graduationResults.roundId, roundId))
-  if (!results.length) return []
-  const ended = new Map(results.map((r) => [r.studentProfileId, r]))
-  const now = await candidatesWhere(inArray(graduationCandidates.studentProfileId, [...ended.keys()]))
-  return now.map((c) => ({ ...c, status: ended.get(c.studentProfileId)!.outcome, reason: ended.get(c.studentProfileId)!.reason }))
+  if (!round.closedAt) return candidatesWhere(eq(wisudaStatus.roundId, roundId))
+  const entries = await db.select().from(wisudaEntries).where(eq(wisudaEntries.roundId, roundId))
+  if (!entries.length) return []
+  const ended = new Map(entries.map((e) => [e.studentProfileId, e]))
+  const now = await candidatesWhere(inArray(wisudaStatus.studentProfileId, [...ended.keys()]))
+  return now.map((c) => ({ ...c, tidakIkutReason: ended.get(c.studentProfileId)!.tidakIkutReason, round: { id: round.id, name: round.name } }))
 }
+
+/** Menunggu gelombang berikutnya, by NIM */
+export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(eq(wisudaStatus.word, 'menunggu'))
+
+/** Batal wisuda, by NIM */
+export const listBatal = (): Promise<Candidate[]> => candidatesWhere(eq(wisudaStatus.word, 'batal'))
 
 const EXPORT_COLUMNS: Column[] = [
   { key: 'nim', header: 'NIM', example: '', text: true },
@@ -102,25 +123,23 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'reason', header: 'Alasan', example: '' },
 ]
 
-/** The round's list as filtered on the page (status chip and search box), for staff to message students themselves */
-export async function exportCandidates(roundId: string, filter: { status?: GraduationStatus; search?: string }, actor: Actor): Promise<Uint8Array> {
+/** The gelombang's list as filtered on the page (word chip and search box), for staff to message students themselves */
+export async function exportCandidates(roundId: string, filter: { status?: WisudaWord; search?: string }, actor: Actor): Promise<Uint8Array> {
   const term = filter.search?.trim().toLowerCase()
   const rows = (await listCandidates(roundId))
-    .filter((c) => !filter.status || c.status === filter.status)
+    .filter((c) => !filter.status || c.word === filter.status)
     .filter((c) => !term || c.name.toLowerCase().includes(term) || c.nim.toLowerCase().includes(term))
   await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', entityId: roundId, after: { count: rows.length, filter }, ip: actor.ip })
   return writeSheet(EXPORT_COLUMNS, rows.map((c) => ({
     nim: c.nim,
     name: c.name,
-    jurusan: c.jurusanCode,
+    jurusan: c.jurusan,
     level: c.level.toUpperCase(),
     phone: c.phone ?? '',
-    tuition: c.tuition.lunas ? 'Lunas' : c.tuition.totalFee === null ? 'Belum diisi' : (c.tuition.outstandingBalance ?? ''),
+    // What's missing names biaya kuliah only while it isn't lunas; sisa is null there when kasir has no Total bayar
+    tuition: !c.missing.some((m) => m.startsWith('Biaya kuliah')) ? 'Lunas' : (c.sisa ?? 'Belum diisi'),
     fee: c.feePaidAt ? 'Sudah' : 'Belum',
-    status: GRADUATION_STATUS_LABELS[c.status],
-    reason: c.reason ?? '',
+    status: WISUDA_WORD_LABELS[c.word],
+    reason: c.tidakIkutReason ?? c.batalReason ?? '',
   })))
 }
-
-/** Students on the Menunggu gelombang berikutnya list */
-export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(waitingCandidates)

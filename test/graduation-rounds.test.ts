@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { wisudaEntries } from '../src/modules/graduation/schema.ts'
+import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { listRounds, updateRound } from '../src/modules/graduation/rounds.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent } from './helpers.ts'
@@ -18,7 +19,7 @@ test('staff create a round; the date and location can wait', async () => {
   const res = await create()
   expect(res.status).toBe(201)
   const round = await res.json()
-  expect(round).toMatchObject({ ...body, closedAt: null, counts: { belumBayar: 0, sudahBayar: 0, wisuda: 0, tidakIkut: 0, sudahDiwisuda: 0 } })
+  expect(round).toMatchObject({ ...body, closedAt: null, counts: { belumBayar: 0, belumLunas: 0, terdaftar: 0, tidakIkut: 0, sudahDiwisuda: 0 } })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created'))
   expect(log.entityId).toBe(round.id)
 })
@@ -38,18 +39,20 @@ test('a round name is used once', async () => {
   expect((await res.json()).error.code).toBe('ROUND_NAME_TAKEN')
 })
 
-test('creating a round brings in everyone waiting, but not those taken out of wisuda', async () => {
+test('creating a round brings in everyone waiting, but not those who are Batal wisuda', async () => {
   const a = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   const b = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
   const waiting = await makeCandidate({ profileId: a.profileId, feePaid: true })
-  const removed = await makeCandidate({ profileId: b.profileId, status: 'dikeluarkan', reason: 'Keluar dari SPI' })
+  const batal = await makeCandidate({ profileId: b.profileId, batal: 'Keluar dari SPI' })
   expect(await (await call(app, 'GET', '/api/graduation-rounds', { cookie: await cookieFor(app) })).json()).toEqual({ rounds: [], waiting: 1 })
 
   const round = await (await create()).json()
-  expect(round.counts).toMatchObject({ belumBayar: 0, sudahBayar: 1 })
-  const roundOf = async (id: string) => (await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, id)))[0].roundId
+  // The tick carried over, and biaya kuliah is lunas: Terdaftar
+  expect(round.counts).toMatchObject({ belumBayar: 0, terdaftar: 1 })
+  const roundOf = async (id: string) => (await db.select({ roundId: wisudaStatus.roundId }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0].roundId
   expect(await roundOf(waiting.id)).toBe(round.id)
-  expect(await roundOf(removed.id)).toBeNull()
+  expect(await roundOf(batal.id)).toBeNull()
+  expect(await db.select({ joinedAt: wisudaEntries.joinedAt }).from(wisudaEntries)).toEqual([{ joinedAt: expect.any(Date) }])
 })
 
 test('the phase follows the payment deadline in WITA', async () => {
@@ -93,10 +96,10 @@ test('moving Pendaftaran tutup later brings in students whose laporan came after
   expect(late.outcome).toBe('lulus_menunggu')
   // A new Pendaftaran tutup that has also passed changes nothing
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
-  expect((await db.select().from(graduationCandidates))[0].roundId).toBeNull()
+  expect((await db.select().from(wisudaStatus))[0].roundId).toBeNull()
   // Staff are told how many came in, and the audit row keeps the count
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-15' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(1)
-  expect((await db.select().from(graduationCandidates))[0].roundId).toBe(round.id)
+  expect((await db.select().from(wisudaStatus))[0].roundId).toBe(round.id)
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))
   expect(logs.map((l) => (l.after as { joined?: number }).joined).sort()).toEqual([0, 1])
 })

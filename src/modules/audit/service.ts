@@ -67,14 +67,14 @@ export type AuditAction =
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'
-  | 'graduation.fee_paid'
-  | 'graduation.fee_unpaid'
-  | 'graduation.wisuda_set'
-  | 'graduation.wisuda_cancelled'
+  // The wisuda actions (spec 2026-11-18 §6.3), named as the action, and their Urungkan
+  | 'graduation.tandai_bayar'
+  | 'graduation.hapus_tanda_bayar'
   | 'graduation.tidak_ikut'
-  | 'graduation.tidak_ikut_cancelled'
-  | 'graduation.removed'
-  | 'graduation.removal_cancelled'
+  | 'graduation.ikutkan_gelombang'
+  | 'graduation.batal'
+  | 'graduation.ikutkan_wisuda'
+  | 'graduation.urungkan'
   | 'graduation.exported'
 
 export type AuditEntry = {
@@ -87,9 +87,11 @@ export type AuditEntry = {
   ip?: string | null
 }
 
-// Pass the caller's transaction so the audit row commits or rolls back with the change
-export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<void> {
-  await tx.insert(auditLogs).values(entry)
+// Pass the caller's transaction so the audit row commits or rolls back with the change. Returns the row's id, which a
+// wisuda action hands back for its Urungkan.
+export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<number> {
+  const [row] = await tx.insert(auditLogs).values(entry).returning({ id: auditLogs.id })
+  return row.id
 }
 
 export const AuditLogEntry = z
@@ -111,12 +113,12 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 const HIDDEN: Record<string, readonly string[]> = {
   // outcome: what a laporan upload did, which says whether biaya kuliah was lunas
   student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', 'outcome'],
-  // The NIM too: an action named graduation.fee_paid or graduation.wisuda_set next to it would tell who paid
-  graduation_candidate: ['reason', 'feePaid', 'feePaidAt', 'feePaidById', 'driveId', 'name', 'nim'],
+  // The fee tick is a payment fact, and the reasons are private
+  wisuda_record: ['feePaidAt', 'tidakIkutReason', 'batalReason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
 }
-// Wisuda (the status) means the wisuda fee is paid, so it is a payment fact too
+// A wisuda word (Belum bayar, Biaya kuliah belum lunas, Terdaftar) is a payment fact too
 const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['status', 'search'] }
 
 export async function listAuditLogs(q: {

@@ -1,5 +1,6 @@
 import { and, eq, getTableColumns, inArray, isNull, like } from 'drizzle-orm'
 import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
@@ -10,10 +11,11 @@ import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
-import { graduationCandidates, graduationResults, graduationRounds } from '../src/modules/graduation/schema.ts'
+import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
+import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { latestMagang, magang, magangPlaces } from '../src/modules/magang/schema.ts'
-import { createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeRound } from './graduation-helpers.ts'
 
 // Pinned: some months have no cohort in Training
@@ -91,7 +93,7 @@ test('the demo set includes upgraders', async () => {
   expect(naik.some((r) => next(r.p.id)?.p.level === 'd2' && next(r.p.id)?.p.status === 'in_house')).toBe(true)
   const graduate = rows.find((r) => r.p.status === 'lulus' && r.p.level === 'd1' && next(r.p.id))!
   expect(next(graduate.p.id)!.p.status).toBe('in_house')
-  expect(await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, graduate.p.id))).toHaveLength(1)
+  expect(await db.select().from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, graduate.p.id))).toHaveLength(1)
   // The new entries' intake year comes from the seed's date
   expect(later.every((r) => r.p.intakeYear === 2026)).toBe(true)
   expect(rows.some((r) => r.p.level === 'd1' && next(r.p.id)?.p.level === 'd2' && next(next(r.p.id)!.p.id)?.p.level === 'd3')).toBe(true)
@@ -184,27 +186,31 @@ test('reset also clears the wisuda records of demo students', async () => {
   const staff = await createUser({ roles: ['staf_akademik'] })
   const round = await makeRound({ registrationClosesOn: '2099-03-31' })
   await uploadLaporan({ studentProfileId: demo.id, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })
-  await ownerDb.insert(graduationResults).values({ roundId: round.id, studentProfileId: demo.id, outcome: 'tidak_ikut', reason: 'Kerja di luar daerah' })
+  // A wisuda action's audit row names the record
+  const [record] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords)
+  const app = createApp()
+  expect((await call(app, 'POST', '/api/graduation-candidates/actions', { cookie: await cookieFor(app), json: { action: 'tidak_ikut', ids: [record.id], reason: 'Kerja di luar daerah' } })).status).toBe(200)
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })
-  expect(await db.select().from(graduationCandidates)).toEqual([])
-  expect(await db.select().from(graduationResults)).toEqual([])
+  expect(await db.select().from(wisudaRecords)).toEqual([])
+  expect(await db.select().from(wisudaEntries)).toEqual([])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.entityType, 'wisuda_record'))).toEqual([])
   // The test's own round is a real one and stays; only the demo round goes
   expect((await db.select().from(graduationRounds)).map((r) => r.id)).toEqual([round.id])
 })
 
 test('finished demo students are Lulus with a wisuda record and a Status alumni', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ p: P, c: graduationCandidates }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
+  const rows = await db.select({ p: P, c: { word: wisudaStatus.word } }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
   expect(new Set(rows.map((r) => r.p.status))).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus', 'naik_program']))
   const lulus = rows.filter((r) => r.p.status === 'lulus')
   expect(new Set(lulus.map((r) => r.p.alumniStatus))).toEqual(new Set(['alumni', 'landbase', 'on_board']))
-  expect(lulus.every((r) => r.c?.status === 'sudah_diwisuda' && r.p.statusSince && r.p.alumniSince)).toBe(true)
+  expect(lulus.every((r) => r.c?.word === 'sudah_diwisuda' && r.p.statusSince && r.p.alumniSince)).toBe(true)
   expect(lulus.every((r) => (r.p.alumniStatus === 'alumni') === (r.p.workplace === null))).toBe(true)
   expect(rows.filter((r) => r.p.status !== 'lulus').every((r) => r.c === null && r.p.alumniStatus === null)).toBe(true)
   const [round] = await db.select().from(graduationRounds)
   expect(round).toMatchObject({ name: DEMO_ROUND })
   expect(round.closedAt).not.toBeNull()
-  expect(await db.select().from(graduationResults)).toHaveLength(lulus.length)
+  expect(await db.select().from(wisudaEntries).where(eq(wisudaEntries.outcome, 'hadir'))).toHaveLength(lulus.length)
 })
 
 test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus period was begun by the end of their kembali magang', async () => {
@@ -214,7 +220,7 @@ test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus perio
     RULES.filter((r) => r.needsActiveTerm).map((r) => [r.name, 'skipped']))
   const lulus = await db.select({ id: studentProfiles.id, since: statusPeriods.startedOn, ended: statusPeriods.magangId }).from(studentProfiles)
     .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, studentProfiles.id), eq(statusPeriods.current, true)))
-    .innerJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id)).where(eq(statusPeriods.status, 'lulus'))
+    .innerJoin(wisudaRecords, eq(wisudaRecords.studentProfileId, studentProfiles.id)).where(eq(statusPeriods.status, 'lulus'))
   expect(lulus.length).toBeGreaterThan(0)
   const ended = await db.select().from(magang).where(eq(magang.endedAs, 'kembali'))
   expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since))).toBe(true)

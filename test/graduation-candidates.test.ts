@@ -3,12 +3,13 @@ import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { graduationCandidates, graduationResults } from '../src/modules/graduation/schema.ts'
-import { tuitionLunas } from '../src/modules/graduation/status.ts'
+import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
+import { tuitionLunas } from '../src/modules/graduation/words.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent as makeAnyStudent, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
-// The laporan upload and its Urungkan are in laporan.test.ts; these are the wisuda record's own rules
+// The laporan upload and its Urungkan are in laporan.test.ts, the words in wisuda-words.test.ts; these are the wisuda
+// record's own rules
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 const OPEN = { registrationClosesOn: '2099-03-31' }
@@ -28,17 +29,16 @@ test('the Mahasiswa list shows where each student is in wisuda', async () => {
   const c = await makeCandidate({ profileId: a.profileId, roundId: round.id })
   const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
   const byNim = Object.fromEntries(page.items.map((s: { nim: string; graduation: unknown }) => [s.nim, s.graduation]))
-  expect(byNim).toEqual({ '24FBS1001': { roundId: round.id, roundName: 'Gelombang 1 · 2027', status: 'belum_bayar', wisudaStatus: 'bisa_wisuda', feePaid: false, ceremonyAt: null, reason: null, skipped: [] }, '24FBS1002': null })
+  expect(byNim).toEqual({ '24FBS1001': { word: 'belum_bayar', roundName: 'Gelombang 1 · 2027', waitingBecause: null, feePaid: false, lulusVia: 'luluskan' }, '24FBS1002': null })
   expect(c.studentProfileId).toBe(a.profileId)
 })
 
-test('the Mahasiswa list names the closed rounds a student skipped', async () => {
+test('the Mahasiswa list names the closed gelombang a student sat out and why they wait', async () => {
   const old = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  await makeCandidate({ profileId: s.profileId, roundId: null })
-  await db.insert(graduationResults).values({ roundId: old.id, studentProfileId: s.profileId, outcome: 'tidak_ikut', reason: 'Sakit' })
+  await makeCandidate({ profileId: s.profileId, roundId: old.id, outcome: 'tidak_ikut', tidakIkut: 'Sakit' })
   const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
-  expect(page.items[0].graduation).toMatchObject({ status: 'menunggu', wisudaStatus: 'bisa_wisuda', skipped: [{ roundName: 'Gelombang 2 · 2026', reason: 'Sakit' }] })
+  expect(page.items[0].graduation).toEqual({ word: 'menunggu', roundName: 'Gelombang 2 · 2026', waitingBecause: 'tidak_ikut', feePaid: false, lulusVia: 'luluskan' })
 })
 
 test('a Lulus student without a wisuda record can\'t exist: the rule names it and a laporan is not taken for one', async () => {
@@ -48,18 +48,21 @@ test('a Lulus student without a wisuda record can\'t exist: the rule names it an
   const res = await send(await cookieFor(app), s.profileId)
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('NOT_STUDYING')
-  expect(await db.select().from(graduationCandidates)).toEqual([])
+  expect(await db.select().from(wisudaRecords)).toEqual([])
 })
 
-test('the database refuses Wisuda without the wisuda fee ticked', async () => {
+test('the database keeps Batal wisuda whole, a Tidak ikut outcome with its reason, and an entry only with a record', async () => {
   const round = await makeRound(OPEN)
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  const c = await makeCandidate({ profileId: s.profileId, roundId: round.id })
-  for (const status of ['wisuda', 'sudah_diwisuda'] as const) {
-    await expect(db.update(graduationCandidates).set({ status }).where(eq(graduationCandidates.id, c.id))).rejects.toMatchObject({ cause: { constraint_name: 'graduation_candidates_wisuda_paid' } })
+  const r = await makeCandidate({ profileId: s.profileId })
+  for (const set of [{ batalReason: 'X' }, { batalAt: new Date() }]) {
+    await expect(db.update(wisudaRecords).set(set).where(eq(wisudaRecords.id, r.id))).rejects.toMatchObject({ cause: { constraint_name: 'wisuda_records_batal_whole' } })
   }
-  await db.update(graduationCandidates).set({ status: 'wisuda', feePaidAt: new Date() }).where(eq(graduationCandidates.id, c.id))
-  await expect(db.update(graduationCandidates).set({ feePaidAt: null }).where(eq(graduationCandidates.id, c.id))).rejects.toMatchObject({ cause: { constraint_name: 'graduation_candidates_wisuda_paid' } })
+  await expect(db.insert(wisudaEntries).values({ roundId: round.id, studentProfileId: s.profileId, joinedAt: new Date(), outcome: 'tidak_ikut' }))
+    .rejects.toMatchObject({ cause: { constraint_name: 'wisuda_entries_tidak_ikut_reason' } })
+  const other = await makeAnyStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
+  await expect(db.insert(wisudaEntries).values({ roundId: round.id, studentProfileId: other.profileId, joinedAt: new Date() }))
+    .rejects.toMatchObject({ cause: { constraint_name: 'wisuda_entries_record_fk' } })
 })
 
 test('an overpaid student is lunas, one with no total is not', () => {

@@ -62,7 +62,8 @@ test(`Tutup gelombang and a wisuda action on the same students never deadlock (x
     const ids: string[] = []
     for (let n = 0; n < 12; n++) {
       const s = await makeStudent({ nim: `24FBS${i}${String(n).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1' })
-      ids.push((await makeCandidate({ profileId: s.profileId, roundId: round.id, status: 'wisuda' })).id)
+      // Ticked and lunas: Terdaftar
+      ids.push((await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })).id)
     }
     const [close, act] = await Promise.all([
       call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: one }),
@@ -70,10 +71,11 @@ test(`Tutup gelombang and a wisuda action on the same students never deadlock (x
     ])
     expect(close.status, await close.clone().text()).toBe(200)
     expect(act.status, await act.clone().text()).toBe(200)
-    // Whichever went first, the round is closed and nobody is left half-way
-    expect(await count(sql`select 1 from graduation_candidates c join graduation_rounds r on r.id = c.round_id where r.id = ${round.id} and c.status <> 'sudah_diwisuda'`)).toBe(0)
+    // Whichever went first, the round is closed and every entry in it has what it ended as: all Hadir, or all Tidak ikut
+    expect(await count(sql`select distinct outcome from wisuda_entries where round_id = ${round.id}`)).toBe(1)
+    expect(await count(sql`select 1 from wisuda_entries where round_id = ${round.id} and outcome is null`)).toBe(0)
   }
-  expect(await count(sql`select 1 from graduation_results g join student_profiles p on p.id = g.student_profile_id where p.alumni_status is null`)).toBe(0)
+  expect(await count(sql`select 1 from wisuda_entries e join student_profiles p on p.id = e.student_profile_id where p.alumni_status is null`)).toBe(0)
 }, TIMEOUT)
 
 test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the student only in the new kelas's classes (x${N})`, async () => {
@@ -173,14 +175,14 @@ test(`Luluskan and Urungkan unggah laporan on one student waiting for lunas: whi
       // Luluskan first: Lulus is now the latest step, so the laporan's Urungkan refuses and names Urungkan lulus
       expect([undo.status, (await undo.json()).error.code], answers).toEqual([409, 'USE_URUNGKAN_LULUS'])
       expect(await count(sql`select 1 from current_periods p join latest_magang m on m.student_profile_id = p.student_profile_id
-        join graduation_candidates c on c.student_profile_id = p.student_profile_id
+        join wisuda_records c on c.student_profile_id = p.student_profile_id
         where p.student_profile_id = ${s.profileId} and p.status = 'lulus' and m.laporan_drive_id is not null and c.lulus_via = 'luluskan'`), answers).toBe(1)
     } else {
       // The undo first: Training again with the magang running and no laporan, so Luluskan skips them
       expect([undo.status, skipped.map((x) => x.reason)], answers).toEqual([204, ['LAPORAN_BELUM_ADA']])
       expect(await count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
         where p.student_profile_id = ${s.profileId} and p.status = 'training' and m.ended_as is null and m.laporan_drive_id is null`), answers).toBe(1)
-      expect(await count(sql`select 1 from graduation_candidates where student_profile_id = ${s.profileId}`)).toBe(0)
+      expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
     }
     expect(await broken()).toEqual([])
   }

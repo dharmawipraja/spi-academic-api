@@ -1,0 +1,42 @@
+import { z } from '@hono/zod-openapi'
+
+// The wisuda words (spec 2026-11-18 §6.2). The view that decides them, wisuda_status, is in schema.ts so drizzle-kit
+// sees it; it is re-exported here. Nothing here imports the students module, which reads these.
+export { wisudaStatus } from './schema.ts'
+
+export const WISUDA_WORDS = ['belum_bayar', 'belum_lunas', 'terdaftar', 'tidak_ikut', 'menunggu', 'sudah_diwisuda', 'batal'] as const
+export const WisudaWord = z.enum(WISUDA_WORDS).openapi('WisudaWord')
+export type WisudaWord = z.infer<typeof WisudaWord>
+
+export const WISUDA_WORD_LABELS: Record<WisudaWord, string> = {
+  belum_bayar: 'Belum bayar',
+  belum_lunas: 'Biaya kuliah belum lunas',
+  terdaftar: 'Terdaftar',
+  tidak_ikut: 'Tidak ikut',
+  menunggu: 'Menunggu gelombang berikutnya',
+  sudah_diwisuda: 'Sudah diwisuda',
+  batal: 'Batal wisuda',
+}
+
+// Why a Menunggu student waits: the laporan came after the open gelombang's Pendaftaran tutup, Tidak ikut or Tidak hadir
+// at the latest closed gelombang, or no gelombang is open (G-25)
+export const WAITING_BECAUSE = ['lulus_setelah_tutup', 'tidak_ikut', 'tidak_hadir', 'belum_ada_gelombang'] as const
+export const WaitingBecause = z.enum(WAITING_BECAUSE).openapi('WaitingBecause')
+export type WaitingBecause = z.infer<typeof WaitingBecause>
+
+// Biaya kuliah lunas: a Total bayar is known (kasir's 0 means not entered yet and is stored as null) and nothing is left of it, or more than all of it was paid. A program the
+// student went on from counts as lunas: it was lunas to become Lulus, and a total raised later for the next program (one
+// payment account per student) must not hold back the finished program's wisuda. wisuda_status's lunas is this rule in SQL.
+export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: number | null; hasLaterProgram?: boolean }): boolean =>
+  !!p.hasLaterProgram || (p.totalFee !== null && p.outstandingBalance !== null && p.outstandingBalance <= 0)
+
+/** "Rp 1.000.000" */
+export const rupiah = (n: number): string => `Rp ${n.toLocaleString('id-ID')}`
+
+/** What a student still needs for wisuda, in order: the fee tick, then biaya kuliah with its sisa. Empty: "✓ Lengkap". */
+export function missingOf(r: { feePaidAt: Date | null; lunas: boolean; sisa: number | null }): string[] {
+  return [
+    ...(r.feePaidAt ? [] : ['Biaya wisuda']),
+    ...(r.lunas ? [] : [`Biaya kuliah · ${r.sisa === null ? 'Total bayar belum diisi' : `sisa ${rupiah(r.sisa)}`}`]),
+  ]
+}

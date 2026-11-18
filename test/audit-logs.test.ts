@@ -82,33 +82,37 @@ test('a download row in the listing leaves out the payment and wisuda filters, w
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
   await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id } })
-  // Wisuda means the wisuda fee is paid, so that filter says as much about payment as the other
-  expect((await call(app, 'GET', '/api/students/export?payment=belum&wisuda=wisuda&search=26FBS1001', { cookie: staff })).status).toBe(200)
+  // Terdaftar means the wisuda fee is paid, so that filter says as much about payment as the other
+  expect((await call(app, 'GET', '/api/students/export?payment=belum&wisuda=terdaftar&search=26FBS1001', { cookie: staff })).status).toBe(200)
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const page = await (await call(app, 'GET', '/api/audit-logs?action=student.exported', { cookie: admin })).json()
   expect(page.items).toHaveLength(1)
   expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001' } })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
-  expect(stored.after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'], wisuda: ['wisuda'] } })
+  expect(stored.after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'], wisuda: ['terdaftar'] } })
 })
 
-test('wisuda rows in the listing leave out the NIM, the reason, the fee tick and the laporan file', async () => {
+test('wisuda rows in the listing leave out the reasons, the fee tick and the laporan file', async () => {
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const id = crypto.randomUUID()
-  const wisuda = { actorId: null, entityType: 'graduation_candidate', entityId: id, ip: null }
+  const roundId = crypto.randomUUID()
+  const wisuda = { actorId: null, entityType: 'wisuda_record', entityId: id, ip: null }
   await recordAudit({ actorId: null, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id, before: { status: 'training' }, after: { laporanDriveId: 'drive-1', laporanName: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', laporanReceivedOn: '2026-11-18', outcome: 'belum_lunas' }, ip: null })
-  await recordAudit({ ...wisuda, action: 'graduation.tidak_ikut', before: { status: 'calon', feePaid: true, reason: null }, after: { status: 'tidak_ikut', feePaid: true, reason: 'Hamil', nim: '24FBS1001' } })
+  await recordAudit({ ...wisuda, action: 'graduation.tandai_bayar', before: { roundId, feePaidAt: null }, after: { roundId, feePaidAt: '2026-11-18T02:00:00.000Z' } })
+  await recordAudit({ ...wisuda, action: 'graduation.tidak_ikut', before: { roundId, tidakIkutReason: null }, after: { roundId, tidakIkutReason: 'Hamil' } })
+  await recordAudit({ ...wisuda, action: 'graduation.batal', before: { roundId, batalReason: null, batalAt: null }, after: { roundId: null, batalReason: 'Pindah', batalAt: '2026-11-18T03:00:00.000Z' } })
   await recordAudit({ actorId: null, action: 'magang.laporan_undone', entityType: 'student', entityId: id, before: { status: 'lulus', laporanDriveId: 'drive-1', laporanName: 'x.pdf' }, after: { status: 'training' }, ip: null })
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
-  // Newest first. What is left follows the change without naming whose it is: the action name of a fee tick
-  // (graduation.fee_paid) next to a NIM would tell who paid
+  // Newest first. What is left says what changed without the private part
   expect(page.items.map((i: { before: unknown; after: unknown }) => [i.before, i.after])).toEqual([
     [{ status: 'lulus' }, { status: 'training' }],
-    [{ status: 'calon' }, { status: 'tidak_ikut' }],
+    [{ roundId, batalAt: null }, { roundId: null, batalAt: '2026-11-18T03:00:00.000Z' }],
+    [{ roundId }, { roundId }],
+    [{ roundId }, { roundId }],
     [{ status: 'training' }, { laporanReceivedOn: '2026-11-18' }],
   ])
   const stored = await db.select().from(auditLogs).where(eq(auditLogs.entityId, id))
-  expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ reason: 'Hamil', feePaid: true })
+  expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ tidakIkutReason: 'Hamil' })
 })
 
 test('a Wisuda download row leaves out its status filter and search, which together would tell who has not paid', async () => {

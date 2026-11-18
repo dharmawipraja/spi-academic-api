@@ -67,7 +67,9 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     const patch = (path: string, json: unknown) => call(app, 'PATCH', path, { cookie, json })
     let n = 0
     const students = () => q(sql`select p.id, s.nim, cp.status, p.level, p.jurusan_id, p.previous_profile_id, p.intake_year, s.total_fee from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
-    const cands = () => q(sql`select c.id, c.status, c.student_profile_id, c.round_id from graduation_candidates c join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
+    const cands = () => q(sql`select w.record_id as id, w.word, w.student_profile_id, w.round_id from wisuda_status w join student_profiles p on p.id = w.student_profile_id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
+    // The audit rows the latest wisuda action returned, for its Urungkan
+    let lastUndo: string[] = []
     const openRound = async () => (await q(sql`select id from graduation_rounds where closed_at is null`))[0]
     const reason = () => (r() < 0.9 ? 'Alasan uji' : '')
     // The required fields, one of them dropped one time in ten
@@ -150,17 +152,21 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, registrationClosesOn: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: pick([null, PAST, FUTURE]), location: null })],
       [2, 'move-deadline', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { registrationClosesOn: r() < 0.5 ? '2099-06-30' : '2020-06-30' }) }],
       [2, 'set-ceremony', async () => { const o = await openRound(); if (!o) return; return patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: pick([null, PAST, FUTURE]) }) }],
-      [16, 'wisuda-action', async () => { const ids = some(await cands()).map((c) => c.id); if (!ids.length) return
-        const action = pick(['tandai_bayar', 'tandai_bayar', 'tandai_belum_bayar', 'tetapkan_wisuda', 'tetapkan_wisuda', 'batalkan_wisuda', 'tidak_ikut', 'batalkan_tidak_ikut'])!
-        return post('/api/graduation-candidates/actions', { action, ids, ...(action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) }) }],
-      [3, 'keluarkan', async () => { const c = pick(await cands()); if (!c) return; return post(`/api/graduation-candidates/${c.id}/remove`, { reason: 'Salah' }) }],
-      [3, 'batal-keluar-wisuda', async () => { const s = pick(await students()); if (!s) return; return post('/api/graduation-candidates/cancel-removal', { studentProfileId: s.id }) }],
-      // What staff do at the end of a round: settle everyone still Bisa wisuda, then close
+      [22, 'wisuda-action', async () => { const ids = some(await cands()).map((c) => c.id); if (!ids.length) return
+        const action = pick(['tandai_bayar', 'tandai_bayar', 'tandai_bayar', 'hapus_tanda_bayar', 'tidak_ikut', 'ikutkan_gelombang', 'batal', 'ikutkan_wisuda'])!
+        const res = await post('/api/graduation-candidates/actions', { action, ids, ...(action === 'tidak_ikut' || action === 'batal' ? { reason: 'Kerja' } : {}) })
+        const undo = res.status === 200 ? ((await res.clone().json()) as { undo: string[] }).undo : []
+        if (undo.length) lastUndo = undo
+        return res }],
+      // Urungkan of the latest wisuda action, now and then after something else changed the students
+      [4, 'urungkan-wisuda', async () => { if (!lastUndo.length) return; const auditIds = lastUndo; lastUndo = []; return post('/api/graduation-candidates/undo', { auditIds }) }],
+      // What staff do at the end of a round: tick everyone still Belum bayar, mark whoever still can't come Tidak ikut, then close
       [4, 'settle-and-close', async () => { const o = await openRound(); if (!o) return
-        const calon = async () => (await cands()).filter((c) => c.round_id === o.id && c.status === 'calon').map((c) => c.id)
-        let ids = await calon()
-        if (ids.length) { await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids }); await post('/api/graduation-candidates/actions', { action: 'tetapkan_wisuda', ids }) }
-        ids = await calon()
+        // Everyone in it, an earlier seed's students too: the seeds share the database, and an open gelombang outlives its seed
+        const inRound = async (...words: string[]) => (await q(sql`select record_id, word from wisuda_status where round_id = ${o.id}`)).filter((c) => words.includes(c.word as string)).map((c) => c.record_id as string)
+        let ids = await inRound('belum_bayar')
+        if (ids.length) await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids })
+        ids = await inRound('belum_bayar', 'belum_lunas')
         if (ids.length) await post('/api/graduation-candidates/actions', { action: 'tidak_ikut', ids, reason: 'Belum lunas' })
         // A round closes only after its ceremony, so most of the time the date is in the past by now
         if (r() < 0.8) await patch(`/api/graduation-rounds/${o.id}`, { ceremonyAt: PAST })
@@ -216,7 +222,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         if (r.status === 'broken') throw new Error(`${where} broke the rule: ${r.name}\n${JSON.stringify(r.sample)}`)
       }
     }
-    for (const s of await q(sql`select cp.status || coalesce('/' || c.status::text, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join graduation_candidates c on c.student_profile_id = p.id`)) reached.add(s.k)
+    for (const s of await q(sql`select cp.status || coalesce('/' || w.word, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join wisuda_status w on w.student_profile_id = p.id`)) reached.add(s.k)
     if ((await q(sql`select 1 from student_profiles group by student_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')

@@ -85,7 +85,7 @@ async function build(state: State): Promise<Ctx> {
     for (const json of [{ status: 'cuti', statusReason: 'Sakit' }, { status: 'in_house' }]) await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json }), 'cuti, lalu in house')
   }
   if (state === 'diluluskan_paid') {
-    const [record] = await q(sql`select id from graduation_candidates where student_profile_id = ${s.profileId}`)
+    const [record] = await q(sql`select id from wisuda_records where student_profile_id = ${s.profileId}`)
     await ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action: 'tandai_bayar', ids: [record.id] } }), 'tandai bayar')
   }
   if (kelas) {
@@ -118,20 +118,19 @@ async function build(state: State): Promise<Ctx> {
   const round = await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: state === 'round_future_ceremony' ? FUTURE : PAST })
   ctx.roundId = round.id
   await ok(upload(staf, s.profileId), 'upload')
-  ctx.candidateId = (await q(sql`select id from graduation_candidates where student_profile_id = ${s.profileId}`))[0].id as string
+  ctx.candidateId = (await q(sql`select id from wisuda_records where student_profile_id = ${s.profileId}`))[0].id as string
   const act = (action: string, extra: object = {}) => ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action, ids: [ctx.candidateId], ...extra } }), action)
-  if (['lulus_bisa_paid', 'lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_paid_tuition_unpaid', 'round_ready_tuition_unpaid'].includes(state)) await act('tandai_bayar')
-  if (['lulus_wisuda', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'round_ready_tuition_unpaid'].includes(state)) await act('tetapkan_wisuda')
+  if (['lulus_terdaftar', 'lulus_batal_paid', 'round_future_ceremony', 'round_ready', 'lulus_closed_round', 'lulus_belum_lunas', 'round_belum_lunas'].includes(state)) await act('tandai_bayar')
   // Kasir corrects the amounts after Lulus, which leaves biaya kuliah owing again
-  if (state === 'lulus_paid_tuition_unpaid' || state === 'round_ready_tuition_unpaid') {
+  if (state === 'lulus_belum_lunas' || state === 'round_belum_lunas' || state === 'lulus_kasir_unpaid') {
     fakeKasir.configured = true
     fakeKasir.accounts = [{ nim: base.nim, name: 'Test User', totalFee: 1000, paidAmount: 500 }]
     if (!(await syncKasir())) throw new Error('setting up "koreksi bayar": the kasir sync failed')
   }
-  if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut') await act('tidak_ikut', { reason: 'Kerja' })
-  if (state === 'lulus_keluar_wisuda') await ok(call(app, 'POST', `/api/graduation-candidates/${ctx.candidateId}/remove`, { cookie: staf, json: { reason: 'Salah unggah' } }), 'keluarkan')
+  if (state === 'lulus_tidak_ikut' || state === 'round_with_tidak_ikut' || state === 'lulus_menunggu') await act('tidak_ikut', { reason: 'Kerja' })
+  if (state === 'lulus_batal' || state === 'lulus_batal_paid') await act('batal', { reason: 'Salah unggah' })
   if (state === 'lulus_landbase') await ok(call(app, 'POST', '/api/students/alumni-status', { cookie: staf, json: { target: { ids: [s.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' } }), 'alumni')
-  if (state === 'lulus_closed_round') await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
+  if (state === 'lulus_closed_round' || state === 'lulus_menunggu') await ok(call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: staf }), 'tutup')
   if (state === 'lulus_continued') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (state === 'lulus_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state === 'lulus_d2_studying') await makeStudent({ nim: base.nim, jurusan: 'FBS', level: 'd2', userId: s.userId })
@@ -170,9 +169,12 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
     case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
     case 'urungkan_lulus': return post('/api/magang/lulus/undo', { studentProfileId: c.profileId })
-    case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) })
-    case 'keluarkan': return post(`/api/graduation-candidates/${c.candidateId}/remove`, { reason: 'Salah unggah' })
-    case 'batal_keluar_wisuda': return post('/api/graduation-candidates/cancel-removal', { studentProfileId: c.profileId })
+    case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
+    // The audit row the latest wisuda action on the student returned
+    case 'urungkan_wisuda': {
+      const [log] = await q(sql`select id from audit_logs where entity_type = 'wisuda_record' and entity_id = ${c.candidateId!} order by id desc limit 1`)
+      return post('/api/graduation-candidates/undo', { auditIds: [String(log.id)] })
+    }
     case 'tutup': return post(`/api/graduation-rounds/${c.roundId}/close`)
     case 'alumni': return post('/api/students/alumni-status', a.to ? { target: { ids: [c.profileId] }, alumniStatus: a.to, workplace: 'Hotel X', since: a.tomorrow ? witaDate(new Date(Date.now() + 86_400_000)) : '2026-01-05' } : { target: { ids: [c.profileId] }, alumniStatus: null, workplace: null, since: null })
     case 'lanjut_program': return lanjut(c.staf, c.profileId, a.level, a.jurusan)
@@ -186,7 +188,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
 }
 
 async function snap(c: Ctx): Promise<Snap> {
-  const [p] = await q(sql`select cp.status as study_status, cp.reason as status_reason, p.alumni_status, m.name as ojt, c.status as wisuda, c.fee_paid_at, c.round_id,
+  const [p] = await q(sql`select cp.status as study_status, cp.reason as status_reason, p.alumni_status, m.name as ojt, w.word as wisuda, w.fee_paid_at, w.round_id,
     (select count(*)::int from student_profiles o where o.student_id = p.student_id) as profiles,
     (select k.label from cohort_memberships m join cohorts k on k.id = m.cohort_id where m.student_profile_id = p.id and m.ended_at is null) as kelas,
     (select coalesce(string_agg(distinct k.label, ',' order by k.label), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id) as classes,
@@ -195,7 +197,7 @@ async function snap(c: Ctx): Promise<Snap> {
     (select u.name from users u where u.id = lm.supervisor_id) as dosen,
     (select count(*)::int from magang_places pl where pl.magang_id = (select g.id from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1)) as places,
     lm.laporan_drive_id is not null as laporan
-    from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join latest_magang lm on lm.student_profile_id = p.id left join partners m on m.id = lm.partner_id left join graduation_candidates c on c.student_profile_id = p.id where p.id = ${c.profileId}`)
+    from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join latest_magang lm on lm.student_profile_id = p.id left join partners m on m.id = lm.partner_id left join wisuda_status w on w.student_profile_id = p.id where p.id = ${c.profileId}`)
   return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number, kelas: p.kelas as string | null, classes: p.classes as string, magang: p.magang as string | null, places: p.places as number, dosen: p.dosen as string | null, laporan: p.laporan as boolean }
 }
 const audits = async () => (await q(sql`select count(*)::int as n from audit_logs`))[0].n as number

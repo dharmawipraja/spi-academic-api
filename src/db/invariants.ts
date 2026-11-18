@@ -20,10 +20,11 @@ export const RULES: Rule[] = [
     select student_profile_id, seq, started_on from (
       select sp.student_profile_id, sp.seq, sp.started_on, lag(sp.started_on) over (partition by sp.student_profile_id order by sp.seq) as before from status_periods sp) x
     where started_on < before or started_on > (now() at time zone 'Asia/Makassar')::date or (started_on is null and seq > 1)` },
+  // A wisuda record ⇔ Lulus (spec 2026-11-18 §9)
   { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
-    select s.nim, cp.status, c.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
-    full join graduation_candidates c on c.student_profile_id = p.id
-    left join students s on s.id = p.student_id where (cp.status = 'lulus') <> (c.id is not null)` },
+    select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
+    left join wisuda_records r on r.student_profile_id = p.id
+    join students s on s.id = p.student_id where (cp.status = 'lulus') <> (r.id is not null)` },
   // Lulus = a complete magang + lunas (spec 2026-11-18 §5): lunas is checked against kasir by the upload and Luluskan at
   // that moment; kasir's copy changes later, so only the laporan can be checked again here
   { name: 'Lulus whose latest magang has no laporan akhir', broken: sql`
@@ -35,20 +36,25 @@ export const RULES: Rule[] = [
   // The day decides the gelombang and the date checks, the moment decides Urungkan unggah laporan: they must agree
   { name: 'a laporan received on a day that is not the WITA day of the moment it came in', broken: sql`
     select id from magang where laporan_received_on <> (laporan_received_at at time zone 'Asia/Makassar')::date` },
-  { name: 'a candidate still calon, wisuda or tidak_ikut inside a closed round', broken: sql`
-    select c.id, c.status from graduation_candidates c join graduation_rounds r on r.id = c.round_id
-    where r.closed_at is not null and c.status <> 'sudah_diwisuda'` },
-  { name: 'sudah_diwisuda outside a closed round', broken: sql`
-    select c.id from graduation_candidates c left join graduation_rounds r on r.id = c.round_id
-    where c.status = 'sudah_diwisuda' and (r.id is null or r.closed_at is null)` },
-  { name: 'Wisuda or Sudah diwisuda without the wisuda fee ticked', broken: sql`
-    select id, status from graduation_candidates where status in ('wisuda', 'sudah_diwisuda') and fee_paid_at is null` },
+  // The wisuda facts (spec 2026-11-18 §6.1, §9). One open gelombang (graduation_rounds_one_open) and one entry per
+  // gelombang (the primary key) already make this hold; kept for the nightly run.
+  { name: 'a student with more than one entry in an open gelombang', broken: sql`
+    select e.student_profile_id from wisuda_entries e join graduation_rounds g on g.id = e.round_id
+    where g.closed_at is null group by e.student_profile_id having count(*) > 1` },
+  // Closing records what every entry ended as, and nothing else does
+  { name: 'an outcome on an entry of an open gelombang, or none on one of a closed gelombang', broken: sql`
+    select e.round_id, e.student_profile_id from wisuda_entries e join graduation_rounds g on g.id = e.round_id
+    where (e.outcome is not null) <> (g.closed_at is not null)` },
+  { name: 'a Batal wisuda student in the open gelombang', broken: sql`
+    select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id
+    join graduation_rounds g on g.id = e.round_id where r.batal_at is not null and g.closed_at is null` },
+  // Closing makes Terdaftar Hadir, and Terdaftar needs the tick
+  { name: 'Hadir without the wisuda fee ticked', broken: sql`
+    select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id where e.outcome = 'hadir' and r.fee_paid_at is null` },
   { name: 'a student who went through a closed round but has no Status alumni', broken: sql`
-    select distinct s.nim from graduation_results g join student_profiles p on p.id = g.student_profile_id join students s on s.id = p.student_id
+    select distinct s.nim from wisuda_entries e join graduation_rounds g on g.id = e.round_id and g.closed_at is not null
+    join student_profiles p on p.id = e.student_profile_id join students s on s.id = p.student_id
     where p.alumni_status is null` },
-  { name: 'a round result that disagrees with the candidate (diwisuda in the results, something else now)', broken: sql`
-    select s.nim, c.status from graduation_results g join graduation_candidates c on c.student_profile_id = g.student_profile_id
-    join student_profiles p on p.id = c.student_profile_id join students s on s.id = p.student_id where g.outcome = 'sudah_diwisuda' and c.status <> 'sudah_diwisuda'` },
   // A magang is its own record (spec 2026-11-18 §5.1): Training if and only if one is running (magang_one_ongoing allows
   // at most one), since every way out of Training ends it (Kembali dari tempat magang, Cuti or Keluar, the laporan akhir)
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
@@ -116,7 +122,7 @@ export const RULES: Rule[] = [
   { name: 'a student changed without an audit row', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id where p.updated_at > p.created_at
     and not exists (select 1 from audit_logs a where a.entity_id = p.id::text and a.entity_type = 'student')
-    and not exists (select 1 from graduation_candidates c join audit_logs a on a.entity_id = c.id::text where c.student_profile_id = p.id)
+    and not exists (select 1 from wisuda_records r join audit_logs a on a.entity_id = r.id::text where r.student_profile_id = p.id)
     -- Lanjut program closes the earlier entry and writes its audit row on the new one, naming the earlier one
     and not exists (select 1 from audit_logs a where a.action = 'student.continued' and a.before->>'profileId' = p.id::text)` },
   // Lanjut program (the owner, 2026-11-15): a higher program in the same jurusan, from a Lulus entry or one it closes as Naik program

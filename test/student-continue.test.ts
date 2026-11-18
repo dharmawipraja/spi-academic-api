@@ -3,7 +3,8 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { graduationCandidates } from '../src/modules/graduation/schema.ts'
+import { wisudaRecords } from '../src/modules/graduation/schema.ts'
+import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { periodsOf } from '../src/modules/students/periods.ts'
 import { cohortMemberships, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
@@ -74,7 +75,7 @@ test('after Lulus: D1 stays Lulus', async () => {
     status: 'in_house', statusSince: today(), statusReason: null, totalFee: 1000, paidAmount: 600, cohort: { id: cohortId }, ojtPartner: null, supervisor: null, alumni: null, graduation: null,
   })
   expect(await profile(s.profileId)).toEqual(before)
-  expect((await db.select().from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, s.profileId)))[0]).toEqual(candidate)
+  expect((await db.select().from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId)))[0]).toEqual(candidate)
   expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
   // Both entries show in the list under the one NIM
   const list = await (await call(app, 'GET', '/api/students?search=25FBS1001', { cookie: await cookieFor(app) })).json()
@@ -259,13 +260,13 @@ test('a Total bayar raised for the next program does not hold back the finished 
   fakeKasir.configured = true
   fakeKasir.accounts = [{ nim: '25FBS1001', name: 'Ayu Lestari', totalFee: 3000, paidAmount: 1000 }]
   expect(await syncKasir()).toBe(true)
-  // The student owes 2000 now, so the wisuda below goes through only because the program is finished
+  // The student owes 2000 now, so they stay Terdaftar only because the program is finished
   expect((await db.select().from(students).where(eq(students.id, s.studentId)))[0]).toMatchObject({ totalFee: 3000, outstandingBalance: 2000 })
-  const res = await call(app, 'POST', '/api/graduation-candidates/actions', { cookie, json: { action: 'tetapkan_wisuda', ids: [c.id] } })
-  expect(await res.json()).toEqual({ updated: 1, skipped: [] })
+  const wordOf = async () => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, c.id)))[0].word
+  expect(await wordOf()).toBe('terdaftar')
   const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie })
   expect([close.status, (await close.json()).graduated]).toEqual([200, 1])
-  expect((await db.select().from(graduationCandidates).where(eq(graduationCandidates.id, c.id)))[0].status).toBe('sudah_diwisuda')
+  expect(await wordOf()).toBe('sudah_diwisuda')
 })
 
 test('one NIM, one person: another student cannot take it, by the form or in the database', async () => {

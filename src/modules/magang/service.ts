@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { Skip } from '../../lib/skip.ts'
+import { Skip, skipOf } from '../../lib/skip.ts'
 import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -25,7 +25,6 @@ export const MagangBulkResult = z.object({ changed: z.number().int(), changedIds
 export type MagangBulkResult = z.infer<typeof MagangBulkResult>
 
 type Row = { id: string; nim: string; name: string; status: StudentStatus }
-const skipOf = (r: Row, reason: string, message: string): Skip => ({ id: r.id, nim: r.nim, name: r.name, reason, message })
 const result = (changed: { id: string }[], skipped: Skip[]): MagangBulkResult => ({ changed: changed.length, changedIds: changed.map((r) => r.id), skipped })
 const label = (s: StudentStatus) => STUDENT_STATUS_LABELS[s]
 const day = formatTanggal

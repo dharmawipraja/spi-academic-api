@@ -1,21 +1,22 @@
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { getDrive } from '../../lib/google-drive.ts'
 import { logger } from '../../lib/logger.ts'
-import type { Skip } from '../../lib/skip.ts'
+import { skipOf } from '../../lib/skip.ts'
+import type { Named, Skip } from '../../lib/skip.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
-import { becomeLulus } from '../graduation/join.ts'
-import { currentRound, lockRounds } from '../graduation/rounds.ts'
-import { graduationCandidates, graduationResults, graduationRounds } from '../graduation/schema.ts'
+import { becomeLulus, joinableRound } from '../graduation/join.ts'
+import { lockRounds } from '../graduation/rounds.ts'
+import { graduationRounds, wisudaEntries, wisudaRecords } from '../graduation/schema.ts'
 import type { LulusVia } from '../graduation/schema.ts'
-import { tuitionLunas } from '../graduation/status.ts'
+import { rupiah, tuitionLunas } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { kasirSyncedAt, syncKasir } from '../kasir/service.ts'
 import { partners } from '../partners/schema.ts'
@@ -56,9 +57,6 @@ const stepChanged = () => new AppError(409, 'LANGKAH_BERUBAH', 'Langkah terakhir
 const useUndoLaporan = () => new AppError(409, 'USE_URUNGKAN_LAPORAN', 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.')
 const useUndoLulus = () => new AppError(409, 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.')
 const syncedAt = () => kasirSyncedAt()?.toISOString() ?? null
-
-/** "Rp 1.000.000" */
-export const rupiah = (n: number): string => `Rp ${n.toLocaleString('id-ID')}`
 
 /** The entry as the laporan rules read it: its current period, payment and latest magang with its current place */
 async function lookAt(tx: DbOrTx, profileId: string) {
@@ -106,20 +104,20 @@ function planOf(l: Look, today: string, returnedOn?: string): Plan {
   return { kind: 'laporan', returnedOn: on, receivedOn: l.latest?.laporanReceivedOn ?? today, lunas, sisa: lunas ? null : l.outstandingBalance }
 }
 
-async function outcomeOf(tx: DbOrTx, plan: Plan): Promise<Outcome> {
+// The answer for a plan, given the gelombang a Lulus joins (null: waits for the next one)
+function outcomeOf(plan: Plan, roundName: string | null): Outcome {
   if (plan.kind === 'ganti_file') return { outcome: 'ganti_file', roundName: null, sisa: null }
   if (!plan.lunas) return { outcome: 'belum_lunas', roundName: null, sisa: plan.sisa }
-  const round = await currentRound(tx)
-  return round && plan.receivedOn <= round.registrationClosesOn
-    ? { outcome: 'lulus_gelombang', roundName: round.name, sisa: null }
-    : { outcome: 'lulus_menunggu', roundName: null, sisa: null }
+  return roundName ? { outcome: 'lulus_gelombang', roundName, sisa: null } : { outcome: 'lulus_menunggu', roundName: null, sisa: null }
 }
 
 /** What uploading a laporan for this student would do now, read the way the upload reads it (kasir first) */
 export async function previewLaporan(studentProfileId: string, now = new Date()): Promise<LaporanPreview> {
   await syncKasir()
   const look = await lookAt(db, studentProfileId)
-  const result = await outcomeOf(db, planOf(look, witaDate(now)))
+  const plan = planOf(look, witaDate(now))
+  // The rule becoming Lulus follows (becomeLulus)
+  const result = outcomeOf(plan, plan.kind === 'laporan' ? (await joinableRound(db, plan.receivedOn))?.name ?? null : null)
   return { ...result, needsReturnDate: look.period.status === 'training', kasirSyncedAt: syncedAt() }
 }
 
@@ -159,7 +157,6 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const look = await lookAt(tx, id)
       const plan = planOf(look, today, input.returnedOn)
       const m = look.latest!
-      const result = await outcomeOf(tx, plan)
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
       if (plan.kind === 'laporan' && plan.returnedOn) {
         // Kembali on the return day, recorded by this upload: In house from that day, unless Lulus begins on it (ruling R2)
@@ -175,13 +172,15 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
         await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn, laporanReceivedAt: m.laporanReceivedAt ?? now }) }).where(eq(magang.id, m.id))
       }
+      // The gelombang comes from becoming Lulus itself, so the answer can't disagree with where the student went
+      const lulus = plan.kind === 'laporan' && plan.lunas ? await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor) : undefined
+      const result = outcomeOf(plan, lulus?.roundName ?? null)
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id,
         before: m.laporanDriveId ? { laporanDriveId: m.laporanDriveId, laporanName: m.laporanName } : { status: look.period.status },
         after: { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanReceivedOn: plan.kind === 'laporan' ? plan.receivedOn : m.laporanReceivedOn, outcome: result.outcome },
         ip: actor.ip,
       }, tx)
-      if (plan.kind === 'laporan' && plan.lunas) await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor)
       return { result, replaced: m.laporanDriveId }
     })
   } catch (err) {
@@ -197,11 +196,8 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   return { ...saved.result, kasirSyncedAt: syncedAt() }
 }
 
-type Row = { id: string; nim: string; name: string }
-const skipOf = (r: Row, reason: string, message: string): Skip => ({ id: r.id, nim: r.nim, name: r.name, reason, message })
-
 // Why Luluskan leaves this student as they are, or null when it fits: In house with a complete magang and biaya kuliah lunas
-function luluskanSkip(r: Row, l: Look): Skip | null {
+function luluskanSkip(r: Named, l: Look): Skip | null {
   const { status } = l.period
   if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
   if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus.')
@@ -256,15 +252,15 @@ export const LaporanUndoBody = z.object({ studentProfileId: z.uuid(), supervisor
 // Urungkan lulus never reopens a magang, so it takes no dosen
 export const LulusUndoBody = z.object({ studentProfileId: z.uuid() }).strict().openapi('LulusUndoBody')
 
-type UndoRecord = { lulusVia: LulusVia; feePaidAt: Date | null; status: string; roundName: string | null } | undefined
+type UndoRecord = { feePaidAt: Date | null } | undefined
 
 /**
  * Why this Lulus can't be undone, or null: once anything has happened in wisuda, or after it. The first cause found is
  * the one named, with what to do first (G-8).
  */
 async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: string | null, record: UndoRecord): Promise<AppError | null> {
-  const [attended] = await tx.select({ name: graduationRounds.name }).from(graduationResults)
-    .innerJoin(graduationRounds, eq(graduationRounds.id, graduationResults.roundId)).where(eq(graduationResults.studentProfileId, profileId)).limit(1)
+  const [attended] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
+    .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNotNull(graduationRounds.closedAt))).where(eq(wisudaEntries.studentProfileId, profileId)).limit(1)
   if (attended) return new AppError(409, 'UNDO_ATTENDED', `Sudah tercatat di ${attended.name}, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.`)
   // Lanjut program locks this entry too, so the two can't cross
   if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, profileId))).length) {
@@ -272,23 +268,27 @@ async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: str
   }
   if (alumniStatus) return new AppError(409, 'UNDO_ALUMNI', 'Status alumninya sudah diisi. Hapus status alumni dulu, lalu Urungkan lagi.')
   if (record?.feePaidAt) return new AppError(409, 'UNDO_FEE_PAID', 'Biaya wisudanya sudah ditandai dibayar. Hapus tanda bayar dulu, lalu Urungkan lagi.')
-  if (record?.status === 'tidak_ikut') return new AppError(409, 'UNDO_TIDAK_IKUT', `Sedang Tidak ikut di ${record.roundName}. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.`)
+  const [away] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
+    .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNull(graduationRounds.closedAt)))
+    .where(and(eq(wisudaEntries.studentProfileId, profileId), isNotNull(wisudaEntries.tidakIkutReason)))
+  if (away) return new AppError(409, 'UNDO_TIDAK_IKUT', `Sedang Tidak ikut di ${away.name}. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.`)
   return null
 }
 
 /**
- * The Lulus period goes with the wisuda record, when `step` made it (only the latest step is undone, rulings R12 and
- * R15) and nothing depends on them; the period before it is current again
+ * The Lulus period goes with the wisuda record and its entry in the open gelombang, when `step` made it (only the latest
+ * step is undone, rulings R12 and R15) and nothing depends on them; the period before it is current again
  */
 async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia) {
-  // Locked: fee ticks, wisuda actions and closing a gelombang lock this row, not the entry
-  const [record] = await tx.select({ lulusVia: graduationCandidates.lulusVia, feePaidAt: graduationCandidates.feePaidAt, status: graduationCandidates.status, roundName: graduationRounds.name })
-    .from(graduationCandidates).leftJoin(graduationRounds, eq(graduationRounds.id, graduationCandidates.roundId))
-    .where(eq(graduationCandidates.studentProfileId, profileId)).for('update', { of: graduationCandidates })
+  // Locked, as every wisuda action locks it
+  const [record] = await tx.select({ lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
+    .from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)).for('update')
   if (record && record.lulusVia !== step) throw step === 'unggah' ? useUndoLulus() : useUndoLaporan()
   const refused = await lulusUndoRefusal(tx, profileId, alumniStatus, record)
   if (refused) throw refused
-  await tx.delete(graduationCandidates).where(eq(graduationCandidates.studentProfileId, profileId))
+  // Only an open gelombang's entry is left: one in a closed gelombang refused above (UNDO_ATTENDED)
+  await tx.delete(wisudaEntries).where(eq(wisudaEntries.studentProfileId, profileId))
+  await tx.delete(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
   return removeLatestPeriod(tx, profileId)
 }
 

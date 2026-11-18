@@ -21,8 +21,8 @@ import { revokeUserSessions } from '../auth/sessions.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
-import { graduationCandidates, graduationResults, graduationRounds } from '../graduation/schema.ts'
-import { GraduationStatus, WisudaStatus, displayStatus, wisudaStatusOf } from '../graduation/status.ts'
+import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/schema.ts'
+import { WaitingBecause, WisudaWord, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
@@ -91,17 +91,15 @@ export const StudentSummary = z.object({
   hasLaterProgram: z.boolean(),
   // Status alumni, set by hand; null until a Lulus student has one
   alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: z.string().nullable(), workplace: z.string().nullable() }).nullable(),
-  // Where the student is in wisuda; null before Lulus
+  // Where the student is in wisuda (wisuda_status); null before Lulus. roundName: the open gelombang the student is in,
+  // else the latest closed one they were in. lulusVia: the step that made the entry Lulus, so the page offers its own
+  // Urungkan (Urungkan unggah laporan or Urungkan lulus).
   graduation: z.object({
-    roundId: z.string().nullable(),
+    word: WisudaWord,
     roundName: z.string().nullable(),
-    status: GraduationStatus,
-    wisudaStatus: WisudaStatus,
+    waitingBecause: WaitingBecause.nullable(),
     feePaid: z.boolean(),
-    ceremonyAt: z.string().nullable(),
-    reason: z.string().nullable(),
-    // Closed rounds the student ended as Tidak ikut, oldest first
-    skipped: z.array(z.object({ roundName: z.string(), reason: z.string().nullable() })),
+    lulusVia: z.enum(lulusViaEnum.enumValues),
   }).nullable(),
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
@@ -236,12 +234,12 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       placeSince: latestMagang.placeSince,
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
       graduation: {
-        status: graduationCandidates.status,
-        feePaidAt: graduationCandidates.feePaidAt,
-        roundId: graduationCandidates.roundId,
+        word: wisudaStatus.word,
         roundName: graduationRounds.name,
-        ceremonyAt: graduationRounds.ceremonyAt,
-        reason: graduationCandidates.reason,
+        lastRoundName: wisudaStatus.lastRoundName,
+        waitingBecause: wisudaStatus.waitingBecause,
+        feePaidAt: wisudaStatus.feePaidAt,
+        lulusVia: wisudaRecords.lulusVia,
       },
     })
     .from(studentProfiles)
@@ -255,14 +253,14 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
     .leftJoin(supervisorUser, eq(supervisorUser.id, latestMagang.supervisorId))
-    .leftJoin(graduationCandidates, eq(graduationCandidates.studentProfileId, studentProfiles.id))
-    .leftJoin(graduationRounds, eq(graduationRounds.id, graduationCandidates.roundId))
+    .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
+    .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
+    .leftJoin(graduationRounds, eq(graduationRounds.id, wisudaStatus.roundId))
 
-type Skipped = { roundName: string; reason: string | null }
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ...r }: SummaryRow, skipped: Skipped[]): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
@@ -272,17 +270,8 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
-  graduation: g?.status
-    ? {
-        roundId: g.roundId,
-        roundName: g.roundName,
-        status: displayStatus({ ...g, status: g.status }),
-        wisudaStatus: wisudaStatusOf(g.status),
-        feePaid: g.feePaidAt !== null,
-        ceremonyAt: g.ceremonyAt?.toISOString() ?? null,
-        reason: g.reason,
-        skipped,
-      }
+  graduation: g?.word && g.lulusVia
+    ? { word: g.word, roundName: g.roundName ?? g.lastRoundName, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null, lulusVia: g.lulusVia }
     : null,
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
@@ -291,17 +280,8 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
   cohort: cohort?.id ? { id: cohort.id, name: cohortName({ jurusanCode: r.jurusan.code, ...cohort }) } : null,
 })
 
-/** The rows as StudentSummary, with one extra query for every row's skipped rounds */
-export async function summaries(rows: SummaryRow[], tx: DbOrTx = db): Promise<StudentSummary[]> {
-  if (!rows.length) return []
-  const found = await tx
-    .select({ studentProfileId: graduationResults.studentProfileId, roundName: graduationRounds.name, reason: graduationResults.reason })
-    .from(graduationResults)
-    .innerJoin(graduationRounds, eq(graduationRounds.id, graduationResults.roundId))
-    .where(and(inArray(graduationResults.studentProfileId, rows.map((r) => r.id)), eq(graduationResults.outcome, 'tidak_ikut')))
-    .orderBy(asc(graduationRounds.closedAt), asc(graduationRounds.name))
-  return rows.map((r) => view(r, found.filter((f) => f.studentProfileId === r.id).map(({ roundName, reason }) => ({ roundName, reason }))))
-}
+/** The rows as StudentSummary */
+export const summaries = (rows: SummaryRow[]): StudentSummary[] => rows.map(view)
 
 export async function getStudent(id: string): Promise<StudentSummary> {
   const s = await load(id)
@@ -311,7 +291,7 @@ export async function getStudent(id: string): Promise<StudentSummary> {
 
 async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
-  return row && (await summaries([row], tx))[0]
+  return row && view(row)
 }
 
 type StudentFields = {
@@ -562,7 +542,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const newerPeriods = await periodsOf(tx, id)
       const used = newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
         || (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
-        || (await tx.select({ id: graduationCandidates.id }).from(graduationCandidates).where(eq(graduationCandidates.studentProfileId, id)).limit(1)).length
+        || (await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
         // Any magang, ended too: one made by mistake goes first with Batalkan mulai magang
         || (await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
       if (used) throw continueInUse()
