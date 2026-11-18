@@ -39,7 +39,7 @@ Magang and Wisuda were rebuilt on 2026-11-18, so the tasks below were rewritten 
 - Run in a browser on the practice copy on 2026-11-18: tasks 2, 4b, 7 and 8, and the refusal in task 6 (Luluskan on a student who owes biaya kuliah, tried on Wulan Sari, who is already in Menunggu lunas).
 - Not run on the practice copy yet:
   - tasks 4, 5 and the upload in task 6, because Google Drive was unreachable (see above);
-  - tasks 1, 3 and 9 to 12. The rebuild did not touch those screens. They were last clicked through on 2026-11-16, before it.
+  - tasks 1, 3 and 9 to 12, which were not re-run on the practice copy after the rebuild. They were last clicked through on 2026-11-16, before it, and tasks 3 and 12 have changed since (status periods, "Urungkan lanjut program").
 - A screen problem is still possible: that's what the sessions are for.
 
 ## 2. Premortem (60 min, before the sessions)

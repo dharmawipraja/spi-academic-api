@@ -220,7 +220,7 @@ Neither one undoes the database. Migrations only run forward, so the older API r
 
 ## First deploy
 
-This is the only deploy that has no older release to stay compatible with: there is no production data yet. Migrations that need empty tables start with a commented `TRUNCATE` that names what it empties (0049 empties the student data), and none rewrites old data, so there is nothing to check or fix first and no query to run.
+This is the only deploy that has no older release to stay compatible with: there is no production data yet. All the earlier migrations were squashed into one baseline, `0000_baseline.sql`, which only builds an empty database. It empties and rewrites nothing, so there is no query to run first. The trial database on the VPS still holds the old migration history, so wipe it and recreate `academic_prod` (empty) before this deploy.
 
 - Deploy the API first and wait for it to finish, then the web. The web calls routes the API only has from this release.
 - The `migrate` container builds the whole database. If it fails, the API stays down: read the log, see [When an API deploy fails](#when-an-api-deploy-fails). Once something is in production, every migration must keep the previous release working (see `ARCHITECTURE.md`), and a release that needs steps gets its own section here.
