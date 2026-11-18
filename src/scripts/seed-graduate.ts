@@ -36,7 +36,7 @@ export async function seedGraduate(db: DbOrTx, g: {
     }, tx)
     await recordAudit({ actorId: null, action: 'magang.laporan_uploaded', entityType: 'student', entityId: g.profileId, after: { laporanName: g.laporanName, laporanReceivedOn: g.uploadedOn }, ip: null }, tx)
     await tx.insert(graduationCandidates).values({
-      studentProfileId: g.profileId,
+      studentProfileId: g.profileId, lulusVia: 'unggah',
       roundId: g.uploadedOn <= g.round.registrationClosesOn ? g.round.id : null, status: g.status ?? 'calon', feePaidAt: g.feePaidAt ?? null,
     })
     await addPeriod(tx, g.profileId, { status: 'lulus', startedOn: g.uploadedOn, magangId })

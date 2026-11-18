@@ -141,9 +141,10 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
       [5, 'luluskan', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/luluskan', { target: { ids } }) }],
-      // Mostly a Lulus or In house student, so every way back (Training with the magang reopened, In house, Menunggu lunas) is reached
+      // Mostly a Lulus or In house student, so every way back (Training with the magang reopened, In house, Menunggu lunas) is
+      // reached; now and then with a replacement dosen for a magang that reopens under one switched off
       [3, 'urungkan-laporan', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus' || x.status === 'in_house') : all); if (!s) return
-        return post('/api/magang/laporan/undo', { studentProfileId: s.id }) }],
+        return post('/api/magang/laporan/undo', { studentProfileId: s.id, ...(r() < 0.3 ? { supervisorId: pick([dosen1, dosen2])!.id } : {}) }) }],
       [3, 'urungkan-lulus', async () => { const all = await students(); const s = pick(r() < 0.8 ? all.filter((x) => x.status === 'lulus') : all); if (!s) return
         return post('/api/magang/lulus/undo', { studentProfileId: s.id }) }],
       [5, 'open-round', async () => post('/api/graduation-rounds', { name: `G${seed}-${++n}`, registrationClosesOn: r() < 0.6 ? '2099-03-31' : '2020-03-31', paymentInstructions: 'Transfer', ceremonyAt: pick([null, PAST, FUTURE]), location: null })],

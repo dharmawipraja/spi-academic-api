@@ -8,7 +8,7 @@ import { actorOf } from '../../lib/request.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { BulkTarget } from '../students/bulk.ts'
-import { LaporanPreview, LaporanResult, LaporanUndoBody, luluskan, previewLaporan, undoLaporan, undoLulus, uploadLaporan } from './laporan.ts'
+import { LaporanPreview, LaporanResult, LaporanUndoBody, LuluskanResult, LulusUndoBody, luluskan, previewLaporan, undoLaporan, undoLulus, uploadLaporan } from './laporan.ts'
 import { MagangBulkResult, changeSupervisor, fixMagang, fixMagangPlace, moveMagang, returnMagang, startMagang, undoMagangStep } from './service.ts'
 import { MagangUndoStep } from './state.ts'
 
@@ -123,7 +123,7 @@ const luluskanRoute = createRoute({
   path: '/luluskan',
   request: { body: { content: json(MagangLuluskanBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE)' },
+    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
     ...authErrors,
     422: errors('Data tidak valid'),
   },
@@ -135,11 +135,11 @@ const laporanUndoRoute = createRoute({
   path: '/laporan/undo',
   request: { body: { content: json(LaporanUndoBody), required: true } },
   responses: {
-    204: { description: 'Urungkan unggah laporan: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai)' },
+    204: { description: 'Urungkan unggah laporan, selama unggahan itu langkah terakhirnya: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai), di bawah supervisorId bila dosen pembimbingnya sudah tidak aktif' },
     ...authErrors,
-    400: errors('Dosen pembimbing magang yang dibuka lagi sudah tidak aktif (NOT_A_LECTURER)'),
+    400: errors('Dosen pembimbing pengganti bukan dosen aktif (NOT_A_LECTURER)'),
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; langkah terakhirnya lain (LANGKAH_BERUBAH); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)'),
+    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; Lulus ini dari Luluskan (USE_URUNGKAN_LULUS); langkah terakhirnya lain (LANGKAH_BERUBAH); dosen pembimbingnya tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -148,12 +148,12 @@ const lulusUndoRoute = createRoute({
   ...common,
   method: 'post',
   path: '/lulus/undo',
-  request: { body: { content: json(LaporanUndoBody), required: true } },
+  request: { body: { content: json(LulusUndoBody), required: true } },
   responses: {
     204: { description: 'Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dibuat unggah laporan (USE_URUNGKAN_LAPORAN)'),
+    409: errors('Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN)'),
     422: errors('Data tidak valid'),
   },
 })

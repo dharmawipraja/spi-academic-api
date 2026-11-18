@@ -153,7 +153,7 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
   }
 }, TIMEOUT)
 
-test(`Luluskan and Urungkan unggah laporan on one student waiting for lunas undo the upload either way, and leave no Lulus without its laporan (x${N})`, async () => {
+test(`Luluskan and Urungkan unggah laporan on one student waiting for lunas: whichever goes first, the other refuses or skips (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
@@ -162,16 +162,26 @@ test(`Luluskan and Urungkan unggah laporan on one student waiting for lunas undo
     const s = await makeStudent({ nim: `26FBS4${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', totalFee: 1000, outstandingBalance: 500, ...placed })
     expect(await (await upload(one, s.profileId)).json()).toMatchObject({ outcome: 'belum_lunas' })
     await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
-    const [lulus, undo] = await Promise.all([
-      call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } }),
-      after(i, () => call(app, 'POST', '/api/magang/laporan/undo', { cookie: two, json: { studentProfileId: s.profileId } })),
-    ])
-    // Luluskan first: the undo takes the Lulus and the laporan back; the undo first: Luluskan skips a student with no laporan
-    expect([lulus.status, undo.status], `${await lulus.clone().text()} ${await undo.clone().text()}`).toEqual([200, 204])
-    // Either way the upload is undone: Training again, the magang running, no laporan and no wisuda record
-    expect(await count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
-      where p.student_profile_id = ${s.profileId} and p.status = 'training' and m.ended_as is null and m.laporan_drive_id is null`)).toBe(1)
-    expect(await count(sql`select 1 from graduation_candidates where student_profile_id = ${s.profileId}`)).toBe(0)
+    const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
+    const undoIt = () => call(app, 'POST', '/api/magang/laporan/undo', { cookie: two, json: { studentProfileId: s.profileId } })
+    // Odd rounds hold Luluskan back, even rounds the undo, so each gets to lock the student first
+    const [lulus, undo] = await Promise.all(i % 2 ? [after(i, press), undoIt()] : [press(), after(i, undoIt)])
+    const answers = `${await lulus.clone().text()} ${await undo.clone().text()}`
+    expect(lulus.status, answers).toBe(200)
+    const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
+    if (changed === 1) {
+      // Luluskan first: Lulus is now the latest step, so the laporan's Urungkan refuses and names Urungkan lulus
+      expect([undo.status, (await undo.json()).error.code], answers).toEqual([409, 'USE_URUNGKAN_LULUS'])
+      expect(await count(sql`select 1 from current_periods p join latest_magang m on m.student_profile_id = p.student_profile_id
+        join graduation_candidates c on c.student_profile_id = p.student_profile_id
+        where p.student_profile_id = ${s.profileId} and p.status = 'lulus' and m.laporan_drive_id is not null and c.lulus_via = 'luluskan'`), answers).toBe(1)
+    } else {
+      // The undo first: Training again with the magang running and no laporan, so Luluskan skips them
+      expect([undo.status, skipped.map((x) => x.reason)], answers).toEqual([204, ['LAPORAN_BELUM_ADA']])
+      expect(await count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
+        where p.student_profile_id = ${s.profileId} and p.status = 'training' and m.ended_as is null and m.laporan_drive_id is null`), answers).toBe(1)
+      expect(await count(sql`select 1 from graduation_candidates where student_profile_id = ${s.profileId}`)).toBe(0)
+    }
     expect(await broken()).toEqual([])
   }
 }, TIMEOUT)

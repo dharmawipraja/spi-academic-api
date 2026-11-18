@@ -9,6 +9,11 @@ export type CandidateState = (typeof candidateStateEnum.enumValues)[number]
 
 export const roundOutcomeEnum = pgEnum('graduation_outcome', ['sudah_diwisuda', 'tidak_ikut'])
 
+// The step that made the entry Lulus (ruling R15): the laporan upload, when biaya kuliah was already lunas, or a later
+// Luluskan. Each Urungkan undoes only its own step.
+export const lulusViaEnum = pgEnum('lulus_via', ['unggah', 'luluskan'])
+export type LulusVia = (typeof lulusViaEnum.enumValues)[number]
+
 // A wisuda round (gelombang). One is open at a time; the date and location stay empty (TBA) until staff know them.
 export const graduationRounds = pgTable('graduation_rounds', {
   id: uuid().primaryKey().defaultRandom(),
@@ -31,6 +36,7 @@ export const graduationRounds = pgTable('graduation_rounds', {
 export const graduationCandidates = pgTable('graduation_candidates', {
   id: uuid().primaryKey().defaultRandom(),
   studentProfileId: uuid().notNull().unique().references(() => studentProfiles.id, { onDelete: 'restrict' }),
+  lulusVia: lulusViaEnum().notNull(),
   feePaidAt: timestamp({ withTimezone: true }),
   feePaidById: uuid().references(() => users.id, { onDelete: 'set null' }),
   // Null: waiting for the next round (calon), or taken out of wisuda (dikeluarkan)

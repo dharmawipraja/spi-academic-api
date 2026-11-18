@@ -1588,17 +1588,10 @@
             "properties": {
               "needsReturnDate": {
                 "type": "boolean"
-              },
-              "kasirSyncedAt": {
-                "type": [
-                  "string",
-                  "null"
-                ]
               }
             },
             "required": [
-              "needsReturnDate",
-              "kasirSyncedAt"
+              "needsReturnDate"
             ]
           }
         ]
@@ -1629,37 +1622,40 @@
               "integer",
               "null"
             ]
+          },
+          "kasirSyncedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "outcome",
           "roundName",
-          "sisa"
+          "sisa",
+          "kasirSyncedAt"
         ]
       },
-      "MagangBulkResult": {
-        "type": "object",
-        "properties": {
-          "changed": {
-            "type": "integer"
+      "LuluskanResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MagangBulkResult"
           },
-          "changedIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "skipped": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Skip"
-            }
+          {
+            "type": "object",
+            "properties": {
+              "kasirSyncedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kasirSyncedAt"
+            ]
           }
-        },
-        "required": [
-          "changed",
-          "changedIds",
-          "skipped"
         ]
       },
       "Skip": {
@@ -1687,6 +1683,31 @@
           "name",
           "reason",
           "message"
+        ]
+      },
+      "MagangBulkResult": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "changedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skip"
+            }
+          }
+        },
+        "required": [
+          "changed",
+          "changedIds",
+          "skipped"
         ]
       },
       "MagangLuluskanBody": {
@@ -1890,6 +1911,23 @@
         ]
       },
       "LaporanUndoBody": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "supervisorId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "studentProfileId"
+        ],
+        "additionalProperties": false
+      },
+      "LulusUndoBody": {
         "type": "object",
         "properties": {
           "studentProfileId": {
@@ -9231,11 +9269,11 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE)",
+            "description": "Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MagangBulkResult"
+                  "$ref": "#/components/schemas/LuluskanResult"
                 }
               }
             }
@@ -9305,10 +9343,10 @@
         },
         "responses": {
           "204": {
-            "description": "Urungkan unggah laporan: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai)"
+            "description": "Urungkan unggah laporan, selama unggahan itu langkah terakhirnya: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai), di bawah supervisorId bila dosen pembimbingnya sudah tidak aktif"
           },
           "400": {
-            "description": "Dosen pembimbing magang yang dibuka lagi sudah tidak aktif (NOT_A_LECTURER)",
+            "description": "Dosen pembimbing pengganti bukan dosen aktif (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9348,7 +9386,7 @@
             }
           },
           "409": {
-            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; langkah terakhirnya lain (LANGKAH_BERUBAH); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)",
+            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; Lulus ini dari Luluskan (USE_URUNGKAN_LULUS); langkah terakhirnya lain (LANGKAH_BERUBAH); dosen pembimbingnya tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9385,7 +9423,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LaporanUndoBody"
+                "$ref": "#/components/schemas/LulusUndoBody"
               }
             }
           }
@@ -9435,7 +9473,7 @@
             }
           },
           "409": {
-            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dibuat unggah laporan (USE_URUNGKAN_LAPORAN)",
+            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); atau Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN)",
             "content": {
               "application/json": {
                 "schema": {

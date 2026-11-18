@@ -26,8 +26,8 @@ export type State =
   // the laporan); menunggu_lunas_paid: as menunggu_lunas, then kasir shows lunas, with a gelombang open; diluluskan:
   // menunggu_lunas_paid, then Luluskan; diluluskan_paid: diluluskan, then the wisuda fee ticked; lulus_dosen_off: lulus_bisa,
   // then Admin Sistem switched the dosen pembimbing off; lulus_d2_studying: lulus_bisa, and the student has since started an
-  // In house D2 entry (not through Lanjut program)
-  | 'menunggu_lunas' | 'menunggu_lunas_paid' | 'diluluskan' | 'diluluskan_paid' | 'lulus_dosen_off' | 'lulus_d2_studying'
+  // In house D2 entry (not through Lanjut program); menunggu_lunas_after_cuti: menunggu_lunas, then Cuti and back to In house
+  | 'menunggu_lunas' | 'menunggu_lunas_paid' | 'diluluskan' | 'diluluskan_paid' | 'lulus_dosen_off' | 'lulus_d2_studying' | 'menunggu_lunas_after_cuti'
   | 'lulus_bisa' | 'lulus_bisa_paid' | 'lulus_wisuda' | 'lulus_tidak_ikut' | 'lulus_keluar_wisuda' | 'lulus_landbase'
   | 'round_future_ceremony' | 'round_calon_left' | 'round_ready' | 'round_with_tidak_ikut' | 'lulus_closed_round'
   | 'lulus_paid_tuition_unpaid' | 'round_ready_tuition_unpaid'
@@ -45,7 +45,7 @@ export type Action =
   | { do: 'sejak' }
   | { do: 'mulai_magang'; since?: string } | { do: 'kembali_magang'; on?: 'before_move' } | { do: 'pindah_tempat'; on?: 'before_start' } | { do: 'ganti_pembimbing'; same?: true } | { do: 'pindah_by_dosen'; whose: 'own' | 'other' }
   // returnedOn: Tanggal kembali, for a Training student
-  | { do: 'upload'; returnedOn?: string } | { do: 'luluskan' } | { do: 'urungkan_laporan' } | { do: 'urungkan_lulus' }
+  | { do: 'upload'; returnedOn?: string } | { do: 'luluskan' } | { do: 'urungkan_laporan'; replacement?: true } | { do: 'urungkan_lulus' }
   // replacement: an active dosen to take over a magang the undo reopens
   | { do: 'urungkan_magang'; step: 'mulai' | 'pindah' | 'kembali' | 'berhenti'; replacement?: true }
   // Perbaiki on the status card: the current period's day, moved to today
@@ -168,7 +168,11 @@ export const ROWS: Row[] = [
   { situasi: 'In house', aksi: 'Urungkan lulus (layar yang belum diperbarui)', oleh: STAF, hasil: 'Ditolak: langkah terakhirnya sudah berubah', source: 'V2§5.2', state: 'in_house', action: { do: 'urungkan_lulus' }, allowed: false, answer: 'LANGKAH_BERUBAH' },
   { situasi: 'Menunggu laporan (belum ada laporan)', aksi: 'Urungkan unggah laporan (layar yang belum diperbarui)', oleh: STAF, hasil: 'Ditolak: langkah terakhirnya sudah berubah', source: 'V2§5.2', state: 'returned', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'LANGKAH_BERUBAH' },
   { situasi: 'Lulus lewat Luluskan, biaya wisuda sudah dicentang', aksi: 'Urungkan lulus', oleh: STAF, hasil: 'Ditolak: hapus tanda bayar dulu', source: 'V2§5.2 (G-8)', state: 'diluluskan_paid', action: { do: 'urungkan_lulus' }, allowed: false, answer: 'UNDO_FEE_PAID' },
-  { situasi: 'Lulus dari Training, lalu dosen pembimbingnya dinonaktifkan', aksi: 'Urungkan unggah laporan', oleh: STAF, hasil: 'Ditolak dengan nama dosennya: magangnya tidak dibuka lagi di bawah dosen yang tidak aktif; Admin Sistem mengaktifkannya lagi dulu', source: 'V2§5.2, ruling R15', state: 'lulus_dosen_off', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'NOT_A_LECTURER' },
+  { situasi: 'Lulus dari Training, lalu dosen pembimbingnya dinonaktifkan', aksi: 'Urungkan unggah laporan tanpa dosen pembimbing pengganti', oleh: STAF, hasil: 'Ditolak dengan nama dosennya: magangnya tidak dibuka lagi di bawah dosen yang tidak aktif; pilih dosen pembimbing pengganti', source: 'V2§5.2 (M-11)', state: 'lulus_dosen_off', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'PEMBIMBING_TIDAK_AKTIF' },
+  { situasi: 'Lulus dari Training, lalu dosen pembimbingnya dinonaktifkan', aksi: 'Urungkan unggah laporan dengan dosen pembimbing pengganti', oleh: STAF, hasil: 'Kembali Training sejak Mulai magang; magangnya berjalan lagi di bawah dosen pengganti; laporan ke tempat sampah Drive', source: 'V2§5.2 (M-11)', state: 'lulus_dosen_off', action: { do: 'urungkan_laporan', replacement: true }, allowed: true, to: { study: 'training', wisuda: null, magang: 'ongoing:Hotel A', dosen: 'Dosen Lain', laporan: false } },
+  { situasi: 'Lulus lewat Luluskan', aksi: 'Urungkan unggah laporan', oleh: STAF, hasil: 'Ditolak: langkah terakhirnya Luluskan; urungkan lulus dulu, lalu urungkan laporannya', source: 'V2§5.2 (rulings R12, R15)', state: 'diluluskan', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'USE_URUNGKAN_LULUS' },
+  { situasi: 'Lulus setelah kembali dari tempat magang (In house), lewat unggah laporan', aksi: 'Urungkan lulus', oleh: STAF, hasil: 'Ditolak: Lulus ini tercatat bersama unggah laporan; pakai Urungkan unggah laporan', source: 'V2§5.2 (rulings R12, R15)', state: 'lulus_from_returned', action: { do: 'urungkan_lulus' }, allowed: false, answer: 'USE_URUNGKAN_LAPORAN' },
+  { situasi: 'Menunggu lunas, lalu Cuti dan kembali In house', aksi: 'Urungkan unggah laporan', oleh: STAF, hasil: 'Ditolak: langkah terakhirnya sudah bukan unggah laporan', source: 'V2§5.2 (ruling R12)', state: 'menunggu_lunas_after_cuti', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'LANGKAH_BERUBAH' },
   { situasi: 'Lulus dari Training, lalu data D2 mahasiswa itu dibuat dan berstatus In house', aksi: 'Urungkan unggah laporan', oleh: STAF, hasil: 'Ditolak: satu orang hanya studi di satu program', source: 'V2§5.2, L15', state: 'lulus_d2_studying', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'ANOTHER_PROFILE_ACTIVE' },
   { situasi: 'Lulus, biaya wisuda sudah dicentang', aksi: 'Urungkan unggah laporan', oleh: STAF, hasil: 'Ditolak: hapus tanda bayar dulu', source: 'V2§5.2 (G-8)', state: 'lulus_bisa_paid', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'UNDO_FEE_PAID' },
   { situasi: 'Lulus, Wisuda (biaya wisuda sudah dicentang)', aksi: 'Urungkan unggah laporan', oleh: STAF, hasil: 'Ditolak: hapus tanda bayar dulu', source: 'V2§5.2 (G-8)', state: 'lulus_wisuda', action: { do: 'urungkan_laporan' }, allowed: false, answer: 'UNDO_FEE_PAID' },

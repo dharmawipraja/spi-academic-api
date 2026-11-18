@@ -81,6 +81,9 @@ async function build(state: State): Promise<Ctx> {
     ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
   }
   if (state.startsWith('diluluskan')) await ok(call(app, 'POST', '/api/magang/luluskan', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'luluskan')
+  if (state === 'menunggu_lunas_after_cuti') {
+    for (const json of [{ status: 'cuti', statusReason: 'Sakit' }, { status: 'in_house' }]) await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json }), 'cuti, lalu in house')
+  }
   if (state === 'diluluskan_paid') {
     const [record] = await q(sql`select id from graduation_candidates where student_profile_id = ${s.profileId}`)
     await ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action: 'tandai_bayar', ids: [record.id] } }), 'tandai bayar')
@@ -165,7 +168,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     }
     case 'upload': return upload(c.staf, c.profileId, a.returnedOn)
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
-    case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId })
+    case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
     case 'urungkan_lulus': return post('/api/magang/lulus/undo', { studentProfileId: c.profileId })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [c.candidateId], ...(a.action === 'tidak_ikut' ? { reason: 'Kerja' } : {}) })
     case 'keluarkan': return post(`/api/graduation-candidates/${c.candidateId}/remove`, { reason: 'Salah unggah' })
