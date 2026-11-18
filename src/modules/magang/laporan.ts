@@ -7,7 +7,7 @@ import { getDrive } from '../../lib/google-drive.ts'
 import { logger } from '../../lib/logger.ts'
 import { skipOf } from '../../lib/skip.ts'
 import type { Named, Skip } from '../../lib/skip.ts'
-import { witaDate } from '../../lib/time.ts'
+import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
@@ -56,6 +56,14 @@ const magangRequired = (message = 'Mahasiswa ini belum magang, atau magangnya be
 const stepChanged = () => new AppError(409, 'LANGKAH_BERUBAH', 'Langkah terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.')
 const useUndoLaporan = () => new AppError(409, 'USE_URUNGKAN_LAPORAN', 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.')
 const useUndoLulus = () => new AppError(409, 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.')
+// A status step after the laporan: Naik program can be undone first; any other is a later step, so the laporan stays
+const laterThanLaporan = (p: Period) => p.status === 'naik_program'
+  ? new AppError(409, 'LANGKAH_BERUBAH', `Sudah Naik program${p.startedOn ? ` sejak ${formatTanggal(p.startedOn)}` : ''}. Urungkan lanjut program dulu, lalu urungkan laporannya.`)
+  : new AppError(409, 'LANGKAH_BERUBAH', `Statusnya ${STUDENT_STATUS_LABELS[p.status]}${p.startedOn ? ` sejak ${formatTanggal(p.startedOn)}` : ''}, setelah laporan ini diterima, jadi unggahannya tidak bisa diurungkan. Bila filenya salah, unggah yang benar${p.status === 'in_house' ? '' : ' setelah ia kembali In house'} untuk menggantinya.`)
+// Tanggal kembali is the Training student's Kembali; anyone else's is recorded already, or never was
+const returnedOnRefused = (endedOn: string | null | undefined) => new AppError(400, 'TANGGAL_KEMBALI_BUKAN_TRAINING', endedOn
+  ? `Kembali dari tempat magangnya sudah tercatat ${formatTanggal(endedOn)}. Kosongkan Tanggal kembali, lalu unggah lagi.`
+  : 'Tanggal kembali hanya untuk mahasiswa Training. Kosongkan Tanggal kembali, lalu unggah lagi.')
 const syncedAt = () => kasirSyncedAt()?.toISOString() ?? null
 
 /** The entry as the laporan rules read it: its current period, payment and latest magang with its current place */
@@ -91,6 +99,7 @@ function planOf(l: Look, today: string, returnedOn?: string): Plan {
   const { status } = l.period
   if (status === 'lulus') {
     if (!l.latest?.laporanDriveId) throw notStudying(status)
+    if (returnedOn !== undefined) throw returnedOnRefused(l.latest.endedOn)
     return { kind: 'ganti_file' }
   }
   if (status !== 'training' && status !== 'in_house') throw notStudying(status)
@@ -100,6 +109,8 @@ function planOf(l: Look, today: string, returnedOn?: string): Plan {
     on = returnedOn ?? today
     if (l.place?.startedOn && on < l.place.startedOn) throw beforePlaceStart({ name: l.place.name, startedOn: l.place.startedOn }, 'sekarang')
   } else if (l.latest?.endedAs !== 'kembali') throw magangRequired()
+  // Refused, not dropped: the day staff typed would otherwise be ignored without a word
+  else if (returnedOn !== undefined) throw returnedOnRefused(l.latest.endedOn)
   const lunas = tuitionLunas(l)
   return { kind: 'laporan', returnedOn: on, receivedOn: l.latest?.laporanReceivedOn ?? today, lunas, sisa: lunas ? null : l.outstandingBalance }
 }
@@ -200,8 +211,8 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
 function luluskanSkip(r: Named, l: Look): Skip | null {
   const { status } = l.period
   if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
-  if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus.')
-  if (status === 'naik_program') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Naik program, jadi tidak diluluskan di program ini.')
+  if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Menunggu lunas.')
+  if (status === 'naik_program') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Naik program, jadi tidak diluluskan di program ini. Luluskan di data programnya yang baru.')
   if (isAway(status)) return skipOf(r, 'BUKAN_IN_HOUSE', `Statusnya ${STUDENT_STATUS_LABELS[status]}. Ubah statusnya ke In house dulu, lalu luluskan.`)
   if (l.latest?.endedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
   if (!l.latest.laporanDriveId) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
@@ -333,7 +344,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       let removed: Period | undefined
       let current = look.period
       if (current.status === 'lulus') ({ removed, current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah'))
-      else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw stepChanged()
+      else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too
       if (m.endedByLaporan && current.status === 'in_house') {
         if (current.magangId !== m.id) throw stepChanged()

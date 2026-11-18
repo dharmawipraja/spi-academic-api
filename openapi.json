@@ -2619,6 +2619,12 @@
           "waitingBecause": {
             "$ref": "#/components/schemas/WaitingBecause"
           },
+          "lastRoundName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "round": {
             "type": [
               "object",
@@ -2669,6 +2675,7 @@
           "word",
           "reason",
           "waitingBecause",
+          "lastRoundName",
           "round",
           "feePaidOn"
         ]
@@ -3043,6 +3050,24 @@
                 "items": {
                   "$ref": "#/components/schemas/FacetCount"
                 }
+              },
+              "partner": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "kelas": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
+              "angkatan": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
               }
             },
             "required": [
@@ -3056,7 +3081,10 @@
               "wisuda",
               "alumni",
               "origin",
-              "magang"
+              "magang",
+              "partner",
+              "kelas",
+              "angkatan"
             ]
           }
         },
@@ -3517,12 +3545,19 @@
           },
           "changing": {
             "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skip"
+            }
           }
         },
         "required": [
           "total",
           "byStatus",
-          "changing"
+          "changing",
+          "skipped"
         ]
       },
       "BulkStatusPreviewBody": {
@@ -3570,6 +3605,15 @@
               "cuti",
               "keluar"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
           }
         },
         "required": [
@@ -3604,26 +3648,66 @@
         ]
       },
       "BulkStatusBody": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/BulkStatusPreviewBody"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "reason": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 300
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 2000
+                  }
+                },
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false
               },
-              "since": {
-                "type": "string",
-                "format": "date"
+              {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "$ref": "#/components/schemas/StudentFilter"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
               }
-            },
-            "additionalProperties": false
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "in_house",
+              "training",
+              "cuti",
+              "keluar"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
           }
-        ]
+        },
+        "required": [
+          "target",
+          "status"
+        ],
+        "additionalProperties": false
       },
       "AlumniStatusResult": {
         "type": "object",
@@ -5685,7 +5769,7 @@
             }
           },
           "400": {
-            "description": "Pengguna ini bukan dosen aktif",
+            "description": "Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8021,7 +8105,7 @@
         },
         "responses": {
           "200": {
-            "description": "Urungkan tindakan wisuda: yang dikembalikan, dan yang dilewati karena datanya sudah berubah sejak itu",
+            "description": "Urungkan tindakan wisuda: yang dikembalikan (changed dan changedIds menghitung mahasiswa, masing-masing sekali), dan yang dilewati karena datanya sudah berubah sejak itu (id: id data wisudanya)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8052,6 +8136,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ada id yang bukan langkah wisuda (LANGKAH_TIDAK_DITEMUKAN); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {
@@ -9525,7 +9619,8 @@
                 "required": [
                   "studentProfileId",
                   "file"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -9542,7 +9637,7 @@
             }
           },
           "400": {
-            "description": "Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START)",
+            "description": "Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START), atau diisi untuk mahasiswa yang bukan Training (TANGGAL_KEMBALI_BUKAN_TRAINING)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11757,20 +11852,6 @@
                       "null"
                     ],
                     "format": "uuid"
-                  },
-                  "ojtPartnerId": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "uuid"
-                  },
-                  "supervisorId": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "uuid"
                   }
                 },
                 "required": [
@@ -11800,7 +11881,7 @@
             }
           },
           "400": {
-            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), tempat OJT atau dosen pembimbing untuk status selain Training (PLACEMENT_NOT_TRAINING: diatur lewat Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
+            "description": "Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11830,7 +11911,7 @@
             }
           },
           "404": {
-            "description": "Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan",
+            "description": "Jurusan atau kelas tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -12148,7 +12229,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter",
+            "description": "Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter. Dengan satu daftar Magang (magang berisi satu nilai), isinya kolom daftar itu dan namanya magang-<daftar>.xlsx",
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
@@ -12213,7 +12294,7 @@
         },
         "responses": {
           "200": {
-            "description": "Berapa mahasiswa yang akan berubah, per status sekarang; yang Training tidak dihitung bila tujuannya In house (dilewati, SEDANG_MAGANG)",
+            "description": "Apa yang dilakukan Ubah status massal dengan isian yang sama: berapa mahasiswa per status sekarang, berapa yang akan berubah (changing), dan siapa yang dilewati beserta alasannya (skipped), sama dengan hasilnya nanti",
             "content": {
               "application/json": {
                 "schema": {

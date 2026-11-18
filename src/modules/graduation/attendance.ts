@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { Reason } from '../../lib/fields.ts'
-import { witaDate } from '../../lib/time.ts'
+import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
@@ -62,7 +62,7 @@ export type AttendanceSheet = z.infer<typeof AttendanceSheet>
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length
 // The wisuda record ids staff marked Hadir
-export const CloseBody = z.object({ hadir: z.array(z.uuid()).max(2000).refine(unique, 'Id tidak boleh ganda') }).strict().openapi('RoundCloseBody')
+export const CloseBody = z.object({ hadir: z.array(z.uuid()).max(2000).refine(unique, 'Mahasiswa yang sama ditandai hadir dua kali.') }).strict().openapi('RoundCloseBody')
 
 // menunggu: everyone who waits for the next gelombang (Tidak hadir and Tidak ikut). alumni and alumniBatal as on the sheet.
 export const CloseResult = z.object({
@@ -165,7 +165,9 @@ export async function closeRound(id: string, body: z.infer<typeof CloseBody>, ac
     if (round.closedAt) throw new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup. Hasilnya diubah satu per satu lewat Koreksi kehadiran.')
     // Before the ceremony nobody can have come
     if (!round.ceremonyAt || round.ceremonyAt.getTime() > now.getTime()) {
-      throw new AppError(409, 'CEREMONY_NOT_PASSED', round.ceremonyAt ? 'Gelombang baru bisa ditutup setelah upacara wisuda berlangsung' : 'Isi dulu tanggal upacara wisuda. Gelombang baru bisa ditutup setelah upacaranya berlangsung.')
+      throw new AppError(409, 'CEREMONY_NOT_PASSED', round.ceremonyAt
+        ? `Upacara wisuda ${round.name} pada ${formatTanggal(witaDate(round.ceremonyAt))}. Catat kehadiran dan tutup setelah upacaranya berlangsung.`
+        : 'Isi dulu tanggal upacara wisuda. Gelombang baru bisa ditutup setelah upacaranya berlangsung.')
     }
     const rows = await inRound(tx, id)
     const terdaftar = new Set(rows.filter((r) => r.word === 'terdaftar').map((r) => r.id))
@@ -229,7 +231,7 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     if (!round) throw roundNotFound()
     if (!round.closedAt) throw new AppError(409, 'ROUND_NOT_CLOSED', `${round.name} belum ditutup. Kehadirannya dicatat lewat Catat kehadiran dan tutup.`)
     const [later] = await tx.select({ name: graduationRounds.name }).from(graduationRounds).where(gt(graduationRounds.closedAt, round.closedAt)).orderBy(asc(graduationRounds.closedAt)).limit(1)
-    if (later) throw new AppError(409, 'LATER_ROUND_CLOSED', `${later.name} sudah ditutup setelah ${round.name}, jadi kehadiran di ${round.name} tidak bisa dikoreksi lagi.`)
+    if (later) throw new AppError(409, 'LATER_ROUND_CLOSED', `${later.name} sudah ditutup setelah ${round.name}, jadi kehadiran di ${round.name} tidak bisa dikoreksi lagi. Bila tetap perlu diubah, minta Admin Sistem memeriksanya.`)
     // Locked as every wisuda action locks it, then read
     const [record] = await tx.select({ id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(eq(wisudaRecords.id, body.id)).for('update')
     const [entry] = record ? await tx.select().from(wisudaEntries).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId))) : []
@@ -244,7 +246,10 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     const from = entry.outcome!
     const to: Outcome = body.hadir ? 'hadir' : 'tidak_hadir'
     if (from === to) throw new AppError(400, 'FIX_NOT_ALLOWED', `Kehadirannya sudah tercatat ${OUTCOME_WORDS[to]} di ${round.name}. Tidak ada yang diubah.`)
-    if (from === 'tidak_ikut' && (to !== 'hadir' || entry.tidakIkutReason !== BELUM_LUNAS_REASON)) {
+    if (from === 'tidak_ikut' && entry.tidakIkutReason === BELUM_LUNAS_REASON && to !== 'hadir') {
+      throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${BELUM_LUNAS_REASON}) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah kasir mencatat lunas.`)
+    }
+    if (from === 'tidak_ikut' && entry.tidakIkutReason !== BELUM_LUNAS_REASON) {
       throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}, jadi kehadirannya tidak bisa dikoreksi. Hanya Tidak ikut karena biaya kuliah belum lunas yang bisa menjadi Hadir.`)
     }
     const at = new Date()
@@ -258,7 +263,8 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
       if (!state.feePaidAt) throw new AppError(400, 'BELUM_BAYAR', 'Biaya wisudanya tidak lagi ditandai dibayar. Tandai sudah bayar dulu (di gelombang yang dibuka), lalu koreksi kehadirannya.')
       if (from === 'tidak_ikut' && !state.lunas) {
         const sisa = state.totalFee === null || state.outstandingBalance === null ? 'Total bayar belum diisi di kasir' : `sisa ${rupiah(state.outstandingBalance)}`
-        throw new AppError(400, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Koreksi menjadi Hadir setelah kasir mencatat lunas.`)
+        // With the time kasir's figures last came in, as every answer decided on them (Review Focus 3)
+        throw new AppError(400, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Koreksi menjadi Hadir setelah kasir mencatat lunas.`, { kasirSyncedAt: syncedAt() })
       }
       // Sudah diwisuda: out of the open gelombang it joined meanwhile
       if (state.openRoundId) {

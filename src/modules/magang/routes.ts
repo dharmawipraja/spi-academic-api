@@ -41,7 +41,7 @@ export const MagangMoveBody = z.object({
 
 export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).strict().openapi('MagangSupervisorBody')
 
-const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
+const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Mahasiswa yang sama dipilih dua kali.')
 
 // A dosen moves their own students only: ids of anyone else are dropped without a word
 export const SupervisedMoveBody = z.object({
@@ -77,9 +77,9 @@ export const MagangLuluskanBody = z.object({ target: BulkTarget }).strict().open
 const LaporanForm = z.object({
   studentProfileId: z.uuid(),
   file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }),
-  // Tanggal kembali, for a Training student only: the day the magang ends as Kembali; today when left out
+  // Tanggal kembali, for a Training student only (refused for anyone else): the day the magang ends as Kembali; today when left out
   returnedOn: StatusSince.optional(),
-})
+}).strict()
 
 const common = { tags: ['magang'], security, middleware: allow('staf_akademik') }
 
@@ -106,7 +106,7 @@ const laporanRoute = createRoute({
   responses: {
     200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Training sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
     ...authErrors,
-    400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START)'),
+    400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START), atau diisi untuk mahasiswa yang bukan Training (TANGGAL_KEMBALI_BUKAN_TRAINING)'),
     404: errors('Mahasiswa tidak ditemukan'),
     409: errors('Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)'),
     413: errors('File lebih dari 10 MB'),

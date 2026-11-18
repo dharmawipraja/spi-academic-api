@@ -2,6 +2,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
 import { Reason } from '../../lib/fields.ts'
 import { Skip, skipOf } from '../../lib/skip.ts'
 import type { Actor } from '../../types.ts'
@@ -15,7 +16,7 @@ import { currentRound, lockRounds } from './rounds.ts'
 import { wisudaEntries, wisudaRecords, wisudaStatus } from './schema.ts'
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length
-const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Id tidak boleh ganda')
+const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Mahasiswa yang sama dipilih dua kali.')
 export { Reason }
 
 // The wisuda actions (spec 2026-11-18 §6.3), on wisuda record ids: Tandai sudah bayar, Hapus tanda bayar, Tidak ikut,
@@ -37,7 +38,7 @@ export const ActionResult = z.object({
 }).openapi('CandidateActionResult')
 export type ActionResult = z.infer<typeof ActionResult>
 
-export const UndoBody = z.object({ auditIds: z.array(z.string().regex(/^\d{1,15}$/)).min(1).max(500).refine(unique, 'Id tidak boleh ganda') }).strict().openapi('CandidateUndoBody')
+export const UndoBody = z.object({ auditIds: z.array(z.string().regex(/^\d{1,15}$/)).min(1).max(500).refine(unique, 'Langkah yang sama dikirim dua kali.') }).strict().openapi('CandidateUndoBody')
 
 // What the actions change: the record's facts and its entry in the open gelombang (roundId null: none). Moments are ISO
 // strings, as the audit row keeps them, and always come from a JavaScript Date, so putting one back matches to the millisecond.
@@ -186,8 +187,9 @@ const ACTION_AUDITS = WISUDA_ACTIONS.map((a) => `graduation.${a}`)
  * Urungkan of wisuda actions, by the audit rows they returned, newest first: each student's row goes back to `before`
  * only while what the step changed still equals its `after`, and a gelombang it puts them back in is still open.
  * Otherwise the student is skipped (LANGKAH_BERUBAH), and a Sudah diwisuda student always is (SUDAH_DIWISUDA). Only a
- * wisuda action's own row is taken. A student back from Batal
- * wisuda who was waiting joins the open gelombang their laporan day allows.
+ * wisuda action's own row is taken: an id that names none names no student either, so the request is refused whole. A
+ * student back from Batal wisuda who was waiting joins the open gelombang their laporan day allows. The result counts
+ * students, as every bulk result does: each changed record once, and a skip by its record id.
  */
 export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor): Promise<ActionResult> {
   return db.transaction(async (tx) => {
@@ -195,20 +197,25 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
     const ids = body.auditIds.map(Number).sort((a, b) => b - a)
     const logs = new Map((await tx.select().from(auditLogs)
       .where(and(inArray(auditLogs.id, ids), eq(auditLogs.entityType, 'wisuda_record'), inArray(auditLogs.action, ACTION_AUDITS)))).map((l) => [l.id, l]))
+    if (logs.size !== ids.length) throw new AppError(404, 'LANGKAH_TIDAK_DITEMUKAN', 'Langkah wisuda yang mau diurungkan tidak ditemukan. Muat ulang halaman, lalu coba lagi.')
     const rows = new Map((await load(tx, [...new Set([...logs.values()].map((l) => l.entityId!))])).map((r) => [r.id, r]))
     const open = await currentRound(tx)
     const result: ActionResult = { changed: 0, changedIds: [], undo: [], skipped: [] }
+    const changed = new Set<string>()
+    // One skip per student, under the record id the screen sent the action with
+    const skip = (k: Skip) => { if (!result.skipped.some((x) => x.id === k.id)) result.skipped.push(k) }
     for (const auditId of ids) {
-      const log = logs.get(auditId)
-      const r = log && rows.get(log.entityId!)
-      if (!log || !r) {
-        result.skipped.push({ id: String(auditId), nim: '', name: '', reason: 'LANGKAH_BERUBAH', message: BERUBAH })
+      const log = logs.get(auditId)!
+      const r = rows.get(log.entityId!)
+      // The record is gone (Urungkan lulus took it)
+      if (!r) {
+        skip({ id: log.entityId!, nim: '', name: '', reason: 'LANGKAH_BERUBAH', message: BERUBAH })
         continue
       }
       // Sudah diwisuda is final, except through Koreksi kehadiran: no Urungkan changes such a student's record, even one
       // whose step left no gelombang behind to compare (a waiting student's, before Koreksi made them Hadir)
       if (r.word === 'sudah_diwisuda') {
-        result.skipped.push(skipOf(r, 'SUDAH_DIWISUDA', SUDAH_DIWISUDA))
+        skip(skipOf(r, 'SUDAH_DIWISUDA', SUDAH_DIWISUDA))
         continue
       }
       const after = log.after as Partial<State>
@@ -216,7 +223,7 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       const to: State = { ...from, ...(log.before as Partial<State>) }
       const same = Object.entries(after).every(([k, v]) => from[k as keyof State] === v)
       if (!same || (to.roundId && to.roundId !== from.roundId && to.roundId !== open?.id)) {
-        result.skipped.push(skipOf(r, 'LANGKAH_BERUBAH', BERUBAH))
+        skip(skipOf(r, 'LANGKAH_BERUBAH', BERUBAH))
         continue
       }
       // Back from Batal wisuda with no gelombang to go back to: they join as a fresh Lulus would, by the laporan day, so a
@@ -228,12 +235,13 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       await write(tx, r, from, to)
       const [before, restored] = changes(from, to)
       await recordAudit({ actorId: actor.id, action: 'graduation.urungkan', entityType: 'wisuda_record', entityId: r.id, before, after: { ...restored, undoes: String(auditId) }, ip: actor.ip }, tx)
-      result.changedIds.push(r.id)
+      changed.add(r.id)
       // Read again: another of the ids may be an earlier step on the same student
       const [again] = await load(tx, [r.id])
       rows.set(r.id, again)
     }
-    result.changed = result.changedIds.length
+    result.changedIds = [...changed]
+    result.changed = changed.size
     return result
   })
 }

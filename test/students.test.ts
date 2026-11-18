@@ -345,37 +345,18 @@ test('the database holds Angkatan and No HP as the form and the API do', async (
   expect((await db.select({ phone: users.phone }).from(users).where(eq(users.id, staff.id)))[0].phone).toBeNull()
 })
 
-test('a new Training student starts with a magang at that tempat OJT, under that pembimbing, from its Sejak', async () => {
+// Training is entered only by Mulai magang and the import (M-30, L-24): the form takes no Tempat magang or dosen pembimbing
+test('POST /api/students refuses ojtPartnerId as an unknown field', async () => {
   const cookie = await cookieFor(app)
-  const dosen = await makeDosen({ name: 'I Made Sudarma' })
-  const mulia = await makePartner('Hotel Mulia Bali')
-  const res = await post(cookie, { status: 'training', statusSince: '2026-09-01', ojtPartnerId: mulia.id, supervisorId: dosen.id })
-  expect(res.status).toBe(201)
-  const s = await res.json()
-  expect(s).toMatchObject({ ojtPartner: { id: mulia.id, name: 'Hotel Mulia Bali' }, supervisor: { id: dosen.id, name: 'I Made Sudarma' }, magang: { state: 'sedang', startedOn: '2026-09-01', endedOn: null } })
-  // Made by the form, so its Mulai is known and it is no import's
-  expect([...(await ownerDb.execute(sql`select pl.started_on, m.ended_as, m.supervisor_id, pl.partner_id, m.from_import from magang m join magang_places pl on pl.magang_id = m.id where m.student_profile_id = ${s.id}`))])
-    .toEqual([{ started_on: '2026-09-01', ended_as: null, supervisor_id: dosen.id, partner_id: mulia.id, from_import: false }])
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(log.after).toMatchObject({ status: 'training', ojtPartnerId: mulia.id, supervisorId: dosen.id })
-  // The tempat OJT is picked from the partners
-  const unknown = await post(cookie, { nim: '26FBS1002', status: 'training', ojtPartnerId: '0b7e5f7e-2f6a-4c2b-9a51-3c1f0f6a9d10', supervisorId: dosen.id })
-  expect([unknown.status, (await unknown.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
-  // Any other status gets its magang later, through Mulai magang
-  const inHouse = await post(cookie, { nim: '26FBS1003', ojtPartnerId: mulia.id, supervisorId: dosen.id })
-  expect([inHouse.status, (await inHouse.json()).error.code]).toEqual([400, 'PLACEMENT_NOT_TRAINING'])
-})
-
-test('only an active dosen can be a pembimbing', async () => {
-  const cookie = await cookieFor(app)
-  const staff = await createUser({ roles: ['staf_akademik'] })
-  const gone = await makeDosen({ isActive: false })
-  const ojtPartnerId = (await makePartner()).id
-  for (const supervisorId of [staff.id, gone.id, crypto.randomUUID()]) {
-    const res = await post(cookie, { status: 'training', ojtPartnerId, supervisorId })
-    expect(res.status).toBe(400)
-    expect((await res.json()).error.code).toBe('NOT_A_LECTURER')
+  const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (const over of [{ ojtPartnerId: placement.ojtPartnerId }, { supervisorId: placement.supervisorId }, { status: 'training', ...placement }]) {
+    const res = await post(cookie, over)
+    expect([res.status, (await res.json()).error.code], JSON.stringify(over)).toEqual([422, 'VALIDATION_ERROR'])
   }
+  // Nor is a new student made Training without one: Mulai magang starts Training
+  const res = await post(cookie, { status: 'training' })
+  expect([res.status, (await res.json()).error.code]).toEqual([400, 'USE_MULAI_MAGANG'])
+  expect(await db.select().from(studentProfiles)).toEqual([])
 })
 
 test('a status carries the day it began: today for a new student, the day of each change after', async () => {
@@ -445,17 +426,11 @@ test('the day a status began can be given with the change and corrected later, b
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'STATUS_LOCKED'])
 })
 
-test('Training needs a tempat OJT and a pembimbing on a new student, and a status change never makes one Training', async () => {
+test('a status change never makes a student Training', async () => {
   const cookie = await cookieFor(app)
-  const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
-  for (const over of [{}, { ojtPartnerId: placement.ojtPartnerId }, { supervisorId: placement.supervisorId }]) {
-    const res = await post(cookie, { status: 'training', ...over })
-    expect([res.status, (await res.json()).error.code]).toEqual([400, 'PLACEMENT_REQUIRED'])
-  }
-  const { id } = await (await post(cookie, { status: 'training', ...placement })).json()
   // Back from Cuti, a student starts a new magang with Mulai magang rather than a status change
-  expect((await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })).status).toBe(200)
-  expect((await (await patch(cookie, id, { status: 'training' })).json()).error.code).toBe('USE_MULAI_MAGANG')
+  const { profileId } = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti' })
+  expect((await (await patch(cookie, profileId, { status: 'training' })).json()).error.code).toBe('USE_MULAI_MAGANG')
 })
 
 test('a student who is Keluar cannot sign in, by email or NIM, until they are back', async () => {

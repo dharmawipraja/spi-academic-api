@@ -104,7 +104,7 @@ async function seedScenario(db: Db) {
     { name: 'Ubud Wana Resort', type: 'hotel', startDate: '2025-07-01', endDate: '2027-06-30' },
     { name: 'Warung Rempah Seminyak', type: 'restaurant', startDate: '2025-03-01', endDate: '2027-02-28' },
     { name: 'Jimbaran Seafood Terrace', type: 'restaurant', startDate: '2026-06-01', endDate: '2028-05-31' },
-    // More mitra, so the Tempat OJT picker has a long list to scroll
+    // More mitra, so the Tempat magang picker has a long list to scroll
     ...['Kuta Bay Hotel', 'Sanur Sunrise Resort', 'Legian Palm Hotel', 'Canggu Surf Lodge', 'Uluwatu Cliff Resort', 'Nusa Dua Grand Suites'].map((name) => ({ name, type: 'hotel' as const, startDate: '2025-05-01', endDate: '2028-04-30' })),
     ...['Dapur Bali Kita', 'Warung Sari Rasa', 'Kedai Kopi Ubud', 'Restoran Pantai Melasti', 'Bakso & Mie Denpasar', 'Cafe Tepi Sawah'].map((name) => ({ name, type: 'restaurant' as const, startDate: '2025-05-01', endDate: '2028-04-30' })),
   ]).returning({ id: partners.id })
@@ -241,9 +241,9 @@ async function selfCheck(db: Db) {
     ['Belum magang (In house, no magang or the latest ended Berhenti)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and coalesce((select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1), '') <> 'kembali'`, 8],
     ['Sedang magang (Training)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'training'`, 5],
     ['Menunggu laporan (In house, the latest magang ended Kembali)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id where cp.status = 'in_house' and (select m.ended_as::text from magang m where m.student_profile_id = p.id order by m.created_at desc limit 1) = 'kembali'`, 2],
-    ['Training who has moved once (Pindah tempat done, Batalkan pindah)', sql`select count(*) as n from magang m where m.ended_as is null and (select count(*) from magang_places pl where pl.magang_id = m.id) = 2`, 1],
+    ['Training who has moved once (Pindah tempat done, Urungkan pindah)', sql`select count(*) as n from magang m where m.ended_as is null and (select count(*) from magang_places pl where pl.magang_id = m.id) = 2`, 1],
     ['Training with a known Mulai', sql`select count(*) as n from magang m where m.ended_as is null and not exists (select 1 from magang_places pl where pl.magang_id = m.id and pl.started_on is null)`, 4],
-    ['Mitra to scroll in the Tempat OJT picker', sql`select count(*) as n from partners`, 15],
+    ['Mitra to scroll in the Tempat magang picker', sql`select count(*) as n from partners`, 15],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],
   ]

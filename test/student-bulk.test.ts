@@ -30,7 +30,7 @@ test('preview and apply agree for a filter', async () => {
 
   const preview = await post('/preview', { target: body.target, status: body.status })
   expect(preview.status).toBe(200)
-  expect(await preview.json()).toEqual({ total: 4, byStatus: [{ status: 'in_house', count: 3 }, { status: 'cuti', count: 1 }], changing: 4 })
+  expect(await preview.json()).toEqual({ total: 4, byStatus: [{ status: 'in_house', count: 3 }, { status: 'cuti', count: 1 }], changing: 4, skipped: [] })
 
   const res = await post('', body)
   expect(res.status).toBe(200)
@@ -105,12 +105,40 @@ test('Lulus students are skipped and named', async () => {
   expect((await (await post('/preview', { target: body.target, status: body.status })).json()).changing).toBe(1)
   expect(await (await post('', body)).json()).toEqual({
     changed: 1, changedIds: [a.profileId],
-    skipped: [{ id: b.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status.' }],
+    skipped: [{ id: b.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, urungkan dulu di halaman mahasiswa.' }],
   })
   expect(await statusOf(b.profileId)).toBe('lulus')
 })
 
 const rowOf = profileOf
+
+test('the preview takes the apply\'s day and reason and names the same skips, so its count is the result\'s (ruling R6)', async () => {
+  // One person with two entries: a Keluar D1 and a Cuti D2. Only one program may be In house at a time.
+  const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Ayu', status: 'keluar' })
+  const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId, status: 'cuti' })
+  const late = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', name: 'Budi', status: 'cuti', statusSince: '2026-10-01' })
+  const lulus = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', name: 'Citra', status: 'lulus' })
+  const naik = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', name: 'Dewi', status: 'naik_program' })
+  const fine = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', name: 'Eka', status: 'cuti', statusSince: '2026-08-01' })
+  const body = { target: { ids: [d1.profileId, d2.profileId, late.profileId, lulus.profileId, naik.profileId, fine.profileId] }, status: 'in_house', since: '2026-09-01' }
+  const preview = await post('/preview', body)
+  expect(preview.status, await preview.clone().text()).toBe(200)
+  const counted = await preview.json()
+  const applied = await (await post('', body)).json()
+  expect(counted.skipped).toEqual(applied.skipped)
+  expect([counted.changing, applied.changed]).toEqual([2, 2])
+  expect(applied.changedIds.sort()).toEqual([d2.profileId, fine.profileId].sort())
+  expect(applied.skipped).toEqual(expect.arrayContaining([
+    { id: d1.profileId, nim: '25FBS1001', name: 'Ayu', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' },
+    { id: late.profileId, nim: '26FBS1001', name: 'Budi', reason: 'PERIOD_DATE', message: 'Statusnya sekarang sejak 1 Okt 2026. Pilih tanggal pada atau setelahnya.' },
+    { id: lulus.profileId, nim: '24FBS1001', name: 'Citra', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, urungkan dulu di halaman mahasiswa.' },
+    { id: naik.profileId, nim: '24FBS1002', name: 'Dewi', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' },
+  ]))
+  // A Keluar needs its reason in the apply; the preview takes it too, and counts without it while it is being typed
+  const keluar = { target: { ids: [fine.profileId] }, status: 'keluar', since: '2026-09-01' }
+  expect((await post('/preview', keluar)).status).toBe(200)
+  expect((await post('/preview', { ...keluar, reason: 'Pindah' })).status).toBe(200)
+})
 
 test('Cuti and Keluar need a reason; it is kept with the day given, and dropped when the students come back', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -143,7 +171,7 @@ test('the preview agrees with the apply: a Training row going to In house is ski
   const t = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ...placed })
   const c = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', status: 'cuti' })
   const target = { ids: [t.profileId, c.profileId] }
-  expect(await (await post('/preview', { target, status: 'in_house' })).json()).toEqual({ total: 2, byStatus: [{ status: 'training', count: 1 }, { status: 'cuti', count: 1 }], changing: 1 })
+  expect(await (await post('/preview', { target, status: 'in_house' })).json()).toEqual({ total: 2, byStatus: [{ status: 'training', count: 1 }, { status: 'cuti', count: 1 }], changing: 1, skipped: [expect.objectContaining({ nim: '26FBS1001', reason: 'SEDANG_MAGANG' })] })
   expect(await (await post('', { target, status: 'in_house' })).json()).toMatchObject({ changed: 1, skipped: [{ nim: '26FBS1001', reason: 'SEDANG_MAGANG' }] })
   // The apply refuses Training as a target, so the count before it does too
   const preview = await post('/preview', { target, status: 'training' })

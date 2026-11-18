@@ -26,7 +26,7 @@ const periodDate = (from: string | null, to: string | null) =>
 const periodNotFound = () => new AppError(404, 'PERIOD_NOT_FOUND', 'Status ini tidak ada di riwayat status mahasiswa. Muat ulang halamannya.')
 const periodLocked = () => new AppError(400, 'PERIOD_LOCKED', 'Riwayat status yang sudah Lulus atau Naik program tidak diperbaiki lagi. Bila langkahnya salah, urungkan lalu ulangi.')
 const fromMagang = () => new AppError(400, 'PERIOD_FROM_MAGANG', 'Tanggal ini dicatat lewat magang. Ubah lewat Perbaiki di bagian Magang mahasiswa.')
-const reasonNotKept = () => new AppError(400, 'PERIOD_REASON', 'Alasan hanya diisi untuk Cuti dan Keluar.')
+const reasonNotKept = () => new AppError(400, 'PERIOD_REASON', 'Alasan hanya untuk Cuti dan Keluar. Kosongkan alasannya, lalu simpan lagi.')
 
 /** The entry's periods, newest first */
 export const periodsOf = (tx: DbOrTx, profileId: string): Promise<Period[]> =>

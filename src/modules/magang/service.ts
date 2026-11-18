@@ -8,6 +8,7 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
+import { wisudaRecords } from '../graduation/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
@@ -24,15 +25,36 @@ import type { MagangUndoStep } from './state.ts'
 export const MagangBulkResult = z.object({ changed: z.number().int(), changedIds: z.array(z.string()), skipped: z.array(Skip) }).openapi('MagangBulkResult')
 export type MagangBulkResult = z.infer<typeof MagangBulkResult>
 
-type Row = { id: string; nim: string; name: string; status: StudentStatus }
+type Row = { id: string; nim: string; name: string; status: StudentStatus; statusSince: string | null }
 const result = (changed: { id: string }[], skipped: Skip[]): MagangBulkResult => ({ changed: changed.length, changedIds: changed.map((r) => r.id), skipped })
 const label = (s: StudentStatus) => STUDENT_STATUS_LABELS[s]
 const day = formatTanggal
-const notInMagang = (r: Row) => skipOf(r, 'TIDAK_SEDANG_MAGANG', `Tidak sedang magang (statusnya ${label(r.status)}), jadi tidak ikut diubah.`)
-const staleStep = (r: Row) => skipOf(r, 'LANGKAH_BERUBAH', 'Langkah magang terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.')
+const notInMagang = (r: Row) => skipOf(r, 'TIDAK_SEDANG_MAGANG', `Tidak sedang magang (statusnya ${label(r.status)}). Pilih mahasiswa dari daftar Sedang magang.`)
 const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'training'
   ? 'Sudah sedang magang. Untuk tempat lain, pakai Pindah tempat.'
-  : isAway(r.status) ? `Statusnya ${label(r.status)}. Ubah statusnya ke In house dulu, lalu mulai magang.` : `Sudah ${label(r.status)}, jadi tidak magang lagi di program ini.`)
+  : isAway(r.status) ? `Statusnya ${label(r.status)}. Ubah statusnya ke In house dulu, lalu mulai magang.`
+    : r.status === 'lulus' ? 'Sudah Lulus, jadi tidak magang lagi di program ini. Untuk program berikutnya, pakai Lanjut program.'
+      : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
+
+/** The Urungkan that takes back this entry's Lulus: the step that made it (ruling R15) */
+async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
+  const [r] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
+  return r?.via === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'
+}
+
+/**
+ * The step asked for is no longer the latest. With a magang that has no step left to undo (`nothingToUndo`), a status step
+ * came after it: Naik program, Lulus, or a Cuti or Keluar since. That one is named, so staff know what to do instead.
+ */
+async function staleStep(tx: DbOrTx, r: Row, nothingToUndo: boolean): Promise<Skip> {
+  const stale = (message: string) => skipOf(r, 'LANGKAH_BERUBAH', message)
+  if (nothingToUndo && r.status === 'naik_program') return stale('Sudah Naik program, jadi langkah magangnya tidak diurungkan lagi. Urungkan lanjut program dulu bila langkah itu salah.')
+  if (nothingToUndo && r.status === 'lulus') return stale(`Sudah Lulus, jadi langkah magangnya tidak diurungkan lagi. ${await lulusUndoName(tx, r.id)} dulu bila Lulus-nya salah.`)
+  if (nothingToUndo && isAway(r.status)) {
+    return stale(`Statusnya ${label(r.status)}${r.statusSince ? ` sejak ${day(r.statusSince)}` : ''}, setelah langkah itu. Bila tanggal magangnya salah, ubah lewat Perbaiki di bagian Magang mahasiswa.`)
+  }
+  return stale('Langkah magang terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.')
+}
 
 /**
  * The one way a magang is made: the magang and its first place, which carries Mulai. Status and audit stay with the
@@ -277,12 +299,16 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
       const skipped: Skip[] = []
       const changed: typeof rows = []
       for (const r of rows) {
-        if (input.step === 'mulai' && (await latestOf(tx, r.id))?.fromImport) {
-          skipped.push(skipOf(r, 'MAGANG_DARI_IMPOR', 'Magang ini dari impor; perbaiki lewat Perbaiki.'))
+        const last = await lastStep(tx, r.id)
+        if (last?.step !== input.step) {
+          // The step asked for is checked first: an imported magang moved since has the move as its latest step. With no
+          // step to undo, a running imported magang's own start is the latest: Perbaiki corrects it, Urungkan never deletes it.
+          const latest = last ? undefined : await latestOf(tx, r.id)
+          skipped.push(input.step === 'mulai' && latest?.fromImport && !latest.endedAs
+            ? skipOf(r, 'MAGANG_DARI_IMPOR', 'Magang ini dari impor; perbaiki lewat Perbaiki.')
+            : await staleStep(tx, r, !!latest))
           continue
         }
-        const last = await lastStep(tx, r.id)
-        if (last?.step !== input.step) { skipped.push(staleStep(r)); continue }
         const { p, m } = last
         let replacement: string | undefined
         if (last.step === 'kembali' || last.step === 'berhenti') {
@@ -327,9 +353,9 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
 
 const placeNotFound = () => new AppError(404, 'MAGANG_PLACE_NOT_FOUND', 'Tempat magang ini tidak ada lagi. Muat ulang halamannya.')
 const magangNotFound = () => new AppError(404, 'MAGANG_NOT_FOUND', 'Magang ini tidak ada lagi. Muat ulang halamannya.')
-const magangLocked = (status: StudentStatus) => new AppError(409, 'MAGANG_LOCKED', status === 'lulus'
-  ? 'Mahasiswa ini sudah Lulus, jadi magangnya tidak diubah lagi. Urungkan lulus dulu bila magangnya perlu diperbaiki.'
-  : 'Mahasiswa ini sudah Naik program, jadi magangnya tidak diubah lagi. Urungkan lanjut program dulu bila magangnya perlu diperbaiki.')
+// `undo` names the step that takes back the Lulus or Naik program
+const magangLocked = (status: StudentStatus, undo: string) =>
+  new AppError(409, 'MAGANG_LOCKED', `Mahasiswa ini sudah ${label(status)}, jadi magangnya tidak diubah lagi. ${undo} dulu bila magangnya perlu diperbaiki.`)
 const noEndDate = () => new AppError(400, 'NO_END_DATE', 'Magang ini masih berjalan, jadi belum ada tanggal berakhir. Bila mahasiswanya sudah kembali, catat Kembali dari tempat magang dulu.')
 const useGantiDosen = () => new AppError(400, 'USE_GANTI_DOSEN', 'Magang ini masih berjalan. Ganti dosen pembimbingnya lewat Ganti dosen pembimbing.')
 const placeDateOrder = (after: string | null | undefined, before: string | null | undefined) => new AppError(400, 'PLACE_DATE_ORDER',
@@ -348,7 +374,7 @@ async function lockMagang(tx: DbOrTx, magangId: string) {
   if (!owner) return undefined
   await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, owner.profileId)).for('no key update')
   const { status } = await currentPeriod(tx, owner.profileId)
-  if (isFinal(status)) throw magangLocked(status)
+  if (isFinal(status)) throw magangLocked(status, status === 'lulus' ? await lulusUndoName(tx, owner.profileId) : 'Urungkan lanjut program')
   const [m] = await tx.select().from(magang).where(eq(magang.id, magangId))
   return m && { m, places: await placesOf(tx, [m.id]) }
 }

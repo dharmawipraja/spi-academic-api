@@ -112,17 +112,25 @@ export const AuditLogEntry = z
   .openapi('AuditLogEntry')
 export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 
-// `from` and `to` are WITA days (YYYY-MM-DD), `to` inclusive
+/**
+ * What the audit reader (Admin Sistem, who has no access to student or wisuda data) doesn't see of each entity type's
+ * rows. It fails closed: a type missing here shows no before or after at all, so a new one is private until listed.
+ *
+ * Whether biaya kuliah was lunas is not hidden (ruling R16): every Lulus means it was, and the order of the rows (a laporan
+ * with or without a Lulus after it, a Tidak ikut that Koreksi made Hadir) tells it, so hiding one field of it would only
+ * pretend. Hidden are the amounts, the wisuda fee tick and the filters that tell it, the reasons, the NIK, the phone and
+ * the laporan file.
+ */
 const HIDDEN: Record<string, readonly string[]> = {
-  // outcome: what a laporan upload did, which says whether biaya kuliah was lunas
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', 'outcome'],
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
   // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's)
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
+  user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [], partner: [],
 }
-// A wisuda word (Belum bayar, Biaya kuliah belum lunas, Terdaftar) is a payment fact too
-const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
+// A wisuda word (Belum bayar, Terdaftar) tells the fee tick, and with a search, whose
+const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['wisuda'], graduation_round: ['word', 'search'] }
 
 export async function listAuditLogs(q: {
   action?: string
@@ -151,12 +159,11 @@ export async function listAuditLogs(q: {
     .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
-  // The audit reader (Admin Sistem) has no access to student or wisuda data, so those rows leave out what is private in them:
-  // payments (outstandingBalance is in rows from before Total bayar), the NIK, the phone number, the reasons, the wisuda
-  // fee tick and the laporan file. The stored rows keep everything.
+  // The stored rows keep everything; the listing leaves out what HIDDEN names
   const hideBalance = (log: { entityType: string | null }, v: unknown) => {
-    const hidden = HIDDEN[log.entityType ?? '']
-    if (!hidden || !v || typeof v !== 'object' || Array.isArray(v)) return v
+    const hidden = log.entityType && Object.hasOwn(HIDDEN, log.entityType) ? HIDDEN[log.entityType] : undefined
+    if (!hidden) return null
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v
     const rest: Record<string, unknown> = Object.fromEntries(Object.entries(v).filter(([k]) => !hidden.includes(k)))
     // A download's filter can read "belum lunas" (or "belum bayar" on the Wisuda page) next to one NIM and a count of 1,
     // which is a payment fact about that student

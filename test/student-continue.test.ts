@@ -182,7 +182,7 @@ test('Naik program is locked', async () => {
   // A Naik program entry has no kelas, so it can't be put back in one
   await refused(await patch({ cohortId: kelasA.id }), 409, 'PROGRAM_LOCKED')
   const bulk = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId] }, status: 'keluar', reason: 'Pindah' } })
-  expect(await bulk.json()).toEqual({ changed: 0, changedIds: [], skipped: [{ id: s.profileId, nim: '25FBS1001', name: 'Ayu Lestari', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah lewat Ubah status.' }] })
+  expect(await bulk.json()).toEqual({ changed: 0, changedIds: [], skipped: [{ id: s.profileId, nim: '25FBS1001', name: 'Ayu Lestari', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' }] })
   expect((await profile(s.profileId)).status).toBe('naik_program')
   // What belongs to the person stays editable from any of their entries
   expect((await (await patch({ name: 'Ayu Lestari Dewi' })).json()).name).toBe('Ayu Lestari Dewi')

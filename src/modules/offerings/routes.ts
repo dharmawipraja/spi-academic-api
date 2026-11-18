@@ -67,7 +67,7 @@ const lecturersRoute = createRoute({
       required: true,
     },
   },
-  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Pengguna ini bukan dosen aktif'), ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const slotsRoute = createRoute({

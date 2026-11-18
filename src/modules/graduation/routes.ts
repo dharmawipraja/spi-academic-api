@@ -161,8 +161,9 @@ const undoRoute = createRoute({
   path: '/undo',
   request: { body: { content: json(UndoBody), required: true } },
   responses: {
-    200: { content: json(ActionResult), description: 'Urungkan tindakan wisuda: yang dikembalikan, dan yang dilewati karena datanya sudah berubah sejak itu' },
+    200: { content: json(ActionResult), description: 'Urungkan tindakan wisuda: yang dikembalikan (changed dan changedIds menghitung mahasiswa, masing-masing sekali), dan yang dilewati karena datanya sudah berubah sejak itu (id: id data wisudanya)' },
     ...authErrors,
+    404: errors('Ada id yang bukan langkah wisuda (LANGKAH_TIDAK_DITEMUKAN); tidak ada yang diubah'),
     422: errors('Data tidak valid'),
   },
 })

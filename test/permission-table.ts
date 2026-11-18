@@ -60,7 +60,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/students/bulk-status', label: 'Ubah status perkuliahan massal', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },
-  { op: 'POST /api/students/{id}/cancel-continue', label: 'Batalkan lanjut program', roles: STAF, source: 'L15' },
+  { op: 'POST /api/students/{id}/cancel-continue', label: 'Urungkan lanjut program', roles: STAF, source: 'L15' },
   { op: 'POST /api/students/{id}/kelas-classes', label: 'Tambah ke kelas kuliah semester ini', roles: STAF, source: 'MW18§5.5' },
   { op: 'POST /api/magang/start', label: 'Mulai magang', roles: STAF, source: 'MW17' },
   { op: 'POST /api/magang/return', label: 'Kembali dari tempat magang', roles: STAF, source: 'MW18§5.2' },

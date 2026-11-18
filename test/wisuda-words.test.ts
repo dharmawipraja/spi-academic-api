@@ -240,10 +240,30 @@ test('Urungkan of Hapus tanda bayar restores the same date', async () => {
   // Again: the row no longer equals what the step left, so nothing is restored
   const again = await ok(await undo(removed.undo))
   expect(again).toEqual({ changed: 0, changedIds: [], undo: [], skipped: [{ id: s.id, nim: s.nim, name: 'Eka', reason: 'LANGKAH_BERUBAH', message: BERUBAH }] })
-  // Only a wisuda action's own row is undone: not the Lulus row, not an unknown id
+  // Only a wisuda action's own row is undone: an id that names no wisuda step (the Lulus row, an unknown id) names no
+  // student either, so the whole request is refused and nothing changes
   const [lulusRow] = await db.select({ id: auditLogs.id }).from(auditLogs).where(eq(auditLogs.action, 'student.lulus'))
-  expect((await ok(await undo([String(lulusRow.id), '999999']))).skipped.map((k: { reason: string }) => k.reason)).toEqual(['LANGKAH_BERUBAH', 'LANGKAH_BERUBAH'])
+  for (const ids of [[String(lulusRow.id)], ['999999', removed.undo[0]]]) {
+    const res = await undo(ids)
+    expect([res.status, (await res.json()).error.code]).toEqual([404, 'LANGKAH_TIDAK_DITEMUKAN'])
+  }
   expect((await recordOf(s.id)).feePaidAt!.getTime()).toBe(ticked.getTime())
+})
+
+test('Urungkan of two steps on one student counts the student once, and a skip names the record', async () => {
+  await makeRound(OPEN)
+  const s = await lulus({ name: 'Eka' })
+  const t = await lulus({ name: 'Fajar' })
+  const paid = await ok(await act({ action: 'tandai_bayar', ids: [s.id, t.id] }))
+  const away = await ok(await act({ action: 'tidak_ikut', ids: [s.id], reason: 'Sakit' }))
+  // Fajar's tick is removed by hand meanwhile, so his Urungkan finds the row changed
+  await ok(await act({ action: 'hapus_tanda_bayar', ids: [t.id] }))
+  const out = await ok(await undo([...paid.undo, ...away.undo]))
+  expect(out).toEqual({
+    changed: 1, changedIds: [s.id], undo: [],
+    skipped: [{ id: t.id, nim: t.nim, name: 'Fajar', reason: 'LANGKAH_BERUBAH', message: BERUBAH }],
+  })
+  expect(await statusOf(s.profileId)).toMatchObject({ word: 'belum_bayar', feePaidAt: null })
 })
 
 test('Urungkan of Tidak ikut keeps nothing stale and Ikutkan gelombang ini is its inverse', async () => {

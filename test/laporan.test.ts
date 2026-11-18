@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { witaDate } from '../src/lib/time.ts'
+import { formatTanggal, witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { wisudaRecords } from '../src/modules/graduation/schema.ts'
@@ -181,7 +181,7 @@ test('Luluskan makes a now-lunas student Lulus today and skips one who isn\'t, n
   expect(again.changed).toBe(0)
   const byId = (rows: string[][]) => rows.sort((x, y) => x[0].localeCompare(y[0]))
   expect(byId(again.skipped.map((x: { id: string; reason: string; message: string }) => [x.id, x.reason, x.message]))).toEqual(byId([
-    [a.profileId, 'BUKAN_IN_HOUSE', 'Sudah Lulus.'],
+    [a.profileId, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Menunggu lunas.'],
     [inMagang.profileId, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.'],
     [back.profileId, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.'],
     [cuti.profileId, 'BUKAN_IN_HOUSE', 'Statusnya Cuti. Ubah statusnya ke In house dulu, lalu luluskan.'],
@@ -393,7 +393,7 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
     [() => undoLulus(fromTraining.profileId), 'USE_URUNGKAN_LAPORAN', useLaporan],
     [() => undoLulus(fromReturned.profileId), 'USE_URUNGKAN_LAPORAN', useLaporan],
     [() => undoUpload(byLuluskan.profileId), 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.'],
-    [() => undoUpload(thenCuti.profileId), 'LANGKAH_BERUBAH', changed],
+    [() => undoUpload(thenCuti.profileId), 'LANGKAH_BERUBAH', `Statusnya In house sejak ${formatTanggal(TODAY)}, setelah laporan ini diterima, jadi unggahannya tidak bisa diurungkan. Bila filenya salah, unggah yang benar untuk menggantinya.`],
   ]
   for (const [undo, code, message] of refusals) {
     const res = await undo()
@@ -427,6 +427,8 @@ test('every upload refusal happens before Drive', async () => {
   expect((await post(`/api/students/${naik.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
   // Training with no magang record (broken data): nothing to end
   const bare = await makeStudent({ nim: '24FBS1006', jurusan: 'FBS', level: 'd1', status: 'training' })
+  // Back from the tempat magang on 20 Oct 2026: Tanggal kembali is for a Training student only, and is refused rather than dropped
+  const back = await returned({ nim: '24FBS1007' })
   const big = new Uint8Array(11 * 1024 * 1024)
   big.set(PDF)
   const magangRequired = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang.'
@@ -441,6 +443,7 @@ test('every upload refusal happens before Drive', async () => {
     [moved.profileId, { file: new File([PNG], 'laporan.pdf') }, 415, 'FILE_TYPE_NOT_ALLOWED'],
     [moved.profileId, { file: new File([PNG], 'laporan.png') }, 415, 'FILE_TYPE_NOT_ALLOWED'],
     [moved.profileId, { file: new File([big], 'laporan.pdf') }, 413, 'FILE_TOO_LARGE'],
+    [back.profileId, { returnedOn: '2026-10-21' }, 400, 'TANGGAL_KEMBALI_BUKAN_TRAINING', 'Kembali dari tempat magangnya sudah tercatat 20 Okt 2026. Kosongkan Tanggal kembali, lalu unggah lagi.'],
   ]
   for (const [id, o, status, code, message] of cases) {
     const res = await send(id, o)
@@ -453,6 +456,13 @@ test('every upload refusal happens before Drive', async () => {
     expect(res.status, code).toBe(status)
     expect((await res.json()).error, code).toMatchObject({ code, ...(message && { message }) })
   }
+  // The form takes only its own fields, like every request body
+  const extra = new FormData()
+  extra.set('studentProfileId', moved.profileId)
+  extra.set('file', pdf())
+  extra.set('supervisorId', moved.profileId)
+  const strict = await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body: extra })
+  expect([strict.status, (await strict.json()).error.code]).toEqual([422, 'VALIDATION_ERROR'])
   expect(fakeDrive.uploads).toEqual([])
   expect(await db.select().from(wisudaRecords)).toEqual([])
   expect(await db.select().from(magang).where(sql`${magang.laporanDriveId} is not null`)).toEqual([])

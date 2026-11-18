@@ -33,6 +33,7 @@ test('a student sees their word, what is left of biaya kuliah, the deadline and 
     word: 'belum_bayar',
     reason: null,
     waitingBecause: null,
+    lastRoundName: null,
     round: ROUND,
     feePaidOn: null,
   })
@@ -59,10 +60,10 @@ test('a waiting student sees why; a graduate sees the gelombang they were diwisu
   const graduate = await student()
   await makeCandidate({ profileId: graduate.profileId, roundId: closed.id, outcome: 'hadir' })
   expect(await mine(graduate.cookie)).toMatchObject({ word: 'sudah_diwisuda', round: { name: 'Gelombang 2 · 2026' } })
-  // Tidak hadir names the gelombang they missed
+  // Tidak hadir names the gelombang they missed, but not as theirs: its Pendaftaran tutup and payment are over
   const away = await student()
   await makeCandidate({ profileId: away.profileId, roundId: closed.id, outcome: 'tidak_hadir', feePaid: true })
-  expect(await mine(away.cookie)).toMatchObject({ word: 'menunggu', waitingBecause: 'tidak_hadir', round: { name: 'Gelombang 2 · 2026' } })
+  expect(await mine(away.cookie)).toMatchObject({ word: 'menunggu', waitingBecause: 'tidak_hadir', lastRoundName: 'Gelombang 2 · 2026', round: null })
 })
 
 test('before any laporan there is nothing; with the laporan in and biaya kuliah not lunas, the card says what is left', async () => {
@@ -72,7 +73,11 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   body.set('studentProfileId', s.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
-  expect(await mine(s.cookie)).toEqual({ lulusOn: null, laporanReceivedOn: TODAY, sisa: 500_000, word: null, reason: null, waitingBecause: null, round: null, feePaidOn: null })
+  const waiting = { lulusOn: null, laporanReceivedOn: TODAY, sisa: 500_000, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
+  expect(await mine(s.cookie)).toEqual(waiting)
+  // Cuti after the laporan came in: the laporan is still theirs to see; only before any laporan is there nothing
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { status: 'cuti', statusReason: 'Sakit' } })).status).toBe(200)
+  expect(await mine(s.cookie)).toEqual(waiting)
 })
 
 test('a Batal wisuda student is told so, with the reason', async () => {

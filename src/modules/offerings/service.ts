@@ -378,7 +378,7 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
         .from(users)
         .where(and(inArray(users.id, userIds), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
         .for('share', { of: users })
-      if (ok.length !== new Set(userIds).size) throw new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini bukan dosen aktif')
+      if (ok.length !== new Set(userIds).size) throw new AppError(400, 'NOT_A_LECTURER', 'Ada dosen pengampu yang dipilih yang bukan dosen aktif. Muat ulang daftar dosen, lalu pilih lagi.')
     }
     const before = await tx.select({ userId: offeringLecturers.userId }).from(offeringLecturers).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(offeringLecturers.userId))
     await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))

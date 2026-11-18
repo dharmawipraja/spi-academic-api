@@ -42,7 +42,7 @@ const exportRoute = createRoute({
   method: 'get',
   path: '/export',
   request: { query: StudentFilterQuery.extend(Sorting) },
-  responses: { 200: { content: xlsxContent, description: 'Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: xlsxContent, description: 'Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter. Dengan satu daftar Magang (magang berisi satu nilai), isinya kolom daftar itu dan namanya magang-<daftar>.xlsx' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 // Both registered before /{id}
@@ -53,7 +53,7 @@ const bulkPreviewRoute = createRoute({
   path: '/bulk-status/preview',
   request: { body: { content: json(BulkStatusPreviewBody), required: true } },
   responses: {
-    200: { content: json(BulkStatusPreview), description: 'Berapa mahasiswa yang akan berubah, per status sekarang; yang Training tidak dihitung bila tujuannya In house (dilewati, SEDANG_MAGANG)' },
+    200: { content: json(BulkStatusPreview), description: 'Apa yang dilakukan Ubah status massal dengan isian yang sama: berapa mahasiswa per status sekarang, berapa yang akan berubah (changing), dan siapa yang dilewati beserta alasannya (skipped), sama dengan hasilnya nanti' },
     400: errors('Status Training dipilih (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang)'),
     ...authErrors,
     422: errors('Data tidak valid'),
@@ -134,18 +134,15 @@ const createStudentRoute = createRoute({
         statusReason: Fields.statusReason.optional(),
         email: Fields.email.optional(),
         cohortId: Fields.cohortId.optional(),
-        // Only for a new Training student, who starts with this magang
-        ojtPartnerId: z.uuid().nullable().optional(),
-        supervisorId: z.uuid().nullable().optional(),
       }).strict()),
       required: true,
     },
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, dosen pembimbing bukan dosen aktif, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), Training tanpa tempat OJT dan dosen pembimbing (PLACEMENT_REQUIRED), tempat OJT atau dosen pembimbing untuk status selain Training (PLACEMENT_NOT_TRAINING: diatur lewat Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
+    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
     ...authErrors,
-    404: errors('Jurusan, kelas atau mitra (tempat OJT) tidak ditemukan'),
+    404: errors('Jurusan atau kelas tidak ditemukan'),
     409: errors('NIM, NIK (milik mahasiswa lain; pesannya menyebut namanya dan menunjuk Lanjut program) atau email sudah digunakan'),
     422: errors('Data tidak valid'),
   },
@@ -240,7 +237,7 @@ const continueRoute = createRoute({
   },
 })
 
-// Batalkan lanjut program: `id` is the newer entry; the answer is the earlier one, back as it was
+// Urungkan lanjut program: `id` is the newer entry; the answer is the earlier one, back as it was
 const cancelContinueRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -273,7 +270,10 @@ const kelasClassesRoute = createRoute({
 
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
-  .openapi(exportRoute, async (c) => xlsxResponse(c, await exportStudents(c.req.valid('query'), actorOf(c)), 'database-mahasiswa.xlsx') as never)
+  .openapi(exportRoute, async (c) => {
+    const { file, filename } = await exportStudents(c.req.valid('query'), actorOf(c))
+    return xlsxResponse(c, file, filename) as never
+  })
   .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))

@@ -33,7 +33,9 @@ test('a round cannot be closed before its ceremony, or without a ceremony date',
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('CEREMONY_NOT_PASSED')
   await db.update(graduationRounds).set({ ceremonyAt: new Date('2027-06-12T01:00:00Z') }).where(eq(graduationRounds.id, undated.id))
-  await expect(closeRound(undated.id, { hadir: [ayu.id] }, ACTOR, new Date('2027-06-12T00:59:00Z'))).rejects.toMatchObject({ code: 'CEREMONY_NOT_PASSED' })
+  // The refusal names the ceremony day, so staff know when to come back
+  await expect(closeRound(undated.id, { hadir: [ayu.id] }, ACTOR, new Date('2027-06-12T00:59:00Z'))).rejects
+    .toMatchObject({ code: 'CEREMONY_NOT_PASSED', message: expect.stringContaining('12 Jun 2027') })
   expect(await wordOf(ayu.id)).toBe('terdaftar')
   expect(await closeRound(undated.id, { hadir: [ayu.id] }, ACTOR, new Date('2027-06-12T01:00:00Z'))).toMatchObject({ diwisuda: 1 })
 })

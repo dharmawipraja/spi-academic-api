@@ -51,8 +51,8 @@ export async function mapNameRace(err: unknown, name: string): Promise<unknown> 
   return nameTaken(taken?.name ?? name)
 }
 
-// Search matches the name, case-insensitively; % and _ in it are literal
-const searchWhere = (search?: string) => (search?.trim() ? ilike(partners.name, `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`) : undefined)
+// Search matches the name, ignoring case and runs of spaces as names do (nameKey); % and _ in it are literal
+const searchWhere = (search?: string) => (search?.trim() ? ilike(nameKey(partners.name), `%${search.trim().replace(/\s+/g, ' ').replace(/[\\%_]/g, '\\$&')}%`) : undefined)
 
 // ISO dates compare as text
 const assertTerm = (p: { startDate: string; endDate: string }) => {
@@ -86,7 +86,7 @@ export async function listPartnerOptions(q: { search?: string; page: number; pag
   return { items: rows.map(({ endDate, ...r }) => ({ ...r, mouEndedOn: endDate < today ? endDate : null })), page: q.page, pageSize: q.pageSize, total }
 }
 
-/** A student's tempat OJT must be one of the partners */
+/** A student's Tempat magang must be one of the partners */
 export async function assertPartner(tx: DbOrTx, id: string): Promise<void> {
   const [found] = await tx.select({ id: partners.id }).from(partners).where(eq(partners.id, id))
   if (!found) throw notFound()

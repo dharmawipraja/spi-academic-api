@@ -30,7 +30,7 @@ const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 
 const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
 // Made-up names and places
 const LECTURERS = ['I Made Sudarma', 'Ni Ketut Ariani', 'I Wayan Gunawan', 'Ni Luh Putu Sartika', 'Gede Arya Pratama']
-// The partners (mitra), each with an MoU term; a Training student's tempat OJT is one of them
+// The partners (mitra), each with an MoU term; a Training student's Tempat magang is one of them
 export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
   { name: 'Hotel Nusa Dua Indah', type: 'hotel', startDate: '2024-01-15', endDate: '2027-01-14' },
   { name: 'Ubud Garden Resort', type: 'hotel', startDate: '2024-07-01', endDate: '2027-06-30' },

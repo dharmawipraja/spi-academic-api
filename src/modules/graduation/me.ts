@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, or, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -11,7 +11,9 @@ import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.
 // lulusOn: the day the Lulus period began. laporanReceivedOn: the WITA day the laporan came in. sisa: what is left of
 // biaya kuliah while it isn't lunas (null when kasir has no Total bayar). word: null before Lulus, while the laporan waits
 // for lunas. reason: the Tidak ikut or Batal wisuda reason the word is about. round: the open gelombang the student is in,
-// else the latest closed one they were in (where they were diwisuda, or sat out). feePaidOn: the WITA day of the fee tick.
+// or for Sudah diwisuda the closed one they were diwisuda in; null for a waiting or Batal student, whose last gelombang's
+// Pendaftaran tutup and payment are over. lastRoundName: the latest closed gelombang they were in, for a waiting
+// student's sentence (waitingBecause). feePaidOn: the WITA day of the fee tick.
 export const MyGraduation = z.object({
   lulusOn: z.string().nullable(),
   laporanReceivedOn: z.string().nullable(),
@@ -19,6 +21,7 @@ export const MyGraduation = z.object({
   word: WisudaWord.nullable(),
   reason: z.string().nullable(),
   waitingBecause: WaitingBecause.nullable(),
+  lastRoundName: z.string().nullable(),
   round: z.object({
     name: z.string(),
     ceremonyAt: z.string().nullable(),
@@ -32,7 +35,7 @@ export type MyGraduation = z.infer<typeof MyGraduation>
 
 /**
  * The signed-in student's wisuda for the portal card (spec 2026-11-18 §6.7), from the same word the staff screens read:
- * null only before any laporan. With several programs (D1, then D2), one not yet diwisuda comes first, then the newest.
+ * null only before any laporan (a Cuti student's laporan still shows). With several programs (D1, then D2), one not yet diwisuda comes first, then the newest.
  * No file ids: the laporan stays with Staf Akademik.
  */
 export async function myGraduation(userId: string): Promise<MyGraduation | null> {
@@ -46,6 +49,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
       hasLaterProgram: hasLaterEntry,
       word: wisudaStatus.word,
       waitingBecause: wisudaStatus.waitingBecause,
+      lastRoundName: wisudaStatus.lastRoundName,
       tidakIkutReason: wisudaStatus.tidakIkutReason,
       feePaidAt: wisudaStatus.feePaidAt,
       batalReason: wisudaRecords.batalReason,
@@ -60,9 +64,9 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
-    .leftJoin(graduationRounds, eq(graduationRounds.id, sql`coalesce(${wisudaStatus.roundId}, ${wisudaStatus.lastRoundId})`))
-    // Lulus (a wisuda record), or In house with the laporan in, waiting for lunas
-    .where(and(eq(students.userId, userId), or(isNotNull(wisudaStatus.recordId), and(eq(currentPeriods.status, 'in_house'), isNotNull(latestMagang.laporanDriveId)))))
+    .leftJoin(graduationRounds, eq(graduationRounds.id, sql`coalesce(${wisudaStatus.roundId}, case when ${wisudaStatus.word} = 'sudah_diwisuda' then ${wisudaStatus.lastRoundId} end)`))
+    // Lulus (a wisuda record), or the laporan in, waiting for lunas (Cuti meanwhile too); not an entry left for a later program
+    .where(and(eq(students.userId, userId), or(isNotNull(wisudaStatus.recordId), and(ne(currentPeriods.status, 'naik_program'), isNotNull(latestMagang.laporanDriveId)))))
     .orderBy(sql`coalesce(${wisudaStatus.word} = 'sudah_diwisuda', false)`, desc(studentProfiles.createdAt))
     .limit(1)
   if (!row) return null
@@ -74,6 +78,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
     word: row.word,
     reason: row.word === 'batal' ? row.batalReason : row.tidakIkutReason,
     waitingBecause: row.waitingBecause,
+    lastRoundName: row.lastRoundName,
     round: round ? { ...round, ceremonyAt: round.ceremonyAt?.toISOString() ?? null } : null,
     feePaidOn: row.feePaidAt ? witaDate(row.feePaidAt) : null,
   }

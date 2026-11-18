@@ -10,12 +10,15 @@ import { LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
+import { cohorts } from '../cohorts/schema.ts'
+import { cohortName } from '../cohorts/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { WISUDA_WORDS, WISUDA_WORD_LABELS, wisudaStatus } from '../graduation/words.ts'
+import { WISUDA_WORDS, WISUDA_WORD_LABELS, rupiah, tuitionLunas, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MAGANG_STATES, magangStateSql } from '../magang/state.ts'
+import type { MagangState } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
-import { NO_SUPERVISOR, PAYMENTS, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
+import { NO_SUPERVISOR, PAYMENTS, openKelas, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
@@ -24,7 +27,7 @@ export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angka
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'magang'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'magang', 'partner', 'kelas', 'angkatan'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -94,8 +97,16 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets'][
   return [...none, ...dosen.map((d) => ({ value: d.id, label: d.name, count: found.get(d.id) ?? 0 }))]
 }
 
+// Every option that exists (its null group, no magang or no kelas, left out), by name, with the label the screen shows
+async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: ReturnType<typeof sql<string>>, names: (ids: string[]) => Promise<{ id: string; name: string }[]>) {
+  const found = await facetCounts(f, key, expr)
+  const ids = [...found.keys()].filter((k) => k !== null)
+  if (!ids.length) return []
+  return (await names(ids)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => ({ value: o.id, label: o.name, count: found.get(o.id) ?? 0 }))
+}
+
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, magang, allJurusan] = await Promise.all([
+  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, magang, partner, kelas, angkatan, allJurusan] = await Promise.all([
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
@@ -108,6 +119,11 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'origin', originOf),
     // Its null group (no list) is left out by withZeros, as wisuda's is
     facetCounts(f, 'magang', magangStateSql as SQL<string>),
+    // Tempat magang: the latest magang's current place, as the filter reads it
+    namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids))),
+    namedFacet(f, 'kelas', openKelas, async (ids) => (await db.select({ id: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+      .from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.id, ids))).map((c) => ({ id: c.id, name: cohortName(c) }))),
+    facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])
   return {
@@ -123,6 +139,10 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     alumni: withZeros(alumniStatusEnum.enumValues, alumni),
     origin: withZeros(['baru', 'lanjut'], origin),
     magang: withZeros(MAGANG_STATES, magang),
+    partner,
+    kelas,
+    // Newest first, as Tahun masuk
+    angkatan: withZeros([...angkatan.keys()].sort((a, b) => Number(b) - Number(a)), angkatan),
   }
 }
 
@@ -191,23 +211,66 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'email', header: 'Email', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
   { key: 'cohort', header: 'Kelas', example: '' },
-  { key: 'ojtPartner', header: 'Tempat OJT', example: '' },
+  // The latest magang: its current place, dosen, Mulai, Kembali (not a Berhenti day, M-25) and the day its laporan came in
+  { key: 'ojtPartner', header: 'Tempat magang', example: '' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
   { key: 'magangStart', header: 'Mulai magang', example: '' },
-  { key: 'magangEnd', header: 'Selesai magang', example: '' },
+  { key: 'magangEnd', header: 'Kembali dari tempat magang', example: '' },
+  { key: 'laporan', header: 'Laporan diterima', example: '' },
 ]
+
+const col = (key: string, header: string): Column => ({ key, header, example: '' })
+// Each Magang list's own file (spec §5.3, M-25): who, then what that list is about
+const MAGANG_EXPORT: Record<MagangState, Column[]> = {
+  belum: [col('stoppedAt', 'Pernah berhenti di')],
+  sedang: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangStart', 'Mulai magang'), col('months', 'Lama (bulan)')],
+  menunggu_laporan: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangEnd', 'Kembali dari tempat magang'), col('tuition', 'Biaya kuliah')],
+  menunggu_lunas: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('tuition', 'Biaya kuliah')],
+}
+const MAGANG_BASE = [col('nim', 'NIM'), col('name', 'Nama'), col('level', 'Program'), col('jurusan', 'Jurusan'), col('cohort', 'Kelas'), col('angkatan', 'Angkatan')]
+
+// Whole months from the WITA day `from` to today
+function monthsSince(from: string): number {
+  const [y1, m1, d1] = from.split('-').map(Number)
+  const [y2, m2, d2] = witaDate(new Date()).split('-').map(Number)
+  return (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0)
+}
 
 function originText({ kind, fromLevel, fromStatus }: StudentSummary['origin']) {
   if (kind === 'baru') return 'Baru'
   return `Lanjut dari ${fromLevel?.toUpperCase()} (${fromStatus ? STUDENT_STATUS_LABELS[fromStatus] : 'sebelum sistem'})`
 }
 
-export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): Promise<Uint8Array> {
+/**
+ * The Excel file of every student the filter matches. With one Magang list picked (`magang` of one state), it is that
+ * list's file, with its own columns and name; otherwise the whole student file.
+ */
+export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): Promise<{ file: Uint8Array; filename: string }> {
   const rows = summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
   // The file leaves with NIK, phone and payments in it, so who took it and how much is kept
   const { sort: _sort, dir: _dir, ...filter } = q
   await recordAudit({ actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip })
-  return writeSheet(EXPORT_COLUMNS, rows.map((s) => ({
+  const list = q.magang?.length === 1 ? q.magang[0] : undefined
+  if (list) {
+    const file = await writeSheet([...MAGANG_BASE, ...MAGANG_EXPORT[list]], rows.map((s) => ({
+      nim: s.nim,
+      name: s.name,
+      level: s.level.toUpperCase(),
+      jurusan: s.jurusan.code,
+      cohort: s.cohort?.name ?? '',
+      angkatan: s.angkatan,
+      stoppedAt: s.magang.endedAs === 'berhenti' ? s.ojtPartner?.name ?? '' : '',
+      ojtPartner: s.ojtPartner?.name ?? '',
+      supervisor: s.supervisor?.name ?? '',
+      magangStart: s.magang.startedOn ?? '',
+      months: s.magang.startedOn ? monthsSince(s.magang.startedOn) : '',
+      magangEnd: s.magang.endedAs === 'kembali' ? s.magang.endedOn ?? '' : '',
+      laporan: s.magang.laporan?.receivedOn ?? '',
+      tuition: tuitionLunas(s) ? 'Lunas' : s.totalFee === null || s.outstandingBalance === null ? 'Total bayar belum diisi' : `sisa ${rupiah(s.outstandingBalance)}`,
+    })))
+    return { file, filename: `magang-${list}.xlsx` }
+  }
+  const file = await writeSheet(EXPORT_COLUMNS, rows.map((s) => ({
     nim: s.nim,
     nik: s.nik ?? '',
     name: s.name,
@@ -234,6 +297,8 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     ojtPartner: s.ojtPartner?.name ?? '',
     supervisor: s.supervisor?.name ?? '',
     magangStart: s.magang.startedOn ?? '',
-    magangEnd: s.magang.endedOn ?? '',
+    magangEnd: s.magang.endedAs === 'kembali' ? s.magang.endedOn ?? '' : '',
+    laporan: s.magang.laporan?.receivedOn ?? '',
   })))
+  return { file, filename: 'database-mahasiswa.xlsx' }
 }

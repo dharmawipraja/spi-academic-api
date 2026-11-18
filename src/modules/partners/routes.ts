@@ -11,7 +11,7 @@ import { allow } from '../auth/middleware.ts'
 import { partnerTypeEnum } from './schema.ts'
 import { Partner, PartnerListItem, PartnerOption, createPartner, listPartnerOptions, listPartners, updatePartner, uploadMou } from './service.ts'
 
-// The module is Staf Akademik's, apart from the names a dosen picks a Tempat OJT from
+// The module is Staf Akademik's, apart from the names a dosen picks a Tempat magang from
 const common = { tags: ['partners'], security, middleware: allow('staf_akademik') }
 const Fields = z.object({ name: Name, type: z.enum(partnerTypeEnum.enumValues), startDate: z.iso.date(), endDate: z.iso.date() })
 const Search = PaginationQuery.extend({ search: z.string().optional() })

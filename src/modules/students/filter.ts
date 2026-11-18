@@ -44,7 +44,7 @@ export const StudentFilter = z.object({
   // Kelas: the open kelas's id
   kelas: z.array(z.uuid()).optional(),
   angkatan: z.array(z.number().int()).optional(),
-  // A running magang whose Mulai is more than 6 months ago (an unknown Mulai is not)
+  // A running magang whose Mulai is more than 6 months ago, or unknown: it may be as long, so staff check it (ruling R8)
   lama6: z.boolean().optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
@@ -69,7 +69,7 @@ export const StudentFilterQuery = z.object({
   lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 })
 
-export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang'
+export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'partner' | 'kelas' | 'angkatan'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
 // jurusan, currentPeriods (the status), and left-joins wisudaStatus (the wisuda word) and latestMagang (each on its
@@ -82,6 +82,9 @@ export const hasLaterEntry = sql<boolean>`exists (select 1 from student_profiles
 export const originOf = sql<string>`case when ${studentProfiles.previousProfileId} is not null or ${studentProfiles.cameFromLevel} is not null then 'lanjut' else 'baru' end`
 
 const kelasOf = alias(cohortMemberships, 'kelas_of')
+// The open kelas of the entry, for the Kelas facet's groups (list.ts); a subquery, as the filter's is (the facet's query
+// joins no memberships)
+export const openKelas = sql<string>`(select ${cohortMemberships.cohortId}::text from ${cohortMemberships} where ${cohortMemberships.studentProfileId} = ${studentProfiles.id} and ${cohortMemberships.endedAt} is null)`
 // The latest magang is running (Training)
 const running = and(isNotNull(latestMagang.magangId), isNull(latestMagang.endedAs))
 // The running magang's dosen, or 'none' (NO_SUPERVISOR) with no running magang: the supervisor filter and its facet
@@ -103,12 +106,15 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const alumni = pick('alumni')
   const origin = pick('origin')
   const magang = pick('magang')
+  const partner = pick('partner')
+  const kelas = pick('kelas')
+  const angkatan = pick('angkatan')
   return and(
-    f.partner?.length ? inArray(latestMagang.partnerId, f.partner) : undefined,
+    partner ? inArray(latestMagang.partnerId, partner) : undefined,
     // A subquery: not every query that filters joins the kelas memberships
-    f.kelas?.length ? exists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt), inArray(kelasOf.cohortId, f.kelas)))) : undefined,
-    f.angkatan?.length ? inArray(studentProfiles.angkatan, f.angkatan) : undefined,
-    f.lama6 ? and(running, sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`) : undefined,
+    kelas ? exists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt), inArray(kelasOf.cohortId, kelas)))) : undefined,
+    angkatan ? inArray(studentProfiles.angkatan, angkatan) : undefined,
+    f.lama6 ? and(running, or(isNull(latestMagang.startedOn), sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`)) : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,

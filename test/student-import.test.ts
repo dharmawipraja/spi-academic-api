@@ -12,7 +12,7 @@ const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
 // Sudah dibayar are an old file's columns, which the import ignores.
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Selesai magang']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Kembali dari tempat magang']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
 // Angkatan and No HP are required: a row that leaves one blank gets a valid value here, so each test spells out only the
@@ -58,7 +58,7 @@ test('Angkatan and No HP are required in every row; Kelas may stay empty', async
 test('bad cells are listed by row and column and nothing is written', async () => {
   let n = 0
   const bad = (over: Partial<Record<string, string | number>>) => {
-    const ok: Record<string, string | number> = { NIM: `26FBS10${++n}`, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'Total bayar': 0, 'Sudah dibayar': 0, Email: '', 'No HP': '', Kelas: '', 'Tempat OJT': '', 'Dosen pembimbing': '', NIK: '' }
+    const ok: Record<string, string | number> = { NIM: `26FBS10${++n}`, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'Total bayar': 0, 'Sudah dibayar': 0, Email: '', 'No HP': '', Kelas: '', 'Tempat magang': '', 'Dosen pembimbing': '', NIK: '' }
     return header.map((h) => ({ ...ok, ...over })[h]!)
   }
   const res = await run([
@@ -111,7 +111,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has no payment columns', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat OJT', 'Dosen pembimbing', 'Mulai magang', 'Selesai magang'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang'])
 })
 
 test('an old file with Total bayar and Sudah dibayar columns still imports and ignores them', async () => {
@@ -176,7 +176,7 @@ test('imported students cannot log in until an admin resets their password', asy
   expect((await login(temporaryPassword)).status).toBe(200)
 })
 
-test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched by name', async () => {
+test('Tempat magang and Dosen pembimbing import, the partner and the dosen matched by name', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   await makeDosen({ name: 'Ketut Ardana' })
   await makeDosen({ name: 'Ketut Ardana' })
@@ -190,15 +190,15 @@ test('Tempat OJT and Dosen pembimbing import, the partner and the dosen matched 
   ])
   expect(bad.status).toBe(422)
   expect(await errorsOf(bad)).toEqual([
-    { row: 2, column: 'Dosen pembimbing', message: 'Dosen Tidak Ada tidak ditemukan' },
-    { row: 3, column: 'Dosen pembimbing', message: 'Ada lebih dari satu dosen bernama ketut ardana; pilih pembimbingnya lewat formulir mahasiswa' },
-    { row: 4, column: 'Dosen pembimbing', message: 'Dosen Wayan Staf tidak ditemukan' },
-    { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak ditemukan' },
-    { row: 6, column: 'Tempat OJT', message: 'Mitra Hotel Tidak Ada tidak ditemukan' },
+    { row: 2, column: 'Dosen pembimbing', message: 'Dosen Tidak Ada tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.' },
+    { row: 3, column: 'Dosen pembimbing', message: 'Ada dua dosen bernama ketut ardana. Ubah nama salah satunya di halaman Pegawai, lalu impor lagi.' },
+    { row: 4, column: 'Dosen pembimbing', message: 'Dosen Wayan Staf tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.' },
+    { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.' },
+    { row: 6, column: 'Tempat magang', message: 'Mitra Hotel Tidak Ada belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.' },
   ])
   // Training starts with a place and a pembimbing; the other statuses may have neither
   const half = await run([row('26FBS1001', 'Hotel Mulia Bali', ''), row('26FBS1002', '', 'I Made Sudarma'), row('26FBS1003', '', '')])
-  expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Training perlu tempat OJT dan dosen pembimbing' })))
+  expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Training perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })))
   const inHouse = ['26FBS1002', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', '', '', '']
   expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toMatchObject({ imported: 2 })
   const rows = await db.select({ ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -289,12 +289,12 @@ test('import refuses an existing NIM with the Lanjut program hint, and reads Asa
 const named = (cells: Record<string, string | number>): Row => header.map((h) => cells[h] ?? '')
 const inHouseRow = (nim: string, cells: Record<string, string | number> = {}) => named({ NIM: nim, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', ...cells })
 
-test('import creates a kembali magang for an In house row with Selesai magang', async () => {
+test('import creates a kembali magang for an In house row with Kembali dari tempat magang', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   const mulia = await makePartner('Hotel Mulia Bali')
   const res = await run([
-    inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' }),
-    inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', Sejak: '2026-08-01' }),
+    inHouseRow('26FBS1001', { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Kembali dari tempat magang': '2026-10-20' }),
+    inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', Sejak: '2026-08-01' }),
   ])
   expect(await res.json()).toMatchObject({ imported: 2 })
   expect([...(await ownerDb.execute(sql`select s.nim, cp.status as study_status, cp.since as status_since, pl.started_on, m.ended_on, m.ended_as, m.supervisor_id, pl.partner_id
@@ -311,7 +311,7 @@ test('import creates a kembali magang for an In house row with Selesai magang', 
 test('an imported row back from magang offers no Urungkan kembali, and the undo skips it', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
-  expect(await (await run([inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' })])).json()).toMatchObject({ imported: 1 })
+  expect(await (await run([inHouseRow('26FBS1001', { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Kembali dari tempat magang': '2026-10-20' })])).json()).toMatchObject({ imported: 1 })
   const [{ id }] = await db.select({ id: studentProfiles.id }).from(studentProfiles)
   const cookie = await cookieFor(app)
   expect((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).magangUndo).toBeNull()
@@ -320,24 +320,24 @@ test('an imported row back from magang offers no Urungkan kembali, and the undo 
   expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ id, reason: 'LANGKAH_BERUBAH' }] })
 })
 
-test('import refuses placement on an In house row without Selesai magang', async () => {
+test('import refuses placement on an In house row without Kembali dari tempat magang', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
   const res = await run([
-    inHouseRow('26FBS1001', { 'Tempat OJT': 'Hotel Mulia Bali' }),
+    inHouseRow('26FBS1001', { 'Tempat magang': 'Hotel Mulia Bali' }),
     inHouseRow('26FBS1002', { 'Dosen pembimbing': 'I Made Sudarma' }),
-    inHouseRow('26FBS1003', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Selesai magang': '2026-10-20' }),
-    inHouseRow('26FBS1004', { 'Selesai magang': '2026-10-20' }),
-    inHouseRow('26FBS1005', { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20', Sejak: '2026-10-01' }),
+    inHouseRow('26FBS1003', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Kembali dari tempat magang': '2026-10-20' }),
+    inHouseRow('26FBS1004', { 'Kembali dari tempat magang': '2026-10-20' }),
+    inHouseRow('26FBS1005', { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Kembali dari tempat magang': '2026-10-20', Sejak: '2026-10-01' }),
   ])
   expect(res.status).toBe(422)
-  const placement = 'Tempat OJT dan pembimbing hanya diisi untuk status Training, atau bersama Selesai magang.'
+  const placement = 'In house dengan Tempat magang perlu tanggal Kembali dari tempat magang. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.'
   expect(await errorsOf(res)).toEqual([
     { row: 2, column: 'Status perkuliahan', message: placement },
     { row: 3, column: 'Status perkuliahan', message: placement },
-    { row: 4, column: 'Selesai magang', message: 'Selesai magang hanya untuk status In house.' },
-    { row: 5, column: 'Selesai magang', message: 'Selesai magang perlu Tempat OJT dan Dosen pembimbing.' },
-    { row: 6, column: 'Sejak', message: 'Sejak harus sama dengan Selesai magang, atau dikosongkan.' },
+    { row: 4, column: 'Kembali dari tempat magang', message: 'Kembali dari tempat magang hanya untuk status In house. Kosongkan tanggalnya, atau ubah statusnya.' },
+    { row: 5, column: 'Kembali dari tempat magang', message: 'Kembali dari tempat magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' },
+    { row: 6, column: 'Sejak', message: 'Sejak harus sama dengan Kembali dari tempat magang, atau dikosongkan.' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
 })
@@ -345,7 +345,7 @@ test('import refuses placement on an In house row without Selesai magang', async
 test('import refuses a Training row whose Mulai magang and Sejak differ (dry run and real)', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
-  const rows = [inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Mulai magang': '2026-08-01', Sejak: '2026-08-02' })]
+  const rows = [inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Mulai magang': '2026-08-01', Sejak: '2026-08-02' })]
   for (const dry of [true, false]) {
     const res = await upload(app, `/api/students/import${dry ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([header, ...filled(rows)]) })
     expect(res.status).toBe(422)
@@ -357,7 +357,7 @@ test('import refuses a Training row whose Mulai magang and Sejak differ (dry run
 test('import takes Mulai magang for a Training row and sets Sejak to it', async () => {
   const made = await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
-  const place = { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma' }
+  const place = { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma' }
   const res = await run([
     inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', ...place, 'Mulai magang': '2026-08-01' }),
     inHouseRow('26FBS1002', { 'Status perkuliahan': 'Training', ...place, 'Mulai magang': '2026-08-03', Sejak: '2026-08-03' }),
@@ -375,10 +375,10 @@ test('import takes Mulai magang for a Training row and sets Sejak to it', async 
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })
 
-test('import of a row back from the hotel takes an optional Mulai on or before Selesai magang', async () => {
+test('import of a row back from the tempat magang takes an optional Mulai on or before its Kembali', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
-  const back = { 'Tempat OJT': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Selesai magang': '2026-10-20' }
+  const back = { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Kembali dari tempat magang': '2026-10-20' }
   const rows = filled([
     inHouseRow('26FBS1001', { ...back, 'Mulai magang': '2026-10-21' }),
     inHouseRow('26FBS1002', { 'Mulai magang': '2026-08-01' }),
@@ -389,9 +389,9 @@ test('import of a row back from the hotel takes an optional Mulai on or before S
     const bad = await upload(app, `/api/students/import${dry ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([header, ...rows]) })
     expect(bad.status).toBe(422)
     expect(await errorsOf(bad)).toEqual([
-      { row: 2, column: 'Mulai magang', message: 'Mulai magang tidak boleh setelah Selesai magang.' },
-      { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
-      { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya diisi bersama Tempat OJT dan pembimbing.' },
+      { row: 2, column: 'Mulai magang', message: 'Mulai magang tidak boleh setelah Kembali dari tempat magang. Periksa kedua tanggalnya, lalu impor lagi.' },
+      { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya untuk status Training, atau In house yang sudah kembali (isi juga Kembali dari tempat magang).' },
+      { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya untuk status Training, atau In house yang sudah kembali (isi juga Kembali dari tempat magang).' },
     ])
   }
   expect(await db.select().from(studentProfiles)).toEqual([])
@@ -399,4 +399,45 @@ test('import of a row back from the hotel takes an optional Mulai on or before S
   expect(await ok.json()).toMatchObject({ imported: 2 })
   expect([...(await ownerDb.execute(sql`select s.nim, pl.started_on, m.ended_on from magang m join magang_places pl on pl.magang_id = m.id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id order by s.nim`))])
     .toEqual([{ nim: '26FBS1001', started_on: '2026-08-01', ended_on: '2026-10-20' }, { nim: '26FBS1002', started_on: '2026-10-20', ended_on: '2026-10-20' }])
+})
+
+// S-1: a Cuti or Keluar row's place and dosen used to vanish without a word; now the row is refused, before its names are looked up
+test('a Cuti row with a Tempat magang is refused, not dropped', async () => {
+  await makeDosen({ name: 'I Made Sudarma' })
+  await makePartner('Hotel Mulia Bali')
+  const s1 = 'Tempat magang hanya untuk status Training, atau In house yang sudah kembali.'
+  const rows = [
+    inHouseRow('26FBS1001', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma' }),
+    inHouseRow('26FBS1002', { 'Status perkuliahan': 'Keluar', Alasan: 'Pindah', 'Dosen pembimbing': 'I Made Sudarma', 'Mulai magang': '2026-08-01' }),
+    inHouseRow('26FBS1003', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Tempat magang': 'Hotel Tidak Ada' }),
+  ]
+  for (const dry of [true, false]) {
+    const res = await upload(app, `/api/students/import${dry ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([header, ...filled(rows)]) })
+    expect(res.status).toBe(422)
+    expect(await errorsOf(res)).toEqual([2, 3, 4].map((row) => ({ row, column: 'Status perkuliahan', message: s1 })))
+  }
+  expect(await db.select().from(studentProfiles)).toEqual([])
+})
+
+test('an In house row with Kembali dari tempat magang lands in Menunggu laporan', async () => {
+  const made = await makeDosen({ name: 'I Made Sudarma' })
+  const mulia = await makePartner('Hotel Mulia Bali')
+  const res = await run([inHouseRow('26FBS1001', { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Mulai magang': '2026-05-01', 'Kembali dari tempat magang': '2026-10-20' })])
+  expect(await res.json()).toMatchObject({ imported: 1 })
+  const cookie = await cookieFor(app)
+  const list = await (await call(app, 'GET', '/api/students?magang=menunggu_laporan', { cookie })).json()
+  expect(list.items).toHaveLength(1)
+  expect(list.items[0]).toMatchObject({
+    nim: '26FBS1001', status: 'in_house', statusSince: '2026-10-20', ojtPartner: { id: mulia.id }, supervisor: { id: made.id },
+    magang: { state: 'menunggu_laporan', startedOn: '2026-05-01', endedOn: '2026-10-20', endedAs: 'kembali', laporan: null },
+  })
+  // Made by the import: Perbaiki corrects it, Urungkan never deletes it
+  expect([...(await ownerDb.execute(sql`select from_import from magang`))]).toEqual([{ from_import: true }])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+test('the import\'s Mitra error says to add it on the Mitra page', async () => {
+  await makeDosen({ name: 'I Made Sudarma' })
+  const res = await run([inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', 'Tempat magang': 'Hotel Baru', 'Dosen pembimbing': 'I Made Sudarma' })])
+  expect(await errorsOf(res)).toEqual([{ row: 2, column: 'Tempat magang', message: 'Mitra Hotel Baru belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.' }])
 })

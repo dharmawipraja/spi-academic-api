@@ -78,7 +78,7 @@ test('only a PDF for a known partner is uploaded, and Drive being down changes n
   expect((await (await call(app, 'GET', '/api/partners', { cookie })).json()).items[0].mou).toBeNull()
 })
 
-test('Staf Akademik and dosen get the partner names for the Tempat OJT picker, and nothing about the MoU', async () => {
+test('Staf Akademik and dosen get the partner names for the Tempat magang picker, and nothing about the MoU', async () => {
   const cookie = await cookieFor(app)
   const hotel = await add(cookie)
   const resto = await add(cookie, { name: 'Bebek Tepi Sawah', type: 'restaurant', startDate: '2026-03-01', endDate: '2026-03-01' })
@@ -143,6 +143,9 @@ test('the Mitra list counts running magang', async () => {
   expect(list.items.map((p: { name: string; activeMagang: number }) => [p.name, p.activeMagang])).toEqual([['Hotel A', 2], ['Hotel B', 0]])
   expect(list.total).toBe(2)
   expect((await (await call(app, 'GET', '/api/partners?search=hotel%20b', { cookie })).json()).items).toHaveLength(1)
+  // A run of spaces in the search counts as one, as names do
+  expect((await (await call(app, 'GET', '/api/partners?search=hotel%20%20%20b', { cookie })).json()).items).toHaveLength(1)
+  expect((await (await call(app, 'GET', '/api/partners/options?search=%20hotel%20%20b%20', { cookie })).json()).items).toHaveLength(1)
 })
 
 const hotel = (name: string) => ({ name, type: 'hotel' as const, startDate: '2026-01-01', endDate: '2027-12-31' })

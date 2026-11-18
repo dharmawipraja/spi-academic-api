@@ -14,8 +14,9 @@ export const Name = z.string().trim().min(1).max(200)
 export const StatusSince = z.iso
   .date('Tanggal ditulis TTTT-BB-HH, contoh 2026-08-01')
   // Only on a well-formed date, so text such as 01/08/2026 gets the format message alone
-  .refine((d) => d >= '2000-01-01', { error: 'Tanggal Sejak paling awal 1 Januari 2000; periksa tahunnya', when: (p) => !p.issues.length })
-  .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal Sejak tidak boleh melewati hari ini', when: (p) => !p.issues.length })
+  // Neutral words (M-22): the same day field is Sejak, Mulai magang, Tanggal kembali, the day of a move and import columns
+  .refine((d) => d >= '2000-01-01', { error: 'Tanggal paling awal 1 Januari 2000.', when: (p) => !p.issues.length })
+  .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal tidak boleh melewati hari ini.', when: (p) => !p.issues.length })
 
 // A list filter in a query string: one key arrives as a string, a repeated key as an array
 export const many = <T extends z.ZodType>(item: T) => z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional())

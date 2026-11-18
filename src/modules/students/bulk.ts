@@ -13,36 +13,42 @@ import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
+import { partners } from '../partners/schema.ts'
 import { endMagangForStatus } from '../magang/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { addPeriod } from './periods.ts'
-import { CURRENT_STATUSES, MANUAL_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { CURRENT_STATUSES, MANUAL_STATUSES, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { isAway, isFinal, mapPgError, useMulaiMagang } from './service.ts'
+import { beforePlaceStart, isAway, mapPgError, useMulaiMagang } from './service.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
-const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Id tidak boleh ganda')
+const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Mahasiswa yang sama dipilih dua kali.')
 export const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
 export type BulkTarget = z.infer<typeof BulkTarget>
 
-// The preview only counts, so it takes neither the reason nor the day
-export const BulkStatusPreviewBody = z.object({ target: BulkTarget, status: Status }).strict().openapi('BulkStatusPreviewBody')
-
-export const BulkStatusBody = BulkStatusPreviewBody.extend({
+// The preview takes the apply's day, so it names the same skips and counts what the apply will change (ruling R6). The
+// reason may still be empty while staff type it: it decides no skip.
+export const BulkStatusPreviewBody = z.object({
+  target: BulkTarget,
+  status: Status,
   // Why, for Cuti and Keluar; not kept for the other statuses
   reason: Reason.optional(),
   // The WITA day the status began; today when left out
   since: StatusSince.optional(),
-})
+}).strict().openapi('BulkStatusPreviewBody')
+
+export const BulkStatusBody = BulkStatusPreviewBody
   .refine((b) => !isAway(b.status) || !!b.reason, { message: 'Alasan wajib diisi untuk status Cuti dan Keluar', path: ['reason'] })
   .openapi('BulkStatusBody')
 export type BulkStatusBody = z.infer<typeof BulkStatusBody>
 
+// changing and skipped are what the apply with the same body would answer as changed and skipped, read without locks
 export const BulkStatusPreview = z.object({
   total: z.number().int(),
   byStatus: z.array(z.object({ status: z.enum(studentStatusEnum.enumValues), count: z.number().int() })),
   changing: z.number().int(),
+  skipped: z.array(Skip),
 }).openapi('BulkStatusPreview')
 
 // changedIds: the program entries changed. A skip's reason is STATUS_LOCKED (Lulus or Naik program), SEDANG_MAGANG (Training
@@ -53,8 +59,6 @@ export type BulkStatusResult = z.infer<typeof BulkStatusResult>
 
 // Training goes back to In house only through Kembali dari tempat magang
 const sedangMagang = (r: { status: StudentStatus }, to: StudentStatus) => r.status === 'training' && to === 'in_house'
-// Lulus and Naik program are never set or changed by hand
-const changes = (r: { status: StudentStatus }, to: StudentStatus) => !isFinal(r.status) && r.status !== to && !sedangMagang(r, to)
 
 const selectTargets = (tx: DbOrTx) =>
   tx
@@ -66,7 +70,8 @@ const selectTargets = (tx: DbOrTx) =>
       name: users.name,
       status: currentPeriods.status,
       statusSince: currentPeriods.since,
-      // A Training student's current place began on this day
+      // A Training student's current place, and the day it began
+      placeName: partners.name,
       placeSince: latestMagang.placeSince,
       // The latest magang's end: Mulai magang can't start before it
       magangEndedOn: latestMagang.endedOn,
@@ -83,6 +88,7 @@ const selectTargets = (tx: DbOrTx) =>
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
 
 // Ids that match nothing (or fall outside `scope`) are skipped, like rows a filter no longer matches
 export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, scope?: SQL) {
@@ -95,16 +101,64 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
   return locked.length ? selectTargets(tx).where(and(inArray(studentProfiles.id, locked.map((r) => r.id)), where)).orderBy(asc(studentProfiles.id)) : []
 }
 
-// Counts what applyBulkStatus would do: it refuses Training as a target and leaves a Training student going to In house
+type Target = Awaited<ReturnType<typeof targets>>[number]
+
+/**
+ * Who of `rows` the change to `body.status` reaches, and who is skipped and why: the one decision the preview and the
+ * apply share, so the count before the action is its result. `studying` is the entry each student studies in now; the
+ * rows are taken in turn against it, as a student studies one program at a time. A row already in the status is neither.
+ */
+function decide(rows: Target[], studying: Map<string, string>, body: z.infer<typeof BulkStatusPreviewBody>) {
+  const since = body.since ?? witaDate(new Date())
+  const studies = (CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)
+  const holder = new Map(studying)
+  const skipOf = (r: Target): Omit<Skip, 'id' | 'nim' | 'name'> | null => {
+    if (r.status === 'naik_program') return { reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' }
+    if (r.status === 'lulus') return { reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, urungkan dulu di halaman mahasiswa.' }
+    if (sedangMagang(r, body.status)) return { reason: 'SEDANG_MAGANG', message: 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.' }
+    const held = holder.get(r.studentId)
+    if (studies && held && held !== r.id) return { reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }
+    // A Training student's place began on or after the period, so this says the later of the two days
+    if (r.status === 'training' && r.placeSince && since < r.placeSince) return { reason: 'BEFORE_MAGANG_START', message: beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince }, 'sekarang').message }
+    if (r.statusSince && since < r.statusSince) return { reason: 'PERIOD_DATE', message: `Statusnya sekarang sejak ${formatTanggal(r.statusSince)}. Pilih tanggal pada atau setelahnya.` }
+    return null
+  }
+  const skipped: Skip[] = []
+  const changing: Target[] = []
+  for (const r of rows) {
+    if (r.status === body.status) continue
+    const skip = skipOf(r)
+    if (skip) {
+      skipped.push({ id: r.id, nim: r.nim, name: r.name, ...skip })
+      continue
+    }
+    if (studies) holder.set(r.studentId, r.id)
+    else if (holder.get(r.studentId) === r.id) holder.delete(r.studentId)
+    changing.push(r)
+  }
+  return { since, changing, skipped }
+}
+
+// The entry each of these students studies in now (In house, Training or Cuti)
+async function studyingOf(tx: DbOrTx, rows: Target[]): Promise<Map<string, string>> {
+  if (!rows.length) return new Map()
+  const current = await tx.select({ studentId: statusPeriods.studentId, profileId: statusPeriods.studentProfileId }).from(statusPeriods)
+    .where(and(inArray(statusPeriods.studentId, rows.map((r) => r.studentId)), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES])))
+  return new Map(current.map((p) => [p.studentId, p.profileId]))
+}
+
+// What applyBulkStatus would do with the same body: it refuses Training as a target, and skips the same students
 export async function previewBulkStatus(body: z.infer<typeof BulkStatusPreviewBody>): Promise<z.infer<typeof BulkStatusPreview>> {
   if (body.status === 'training') throw useMulaiMagang()
   const rows = await targets(body.target, db, false)
+  const { changing, skipped } = decide(rows, await studyingOf(db, rows), body)
   return {
     total: rows.length,
     byStatus: studentStatusEnum.enumValues
       .map((status) => ({ status, count: rows.filter((r) => r.status === status).length }))
       .filter((s) => s.count > 0),
-    changing: rows.filter((r) => changes(r, body.status)).length,
+    changing: changing.length,
+    skipped,
   }
 }
 
@@ -120,39 +174,13 @@ export async function applyBulkStatus(body: BulkStatusBody, actor: Actor): Promi
 async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<BulkStatusResult> {
   return db.transaction(async (tx) => {
     const rows = await targets(body.target, tx, true)
-    const since = body.since ?? witaDate(new Date())
     const reason = isAway(body.status) ? body.reason! : null
-    const studies = (CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)
-    // The entry each student studies in now; the rows change in turn against it, as a student studies one program at a time
-    const studying = new Map(rows.length ? (await tx.select({ studentId: statusPeriods.studentId, profileId: statusPeriods.studentProfileId }).from(statusPeriods)
-      .where(and(inArray(statusPeriods.studentId, rows.map((r) => r.studentId)), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES]))))
-      .map((p) => [p.studentId, p.profileId]) : [])
-    // Every skip is decided by a check before anything is written for that student
-    const skipOf = (r: (typeof rows)[number]): Omit<Skip, 'id' | 'nim' | 'name'> | null => {
-      if (isFinal(r.status)) return { reason: 'STATUS_LOCKED', message: `Sudah ${STUDENT_STATUS_LABELS[r.status]}, jadi statusnya tidak diubah lewat Ubah status.` }
-      if (sedangMagang(r, body.status)) return { reason: 'SEDANG_MAGANG', message: 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.' }
-      const holder = studying.get(r.studentId)
-      if (studies && holder && holder !== r.id) return { reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }
-      // A Training student's place began on or after the period, so this says the later of the two days
-      if (r.status === 'training' && r.placeSince && since < r.placeSince) return { reason: 'BEFORE_MAGANG_START', message: `Tempat magangnya sekarang mulai ${formatTanggal(r.placeSince)}. Pilih tanggal pada atau setelahnya.` }
-      if (r.statusSince && since < r.statusSince) return { reason: 'PERIOD_DATE', message: `Statusnya sekarang sejak ${formatTanggal(r.statusSince)}. Pilih tanggal pada atau setelahnya.` }
-      return null
-    }
-    const skipped: Skip[] = []
-    const changing: typeof rows = []
-    for (const r of rows) {
-      if (r.status === body.status) continue
-      const skip = skipOf(r)
-      if (skip) {
-        skipped.push({ id: r.id, nim: r.nim, name: r.name, ...skip })
-        continue
-      }
+    // Every skip is decided before anything is written
+    const { since, changing, skipped } = decide(rows, await studyingOf(tx, rows), body)
+    for (const r of changing) {
       // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the status day, which begins the new period
       const magangId = r.status === 'training' ? await endMagangForStatus(tx, r.id, since) : undefined
       await addPeriod(tx, r.id, { status: body.status, startedOn: since, reason, magangId })
-      if (studies) studying.set(r.studentId, r.id)
-      else if (studying.get(r.studentId) === r.id) studying.delete(r.studentId)
-      changing.push(r)
     }
     // A student who has left can't sign in, so the sessions they still hold end here
     if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)

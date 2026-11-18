@@ -78,7 +78,7 @@ test('student rows in the listing leave out the amounts, the NIK, the phone and 
   expect(page.items.filter((i: { action: string }) => i.action === 'student.updated').map((i: { after: unknown }) => i.after)).toContainEqual(expect.objectContaining({ status: 'cuti' }))
 })
 
-test('a download row in the listing leaves out the payment and wisuda filters, which next to a NIM would tell who still owes', async () => {
+test('a download row in the listing leaves out the wisuda filter, which next to a NIM would tell whose wisuda fee is ticked', async () => {
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
   await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id } })
@@ -87,7 +87,8 @@ test('a download row in the listing leaves out the payment and wisuda filters, w
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const page = await (await call(app, 'GET', '/api/audit-logs?action=student.exported', { cookie: admin })).json()
   expect(page.items).toHaveLength(1)
-  expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001' } })
+  // Whether biaya kuliah is lunas is not hidden (see the policy test below), so the payment filter shows
+  expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'] } })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
   expect(stored.after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'], wisuda: ['terdaftar'] } })
 })
@@ -109,7 +110,7 @@ test('wisuda rows in the listing leave out the reasons, the fee tick and the lap
     [{ roundId, batalAt: null }, { roundId: null, batalAt: '2026-11-18T03:00:00.000Z' }],
     [{ roundId }, { roundId }],
     [{ roundId }, { roundId }],
-    [{ status: 'training' }, { laporanReceivedOn: '2026-11-18' }],
+    [{ status: 'training' }, { laporanReceivedOn: '2026-11-18', outcome: 'belum_lunas' }],
   ])
   const stored = await db.select().from(auditLogs).where(eq(auditLogs.entityId, id))
   expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ tidakIkutReason: 'Hamil' })
@@ -132,4 +133,40 @@ test('a Koreksi kehadiran row leaves out its reason and the Tidak ikut reason', 
     before: { roundId, outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas' }, after: { roundId, outcome: 'hadir', tidakIkutReason: null, reason: 'Kasir terlambat' }, ip: null })
   const [item] = (await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()).items
   expect([item.before, item.after]).toEqual([{ roundId, outcome: 'tidak_ikut' }, { roundId, outcome: 'hadir' }])
+})
+
+test('a row of an entity type the listing does not know shows no before or after; the known ones keep theirs (ruling R16)', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const id = crypto.randomUUID()
+  await recordAudit({ actorId: null, action: 'user.updated', entityType: 'something_new', entityId: id, before: { secret: 'a' }, after: { secret: 'b' }, ip: null })
+  await recordAudit({ actorId: null, action: 'user.updated', entityType: 'user', entityId: id, before: { name: 'Ayu' }, after: { name: 'Ayu Lestari' }, ip: null })
+  await recordAudit({ actorId: null, action: 'partner.updated', entityType: 'partner', entityId: id, before: { name: 'Hotel A' }, after: { name: 'Hotel B' }, ip: null })
+  const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
+  expect(page.items.map((i: { entityType: string; before: unknown; after: unknown }) => [i.entityType, i.before, i.after])).toEqual([
+    ['partner', { name: 'Hotel A' }, { name: 'Hotel B' }],
+    ['user', { name: 'Ayu' }, { name: 'Ayu Lestari' }],
+    ['something_new', null, null],
+  ])
+})
+
+// The policy (ruling R16): whether biaya kuliah was lunas can't be hidden from Admin Sistem, because every Lulus means it
+// was, and the order of the rows (a laporan with or without a Lulus after it) shows it. So the listing doesn't pretend:
+// the rows that tell it show as they are. What stays hidden is what no row needs to show: the amounts, the wisuda fee tick
+// and the filters that tell it, the reasons, the NIK, the phone and the laporan file.
+test('the rows that tell whether biaya kuliah was lunas show it as it is, consistently', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const id = crypto.randomUUID()
+  const roundId = crypto.randomUUID()
+  await recordAudit({ actorId: null, action: 'magang.returned', entityType: 'student', entityId: id, before: { status: 'training', statusSince: '2026-09-01' }, after: { status: 'lulus', statusSince: '2026-11-18', magang: 'kembali' }, ip: null })
+  await recordAudit({ actorId: null, action: 'student.lulus', entityType: 'student', entityId: id, before: { status: 'training', statusSince: '2026-09-01' }, after: { status: 'lulus', statusSince: '2026-11-18', roundId, via: 'unggah' }, ip: null })
+  await recordAudit({ actorId: null, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id, before: { status: 'training' }, after: { laporanDriveId: 'drive-1', laporanName: 'x.pdf', laporanReceivedOn: '2026-11-18', outcome: 'lulus_gelombang' }, ip: null })
+  await recordAudit({ actorId: null, action: 'graduation.attendance_fixed', entityType: 'wisuda_record', entityId: id,
+    before: { roundId, outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas' }, after: { roundId, outcome: 'hadir', tidakIkutReason: null, reason: 'Kasir terlambat' }, ip: null })
+  const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
+  expect(page.items.map((i: { action: string; before: unknown; after: unknown }) => [i.action, i.before, i.after])).toEqual([
+    ['graduation.attendance_fixed', { roundId, outcome: 'tidak_ikut' }, { roundId, outcome: 'hadir' }],
+    ['magang.laporan_uploaded', { status: 'training' }, { laporanReceivedOn: '2026-11-18', outcome: 'lulus_gelombang' }],
+    ['student.lulus', { status: 'training', statusSince: '2026-09-01' }, { status: 'lulus', statusSince: '2026-11-18', roundId, via: 'unggah' }],
+    ['magang.returned', { status: 'training', statusSince: '2026-09-01' }, { status: 'lulus', statusSince: '2026-11-18', magang: 'kembali' }],
+  ])
 })
