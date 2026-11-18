@@ -130,6 +130,9 @@ const paymentOf = (o: { totalFee?: number | null; outstandingBalance?: number })
 }
 
 export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant' = 'hotel'): Promise<{ id: string; name: string }> {
+  // Mitra names are unique, so a second call with the same name (a default Hotel A) is the same partner
+  const [existing] = await db.select({ id: partners.id, name: partners.name }).from(partners).where(eq(partners.name, name))
+  if (existing) return existing
   const [row] = await db.insert(partners).values({ name, type, startDate: '2026-01-01', endDate: '2027-12-31' }).returning({ id: partners.id, name: partners.name })
   return row
 }

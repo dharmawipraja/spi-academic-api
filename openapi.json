@@ -2786,7 +2786,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Partner"
+              "$ref": "#/components/schemas/PartnerListItem"
             }
           },
           "page": {
@@ -2804,6 +2804,24 @@
           "page",
           "pageSize",
           "total"
+        ]
+      },
+      "PartnerListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Partner"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "activeMagang": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "activeMagang"
+            ]
+          }
         ]
       },
       "Partner": {
@@ -2901,12 +2919,19 @@
               "restaurant",
               "hotel"
             ]
+          },
+          "mouEndedOn": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "name",
-          "type"
+          "type",
+          "mouEndedOn"
         ]
       },
       "StudentPage": {
@@ -10755,11 +10780,19 @@
             "required": false,
             "name": "pageSize",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Daftar mitra, urut nama",
+            "description": "Daftar mitra, urut nama, dengan jumlah magang yang berjalan; search mencari nama",
             "content": {
               "application/json": {
                 "schema": {
@@ -10888,6 +10921,16 @@
               }
             }
           },
+          "409": {
+            "description": "Nama mitra sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {
@@ -10933,11 +10976,19 @@
             "required": false,
             "name": "pageSize",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Nama dan jenis mitra, urut nama, untuk pilihan Tempat OJT",
+            "description": "Nama, jenis dan akhir MoU (bila sudah lewat) mitra, urut nama, untuk pilihan Tempat magang; search mencari nama",
             "content": {
               "application/json": {
                 "schema": {
@@ -11075,6 +11126,16 @@
           },
           "404": {
             "description": "Mitra tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nama mitra sudah dipakai",
             "content": {
               "application/json": {
                 "schema": {

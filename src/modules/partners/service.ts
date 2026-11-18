@@ -1,15 +1,18 @@
-import { asc, count, eq } from 'drizzle-orm'
+import { and, asc, count, eq, getTableColumns, ilike, ne, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { env } from '../../env.ts'
 import { AppError } from '../../lib/errors.ts'
 import { driveFileUrl, getDrive } from '../../lib/google-drive.ts'
+import { pgError } from '../../lib/db-errors.ts'
 import { logger } from '../../lib/logger.ts'
+import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
-import { partnerTypeEnum, partners } from './schema.ts'
+import { latestMagang } from '../magang/schema.ts'
+import { nameKey, partnerTypeEnum, partners } from './schema.ts'
 
 export const Partner = z.object({
   id: z.string(),
@@ -22,13 +25,29 @@ export const Partner = z.object({
   mou: z.object({ name: z.string(), url: z.string(), uploadedAt: z.string() }).nullable(),
 }).openapi('Partner')
 export type Partner = z.infer<typeof Partner>
+// The list adds how many magang run there now
+export const PartnerListItem = Partner.extend({ activeMagang: z.number().int() }).openapi('PartnerListItem')
 
-// What a Tempat OJT picker needs; the MoU's dates and document stay with Staf Akademik
-export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).openapi('PartnerOption')
+// What a Tempat magang picker needs; mouEndedOn is the MoU's end day, only when it has passed (the document stays with Staf Akademik)
+export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).extend({ mouEndedOn: z.string().nullable() }).openapi('PartnerOption')
 
 export type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string }
 
 const notFound = () => new AppError(404, 'PARTNER_NOT_FOUND', 'Mitra tidak ditemukan')
+const nameTaken = (name: string) => new AppError(409, 'PARTNER_NAME_TAKEN', `Mitra ${name} sudah ada.`)
+
+// A name another Mitra already has, ignoring case and spacing; the unique index backs this up
+async function assertNameFree(tx: DbOrTx, name: string, exceptId?: string): Promise<void> {
+  const [taken] = await tx.select({ name: partners.name }).from(partners)
+    .where(and(sql`${nameKey(partners.name)} = ${nameKey(sql`${name}`)}`, exceptId ? ne(partners.id, exceptId) : undefined))
+  if (taken) throw nameTaken(taken.name)
+}
+
+// Two saves racing past the check land on the index
+const mapNameRace = (err: unknown, name: string): unknown => (pgError(err).constraint === 'partners_name_unique' ? nameTaken(name) : err)
+
+// Search matches the name, case-insensitively; % and _ in it are literal
+const searchWhere = (search?: string) => (search?.trim() ? ilike(partners.name, `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`) : undefined)
 
 // ISO dates compare as text
 const assertTerm = (p: { startDate: string; endDate: string }) => {
@@ -44,15 +63,22 @@ const view = (r: typeof partners.$inferSelect): Partner => ({
   mou: r.mouDriveId && r.mouName && r.mouUploadedAt ? { name: r.mouName, url: driveFileUrl(r.mouDriveId), uploadedAt: r.mouUploadedAt.toISOString() } : null,
 })
 
-export async function listPartners(q: { page: number; pageSize: number }) {
-  const [{ total }] = await db.select({ total: count() }).from(partners)
-  const rows = await db.select().from(partners).orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
-  return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
+export async function listPartners(q: { search?: string; page: number; pageSize: number }) {
+  const where = searchWhere(q.search)
+  const [{ total }] = await db.select({ total: count() }).from(partners).where(where)
+  // Running magang at this Mitra: the student's current place, on a magang not yet ended
+  const activeMagang = sql<number>`(select count(*) from ${latestMagang} where ${latestMagang.partnerId} = ${partners.id} and ${latestMagang.endedAs} is null)`.mapWith(Number)
+  const rows = await db.select({ ...getTableColumns(partners), activeMagang }).from(partners).where(where).orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  return { items: rows.map((r) => ({ ...view(r), activeMagang: r.activeMagang })), page: q.page, pageSize: q.pageSize, total }
 }
 
-export async function listPartnerOptions(q: { page: number; pageSize: number }) {
-  const page = await listPartners(q)
-  return { ...page, items: page.items.map(({ id, name, type }) => ({ id, name, type })) }
+export async function listPartnerOptions(q: { search?: string; page: number; pageSize: number }) {
+  const where = searchWhere(q.search)
+  const [{ total }] = await db.select({ total: count() }).from(partners).where(where)
+  const rows = await db.select({ id: partners.id, name: partners.name, type: partners.type, endDate: partners.endDate }).from(partners).where(where)
+    .orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const today = witaDate(new Date())
+  return { items: rows.map(({ endDate, ...r }) => ({ ...r, mouEndedOn: endDate < today ? endDate : null })), page: q.page, pageSize: q.pageSize, total }
 }
 
 /** A student's tempat OJT must be one of the partners */
@@ -64,10 +90,11 @@ export async function assertPartner(tx: DbOrTx, id: string): Promise<void> {
 export async function createPartner(input: PartnerInput, actor: Actor): Promise<Partner> {
   assertTerm(input)
   return db.transaction(async (tx) => {
+    await assertNameFree(tx, input.name)
     const [row] = await tx.insert(partners).values(input).returning()
     await recordAudit({ actorId: actor.id, action: 'partner.created', entityType: 'partner', entityId: row.id, after: input, ip: actor.ip }, tx)
     return view(row)
-  })
+  }).catch((err: unknown) => { throw mapNameRace(err, input.name) })
 }
 
 const KEYS = ['name', 'type', 'startDate', 'endDate'] as const
@@ -81,10 +108,11 @@ export async function updatePartner(id: string, patch: Partial<PartnerInput>, ac
     const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
     const after = Object.fromEntries(keys.map((k) => [k, patch[k]]))
     assertTerm({ ...current, ...after })
+    if (patch.name !== undefined) await assertNameFree(tx, patch.name, id)
     const [row] = await tx.update(partners).set({ ...after, updatedAt: new Date() }).where(eq(partners.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'partner.updated', entityType: 'partner', entityId: id, before, after, ip: actor.ip }, tx)
     return view(row)
-  })
+  }).catch((err: unknown) => { throw patch.name === undefined ? err : mapNameRace(err, patch.name) })
 }
 
 /**

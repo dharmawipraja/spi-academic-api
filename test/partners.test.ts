@@ -3,7 +3,9 @@ import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { call, cookieFor } from './helpers.ts'
+import { insertMagang } from '../src/modules/magang/service.ts'
+import { partners } from '../src/modules/partners/schema.ts'
+import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
 const app = createApp()
@@ -81,7 +83,7 @@ test('Staf Akademik and dosen get the partner names for the Tempat OJT picker, a
   const resto = await add(cookie, { name: 'Bebek Tepi Sawah', type: 'restaurant', startDate: '2026-03-01', endDate: '2026-03-01' })
   for (const role of ['staf_akademik', 'dosen'] as const) {
     const page = await (await call(app, 'GET', '/api/partners/options?pageSize=100', { cookie: await cookieFor(app, role) })).json()
-    expect(page).toEqual({ items: [{ id: resto.id, name: 'Bebek Tepi Sawah', type: 'restaurant' }, { id: hotel.id, name: 'Hotel Mulia Bali', type: 'hotel' }], page: 1, pageSize: 100, total: 2 })
+    expect(page).toEqual({ items: [{ id: resto.id, name: 'Bebek Tepi Sawah', type: 'restaurant', mouEndedOn: '2026-03-01' }, { id: hotel.id, name: 'Hotel Mulia Bali', type: 'hotel', mouEndedOn: null }], page: 1, pageSize: 100, total: 2 })
   }
   for (const role of ['pimpinan', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/partners/options', { cookie: await cookieFor(app, role) })).status).toBe(403)
 })
@@ -94,4 +96,50 @@ test('partners are for Staf Akademik only', async () => {
     expect((await call(app, 'POST', '/api/partners', { cookie, json: mulia })).status).toBe(403)
     expect((await sendMou(cookie, p.id)).status).toBe(403)
   }
+})
+
+test('a Mitra name differing only in case or spaces is refused, on create and on edit', async () => {
+  const cookie = await cookieFor(app)
+  const hotel = await add(cookie)
+  const other = await add(cookie, { ...mulia, name: 'Hotel Sanur' })
+  const dup = await call(app, 'POST', '/api/partners', { cookie, json: { ...mulia, name: 'hotel   MULIA bali' } })
+  expect([dup.status, (await dup.json()).error]).toMatchObject([409, { code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Mulia Bali sudah ada.' }])
+  const edit = await call(app, 'PATCH', `/api/partners/${other.id}`, { cookie, json: { name: 'HOTEL MULIA BALI' } })
+  expect([edit.status, (await edit.json()).error.code]).toEqual([409, 'PARTNER_NAME_TAKEN'])
+  // Changing only the case of its own name is fine
+  expect((await call(app, 'PATCH', `/api/partners/${hotel.id}`, { cookie, json: { name: 'HOTEL MULIA BALI' } })).status).toBe(200)
+})
+
+test('options search finds the 150th Mitra', async () => {
+  await db.insert(partners).values(Array.from({ length: 150 }, (_, i) => ({ name: `Mitra ${String(i + 1).padStart(3, '0')}`, type: 'hotel' as const, startDate: '2026-01-01', endDate: '2099-12-31' })))
+  const cookie = await cookieFor(app, 'dosen')
+  const found = await (await call(app, 'GET', '/api/partners/options?search=mitra%20150', { cookie })).json()
+  expect(found).toMatchObject({ items: [{ name: 'Mitra 150', mouEndedOn: null }], total: 1 })
+  expect((await (await call(app, 'GET', '/api/partners/options?search=%25', { cookie })).json()).total).toBe(0)
+})
+
+test('options mark a Mitra whose MoU has ended', async () => {
+  const cookie = await cookieFor(app)
+  await add(cookie, { name: 'Lama', type: 'hotel', startDate: '2020-01-01', endDate: '2021-01-31' })
+  await add(cookie, { name: 'Baru', type: 'hotel', startDate: '2020-01-01', endDate: '2099-01-31' })
+  const { items } = await (await call(app, 'GET', '/api/partners/options', { cookie })).json()
+  expect(items.map((i: { name: string; mouEndedOn: string | null }) => [i.name, i.mouEndedOn])).toEqual([['Baru', null], ['Lama', '2021-01-31']])
+})
+
+test('the Mitra list counts running magang', async () => {
+  const cookie = await cookieFor(app)
+  const a = await makePartner('Hotel A')
+  await makePartner('Hotel B')
+  const dosen = await makeDosen({ name: 'Pak Andi' })
+  const run = async (nim: string, partnerId: string, ended?: object) => {
+    const { profileId } = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'training' })
+    await insertMagang(db, { profileId, supervisorId: dosen.id, partnerId, startedOn: null, ...ended })
+  }
+  await run('26FBS1001', a.id)
+  await run('26FBS1002', a.id)
+  await run('26FBS1003', a.id, { endedOn: '2026-10-01', endedAs: 'kembali' })
+  const list = await (await call(app, 'GET', '/api/partners?search=hotel', { cookie })).json()
+  expect(list.items.map((p: { name: string; activeMagang: number }) => [p.name, p.activeMagang])).toEqual([['Hotel A', 2], ['Hotel B', 0]])
+  expect(list.total).toBe(2)
+  expect((await (await call(app, 'GET', '/api/partners?search=hotel%20b', { cookie })).json()).items).toHaveLength(1)
 })

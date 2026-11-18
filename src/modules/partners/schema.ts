@@ -1,5 +1,9 @@
 import { sql } from 'drizzle-orm'
-import { check, date, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import type { SQLWrapper } from 'drizzle-orm'
+import { check, date, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+
+// A name as the unique index reads it: case, outer spaces and runs of spaces don't count. The one place this is written.
+export const nameKey = (name: SQLWrapper) => sql`lower(regexp_replace(btrim(${name}), '\\s+', ' ', 'g'))`
 
 export const partnerTypeEnum = pgEnum('partner_type', ['restaurant', 'hotel'])
 
@@ -17,4 +21,8 @@ export const partners = pgTable('partners', {
   mouUploadedAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-}, (t) => [check('partners_term', sql`${t.endDate} >= ${t.startDate}`)])
+}, (t) => [
+  check('partners_term', sql`${t.endDate} >= ${t.startDate}`),
+  // One Mitra per name, whatever the case or spacing
+  uniqueIndex('partners_name_unique').on(nameKey(t.name)),
+])

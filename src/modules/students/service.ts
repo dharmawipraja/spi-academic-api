@@ -908,13 +908,13 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     }
     let ojtPartnerId: string | null = null
     if (data.ojtPartner) {
-      const ids = partnerIdsByName.get(nameKey(data.ojtPartner)) ?? []
-      if (ids.length !== 1) {
-        const message = ids.length ? `Ada lebih dari satu mitra bernama ${data.ojtPartner}; pilih tempat OJT lewat formulir mahasiswa` : `Mitra ${data.ojtPartner} tidak ditemukan`
-        extra.push({ row, column: header('ojtPartner'), message })
+      // Mitra names are unique, so a name is one partner or none
+      const [id] = partnerIdsByName.get(nameKey(data.ojtPartner)) ?? []
+      if (!id) {
+        extra.push({ row, column: header('ojtPartner'), message: `Mitra ${data.ojtPartner} tidak ditemukan` })
         continue
       }
-      ojtPartnerId = ids[0]
+      ojtPartnerId = id
     }
     let supervisorId: string | null = null
     if (data.supervisor) {
