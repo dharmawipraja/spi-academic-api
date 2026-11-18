@@ -44,7 +44,12 @@ async function assertNameFree(tx: DbOrTx, name: string, exceptId?: string): Prom
 }
 
 // Two saves racing past the check land on the index
-const mapNameRace = (err: unknown, name: string): unknown => (pgError(err).constraint === 'partners_name_unique' ? nameTaken(name) : err)
+// (the failed transaction is over, so the existing Mitra can be read to name it)
+async function mapNameRace(err: unknown, name: string): Promise<unknown> {
+  if (pgError(err).constraint !== 'partners_name_unique') return err
+  const [taken] = await db.select({ name: partners.name }).from(partners).where(sql`${nameKey(partners.name)} = ${nameKey(sql`${name}`)}`)
+  return nameTaken(taken?.name ?? name)
+}
 
 // Search matches the name, case-insensitively; % and _ in it are literal
 const searchWhere = (search?: string) => (search?.trim() ? ilike(partners.name, `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`) : undefined)
@@ -94,7 +99,7 @@ export async function createPartner(input: PartnerInput, actor: Actor): Promise<
     const [row] = await tx.insert(partners).values(input).returning()
     await recordAudit({ actorId: actor.id, action: 'partner.created', entityType: 'partner', entityId: row.id, after: input, ip: actor.ip }, tx)
     return view(row)
-  }).catch((err: unknown) => { throw mapNameRace(err, input.name) })
+  }).catch(async (err: unknown) => { throw await mapNameRace(err, input.name) })
 }
 
 const KEYS = ['name', 'type', 'startDate', 'endDate'] as const
@@ -112,7 +117,7 @@ export async function updatePartner(id: string, patch: Partial<PartnerInput>, ac
     const [row] = await tx.update(partners).set({ ...after, updatedAt: new Date() }).where(eq(partners.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'partner.updated', entityType: 'partner', entityId: id, before, after, ip: actor.ip }, tx)
     return view(row)
-  }).catch((err: unknown) => { throw patch.name === undefined ? err : mapNameRace(err, patch.name) })
+  }).catch(async (err: unknown) => { throw patch.name === undefined ? err : await mapNameRace(err, patch.name) })
 }
 
 /**
