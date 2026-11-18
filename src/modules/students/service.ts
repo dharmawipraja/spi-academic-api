@@ -123,7 +123,8 @@ const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal t
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
 export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa')
-const notALecturer = () => new AppError(400, 'NOT_A_LECTURER', 'Pengguna ini bukan dosen aktif')
+// Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
+const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
 const nimLocked = (kasirDown: boolean) => new AppError(400, 'NIM_LOCKED', kasirDown
   ? 'Kasir tidak bisa dihubungi, jadi NIM ini belum bisa diganti. Coba lagi sebentar lagi.'
   : 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.')
@@ -170,7 +171,9 @@ export async function assertLecturer(tx: DbOrTx, id: string, message?: string): 
   // Lock, then look in a second statement: its snapshot is taken after whatever change the lock waited for, a lost dosen role included
   await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('share')
   const [found] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, id), isDosen))
-  if (!found) throw message ? new AppError(400, 'NOT_A_LECTURER', message) : notALecturer()
+  if (found) return
+  if (message) throw new AppError(400, 'NOT_A_LECTURER', message)
+  throw notALecturer((await tx.select({ name: users.name }).from(users).where(eq(users.id, id)))[0]?.name)
 }
 
 // Races past the pre-checks land on these unique constraints

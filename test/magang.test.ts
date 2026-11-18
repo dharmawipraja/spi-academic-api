@@ -83,9 +83,9 @@ test('start refuses a dosen pembimbing who is not an active dosen, an unknown Te
   const { hotel, dosen } = await setup()
   const a = await makeStudent({ nim: '26FBS1001', ...fbs })
   const target = { ids: [a.profileId] }
-  const gone = await makeDosen({ isActive: false })
+  const gone = await makeDosen({ name: 'Pak Lama', isActive: false })
   const notDosen = await start({ target, ojtPartnerId: hotel.id, supervisorId: gone.id })
-  expect([notDosen.status, (await notDosen.json()).error.code]).toEqual([400, 'NOT_A_LECTURER'])
+  expect([notDosen.status, (await notDosen.json()).error]).toEqual([400, { code: 'NOT_A_LECTURER', message: 'Pak Lama bukan dosen aktif. Pilih dosen lain.' }])
   const unknown = await start({ target, ojtPartnerId: crypto.randomUUID(), supervisorId: dosen.id })
   expect([unknown.status, (await unknown.json()).error.code]).toEqual([404, 'PARTNER_NOT_FOUND'])
   const future = await start({ target, ojtPartnerId: hotel.id, supervisorId: dosen.id, since: tomorrow })

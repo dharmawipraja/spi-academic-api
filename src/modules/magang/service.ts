@@ -330,7 +330,7 @@ const magangNotFound = () => new AppError(404, 'MAGANG_NOT_FOUND', 'Magang ini t
 const magangLocked = (status: StudentStatus) => new AppError(409, 'MAGANG_LOCKED', status === 'lulus'
   ? 'Mahasiswa ini sudah Lulus, jadi magangnya tidak diubah lagi. Urungkan lulus dulu bila magangnya perlu diperbaiki.'
   : 'Mahasiswa ini sudah Naik program, jadi magangnya tidak diubah lagi. Urungkan lanjut program dulu bila magangnya perlu diperbaiki.')
-const noEndDate = () => new AppError(400, 'NO_END_DATE', 'Magang ini masih berjalan, jadi belum ada tanggal berakhir untuk diperbaiki.')
+const noEndDate = () => new AppError(400, 'NO_END_DATE', 'Magang ini masih berjalan, jadi belum ada tanggal berakhir. Bila mahasiswanya sudah kembali, catat Kembali dari tempat magang dulu.')
 const useGantiDosen = () => new AppError(400, 'USE_GANTI_DOSEN', 'Magang ini masih berjalan. Ganti dosen pembimbingnya lewat Ganti dosen pembimbing.')
 const placeDateOrder = (after: string | null | undefined, before: string | null | undefined) => new AppError(400, 'PLACE_DATE_ORDER',
   `Pilih tanggal ${[after && `setelah ${day(after)}`, before && `sebelum ${day(before)}`].filter(Boolean).join(' dan ')}: tempat magang berurutan menurut tanggal mulainya.`)
