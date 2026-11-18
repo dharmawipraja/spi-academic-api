@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -231,7 +231,18 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     if (!round) throw roundNotFound()
     if (!round.closedAt) throw new AppError(409, 'ROUND_NOT_CLOSED', `${round.name} belum ditutup. Kehadirannya dicatat lewat Catat kehadiran dan tutup.`)
     const [later] = await tx.select({ name: graduationRounds.name }).from(graduationRounds).where(gt(graduationRounds.closedAt, round.closedAt)).orderBy(asc(graduationRounds.closedAt)).limit(1)
-    if (later) throw new AppError(409, 'LATER_ROUND_CLOSED', `${later.name} sudah ditutup setelah ${round.name}, jadi kehadiran di ${round.name} tidak bisa dikoreksi lagi. Bila tetap perlu diubah, minta Admin Sistem memeriksanya.`)
+    if (later) {
+      // The record stays as it is. Where the student sat in a later gelombang that is still the latest closed one, Koreksi
+      // kehadiran works there, so the refusal points to it; nowhere else.
+      const [owner] = await tx.select({ profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(eq(wisudaRecords.id, body.id))
+      const [theirs] = owner
+        ? await tx.select({ name: graduationRounds.name, closedAt: graduationRounds.closedAt }).from(wisudaEntries).innerJoin(graduationRounds, eq(graduationRounds.id, wisudaEntries.roundId))
+          .where(and(eq(wisudaEntries.studentProfileId, owner.profileId), gt(graduationRounds.closedAt, round.closedAt))).orderBy(desc(graduationRounds.closedAt)).limit(1)
+        : []
+      const [after] = theirs ? await tx.select({ id: graduationRounds.id }).from(graduationRounds).where(gt(graduationRounds.closedAt, theirs.closedAt!)).limit(1) : []
+      const there = theirs && !after ? ` Bila kehadirannya di ${theirs.name} salah, koreksi di sana.` : ''
+      throw new AppError(409, 'LATER_ROUND_CLOSED', `Kehadiran di ${round.name} tetap seperti tercatat: ${later.name} sudah ditutup.${there}`)
+    }
     // Locked as every wisuda action locks it, then read
     const [record] = await tx.select({ id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(eq(wisudaRecords.id, body.id)).for('update')
     const [entry] = record ? await tx.select().from(wisudaEntries).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId))) : []

@@ -213,10 +213,25 @@ test('Koreksi refuses any other Tidak ikut and refuses after a later gelombang c
   const late = await fix(first.id, { id: budi.id, hadir: false, reason: 'Ternyata tidak hadir' })
   expect(late.status).toBe(409)
   const error = await errorOf(late)
-  expect(error.code).toBe('LATER_ROUND_CLOSED')
-  expect(error.message).toContain('Gelombang 2')
+  // The record stays as it is; Budi sat in no later gelombang, so nothing else is offered
+  expect(error).toMatchObject({ code: 'LATER_ROUND_CLOSED', message: 'Kehadiran di Gelombang 1 tetap seperti tercatat: Gelombang 2 sudah ditutup.' })
   expect(await entryOf(first.id, budi.profileId)).toMatchObject({ outcome: 'hadir' })
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.attendance_fixed'))).toEqual([])
+})
+
+test('after a later gelombang closed, Koreksi points to the gelombang where it still works, and only there', async () => {
+  const first = await makeRound({ ...PASSED, name: 'Gelombang 1' })
+  const dewi = await student(first.id, { name: 'Dewi', feePaid: true })
+  await close(first.id, [])
+  // Tidak hadir, so Dewi waited and sat in Gelombang 2 too, which has closed since
+  const second = await makeRound({ ...PASSED, name: 'Gelombang 2', closed: true })
+  await db.insert(wisudaEntries).values({ roundId: second.id, studentProfileId: dewi.profileId, joinedAt: new Date(), outcome: 'tidak_hadir' })
+  const late = () => fix(first.id, { id: dewi.id, hadir: true, reason: 'Ternyata hadir' })
+  expect(await errorOf(await late())).toEqual({ code: 'LATER_ROUND_CLOSED',
+    message: 'Kehadiran di Gelombang 1 tetap seperti tercatat: Gelombang 2 sudah ditutup. Bila kehadirannya di Gelombang 2 salah, koreksi di sana.' })
+  // Once a gelombang closes after Gelombang 2, Koreksi can't reach it either, so it is no longer offered
+  await makeRound({ ...PASSED, name: 'Gelombang 3', closed: true })
+  expect(await errorOf(await late())).toEqual({ code: 'LATER_ROUND_CLOSED', message: 'Kehadiran di Gelombang 1 tetap seperti tercatat: Gelombang 2 sudah ditutup.' })
 })
 
 test('a no-show flipped by Koreksi joins the open gelombang', async () => {

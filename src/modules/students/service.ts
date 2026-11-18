@@ -158,7 +158,8 @@ type Figures = ReturnType<typeof kasirFigures>
 const storable = (a: Parameters<typeof isUsableAccount>[0] | null | undefined): Figures => kasirFigures(a && isUsableAccount(a) ? a : null)
 
 // Same rule as a class offering's lecturers: an active user holding the dosen role
-export const isDosen = and(eq(users.isActive, true), exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))))
+const hasDosenRole = exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))
+export const isDosen = and(eq(users.isActive, true), hasDosenRole)
 
 // The dosen's row is share-locked until the caller commits: deactivating the dosen (which locks the row, then counts the
 // Training students they supervise) waits for this change and sees it, or goes first and this then finds them inactive
@@ -869,7 +870,10 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const years = [...new Set(valid.filter((v) => v.data.label).map((v) => v.data.intakeYear))]
   const cohortRows = years.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.intakeYear, years)) : []
   const cohortByName = new Map(cohortRows.map((c) => [cohortName(c), c.id]))
-  const dosenIdsByName = idsByName(valid.some((v) => v.data.supervisor) ? await db.select({ id: users.id, name: users.name }).from(users).where(isDosen) : [])
+  // Every dosen, switched off too, so a name that only matches one switched off is told apart from a typo
+  const dosen = valid.some((v) => v.data.supervisor) ? await db.select({ id: users.id, name: users.name, isActive: users.isActive }).from(users).where(hasDosenRole) : []
+  const dosenIdsByName = idsByName(dosen.filter((d) => d.isActive))
+  const inactiveDosen = new Set(dosen.filter((d) => !d.isActive).map((d) => nameKey(d.name)))
   const partnerIdsByName = idsByName(valid.some((v) => v.data.ojtPartner) ? await db.select({ id: partners.id, name: partners.name }).from(partners) : [])
   // Asked once, before the rows, on a check too: staff see which NIMs kasir doesn't know before they confirm
   const kasir = await kasirAccounts()
@@ -912,9 +916,12 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     if (data.supervisor) {
       const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
       if (ids.length !== 1) {
+        // Only Admin Sistem edits the Pegawai page (ruling R17)
         const message = ids.length
-          ? `Ada dua dosen bernama ${data.supervisor}. Ubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
-          : `Dosen ${data.supervisor} tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.`
+          ? `Ada dua dosen bernama ${data.supervisor}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
+          : inactiveDosen.has(nameKey(data.supervisor))
+            ? `Dosen ${data.supervisor} tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen pembimbing lain di file, lalu impor lagi.`
+            : `Tidak ada dosen bernama ${data.supervisor} di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.`
         extra.push({ row, column: header('supervisor'), message })
         continue
       }

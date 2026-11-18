@@ -190,10 +190,11 @@ test('Tempat magang and Dosen pembimbing import, the partner and the dosen match
   ])
   expect(bad.status).toBe(422)
   expect(await errorsOf(bad)).toEqual([
-    { row: 2, column: 'Dosen pembimbing', message: 'Dosen Tidak Ada tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.' },
-    { row: 3, column: 'Dosen pembimbing', message: 'Ada dua dosen bernama ketut ardana. Ubah nama salah satunya di halaman Pegawai, lalu impor lagi.' },
-    { row: 4, column: 'Dosen pembimbing', message: 'Dosen Wayan Staf tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.' },
-    { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak ada di halaman Pegawai, atau tidak aktif. Tulis namanya sama persis, lalu impor lagi.' },
+    { row: 2, column: 'Dosen pembimbing', message: 'Tidak ada dosen bernama Tidak Ada di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.' },
+    // Only Admin Sistem edits the Pegawai page, so Staf Akademik is told to ask (ruling R17)
+    { row: 3, column: 'Dosen pembimbing', message: 'Ada dua dosen bernama ketut ardana. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.' },
+    { row: 4, column: 'Dosen pembimbing', message: 'Tidak ada dosen bernama Wayan Staf di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.' },
+    { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen pembimbing lain di file, lalu impor lagi.' },
     { row: 6, column: 'Tempat magang', message: 'Mitra Hotel Tidak Ada belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.' },
   ])
   // Training starts with a place and a pembimbing; the other statuses may have neither
