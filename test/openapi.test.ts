@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { buildOpenApiDocument, createApp } from '../src/app.ts'
 
@@ -14,6 +15,18 @@ test('every operation documents the 400 of an unreadable body and the 422 of inv
     ...((op.parameters?.length || op.requestBody) && !op.responses['422'] ? [`${method} ${path} 422`] : []),
   ]))
   expect(missing).toEqual([])
+})
+
+// The error descriptions name codes by hand (errors('… (CODE) …') in the routes), so a code renamed or dropped in a
+// service would linger there; every one must still be a code the source writes as a string
+test('every error code the API documents is one the source still uses', () => {
+  const doc = buildOpenApiDocument() as unknown as { paths: Record<string, Record<string, { responses: Record<string, { description?: string }> }>> }
+  const source = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => readFileSync(join('src', f), 'utf8')).join('\n')
+  const used = new Set(Array.from(source.matchAll(/'([A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+)'/g), (m) => m[1]))
+  const stale = Object.entries(doc.paths).flatMap(([path, ops]) => Object.entries(ops).flatMap(([method, op]) => Object.entries(op.responses)
+    .flatMap(([status, r]) => Array.from((r.description ?? '').matchAll(/\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b/g), (m) => m[0])
+      .filter((code) => !status.startsWith('2') && !used.has(code)).map((code) => `${method} ${path} ${status}: ${code}`))))
+  expect(stale).toEqual([])
 })
 
 test('methods the API never uses answer 405', async () => {

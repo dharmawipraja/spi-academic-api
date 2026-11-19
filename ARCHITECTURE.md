@@ -309,3 +309,4 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | SheetJS (`xlsx` from npm) | The npm release is stale, and newer versions ship outside npm under different terms. |
 | An ORM other than Drizzle, or raw `pg` | The codebase keeps one way of talking to the database. |
 | Microservices or a separate auth service | One API process is enough and simpler to run. |
+| A column on `status_periods` naming the step that began each period, for Urungkan | Only the magang Urungkan (Mulai, Kembali, Berhenti) would read it. Pindah adds a place and a laporan for a student already back adds only the file, so neither begins a period. `wisuda_records.lulus_via` already names the step behind a Lulus, and Urungkan lanjut program has to find the kelas the entry left, which no period records. It would also need a backfill worked out by the same reasoning it replaces. Weighed in the 2026-11-19 architecture review. |
