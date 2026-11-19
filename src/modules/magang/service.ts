@@ -13,7 +13,7 @@ import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
-import { addStep, currentPeriod, fixPeriodStart, removeLatestPeriod } from '../students/periods.ts'
+import { addStep, currentPeriod, moveMagangDay, removeLatestPeriod } from '../students/periods.ts'
 import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
@@ -349,7 +349,6 @@ const placeDateOrder = (after: string | null | undefined, before: string | null 
   `Pilih tanggal ${[after && `setelah ${day(after)}`, before && `sebelum ${day(before)}`].filter(Boolean).join(' dan ')}: tempat magang berurutan menurut tanggal mulainya.`)
 const placeAfterEnd = (end: string) => new AppError(400, 'PLACE_DATE_ORDER', `Magang ini berakhir ${day(end)}. Pilih tanggal pada atau sebelum itu, atau perbaiki tanggal berakhirnya dulu.`)
 const samePlace = (side: 'sebelum' | 'sesudah') => new AppError(400, 'TEMPAT_SAMA', `Tempat magang ini sama dengan tempat ${side}nya. Bila pindahnya salah, pakai Urungkan pindah.`)
-const laporanBeforeEnd = (on: string) => new AppError(400, 'LAPORAN_BEFORE_END', `Laporan akhirnya diterima ${day(on)}. Pilih tanggal kembali pada atau sebelum itu.`)
 // The Berhenti day is the Cuti or Keluar's (one owner per date): Perbaiki on that status moves it, and the magang's end with it
 const berhentiDate = (status: StudentStatus) => new AppError(400, 'BERHENTI_DATE', `Magang ini berhenti karena statusnya ${label(status)}. Ubah tanggal berhentinya lewat Perbaiki pada status ${label(status)} di riwayat status mahasiswa.`)
 const notADosen = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
@@ -366,15 +365,6 @@ async function lockMagang(tx: DbOrTx, magangId: string) {
   if (isFinal(status)) throw magangLocked(status, status === 'lulus' ? await lulusUndoName(tx, owner.profileId) : 'Urungkan lanjut program')
   const [m] = await tx.select().from(magang).where(eq(magang.id, magangId))
   return m && { m, places: await placesOf(tx, [m.id]) }
-}
-
-/** The day stored twice moves on both rows, in the caller's transaction: the period this magang's Mulai or end began */
-async function movePeriod(tx: DbOrTx, magangId: string, begunBy: 'mulai' | 'end', to: string) {
-  const [period] = await tx.select({ id: statusPeriods.id, startedOn: statusPeriods.startedOn }).from(statusPeriods)
-    .where(and(eq(statusPeriods.magangId, magangId), begunBy === 'mulai' ? eq(statusPeriods.status, 'training') : ne(statusPeriods.status, 'training')))
-  if (!period || period.startedOn === to) return []
-  await fixPeriodStart(tx, period.id, to)
-  return [{ id: period.id, from: period.startedOn, to }]
 }
 
 /**
@@ -409,8 +399,10 @@ export async function fixMagangPlace(placeId: string, patch: { partnerId?: strin
         if ((after && startedOn <= after) || (before && startedOn >= before)) throw placeDateOrder(after, before)
         if (m.endedOn && i === places.length - 1 && startedOn > m.endedOn) throw placeAfterEnd(m.endedOn)
       }
-      await tx.update(magangPlaces).set({ ...(partnerId && { partnerId }), ...(startedOn && { startedOn }) }).where(eq(magangPlaces.id, placeId))
-      const periods = startedOn && i === 0 ? await movePeriod(tx, m.id, 'mulai', startedOn) : []
+      // The first place's day is Mulai, which the Training period Mulai began keeps too: moved on both rows
+      const fix = { ...(partnerId && { partnerId }), ...(startedOn && i > 0 && { startedOn }) }
+      if (Object.keys(fix).length) await tx.update(magangPlaces).set(fix).where(eq(magangPlaces.id, placeId))
+      const periods = startedOn && i === 0 ? await moveMagangDay(tx, m.id, 'mulai', startedOn) : []
       await recordAudit({
         actorId: actor.id, action: 'magang.fixed', entityType: 'student', entityId: m.studentProfileId,
         before: { placeId, ...Object.fromEntries(keys.map((k) => [k, was[k]])) },
@@ -432,7 +424,7 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
     await db.transaction(async (tx) => {
       const locked = await lockMagang(tx, magangId)
       if (!locked) throw magangNotFound()
-      const { m, places } = locked
+      const { m } = locked
       const was = { endedOn: m.endedOn, supervisorId: m.supervisorId }
       const keys = (['endedOn', 'supervisorId'] as const).filter((k) => patch[k] !== undefined && patch[k] !== was[k])
       if (!keys.length) return
@@ -449,12 +441,10 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
         const [dosen] = await tx.select({ name: users.name, role: userRoles.role }).from(users)
           .leftJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))).where(eq(users.id, supervisorId))
         if (!dosen?.role) throw notADosen(dosen?.name)
+        await tx.update(magang).set({ supervisorId, updatedAt: new Date() }).where(eq(magang.id, m.id))
       }
-      const last = places.at(-1)!
-      if (endedOn && last.startedOn && endedOn < last.startedOn) throw beforePlaceStart({ ...last, startedOn: last.startedOn }, 'yang terakhir')
-      if (endedOn && m.laporanReceivedOn && endedOn > m.laporanReceivedOn) throw laporanBeforeEnd(m.laporanReceivedOn)
-      await tx.update(magang).set({ ...(supervisorId && { supervisorId }), ...(endedOn && { endedOn }), updatedAt: new Date() }).where(eq(magang.id, m.id))
-      const periods = endedOn ? await movePeriod(tx, m.id, 'end', endedOn) : []
+      // The end moves with the period it began, not before the last place began nor after the laporan came in
+      const periods = endedOn ? await moveMagangDay(tx, m.id, 'end', endedOn) : []
       await recordAudit({
         actorId: actor.id, action: 'magang.fixed', entityType: 'student', entityId: m.studentProfileId,
         before: { magangId, ...Object.fromEntries(keys.map((k) => [k, was[k]])) },

@@ -85,6 +85,7 @@ drizzle/     generated migrations
 ```
 
 - A module may add helper files next to those three when one concern deserves its own file. The auth module, for example, also has `sessions.ts`, `identifier.ts` and `middleware.ts`. Logic with business rules or transactions still lives in `service.ts`. When the service would grow too large, a module may keep read views or one focused write flow, with its transaction, in a helper file next to it; `students/list.ts`, `students/bulk.ts` and `offerings/me.ts` are the existing examples.
+- A status period and the magang it begins or ends share one day, stored on both rows. `students/periods.ts` writes and moves the two together: `addStep` adds a status and starts or ends the magang with it, and `moveMagangDay` moves that day from either side's Perbaiki. Other code asks for the step instead of writing the pair. Two places still pair them by hand, and must: a new or imported student's first period, which has no period before it for a step to follow (`insertMagang` with `firstPeriod`), and Urungkan, which removes both.
 - Routes stay thin, including the auth routes. They read the validated input, call one service function and return its result. Business rules, permission checks on data ("is this the student's own KRS?") and transactions live in the service.
 - A service function takes plain inputs plus an `Actor` (`{ id, ip }`) and writes its audit row in the same transaction as the change.
 - A module can import another module's `service.ts` and `schema.ts`, never its `routes.ts`.

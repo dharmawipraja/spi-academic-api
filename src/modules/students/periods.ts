@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -120,6 +120,34 @@ export async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: st
   await tx.update(statusPeriods).set({ startedOn }).where(eq(statusPeriods.id, periodId))
 }
 
+const laporanBeforeEnd = (on: string) => new AppError(400, 'LAPORAN_BEFORE_END', `Laporan akhirnya diterima ${formatTanggal(on)}. Pilih tanggal kembali pada atau sebelum itu.`)
+
+/**
+ * Moves a day a magang shares with a status period (src/db/invariants.ts) on both rows: its Mulai, the first place's day,
+ * with the Training period Mulai began, or its end with the period the end began. An end stays on or after its last place
+ * began and on or before its laporan came in, checked first since they name the later day; the period stays between its
+ * neighbours. Returns the period moved, for the audit row: none when the import made the magang without one.
+ */
+export async function moveMagangDay(tx: DbOrTx, magangId: string, which: 'mulai' | 'end', to: string): Promise<{ id: string; from: string | null; to: string }[]> {
+  const places = tx.select({ id: magangPlaces.id, name: partners.name, startedOn: magangPlaces.startedOn }).from(magangPlaces)
+    .innerJoin(partners, eq(partners.id, magangPlaces.partnerId)).where(eq(magangPlaces.magangId, magangId))
+  if (which === 'end') {
+    const [last] = await places.orderBy(sql`${magangPlaces.startedOn} desc nulls last`).limit(1)
+    if (last?.startedOn && to < last.startedOn) throw beforePlaceStart({ name: last.name, startedOn: last.startedOn }, 'yang terakhir')
+    const [m] = await tx.select({ laporanReceivedOn: magang.laporanReceivedOn }).from(magang).where(eq(magang.id, magangId))
+    if (m.laporanReceivedOn && to > m.laporanReceivedOn) throw laporanBeforeEnd(m.laporanReceivedOn)
+    await tx.update(magang).set({ endedOn: to, updatedAt: new Date() }).where(eq(magang.id, magangId))
+  } else {
+    const [first] = await places.orderBy(sql`${magangPlaces.startedOn} asc nulls first`).limit(1)
+    await tx.update(magangPlaces).set({ startedOn: to }).where(eq(magangPlaces.id, first.id))
+  }
+  const [period] = await tx.select({ id: statusPeriods.id, startedOn: statusPeriods.startedOn }).from(statusPeriods)
+    .where(and(eq(statusPeriods.magangId, magangId), which === 'mulai' ? eq(statusPeriods.status, 'training') : ne(statusPeriods.status, 'training')))
+  if (!period || period.startedOn === to) return []
+  await fixPeriodStart(tx, period.id, to)
+  return [{ id: period.id, from: period.startedOn, to }]
+}
+
 type Row = { status: StudentStatus; seq: number; magangId: string | null }
 /**
  * Why Perbaiki on the status card can't move this period, or null when it can. Ubah status owns Cuti, Keluar, an In house
@@ -148,14 +176,9 @@ export async function fixPeriod(tx: DbOrTx, profileId: string, periodId: string,
   const reason = fix.reason !== undefined && fix.reason !== p.reason ? fix.reason : undefined
   if (startedOn === undefined && reason === undefined) return null
   if (startedOn !== undefined) {
-    await fixPeriodStart(tx, periodId, startedOn)
-    if (p.magangId) {
-      // Not before the magang's last place began: that day is in another table
-      const [last] = await tx.select({ name: partners.name, startedOn: magangPlaces.startedOn }).from(magangPlaces).innerJoin(partners, eq(partners.id, magangPlaces.partnerId))
-        .where(eq(magangPlaces.magangId, p.magangId)).orderBy(sql`${magangPlaces.startedOn} desc nulls last`).limit(1)
-      if (last?.startedOn && startedOn < last.startedOn) throw beforePlaceStart({ name: last.name, startedOn: last.startedOn }, 'yang terakhir')
-      await tx.update(magang).set({ endedOn: startedOn, updatedAt: new Date() }).where(eq(magang.id, p.magangId))
-    }
+    // A Cuti or Keluar that stopped a magang moves that magang's end with it
+    if (p.magangId) await moveMagangDay(tx, p.magangId, p.status === 'training' ? 'mulai' : 'end', startedOn)
+    else await fixPeriodStart(tx, periodId, startedOn)
   }
   if (reason !== undefined) await tx.update(statusPeriods).set({ reason }).where(eq(statusPeriods.id, periodId))
   const changed = { ...(startedOn !== undefined && { startedOn }), ...(reason !== undefined && { reason }) }
