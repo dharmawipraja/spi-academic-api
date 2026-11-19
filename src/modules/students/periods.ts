@@ -150,15 +150,22 @@ export async function moveMagangDay(tx: DbOrTx, magangId: string, which: 'mulai'
 
 type Row = { status: StudentStatus; seq: number; magangId: string | null }
 /**
- * Why Perbaiki on the status card can't move this period, or null when it can. Ubah status owns Cuti, Keluar, an In house
- * after one of them, and an entry's first period; a magang step owns the rest (one owner per date, spec §4). A Lulus or
- * Naik program entry is closed, as its magang is (MAGANG_LOCKED), so none of its periods moves.
+ * One owner per date (spec §4): whose Perbaiki moves this period's day. Ubah status owns Cuti and Keluar (and so the end
+ * of a magang one of them stopped), an In house after one of them, and an entry's first period, all on the status card.
+ * A magang step owns the rest (Mulai, Kembali, the laporan), moved on the magang card. `before` is the period before it.
+ */
+export function periodOwner(p: Row, before: { status: StudentStatus } | undefined): 'status' | 'magang' {
+  if (isAway(p.status)) return 'status'
+  return !p.magangId && (p.seq === 1 || (!!before && isAway(before.status))) ? 'status' : 'magang'
+}
+
+/**
+ * Why Perbaiki on the status card can't move this period, or null when it can (periodOwner). A Lulus or Naik program
+ * entry is closed, as its magang is (MAGANG_LOCKED), so none of its periods moves.
  */
 export function fixRefusal(p: Row, before: { status: StudentStatus } | undefined, current: { status: StudentStatus }): AppError | null {
-  if (current.status === 'lulus' || current.status === 'naik_program') return periodLocked()
-  if (isAway(p.status)) return null
-  if (!p.magangId && (p.seq === 1 || (before && isAway(before.status)))) return null
-  return fromMagang()
+  if (isFinal(current.status)) return periodLocked()
+  return periodOwner(p, before) === 'status' ? null : fromMagang()
 }
 
 /**

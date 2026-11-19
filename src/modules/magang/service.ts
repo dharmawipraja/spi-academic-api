@@ -13,7 +13,7 @@ import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
-import { addStep, currentPeriod, moveMagangDay, removeLatestPeriod } from '../students/periods.ts'
+import { addStep, currentPeriod, moveMagangDay, periodOwner, removeLatestPeriod } from '../students/periods.ts'
 import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
@@ -432,9 +432,11 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
       const supervisorId = keys.includes('supervisorId') ? patch.supervisorId : undefined
       if (supervisorId && !m.endedAs) throw useGantiDosen()
       if (endedOn && !m.endedAs) throw noEndDate()
-      if (endedOn && m.endedAs === 'berhenti') {
-        const [stopper] = await tx.select({ status: statusPeriods.status }).from(statusPeriods).where(and(eq(statusPeriods.magangId, m.id), ne(statusPeriods.status, 'training')))
-        throw berhentiDate(stopper?.status ?? 'cuti')
+      if (endedOn) {
+        // The period the end began says whose day it is (periodOwner): a Cuti or Keluar's is moved on the status card
+        const [ended] = await tx.select({ status: statusPeriods.status, seq: statusPeriods.seq, magangId: statusPeriods.magangId }).from(statusPeriods)
+          .where(and(eq(statusPeriods.magangId, m.id), ne(statusPeriods.status, 'training')))
+        if (ended && periodOwner(ended, undefined) === 'status') throw berhentiDate(ended.status)
       }
       if (supervisorId) {
         // An ended magang records who supervised it, even someone switched off since; never someone who was no dosen
