@@ -20,7 +20,7 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
                     ┌──────────▼──────────┐
                     │ web: Caddy 2        │  security headers
                     │  /       → web build│  (static files, SPA fallback)
-                    │  /api/*  → api:3000 │
+                    │  /api/*  → api      │  (academic-api:3000 on Coolify's network)
                     └──────────┬──────────┘
                     ┌──────────▼──────────┐
                     │ api (Hono, Node 24) │──► Sentry (errors, personal data stripped)
@@ -210,7 +210,7 @@ src/
 | Environment | What runs |
 |---|---|
 | Dev | `docker compose up -d` runs Postgres with two databases: `academic_dev` for the app and `academic_test`, which only the tests use. Production's database is `academic_prod`, in its own Postgres on the VPS. The API and web run on the host with `pnpm dev`. |
-| Production | Coolify on one Hostinger VPS: a PostgreSQL resource, the API stack (`compose.coolify.yml`: `backup`, `migrate`, `api`) and the web image (`academic-web/Dockerfile`). Only Coolify's proxy is public; the API and the database have no domain or published port. |
+| Production | Coolify on one Hostinger VPS: a PostgreSQL resource, the API stack (`compose.coolify.yml`: `backup`, `migrate`, `academic-api`) and the web image (`academic-web/Dockerfile`). Only Coolify's proxy is public; the API and the database have no domain or published port. |
 
 There is no staging server. `pnpm check` in both repos is the gate before pushing `main`, and GitHub Actions runs it again on every push. Deploying is a separate step, done by hand (section 8.6).
 
@@ -239,7 +239,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `KASIR_URL` | api | unset | The `api_akademik.php` address on Kasir SPI. HTTPS, except `localhost` and `127.0.0.1` in dev. With both unset, nothing syncs and the payment card says the data isn't available. With only one set, the API won't start |
 | `KASIR_API_KEY` | api | unset | The key Kasir SPI expects in `X-Api-Key`: 64 lowercase hex characters (`openssl rand -hex 32`), the only kind it accepts. `pnpm kasir:fake` is the stand-in for dev and the practice copy |
 | `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
-| `API_UPSTREAM` | web (Caddy) | none | The API container on Coolify's network, e.g. `api-<uuid>:3000` |
+| `API_UPSTREAM` | web (Caddy) | none | The API on Coolify's network: `academic-api:3000`, its compose service name, which stays the same across deploys |
 | `PROXY_SECRET` | api, web (Caddy) | unset | The same random value on both; only requests carrying it may set the client address. Unset in dev and tests, required in production |
 
 `src/env.ts` parses the API's variables with Zod at startup, and the process exits with a clear message if one is missing or invalid.

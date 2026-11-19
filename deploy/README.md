@@ -14,7 +14,7 @@ Each API deploy runs three containers in order:
 
 1. `backup` dumps the database to `pre-deploy-<stamp>.dump` in the stack's `predeploy-backups` volume and keeps 14 days of them.
 2. `migrate` applies migrations as the database owner and sets up `academic_app`.
-3. `api` starts the new API.
+3. `academic-api` starts the new API.
 
 Coolify has no rolling updates for Docker Compose: it runs `docker compose up`, which stops the old API as the deploy begins. The site's `/api` answers 502 while the three steps run, a few seconds on a normal deploy. If step 1 or 2 fails, the API stays down until it's fixed (see [When an API deploy fails](#when-an-api-deploy-fails)). Checked on 2026-11-14 with a local copy of this stack.
 
@@ -82,11 +82,7 @@ New resource → your GitHub App → `spi-academic-api`, branch `main`, build pa
 - Under **Persistent Storage**, open the `uploads` volume and add a backup schedule like the database's (`0 18 * * *`, S3, 14 days).
 - Under Advanced, set **Images to keep** to 5 and turn off **Auto Deploy**.
 
-Deploy. The log should show the backup, then `Migrations applied`, then a healthy `api`. Then find the API container's name in the server's terminal (Coolify → Servers → Terminal):
-
-```bash
-docker ps --format '{{.Names}}' | grep '^api-'
-```
+Deploy. The log should show the backup, then `Migrations applied`, then a healthy `academic-api`.
 
 ### 5. The web app
 
@@ -94,7 +90,7 @@ Point an A record for `<domain>` at the VPS first, so the certificate can be iss
 
 New resource → `spi-academic-web`, branch `main`, build pack **Dockerfile**, exposed port `80`, domain `https://<domain>`.
 
-- `API_UPSTREAM`: the container name from step 4 plus `:3000`, for example `api-abc123:3000`.
+- `API_UPSTREAM`: `academic-api:3000`. On Coolify's network the API container answers to its compose service name, `academic-api`, which stays the same across deploys. Its full name (`academic-api-<uuid>-<deploy time>`) changes on every deploy, so don't use that. No other stack on this server may have a service with the same name, or requests would be split between the two.
 - `PROXY_SECRET`: the same value as on the API. The API only takes the visitor's address from requests that carry it, so another container on the server can't fake one. The web container won't start without these two.
 - `VITE_SENTRY_DSN`: the browser's Sentry DSN, marked as a build variable. Leave it out to keep Sentry off.
 - Under Advanced, set **Images to keep** to 5 and turn off **Auto Deploy**.
@@ -103,7 +99,7 @@ Deploy, then open `https://<domain>/api/health`. It should answer `{"status":"ok
 
 ### 6. The first admin
 
-Coolify → the API resource → Terminal → the `api` container:
+Coolify → the API resource → Terminal → the `academic-api` container:
 
 ```bash
 node src/scripts/seed-admin.ts --email admin@example.com --name "Admin Sistem"
@@ -278,7 +274,7 @@ Two things aren't in any backup:
 Set it up once, in Coolify:
 
 1. The API resource → **Scheduled Tasks** → **+ Add**.
-2. **Name** `Pemeriksaan data`. **Command** `node --import ./src/instrument.ts src/scripts/check-data.ts`. **Container** `api`. **Frequency** `0 19 * * *`, which is 03:00 WITA if the server's timezone is the default UTC (Coolify reads the frequency in the server's timezone). Leave **Run in a shell** on and the timeout at 300 seconds.
+2. **Name** `Pemeriksaan data`. **Command** `node --import ./src/instrument.ts src/scripts/check-data.ts`. **Container** `academic-api`. **Frequency** `0 19 * * *`, which is 03:00 WITA if the server's timezone is the default UTC (Coolify reads the frequency in the server's timezone). Leave **Run in a shell** on and the timeout at 300 seconds.
 3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it.
 4. Coolify → Notifications → each channel you use → **Notification events**: turn on **Scheduled task failure**.
 

@@ -3,7 +3,7 @@
 # Coolify's Docker network.
 # Nothing below has a published port or a domain, so none of it is public.
 #
-# Each deploy runs, in order: backup (dump the database), migrate (as the owner), then the new api.
+# Each deploy runs, in order: backup (dump the database), migrate (as the owner), then the new academic-api.
 # No shell variables ($x, $(...)) in the commands: Coolify and Compose would substitute them first. ${...} below is
 # Compose filling in a Coolify variable, which is intended.
 
@@ -24,7 +24,7 @@ services:
         mv dump.part pre-deploy-`date -u +%Y%m%dT%H%M%SZ`.dump;
         find . -name 'pre-deploy-*.dump' -mtime +14 -delete
 
-  # One-off: applies migrations as the owner and sets up the API's own role. The api never gets the owner's URL.
+  # One-off: applies migrations as the owner and sets up the API's own role. academic-api never gets the owner's URL.
   migrate:
     build: .
     restart: "no"
@@ -38,7 +38,9 @@ services:
       backup:
         condition: service_completed_successfully
 
-  api:
+  # The web reaches this as academic-api:3000 on Coolify's network (its API_UPSTREAM), so renaming the service breaks
+  # the site. The name must be unique among every stack on the server's coolify network.
+  academic-api:
     build: .
     restart: unless-stopped
     environment:
