@@ -1,10 +1,14 @@
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { addPeriod, currentPeriod } from '../students/periods.ts'
+import { addPeriod, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
+import { studentProfiles } from '../students/schema.ts'
 import { currentRound } from './rounds.ts'
-import { wisudaEntries, wisudaRecords } from './schema.ts'
+import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
 import type { LulusVia } from './schema.ts'
+import { lulusUndoNameOf } from './words.ts'
 
 /**
  * The open gelombang a Lulus student joins, or undefined to wait for the next one: the laporan day counts, on or before
@@ -36,4 +40,54 @@ export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, lap
     before: { status: was.status, statusSince: was.startedOn }, after: { status: 'lulus', statusSince: on, roundId: joined?.id ?? null, via }, ip: actor.ip,
   }, tx)
   return { roundName: joined?.name ?? null }
+}
+
+/** The Urungkan that takes back this entry's Lulus: the step that made it (ruling R15) */
+export async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
+  const [r] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
+  return lulusUndoNameOf(r?.via)
+}
+
+const useUndoLaporan = () => new AppError(409, 'USE_URUNGKAN_LAPORAN', 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.')
+const useUndoLulus = () => new AppError(409, 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.')
+
+type UndoRecord = { feePaidAt: Date | null } | undefined
+
+/**
+ * Why this Lulus can't be undone, or null: once anything has happened in wisuda, or after it. The first cause found is
+ * the one named, with what to do first (G-8).
+ */
+async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: string | null, record: UndoRecord): Promise<AppError | null> {
+  const [attended] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
+    .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNotNull(graduationRounds.closedAt))).where(eq(wisudaEntries.studentProfileId, profileId)).limit(1)
+  if (attended) return new AppError(409, 'UNDO_ATTENDED', `Sudah tercatat di ${attended.name}, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.`)
+  // Lanjut program locks this entry too, so the two can't cross
+  if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, profileId))).length) {
+    return new AppError(409, 'UNDO_LATER_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya dari kelulusan ini. Urungkan lanjut program dulu, lalu Urungkan lagi.')
+  }
+  if (alumniStatus) return new AppError(409, 'UNDO_ALUMNI', 'Status alumninya sudah diisi. Hapus status alumni dulu, lalu Urungkan lagi.')
+  if (record?.feePaidAt) return new AppError(409, 'UNDO_FEE_PAID', 'Biaya wisudanya sudah ditandai dibayar. Hapus tanda bayar dulu, lalu Urungkan lagi.')
+  const [away] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
+    .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNull(graduationRounds.closedAt)))
+    .where(and(eq(wisudaEntries.studentProfileId, profileId), isNotNull(wisudaEntries.tidakIkutReason)))
+  if (away) return new AppError(409, 'UNDO_TIDAK_IKUT', `Sedang Tidak ikut di ${away.name}. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.`)
+  return null
+}
+
+/**
+ * Takes back the Lulus `step` made, the other half of becomeLulus: the Lulus period goes with the wisuda record and its
+ * entry in the open gelombang (only the latest step is undone, rulings R12 and R15) when nothing depends on them, and the
+ * period before it is current again. The caller holds the rounds lock and then the entry's row, as for becomeLulus.
+ */
+export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia) {
+  // Locked, as every wisuda action locks it
+  const [record] = await tx.select({ lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
+    .from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)).for('update')
+  if (record && record.lulusVia !== step) throw step === 'unggah' ? useUndoLulus() : useUndoLaporan()
+  const refused = await lulusUndoRefusal(tx, profileId, alumniStatus, record)
+  if (refused) throw refused
+  // Only an open gelombang's entry is left: one in a closed gelombang refused above (UNDO_ATTENDED)
+  await tx.delete(wisudaEntries).where(eq(wisudaEntries.studentProfileId, profileId))
+  await tx.delete(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
+  return removeLatestPeriod(tx, profileId)
 }

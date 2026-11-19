@@ -12,7 +12,7 @@ import { users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { wisudaRecords } from '../graduation/schema.ts'
-import { wisudaStatus } from '../graduation/words.ts'
+import { lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { endMagangForStatus } from '../magang/service.ts'
@@ -122,7 +122,7 @@ function decide(rows: Target[], studying: Map<string, string>, body: z.infer<typ
   const holder = new Map(studying)
   const skipOf = (r: Target): Omit<Skip, 'id' | 'nim' | 'name'> | null => {
     if (r.status === 'naik_program') return { reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' }
-    if (r.status === 'lulus') return { reason: 'STATUS_LOCKED', message: `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${r.lulusVia === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'} di halaman mahasiswa.` }
+    if (r.status === 'lulus') return { reason: 'STATUS_LOCKED', message: `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${lulusUndoNameOf(r.lulusVia)} di halaman mahasiswa.` }
     if (sedangMagang(r, body.status)) return { reason: 'SEDANG_MAGANG', message: 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.' }
     const held = holder.get(r.studentId)
     if (studies && held && held !== r.id) return { reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }

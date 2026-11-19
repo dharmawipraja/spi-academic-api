@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi'
 import { AppError } from '../../lib/errors.ts'
+import type { LulusVia } from './schema.ts'
 
 // The wisuda words (spec 2026-11-18 §6.2). The view that decides them, wisuda_status, is in schema.ts so drizzle-kit
 // sees it; it is re-exported here. Nothing here imports the students module, which reads these.
@@ -30,6 +31,9 @@ export type WaitingBecause = z.infer<typeof WaitingBecause>
 // payment account per student) must not hold back the finished program's wisuda. wisuda_status's lunas is this rule in SQL.
 export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: number | null; hasLaterProgram?: boolean }): boolean =>
   !!p.hasLaterProgram || (p.totalFee !== null && p.outstandingBalance !== null && p.outstandingBalance <= 0)
+
+/** The Urungkan that takes back a Lulus, named by the step that made it (ruling R15) */
+export const lulusUndoNameOf = (via: LulusVia | null | undefined): string => via === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'
 
 /** "Rp 1.000.000" */
 export const rupiah = (n: number): string => `Rp ${n.toLocaleString('id-ID')}`

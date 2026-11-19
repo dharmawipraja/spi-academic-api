@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -12,10 +12,8 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
-import { becomeLulus, joinableRound } from '../graduation/join.ts'
+import { becomeLulus, joinableRound, removeLulus } from '../graduation/join.ts'
 import { lockRounds } from '../graduation/rounds.ts'
-import { graduationRounds, wisudaEntries, wisudaRecords } from '../graduation/schema.ts'
-import type { LulusVia } from '../graduation/schema.ts'
 import { rupiah, tuitionLunas } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { kasirSyncedAt, syncKasir } from '../kasir/service.ts'
@@ -54,8 +52,6 @@ const notStudying = (status: StudentStatus) => new AppError(409, 'NOT_STUDYING',
 const magangRequired = (message = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang.') =>
   new AppError(409, 'MAGANG_REQUIRED', message)
 const stepChanged = () => new AppError(409, 'LANGKAH_BERUBAH', 'Langkah terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.')
-const useUndoLaporan = () => new AppError(409, 'USE_URUNGKAN_LAPORAN', 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.')
-const useUndoLulus = () => new AppError(409, 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.')
 // A status step after the laporan: Naik program can be undone first; any other is a later step, so the laporan stays
 const laterThanLaporan = (p: Period) => p.status === 'naik_program'
   ? new AppError(409, 'LANGKAH_BERUBAH', `Sudah Naik program${p.startedOn ? ` sejak ${formatTanggal(p.startedOn)}` : ''}. Urungkan lanjut program dulu, lalu urungkan laporannya.`)
@@ -262,46 +258,6 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
 export const LaporanUndoBody = z.object({ studentProfileId: z.uuid(), supervisorId: z.uuid().optional() }).strict().openapi('LaporanUndoBody')
 // Urungkan lulus never reopens a magang, so it takes no dosen. ids: program entries, one for the student page
 export const LulusUndoBody = z.object({ ids: Ids }).strict().openapi('LulusUndoBody')
-
-type UndoRecord = { feePaidAt: Date | null } | undefined
-
-/**
- * Why this Lulus can't be undone, or null: once anything has happened in wisuda, or after it. The first cause found is
- * the one named, with what to do first (G-8).
- */
-async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: string | null, record: UndoRecord): Promise<AppError | null> {
-  const [attended] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
-    .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNotNull(graduationRounds.closedAt))).where(eq(wisudaEntries.studentProfileId, profileId)).limit(1)
-  if (attended) return new AppError(409, 'UNDO_ATTENDED', `Sudah tercatat di ${attended.name}, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.`)
-  // Lanjut program locks this entry too, so the two can't cross
-  if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, profileId))).length) {
-    return new AppError(409, 'UNDO_LATER_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya dari kelulusan ini. Urungkan lanjut program dulu, lalu Urungkan lagi.')
-  }
-  if (alumniStatus) return new AppError(409, 'UNDO_ALUMNI', 'Status alumninya sudah diisi. Hapus status alumni dulu, lalu Urungkan lagi.')
-  if (record?.feePaidAt) return new AppError(409, 'UNDO_FEE_PAID', 'Biaya wisudanya sudah ditandai dibayar. Hapus tanda bayar dulu, lalu Urungkan lagi.')
-  const [away] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
-    .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNull(graduationRounds.closedAt)))
-    .where(and(eq(wisudaEntries.studentProfileId, profileId), isNotNull(wisudaEntries.tidakIkutReason)))
-  if (away) return new AppError(409, 'UNDO_TIDAK_IKUT', `Sedang Tidak ikut di ${away.name}. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.`)
-  return null
-}
-
-/**
- * The Lulus period goes with the wisuda record and its entry in the open gelombang, when `step` made it (only the latest
- * step is undone, rulings R12 and R15) and nothing depends on them; the period before it is current again
- */
-async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia) {
-  // Locked, as every wisuda action locks it
-  const [record] = await tx.select({ lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
-    .from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)).for('update')
-  if (record && record.lulusVia !== step) throw step === 'unggah' ? useUndoLulus() : useUndoLaporan()
-  const refused = await lulusUndoRefusal(tx, profileId, alumniStatus, record)
-  if (refused) throw refused
-  // Only an open gelombang's entry is left: one in a closed gelombang refused above (UNDO_ATTENDED)
-  await tx.delete(wisudaEntries).where(eq(wisudaEntries.studentProfileId, profileId))
-  await tx.delete(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
-  return removeLatestPeriod(tx, profileId)
-}
 
 /**
  * The laporan is the In house student's latest step: the current period is the one the magang's end began (the laporan

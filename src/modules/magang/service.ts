@@ -8,7 +8,7 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { wisudaRecords } from '../graduation/schema.ts'
+import { lulusUndoName } from '../graduation/join.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
@@ -35,12 +35,6 @@ const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'trainin
   : isAway(r.status) ? `Statusnya ${label(r.status)}. Ubah statusnya ke In house dulu, lalu mulai magang.`
     : r.status === 'lulus' ? 'Sudah Lulus, jadi tidak magang lagi di program ini. Untuk program berikutnya, pakai Lanjut program.'
       : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
-
-/** The Urungkan that takes back this entry's Lulus: the step that made it (ruling R15) */
-export async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
-  const [r] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
-  return r?.via === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'
-}
 
 /**
  * The step asked for is no longer the latest. With a magang that has no step left to undo (`nothingToUndo`), a status step
