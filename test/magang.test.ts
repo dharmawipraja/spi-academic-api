@@ -12,7 +12,7 @@ import { users } from '../src/modules/auth/schema.ts'
 import { latestMagang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { insertMagang, undoStepOf } from '../src/modules/magang/service.ts'
 import { magangStateSql } from '../src/modules/magang/state.ts'
-import { addPeriod } from '../src/modules/students/periods.ts'
+import { addStep } from '../src/modules/students/periods.ts'
 import { currentPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
@@ -117,10 +117,7 @@ test('Mulai magang dated before the current status began skips and names that st
 const training = async (nim = '26FBS1001', name?: string) => {
   const { hotel, dosen } = await setup()
   const s = await makeStudent({ nim, name, ...fbs, statusSince: '2026-08-01' })
-  await db.transaction(async (tx) => {
-    const magangId = await insertMagang(tx, { profileId: s.profileId, supervisorId: dosen.id, partnerId: hotel.id, startedOn: '2026-09-01' })
-    await addPeriod(tx, s.profileId, { status: 'training', startedOn: '2026-09-01', magangId })
-  })
+  await db.transaction((tx) => addStep(tx, s.profileId, { status: 'training', startedOn: '2026-09-01', magang: { supervisorId: dosen.id, partnerId: hotel.id } }))
   return s
 }
 const patch = async (id: string, json: unknown) => call(app, 'PATCH', `/api/students/${id}`, { cookie: await cookieFor(app), json })

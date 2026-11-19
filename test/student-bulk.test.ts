@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { addPeriod } from '../src/modules/students/periods.ts'
+import { addStep } from '../src/modules/students/periods.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
 import { makeCandidate } from './graduation-helpers.ts'
@@ -208,7 +208,7 @@ test('a student set to Keluar while a filtered bulk action waits for the lock is
   const released = new Promise<void>((r) => (release = r))
   const other = ownerDb.transaction(async (tx) => {
     await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, leaving.profileId)).for('no key update')
-    await addPeriod(tx, leaving.profileId, { status: 'keluar', startedOn: witaDate(new Date()), reason: 'Pindah kampus' })
+    await addStep(tx, leaving.profileId, { status: 'keluar', startedOn: witaDate(new Date()), reason: 'Pindah kampus' })
     lockTaken()
     await released
   })

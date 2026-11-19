@@ -32,9 +32,9 @@ import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasi
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
-import { endMagangForStatus, insertMagang } from '../magang/service.ts'
+import { insertMagang } from '../magang/service.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
-import { addPeriod, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
+import { addStep, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
 import { statusRefusalOf } from './bulk.ts'
 import type { Target } from './bulk.ts'
@@ -491,7 +491,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         }
         // Closed first: the new entry is In house, and a student studies one program at a time (status_periods_one_studying).
         // The membership ends at the period's own created_at (both now()), which is how its undo finds the kelas left.
-        await addPeriod(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()) })
+        await addStep(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()) })
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
         if (active) {
@@ -773,10 +773,9 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         moved = await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null)
       }
 
-      // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the new status's day, which begins the new period
+      // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the new status's day
       const stopsMagang = keys.includes('status') && cur.status === 'training'
-      const magangId = stopsMagang ? await endMagangForStatus(tx, id, next.statusSince!) : undefined
-      if (keys.includes('status')) await addPeriod(tx, id, { status: next.status, startedOn: next.statusSince!, reason: next.statusReason, magangId })
+      if (keys.includes('status')) await addStep(tx, id, { status: next.status, startedOn: next.statusSince!, reason: next.statusReason })
       // Only the Sejak or the reason changed: Perbaiki on the current period, under its rules (one owner per date)
       else if (keys.includes('statusSince') || keys.includes('statusReason')) {
         await fixPeriod(tx, id, cur.id, { startedOn: keys.includes('statusSince') ? next.statusSince! : undefined, reason: keys.includes('statusReason') ? next.statusReason! : undefined })

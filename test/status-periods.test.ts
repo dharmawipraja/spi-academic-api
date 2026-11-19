@@ -7,7 +7,7 @@ import { db } from '../src/db/client.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { magang } from '../src/modules/magang/schema.ts'
-import { addPeriod, periodsOf, removeLatestPeriod } from '../src/modules/students/periods.ts'
+import { addStep, periodsOf, removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { cohortMemberships, statusPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, jurusanId, kelasFor, lanjutBody, loginAs, makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
@@ -51,7 +51,7 @@ test('two changes on the same day keep their order', async () => {
 
 test('a period can\'t start before the current one or after today', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-03' })
-  const add = (startedOn: string) => db.transaction((tx) => addPeriod(tx, s.profileId, { status: 'cuti', startedOn, reason: 'Sakit' }))
+  const add = (startedOn: string) => db.transaction((tx) => addStep(tx, s.profileId, { status: 'cuti', startedOn, reason: 'Sakit' }))
   await expect(add('2026-03-02')).rejects.toMatchObject({ status: 400, code: 'PERIOD_DATE', message: expect.stringContaining('3 Mar 2026') })
   await expect(add(tomorrow)).rejects.toMatchObject({ status: 400, code: 'PERIOD_DATE', message: expect.stringContaining('3 Mar 2026') })
   expect(await add('2026-03-03')).toMatchObject({ seq: 2, status: 'cuti', startedOn: '2026-03-03', reason: 'Sakit' })
@@ -93,7 +93,7 @@ test('a closed entry\'s periods are locked: a Cuti before Lulus no longer moves'
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
   await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-04-01' })
-  await db.transaction((tx) => addPeriod(tx, s.profileId, { status: 'lulus', startedOn: today }))
+  await db.transaction((tx) => addStep(tx, s.profileId, { status: 'lulus', startedOn: today }))
   const [lulus, cuti] = await periods(s.profileId)
   for (const p of [lulus, cuti]) {
     const res = await fixPeriod(cookie, s.profileId, p.id, { startedOn: '2026-04-02' })
@@ -183,7 +183,7 @@ test('the database keeps a Status alumni only on an entry whose current period i
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-02-01' })
   const alumni = () => db.update(studentProfiles).set({ alumniStatus: 'alumni', alumniSince: today }).where(eq(studentProfiles.id, s.profileId))
   await expect(alumni()).rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'student_profiles_alumni_needs_lulus' } })
-  await db.transaction((tx) => addPeriod(tx, s.profileId, { status: 'lulus', startedOn: today }))
+  await db.transaction((tx) => addStep(tx, s.profileId, { status: 'lulus', startedOn: today }))
   await alumni()
   await expect(db.transaction((tx) => removeLatestPeriod(tx, s.profileId))).rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'student_profiles_alumni_needs_lulus' } })
   // Nor turned into another status in place

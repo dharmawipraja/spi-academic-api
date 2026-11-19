@@ -21,7 +21,7 @@ import { partners } from '../partners/schema.ts'
 import { Ids, targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
 import { hasLaterEntry } from '../students/filter.ts'
-import { addPeriod, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
+import { addStep, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
 import type { Period } from '../students/periods.ts'
 import { STUDENT_STATUS_LABELS, statusPeriods, studentProfiles, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
@@ -165,22 +165,26 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       const plan = planOf(look, today, input.returnedOn)
       const m = look.latest!
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
+      // The gelombang comes from becoming Lulus itself, so the answer can't disagree with where the student went
+      let lulus: { roundName: string | null } | undefined
       if (plan.kind === 'laporan' && plan.returnedOn) {
         // Kembali on the return day, recorded by this upload: In house from that day, unless Lulus begins on it (ruling R2)
-        await tx.update(magang).set({ ...laporan, endedOn: plan.returnedOn, endedAs: 'kembali', endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
         const lulusThatDay = plan.lunas && plan.returnedOn === today
-        if (!lulusThatDay) await addPeriod(tx, id, { status: 'in_house', startedOn: plan.returnedOn, magangId: m.id }, today)
+        // Before the step, so the log reads Kembali and then Lulus; it is written in the same transaction
         await recordAudit({
           actorId: actor.id, action: 'magang.returned', entityType: 'student', entityId: id,
           before: { status: look.period.status, statusSince: look.period.startedOn },
           after: { status: lulusThatDay ? 'lulus' : 'in_house', statusSince: plan.returnedOn, magang: 'kembali' }, ip: actor.ip,
         }, tx)
+        // The step ends the magang as Kembali, and only then may it hold a laporan (magang_laporan_kembali)
+        if (lulusThatDay) lulus = await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor)
+        else await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn }, today)
+        await tx.update(magang).set({ ...laporan, endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
       } else {
         // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
         await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn, laporanReceivedAt: m.laporanReceivedAt ?? now }) }).where(eq(magang.id, m.id))
       }
-      // The gelombang comes from becoming Lulus itself, so the answer can't disagree with where the student went
-      const lulus = plan.kind === 'laporan' && plan.lunas ? await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor) : undefined
+      if (plan.kind === 'laporan' && plan.lunas && !lulus) lulus = await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor)
       const result = outcomeOf(plan, lulus?.roundName ?? null)
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id,

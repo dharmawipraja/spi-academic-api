@@ -13,7 +13,7 @@ import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { luluskan, undoLaporan, uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
-import { addPeriod } from '../src/modules/students/periods.ts'
+import { addStep } from '../src/modules/students/periods.ts'
 import { statusPeriods, students } from '../src/modules/students/schema.ts'
 import { seedGraduate } from '../src/scripts/seed-graduate.ts'
 import { call, cookieFor, createUser, lanjutBody, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
@@ -599,7 +599,7 @@ test('a magang that ends, or a place that begins after the return day, while the
 
 test('a student set to Cuti during the upload is refused and the file is trashed', async () => {
   const s = await returned({ nim: '24FBS1001' })
-  fakeDrive.onUpload = async () => { await ownerDb.transaction((tx) => addPeriod(tx, s.profileId, { status: 'cuti', startedOn: TODAY, reason: 'Sakit' })) }
+  fakeDrive.onUpload = async () => { await ownerDb.transaction((tx) => addStep(tx, s.profileId, { status: 'cuti', startedOn: TODAY, reason: 'Sakit' })) }
   const res = await send(s.profileId)
   expect(res.status).toBe(409)
   expect((await res.json()).error.code).toBe('NOT_STUDYING')

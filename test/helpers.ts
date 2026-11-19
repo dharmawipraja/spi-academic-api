@@ -10,7 +10,7 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { addPeriod, firstPeriod } from '../src/modules/students/periods.ts'
+import { addStep, firstPeriod } from '../src/modules/students/periods.ts'
 import { cohortMemberships, currentPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/students/schema.ts'
 import { hashPassword } from '../src/lib/passwords.ts'
@@ -212,6 +212,9 @@ export async function profileOf(id: string) {
   return row && { ...row.p, status: row.status, statusSince: row.statusSince, statusReason: row.statusReason }
 }
 
-// Puts an entry into a status the way a test's setup used to write it on the entry: a new period from today
-export const setStatus = (profileId: string, status: StudentStatus, reason?: string) =>
-  db.transaction((tx) => addPeriod(tx, profileId, { status, startedOn: witaDate(new Date()), reason: reason ?? (status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null) }))
+// Puts an entry into a status the way a test's setup used to write it on the entry: a step from today. Training starts a
+// magang at a new place under a new dosen, as every Training has one.
+export async function setStatus(profileId: string, status: StudentStatus, reason?: string) {
+  const magang = status === 'training' ? { supervisorId: (await makeDosen()).id, partnerId: (await makePartner(`Hotel ${randomUUID().slice(0, 8)}`)).id } : undefined
+  return db.transaction((tx) => addStep(tx, profileId, { status, startedOn: witaDate(new Date()), reason: reason ?? (status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null), magang }))
+}

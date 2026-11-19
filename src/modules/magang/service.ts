@@ -13,10 +13,10 @@ import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
-import { addPeriod, currentPeriod, fixPeriodStart, removeLatestPeriod } from '../students/periods.ts'
+import { addStep, currentPeriod, fixPeriodStart, removeLatestPeriod } from '../students/periods.ts'
 import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { assertLecturer, beforeMagangStart, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
+import { assertLecturer, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
 import { latestMagang, magang, magangPlaces } from './schema.ts'
 import type { MagangUndoStep } from './state.ts'
 
@@ -74,7 +74,7 @@ const placesOf = async (tx: DbOrTx, magangIds: string[]): Promise<Place[]> => ma
   : []
 
 /** The running magang of each profile with its current place, the latest one */
-async function runningOf(tx: DbOrTx, profileIds: string[]) {
+export async function runningOf(tx: DbOrTx, profileIds: string[]) {
   const out = new Map<string, { id: string; supervisorId: string; place: Place }>()
   if (!profileIds.length) return out
   const rows = await tx.select({ profileId: magang.studentProfileId, id: magang.id, supervisorId: magang.supervisorId })
@@ -85,20 +85,6 @@ async function runningOf(tx: DbOrTx, profileIds: string[]) {
     if (place) out.set(r.profileId, { id: r.id, supervisorId: r.supervisorId, place })
   }
   return out
-}
-
-/**
- * A Training student leaving Training ends the running magang on the new status day: as Berhenti for Cuti or Keluar, as
- * Kembali for the laporan akhir (Lulus). A day before its current place began is refused, with `early` as the message
- * when given. Returns the ended magang's id, or undefined when none was running.
- */
-export async function endMagangForStatus(tx: DbOrTx, profileId: string, on: string, endedAs: 'kembali' | 'berhenti' = 'berhenti', early?: string): Promise<string | undefined> {
-  const running = (await runningOf(tx, [profileId])).get(profileId)
-  if (!running) return undefined
-  const { place } = running
-  if (place.startedOn && on < place.startedOn) throw early ? beforeMagangStart(early) : beforePlaceStart({ ...place, startedOn: place.startedOn }, 'sekarang')
-  await tx.update(magang).set({ endedOn: on, endedAs, updatedAt: new Date() }).where(eq(magang.id, running.id))
-  return running.id
 }
 
 /**
@@ -129,8 +115,7 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
         starting.push(r)
       }
       for (const r of starting) {
-        const magangId = await insertMagang(tx, { profileId: r.id, supervisorId: input.supervisorId, partnerId: input.ojtPartnerId, startedOn })
-        await addPeriod(tx, r.id, { status: 'training', startedOn, magangId })
+        await addStep(tx, r.id, { status: 'training', startedOn, magang: { supervisorId: input.supervisorId, partnerId: input.ojtPartnerId } })
         await recordAudit({
           actorId: actor.id, action: 'magang.started', entityType: 'student', entityId: r.id,
           before: { status: r.status, statusSince: r.statusSince },
@@ -164,9 +149,8 @@ export async function returnMagang(target: BulkTarget, input: { on?: string }, a
         else returning.push(r)
       }
       for (const r of returning) {
-        const m = running.get(r.id)!
-        await tx.update(magang).set({ endedOn: on, endedAs: 'kembali', updatedAt: new Date() }).where(eq(magang.id, m.id))
-        await addPeriod(tx, r.id, { status: 'in_house', startedOn: on, magangId: m.id })
+        // In house from that day ends the running magang as Kembali
+        await addStep(tx, r.id, { status: 'in_house', startedOn: on })
         await recordAudit({
           actorId: actor.id, action: 'magang.returned', entityType: 'student', entityId: r.id,
           before: { status: r.status, statusSince: r.statusSince }, after: { status: 'in_house', statusSince: on, magang: 'kembali' }, ip: actor.ip,

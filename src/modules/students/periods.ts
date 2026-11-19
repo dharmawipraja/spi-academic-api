@@ -6,6 +6,7 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { magang, magangPlaces } from '../magang/schema.ts'
+import { insertMagang, runningOf } from '../magang/service.ts'
 import { partners } from '../partners/schema.ts'
 import { CURRENT_STATUSES, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -44,17 +45,39 @@ export async function firstPeriod(tx: DbOrTx, profileId: string, studentId: stri
   await tx.insert(statusPeriods).values({ studentProfileId: profileId, studentId, seq: 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId: p.magangId ?? null })
 }
 
+// How leaving Training ends its magang: back from the tempat magang, or stopped by Cuti or Keluar
+const endOf = (to: StudentStatus): 'kembali' | 'berhenti' => {
+  if (to === 'in_house' || to === 'lulus') return 'kembali'
+  if (isAway(to)) return 'berhenti'
+  throw new Error(`no step leaves Training for ${to}`)
+}
+
 /**
- * A new current period from `startedOn`, which may be the current one's day but not earlier, and not after `today` (the
- * WITA day of a `now` the caller was given). `magangId` names the magang whose Mulai or end began it.
+ * A step on the entry's history: a new current period from `startedOn`, which may be the current one's day but not
+ * earlier, and not after `today` (the WITA day of a `now` the caller was given). A magang step writes the magang's copy
+ * of that day with it, tied by status_periods.magang_id (src/db/invariants.ts): Training starts a magang at `magang`'s
+ * place under its dosen pembimbing; leaving Training ends the running magang that day, as Kembali for In house or Lulus
+ * and as Berhenti for Cuti or Keluar, not before its current place began. Training made without a magang (some test
+ * setups) leaves with none to end.
  */
-export async function addPeriod(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magangId?: string | null }, today = witaDate(new Date())): Promise<Period> {
+export async function addStep(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magang?: { supervisorId: string; partnerId: string } }, today = witaDate(new Date())): Promise<Period> {
   const [cur] = await tx.select({ ...columns, studentId: statusPeriods.studentId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
+  const running = cur.status === 'training' ? (await runningOf(tx, [profileId])).get(profileId) : undefined
+  // The place first: it began on or after the period, so this names the later day
+  if (running?.place.startedOn && p.startedOn < running.place.startedOn) throw beforePlaceStart({ ...running.place, startedOn: running.place.startedOn }, 'sekarang')
   if (p.startedOn < (cur.startedOn ?? FLOOR) || p.startedOn > today) throw periodDate(cur.startedOn, null)
+  let magangId: string | null = null
+  if (p.status === 'training') {
+    if (!p.magang) throw new Error(`entry ${profileId}: Training starts with a magang`)
+    magangId = await insertMagang(tx, { profileId, supervisorId: p.magang.supervisorId, partnerId: p.magang.partnerId, startedOn: p.startedOn })
+  } else if (running) {
+    await tx.update(magang).set({ endedOn: p.startedOn, endedAs: endOf(p.status), updatedAt: new Date() }).where(eq(magang.id, running.id))
+    magangId = running.id
+  }
   // The old one first: one current period per entry, and one studying entry per student
   await tx.update(statusPeriods).set({ current: false }).where(eq(statusPeriods.id, cur.id))
   const [row] = await tx.insert(statusPeriods)
-    .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId: p.magangId ?? null })
+    .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId })
     .returning(columns)
   return row
 }
@@ -66,7 +89,7 @@ export type StatusRefusal = 'STATUS_LOCKED' | 'SEDANG_MAGANG' | 'ANOTHER_PROFILE
  * The rule that refuses changing this entry to `to` from `on` through Ubah status, or null: the one check the form, bulk
  * Ubah status and its preview share. `studyingElsewhere`: another entry of the student is In house, Training or Cuti. A
  * Training student's place began on or after the period, so the place's day is checked first and names the later day.
- * Training as a target is refused by each caller (Mulai magang); addPeriod and endMagangForStatus keep their own checks.
+ * Training as a target is refused by each caller (Mulai magang); addStep keeps its own checks as a guard.
  */
 export function statusRefusal(e: { status: StudentStatus; statusSince: string | null; placeSince: string | null }, to: StudentStatus, on: string, studyingElsewhere: boolean): StatusRefusal | null {
   if (isFinal(e.status)) return 'STATUS_LOCKED'

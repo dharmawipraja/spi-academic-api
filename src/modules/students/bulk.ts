@@ -15,9 +15,8 @@ import { wisudaRecords } from '../graduation/schema.ts'
 import { lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
-import { endMagangForStatus } from '../magang/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
-import { addPeriod, statusRefusal } from './periods.ts'
+import { addStep, statusRefusal } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -195,11 +194,8 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     const reason = isAway(body.status) ? body.reason! : null
     // Every skip is decided before anything is written
     const { since, changing, skipped } = decide(rows, await studyingOf(tx, rows), body)
-    for (const r of changing) {
-      // Out of Training to Cuti or Keluar: the magang ends as Berhenti on the status day, which begins the new period
-      const magangId = r.status === 'training' ? await endMagangForStatus(tx, r.id, since) : undefined
-      await addPeriod(tx, r.id, { status: body.status, startedOn: since, reason, magangId })
-    }
+    // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the status day
+    for (const r of changing) await addStep(tx, r.id, { status: body.status, startedOn: since, reason })
     // A student who has left can't sign in, so the sessions they still hold end here
     if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)
     for (const r of changing) {

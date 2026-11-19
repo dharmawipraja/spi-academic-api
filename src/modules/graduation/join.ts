@@ -3,7 +3,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { addPeriod, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
+import { addStep, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { currentRound } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
@@ -22,15 +22,15 @@ export async function joinableRound(tx: DbOrTx, laporanReceivedOn: string) {
 
 /**
  * The entry becomes Lulus on `on` (the day Luluskan was pressed, or the upload day when already lunas; never back-dated)
- * and gets its wisuda record, joining the open gelombang its laporan day allows (joinableRound). A Training entry's
- * magang has just ended with its laporan, so that end begins the Lulus period (ruling R2). `via` is the step that made it
+ * and gets its wisuda record, joining the open gelombang its laporan day allows (joinableRound). A Training entry (its
+ * laporan came that day) leaves Training with this step, which ends its magang, so that end begins Lulus (ruling R2). `via` is the step that made it
  * Lulus, kept on the record so each Urungkan undoes only its own step (ruling R15). The caller holds the rounds lock and
  * then the entry's row, and has checked that the entry may become Lulus.
  */
 export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, laporanReceivedOn: string, via: LulusVia, actor: Actor): Promise<{ roundName: string | null }> {
   const was = await currentPeriod(tx, profileId)
   // `on` is the caller's today, so a fixed day a test gives isn't refused as one after the real today
-  await addPeriod(tx, profileId, { status: 'lulus', startedOn: on, magangId: was.status === 'training' ? was.magangId : null }, on)
+  await addStep(tx, profileId, { status: 'lulus', startedOn: on }, on)
   const joined = await joinableRound(tx, laporanReceivedOn)
   await tx.insert(wisudaRecords).values({ studentProfileId: profileId, lulusVia: via })
   // A JavaScript moment, as every wisuda moment is, so an Urungkan that puts it back from the audit row matches to the millisecond
