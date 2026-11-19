@@ -1,6 +1,6 @@
 # The checks `pnpm check` runs on the laptop (typecheck, tests, dependency audit), plus a build of the production image,
-# on every push and pull request. They never deploy: that's Coolify's Deploy button, pressed by hand
-# (deploy/README.md, Releasing).
+# on every push and pull request. A push or pull request never deploys: only a manual run on main
+# with "deploy" ticked does, after the checks pass (deploy/README.md, Releasing).
 name: CI
 
 on:
@@ -8,6 +8,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy to production once the checks pass (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,3 +54,33 @@ jobs:
       - run: pnpm check
       - name: Build the production image
         run: docker build --build-arg APP_VERSION=${{ github.sha }} --tag academic-api:ci .
+
+  deploy:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask Coolify to deploy
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Coolify deploys main whichever branch the run picked, so a run on another branch must not look like a deploy
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Deploy runs only on main, not $GITHUB_REF. Nothing was deployed."
+            exit 1
+          fi
+          if [ -z "$COOLIFY_WEBHOOK" ] || [ -z "$COOLIFY_TOKEN" ]; then
+            echo "::error::COOLIFY_WEBHOOK and COOLIFY_TOKEN are not set, so nothing was deployed (deploy/README.md, CI and deploys)."
+            exit 1
+          fi
+          # Coolify builds main's latest commit, so stop if main moved past the commit checked above
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main moved to $head after $GITHUB_SHA was checked. Nothing was deployed: run it again."
+            exit 1
+          fi
+          # Coolify's deploy webhook takes POST (a GET answers 405). Success means Coolify queued the deploy, not that it finished.
+          curl --fail-with-body --silent --show-error --max-time 60 --request POST --header "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_WEBHOOK"

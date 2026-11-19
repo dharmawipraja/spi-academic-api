@@ -1,6 +1,6 @@
 # Production deploy
 
-Production runs on a Hostinger VPS that came with Coolify installed. Coolify builds from GitHub's `main` when someone presses Deploy (pushing alone deploys nothing), gets the HTTPS certificate, and runs the backups. Everything lives in one Coolify project as three resources:
+Production runs on a Hostinger VPS that came with Coolify installed. Coolify builds from GitHub's `main` when someone starts a deploy from GitHub Actions (pushing alone deploys nothing), gets the HTTPS certificate, and runs the backups. Everything lives in one Coolify project as three resources:
 
 | Resource | Coolify type | Built from | Reachable from |
 |---|---|---|---|
@@ -184,13 +184,16 @@ A free Gmail account sends up to about 500 emails a day, far more than new emplo
 Auto Deploy is off on both resources, so a push to `main` deploys nothing. Deploying is a separate step, done by hand:
 
 1. Run `pnpm check` in each repo you changed. For the API that's the typecheck, the tests and `pnpm audit --prod --audit-level high`; for the web it's the tests, the build and the same audit.
-2. Push `main`. GitHub Actions runs the same checks (see [CI and deploys](#ci-and-deploys)). Wait until they pass, because the Deploy button doesn't look at them.
-3. In Coolify, press **Deploy** on the repo's resource. It builds the latest commit on `main`.
+2. Push `main`.
+3. On GitHub, in the repo → Actions → **CI** → **Run workflow**: leave the branch on `main`, tick **deploy**, and run it. It runs the checks on main's latest commit and, only if they pass, asks Coolify to deploy that commit (see [CI and deploys](#ci-and-deploys)). A run started while a push's checks are still going waits for them. When `main` moves while this run's checks run, it stops without deploying; run it again.
+4. A green run means Coolify has queued the deploy. Coolify's Deployments tab on the resource shows when it finishes, and for the API, `https://<domain>/api/health` then shows the new commit.
+
+Coolify's **Deploy** and **Redeploy** buttons skip the checks. Ship new commits from GitHub as above. The buttons are for building the same commit again (after changing an environment variable, after fixing a failed `backup` or `migrate`, after a restore), or for when GitHub Actions is down, once you've checked that the commit passed CI.
 
 Keep in mind:
 
 - Deploy ships everything pushed to `main` since the last deploy, so check what that is first.
-- When a change needs both repos (say the web reads a new API field), deploy the API first and wait for its deploy to finish, then deploy the web. A release section below may give a different order.
+- When a change needs both repos (say the web reads a new API field), deploy the API first and wait for its deploy to finish (step 4), then deploy the web. A release section below may give a different order.
 - The API restarts during its deploy, so expect a few seconds of errors. Release outside class hours.
 - `https://<domain>/api/health` shows the deployed commit.
 - Coolify only passes changed environment variables to the containers on the next deploy, so redeploy after changing one.
@@ -198,7 +201,16 @@ Keep in mind:
 
 ### CI and deploys
 
-Each repo has `.github/workflows/ci.yml`. On every push and pull request it runs `pnpm check` (the API's tests get their own Postgres 18), the web's lint, and a build of the production image. Its result shows next to the commit on GitHub. It never deploys. Production changes only when someone presses Deploy in Coolify (see [Releasing](#releasing)).
+Each repo has `.github/workflows/ci.yml`. On every push and pull request it runs `pnpm check` (the API's tests get their own Postgres 18), the web's lint, and a build of the production image. Its result shows next to the commit on GitHub. A push or pull request never deploys. Only a manual run on `main` with **deploy** ticked does (see [Releasing](#releasing)): its `deploy` job waits for the checks, then calls the resource's deploy webhook in Coolify.
+
+The `deploy` job needs two secrets in each repo. Until they're set, a run with **deploy** ticked fails and deploys nothing. Set them up once:
+
+1. Coolify → Settings → Advanced → **API and MCP**: set **API access** to Enabled and save. It's off on a self-hosted Coolify.
+2. Coolify → Keys & Tokens → API Tokens → **New token**. Under Permissions, tick **Deploy** and untick **read**, so the token can do nothing else. One token can serve both resources. It's a password: keep it out of chats and repos.
+3. In each resource's **Webhooks** tab (API and web), copy the **Deploy webhook URL**. It looks like `https://coolify.<domain>/api/v1/deploy?uuid=...&force=false`.
+4. In each repo on GitHub → Settings → Secrets and variables → Actions, add `COOLIFY_TOKEN` (the token) and `COOLIFY_WEBHOOK` (the URL of that repo's resource).
+
+Then deploy once from GitHub ([Releasing](#releasing), step 3) and check that the resource's Deployments tab in Coolify shows exactly one new deploy.
 
 Keep **Auto Deploy** off on both resources (Advanced settings in Coolify). With it on, every push to `main` deploys straight away, while the checks are still running, so a push that fails them still ships.
 
@@ -209,12 +221,12 @@ The web's workflow can run on the laptop with [act](https://github.com/nektos/ac
 The deployment's log in Coolify names the step that failed.
 
 - **`backup` failed:** usually `DATABASE_OWNER_URL` is wrong or the server's disk is full. Fix that, then press Redeploy.
-- **`migrate` failed:** usually data that a new database rule refuses. A release's section above lists a query that finds such rows before deploying, when it needs one. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release, push `main` and press Deploy: the older code's migrations are already applied, so its deploy goes through.
+- **`migrate` failed:** usually data that a new database rule refuses. A release's section above lists a query that finds such rows before deploying, when it needs one. All pending migrations run in one transaction, so a failed one changes nothing. Either correct the rows in the database resource's Terminal (`psql` as `academic`) and press Redeploy, or `git revert` the release, push `main` and deploy it: the older code's migrations are already applied, so its deploy goes through.
 
 ## Rolling back
 
 - Web: the resource's Rollback tab lists the last 5 images. Pick the one before the bad release. It takes seconds and builds nothing.
-- API: `git revert` the bad commit, push `main` and press Deploy. That's a normal deploy: backup, migrate, then the API.
+- API: `git revert` the bad commit, push `main` and deploy it. That's a normal deploy: backup, migrate, then the API.
 
 Neither one undoes the database. Migrations only run forward, so the older API runs on the newer schema. That works because migrations keep the previous release working (see `ARCHITECTURE.md`). If a migration damaged data, revert first, then restore the pre-deploy dump taken just before the bad release (see [Restore](#restore)). In that order, the restore's migrate step runs the reverted code's migrations, so the bad one isn't applied again. Anything saved after that dump is lost.
 
@@ -307,6 +319,7 @@ The restored database still points at the laporan akhir in Drive. One replaced a
 1. Get a new Hostinger VPS with Coolify, and do [First-time setup](#first-time-setup) steps 1 to 5 with the same domain. Point the domain's DNS at the new address, and Coolify gets a new certificate.
 2. Add the S3 storage, then restore the database and the uploads from it as above.
 3. Skip step 6 of the setup: the admin accounts come back with the database.
+4. The new Coolify has a new API token and new deploy webhook URLs. Set `COOLIFY_TOKEN` and `COOLIFY_WEBHOOK` again in both repos ([CI and deploys](#ci-and-deploys), steps 1 to 4).
 
 ### Last test
 
