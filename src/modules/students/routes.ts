@@ -82,7 +82,7 @@ const alumniStatusRoute = createRoute({
   path: '/alumni-status',
   request: { body: { content: json(AlumniStatusBody), required: true } },
   responses: {
-    200: { content: json(AlumniStatusResult), description: 'Status alumni diatur, atau dihapus dengan alumniStatus null; mahasiswa yang belum Lulus dilewati dan disebut di skipped' },
+    200: { content: json(AlumniStatusResult), description: 'Status alumni diatur, atau dihapus dengan alumniStatus null; data program yang tidak Lulus dilewati dan disebut satu per satu di skipped (BUKAN_LULUS)' },
     ...authErrors,
     409: errors('Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup (ALUMNI_LOCKED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid'),

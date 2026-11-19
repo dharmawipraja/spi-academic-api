@@ -42,8 +42,8 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 26 | Training | Kembali dari tempat magang | Staf Akademik | Menjadi In house pada hari itu; magangnya berakhir Kembali dan menunggu laporan; kelas dan kelas kuliah tidak berubah | | |
 | 27 | In house | Kembali dari tempat magang | Staf Akademik | Dilewati dan disebut di hasil: hanya mahasiswa yang sedang magang | | |
 | 28 | Menunggu laporan (sudah kembali dari tempat magang) | Kembali dari tempat magang | Staf Akademik | Dilewati dan disebut di hasil: sudah kembali | | |
-| 29 | Menunggu laporan (sudah kembali dari tempat magang) | Mulai magang di tempat lain | Staf Akademik | Menjadi Training lagi dengan magang baru; magang yang sudah berakhir tetap tercatat | | |
-| 30 | Menunggu laporan (sudah kembali dari tempat magang hari ini) | Mulai magang bertanggal sebelum hari kembali | Staf Akademik | Dilewati dan disebut di hasil dengan tanggal berakhirnya magang sebelumnya; mahasiswa lain tetap mulai | | |
+| 29 | Menunggu laporan (sudah kembali dari tempat magang) | Mulai magang di tempat lain | Staf Akademik | Dilewati dan disebut di hasil: sudah kembali dan menunggu laporan akhir; bila ia pindah tempat, bukan kembali, pakai Urungkan kembali lalu Pindah tempat | | |
+| 30 | Menunggu lunas (laporan sudah diterima) | Mulai magang | Staf Akademik | Dilewati dan disebut di hasil: laporannya sudah diterima; luluskan setelah biaya kuliah lunas | | |
 | 31 | In house sejak hari ini (kembali dari Cuti), belum pernah magang | Mulai magang bertanggal sebelum hari itu | Staf Akademik | Dilewati dan disebut di hasil dengan tanggal status sekarang; mahasiswa lain tetap mulai | | |
 | 32 | Training | Pindah tempat ke Hotel B | Staf Akademik | Tetap Training dan magang yang sama; tempat baru dari hari itu | | |
 | 33 | Training | Pindah tempat bertanggal sebelum Mulai | Staf Akademik | Dilewati dan disebut di hasil: tanggal pindah harus setelah awal tempat sekarang | | |

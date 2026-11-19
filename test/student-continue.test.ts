@@ -189,7 +189,7 @@ test('Naik program is locked', async () => {
 })
 
 // A bulk status skip is one per program entry (its id), so the screen keeps exactly those ticked; Status alumni still names the student once
-test('bulk status names each skipped entry, and Status alumni names a student once, when two of their entries are skipped', async () => {
+test('bulk status and Status alumni name each skipped entry, also two entries of one student', async () => {
   const cookie = await cookieFor(app)
   const s = await d1({ status: 'lulus' })
   const d2 = await (await lanjut(s.profileId)).json()
@@ -198,7 +198,10 @@ test('bulk status names each skipped entry, and Status alumni names a student on
   expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ id: s.profileId, reason: 'STATUS_LOCKED' }, { id: d2.id, reason: 'STATUS_LOCKED' }].sort((a, b) => a.id.localeCompare(b.id)) })
   // Naik program D2 and In house D3: neither is Lulus
   const alumni = await call(app, 'POST', '/api/students/alumni-status', { cookie, json: { target: { ids: [d2.id, d3.id] }, alumniStatus: 'alumni', workplace: null, since: '2026-01-05' } })
-  expect(await alumni.json()).toEqual({ changed: 0, skipped: [{ nim: '25FBS1001', name: 'Ayu Lestari' }] })
+  expect(await alumni.json()).toEqual({ changed: 0, skipped: [
+    { id: d2.id, nim: '25FBS1001', name: 'Ayu Lestari', reason: 'BUKAN_LULUS', message: 'Sudah Naik program. Status alumni diisi di data programnya yang terakhir, setelah Lulus.' },
+    { id: d3.id, nim: '25FBS1001', name: 'Ayu Lestari', reason: 'BUKAN_LULUS', message: 'Statusnya In house. Status alumni hanya untuk mahasiswa yang sudah Lulus.' },
+  ].sort((a, b) => a.id.localeCompare(b.id)) })
 })
 
 test('a continued entry stays above the one it came from, in the same jurusan', async () => {

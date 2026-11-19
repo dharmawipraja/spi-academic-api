@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -72,8 +72,10 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
       // A Training student's current place, and the day it began
       placeName: partners.name,
       placeSince: latestMagang.placeSince,
-      // The latest magang's end: Mulai magang can't start before it
+      // The latest magang's end: Mulai magang can't start before it, nor at all after a Kembali (laporan: Menunggu lunas)
       magangEndedOn: latestMagang.endedOn,
+      magangEndedAs: latestMagang.endedAs,
+      laporanIn: sql<boolean>`${latestMagang.laporanDriveId} is not null`,
       // The step that made a Lulus entry Lulus: the Urungkan that takes it back
       lulusVia: wisudaRecords.lulusVia,
       alumniStatus: studentProfiles.alumniStatus,

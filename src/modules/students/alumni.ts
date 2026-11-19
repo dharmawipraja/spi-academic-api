@@ -3,12 +3,14 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { StatusSince } from '../../lib/fields.ts'
+import { Skip, skipOf } from '../../lib/skip.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { graduationRounds, wisudaEntries } from '../graduation/schema.ts'
 import { BulkTarget, targets } from './bulk.ts'
-import { alumniStatusEnum, studentProfiles } from './schema.ts'
+import type { Target } from './bulk.ts'
+import { STUDENT_STATUS_LABELS, alumniStatusEnum, studentProfiles } from './schema.ts'
 import { mapPgError } from './service.ts'
 
 export const AlumniStatusBody = z.object({
@@ -27,9 +29,14 @@ export type AlumniStatusBody = z.infer<typeof AlumniStatusBody>
 
 export const AlumniStatusResult = z.object({
   changed: z.number().int(),
-  skipped: z.array(z.object({ nim: z.string(), name: z.string() })),
+  skipped: z.array(Skip),
 }).openapi('AlumniStatusResult')
 export type AlumniStatusResult = z.infer<typeof AlumniStatusResult>
+
+// Only a Lulus entry has a Status alumni. Each other entry is named, two of one student too, as bulk status names them.
+const notLulus = (r: Target) => skipOf(r, 'BUKAN_LULUS', r.status === 'naik_program'
+  ? 'Sudah Naik program. Status alumni diisi di data programnya yang terakhir, setelah Lulus.'
+  : `Statusnya ${STUDENT_STATUS_LABELS[r.status]}. Status alumni hanya untuk mahasiswa yang sudah Lulus.`)
 
 export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): Promise<AlumniStatusResult> {
   const next = { alumniStatus: body.alumniStatus, workplace: body.workplace, alumniSince: body.since }
@@ -38,8 +45,7 @@ export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): P
       // Taking a status away waits for a round that is closing, which would otherwise write its results in between
       if (next.alumniStatus === null) await lockRounds(tx)
       const rows = await targets(body.target, tx, true)
-      // Only Lulus students have a Status alumni. Two entries of one student share the NIM: named once.
-      const skipped = [...new Map(rows.filter((r) => r.status !== 'lulus').map((r) => [r.nim, { nim: r.nim, name: r.name }])).values()].sort((a, b) => a.nim.localeCompare(b.nim))
+      const skipped = rows.filter((r) => r.status !== 'lulus').map(notLulus)
       const changing = rows.filter((r) => r.status === 'lulus' && (r.alumniStatus !== next.alumniStatus || r.workplace !== next.workplace || r.alumniSince !== next.alumniSince))
       if (!changing.length) return { changed: 0, skipped }
       // Closing a gelombang makes its students Alumni for good: taking that away would leave a graduate with no Status alumni

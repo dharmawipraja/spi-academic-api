@@ -35,6 +35,10 @@ const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'trainin
   : isAway(r.status) ? `Statusnya ${label(r.status)}. Ubah statusnya ke In house dulu, lalu mulai magang.`
     : r.status === 'lulus' ? 'Sudah Lulus, jadi tidak magang lagi di program ini. Untuk program berikutnya, pakai Lanjut program.'
       : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
+// Back from magang, Menunggu laporan or Menunggu lunas: no new magang (owner, 2026-11-19). The screens offer Mulai only for Belum magang.
+const backFromMagang = (r: Row, laporanIn: boolean) => skipOf(r, 'SUDAH_KEMBALI', laporanIn
+  ? 'Laporan akhirnya sudah diterima: luluskan setelah biaya kuliah lunas.'
+  : 'Sudah kembali dari tempat magang dan menunggu laporan akhir: unggah laporannya. Bila ia pindah ke tempat lain, bukan kembali, pakai Urungkan kembali lalu Pindah tempat.')
 
 /**
  * The step asked for is no longer the latest. With a magang that has no step left to undo (`nothingToUndo`), a status step
@@ -88,9 +92,10 @@ export async function runningOf(tx: DbOrTx, profileIds: string[]) {
 }
 
 /**
- * Mulai magang: each In house student gets a running magang at that Tempat magang under that dosen pembimbing, and
- * becomes Training from `since` (today when left out), a new period. The day may be the day the latest magang ended or
- * the current status began, not earlier. Anyone else, or that day, is skipped and named (ruling R7).
+ * Mulai magang: each In house student not back from a magang (Belum magang) gets a running magang at that Tempat magang
+ * under that dosen pembimbing, and becomes Training from `since` (today when left out), a new period. The day may be the
+ * day the latest magang ended or the current status began, not earlier. Anyone else, or that day, is skipped and named
+ * (ruling R7).
  */
 export async function startMagang(target: BulkTarget, input: { ojtPartnerId: string; supervisorId: string; since?: string }, actor: Actor): Promise<MagangBulkResult> {
   const startedOn = input.since ?? witaDate(new Date())
@@ -104,6 +109,7 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
       const starting: typeof rows = []
       for (const r of rows) {
         if (r.status !== 'in_house') { skipped.push(notInHouse(r)); continue }
+        if (r.magangEndedAs === 'kembali') { skipped.push(backFromMagang(r, r.laporanIn)); continue }
         // The later of the two: the period the latest magang's end began starts on that end, and later ones after it
         const bound = [r.magangEndedOn, r.statusSince].filter((d): d is string => !!d).sort().at(-1)
         if (bound && startedOn < bound) {
