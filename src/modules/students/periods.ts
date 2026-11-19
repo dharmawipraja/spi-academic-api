@@ -7,9 +7,9 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { magang, magangPlaces } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
-import { currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
+import { CURRENT_STATUSES, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { beforePlaceStart, isAway, mapPgError, selectSummaries, summaries } from './service.ts'
+import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries } from './service.ts'
 import type { StudentSummary } from './service.ts'
 
 // The view lives in schema.ts, where drizzle-kit sees it
@@ -21,7 +21,7 @@ const columns = { id: statusPeriods.id, seq: statusPeriods.seq, status: statusPe
 const FLOOR = '2000-01-01'
 
 // Names both ends, so staff know which day to pick; `to` null means today
-const periodDate = (from: string | null, to: string | null) =>
+export const periodDate = (from: string | null, to: string | null) =>
   new AppError(400, 'PERIOD_DATE', `Pilih tanggal antara ${formatTanggal(from ?? FLOOR)} dan ${to ? formatTanggal(to) : 'hari ini'}: status mahasiswa ini tercatat berurutan menurut tanggal.`)
 const periodNotFound = () => new AppError(404, 'PERIOD_NOT_FOUND', 'Status ini tidak ada di riwayat status mahasiswa. Muat ulang halamannya.')
 const periodLocked = () => new AppError(400, 'PERIOD_LOCKED', 'Riwayat status yang sudah Lulus atau Naik program tidak diperbaiki lagi. Bila langkahnya salah, urungkan lalu ulangi.')
@@ -57,6 +57,24 @@ export async function addPeriod(tx: DbOrTx, profileId: string, p: { status: Stud
     .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId: p.magangId ?? null })
     .returning(columns)
   return row
+}
+
+/** A rule that refuses Ubah status for one entry. The form throws it and bulk Ubah status skips by it, each in its own words. */
+export type StatusRefusal = 'STATUS_LOCKED' | 'SEDANG_MAGANG' | 'ANOTHER_PROFILE_ACTIVE' | 'BEFORE_MAGANG_START' | 'PERIOD_DATE'
+
+/**
+ * The rule that refuses changing this entry to `to` from `on` through Ubah status, or null: the one check the form, bulk
+ * Ubah status and its preview share. `studyingElsewhere`: another entry of the student is In house, Training or Cuti. A
+ * Training student's place began on or after the period, so the place's day is checked first and names the later day.
+ * Training as a target is refused by each caller (Mulai magang); addPeriod and endMagangForStatus keep their own checks.
+ */
+export function statusRefusal(e: { status: StudentStatus; statusSince: string | null; placeSince: string | null }, to: StudentStatus, on: string, studyingElsewhere: boolean): StatusRefusal | null {
+  if (isFinal(e.status)) return 'STATUS_LOCKED'
+  if (e.status === 'training' && to === 'in_house') return 'SEDANG_MAGANG'
+  if (studyingElsewhere && CURRENT_STATUSES.includes(to)) return 'ANOTHER_PROFILE_ACTIVE'
+  if (e.status === 'training' && e.placeSince && on < e.placeSince) return 'BEFORE_MAGANG_START'
+  if (e.statusSince && on < e.statusSince) return 'PERIOD_DATE'
+  return null
 }
 
 /** Urungkan: the latest period goes and the one before it is current again. Callers make sure there is one before it. */

@@ -268,7 +268,18 @@ test('a user can be in house, training or on leave under one NIM only', async ()
   const older = await makeStudent({ nim: '24FBS1001', jurusan: 'HK', level: 'd1', userId: first.userId, status: 'keluar' })
   const res = await patch(cookie, older.profileId, { status: 'in_house' })
   expect(res.status).toBe(409)
-  expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
+  expect((await res.json()).error).toEqual({ code: 'ANOTHER_PROFILE_ACTIVE', message: 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti' })
+})
+
+// The form's words for the refusals bulk Ubah status skips with its own (student-bulk.test.ts)
+test('a status change through the form names what refuses it', async () => {
+  const cookie = await cookieFor(app)
+  const naik = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1', status: 'naik_program', statusSince: '2026-03-01' })
+  const res = await patch(cookie, naik.profileId, { status: 'keluar', statusReason: 'Pindah' })
+  expect([res.status, (await res.json()).error]).toEqual([409, { code: 'STATUS_LOCKED', message: 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya. Bila lanjut programnya keliru, pakai Urungkan lanjut program di data programnya yang baru.' }])
+  const late = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+  const early = await patch(cookie, late.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-02-28' })
+  expect([early.status, (await early.json()).error]).toEqual([400, { code: 'PERIOD_DATE', message: 'Pilih tanggal antara 1 Mar 2026 dan hari ini: status mahasiswa ini tercatat berurutan menurut tanggal.' }])
 })
 
 test('a user has at most one current profile, enforced by the database', async () => {

@@ -17,7 +17,8 @@ import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { endMagangForStatus } from '../magang/service.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
-import { addPeriod } from './periods.ts'
+import { addPeriod, statusRefusal } from './periods.ts'
+import type { StatusRefusal } from './periods.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import { beforePlaceStart, isAway, mapPgError, useMulaiMagang } from './service.ts'
@@ -57,9 +58,6 @@ export const BulkStatusPreview = z.object({
 // current status began) or BEFORE_MAGANG_START (before a Training student's current place began).
 export const BulkStatusResult = z.object({ changed: z.number().int(), changedIds: z.array(z.string()), skipped: z.array(Skip) }).openapi('BulkStatusResult')
 export type BulkStatusResult = z.infer<typeof BulkStatusResult>
-
-// Training goes back to In house only through Kembali dari tempat magang
-const sedangMagang = (r: { status: StudentStatus }, to: StudentStatus) => r.status === 'training' && to === 'in_house'
 
 // `wisuda`: the filter reads the wisuda word, so the view is joined (it is left out otherwise: it selects nothing here)
 const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
@@ -109,7 +107,18 @@ export async function targets(target: BulkTarget, tx: DbOrTx, lock: boolean, sco
   return locked.length ? selectTargets(tx, wisuda).where(and(inArray(studentProfiles.id, locked.map((r) => r.id)), where)).orderBy(asc(studentProfiles.id)) : []
 }
 
-type Target = Awaited<ReturnType<typeof targets>>[number]
+export type Target = Awaited<ReturnType<typeof targets>>[number]
+
+// Bulk Ubah status's words for each refusal (statusRefusal), read in a list of students; the form has its own (statusRefused)
+const SKIP_WORDS: Record<StatusRefusal, (r: Target) => string> = {
+  STATUS_LOCKED: (r) => r.status === 'naik_program'
+    ? 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.'
+    : `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${lulusUndoNameOf(r.lulusVia)} di halaman mahasiswa.`,
+  SEDANG_MAGANG: () => 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.',
+  ANOTHER_PROFILE_ACTIVE: () => 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.',
+  BEFORE_MAGANG_START: (r) => beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince! }, 'sekarang').message,
+  PERIOD_DATE: (r) => `Statusnya sekarang sejak ${formatTanggal(r.statusSince!)}. Pilih tanggal pada atau setelahnya.`,
+}
 
 /**
  * Who of `rows` the change to `body.status` reaches, and who is skipped and why: the one decision the preview and the
@@ -120,24 +129,14 @@ function decide(rows: Target[], studying: Map<string, string>, body: z.infer<typ
   const since = body.since ?? witaDate(new Date())
   const studies = (CURRENT_STATUSES as readonly StudentStatus[]).includes(body.status)
   const holder = new Map(studying)
-  const skipOf = (r: Target): Omit<Skip, 'id' | 'nim' | 'name'> | null => {
-    if (r.status === 'naik_program') return { reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' }
-    if (r.status === 'lulus') return { reason: 'STATUS_LOCKED', message: `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${lulusUndoNameOf(r.lulusVia)} di halaman mahasiswa.` }
-    if (sedangMagang(r, body.status)) return { reason: 'SEDANG_MAGANG', message: 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.' }
-    const held = holder.get(r.studentId)
-    if (studies && held && held !== r.id) return { reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }
-    // A Training student's place began on or after the period, so this says the later of the two days
-    if (r.status === 'training' && r.placeSince && since < r.placeSince) return { reason: 'BEFORE_MAGANG_START', message: beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince }, 'sekarang').message }
-    if (r.statusSince && since < r.statusSince) return { reason: 'PERIOD_DATE', message: `Statusnya sekarang sejak ${formatTanggal(r.statusSince)}. Pilih tanggal pada atau setelahnya.` }
-    return null
-  }
   const skipped: Skip[] = []
   const changing: Target[] = []
   for (const r of rows) {
     if (r.status === body.status) continue
-    const skip = skipOf(r)
-    if (skip) {
-      skipped.push({ id: r.id, nim: r.nim, name: r.name, ...skip })
+    const held = holder.get(r.studentId)
+    const refused = statusRefusal(r, body.status, since, !!held && held !== r.id)
+    if (refused) {
+      skipped.push({ id: r.id, nim: r.nim, name: r.name, reason: refused, message: SKIP_WORDS[refused](r) })
       continue
     }
     if (studies) holder.set(r.studentId, r.id)
@@ -153,6 +152,17 @@ async function studyingOf(tx: DbOrTx, rows: Target[]): Promise<Map<string, strin
   const current = await tx.select({ studentId: statusPeriods.studentId, profileId: statusPeriods.studentProfileId }).from(statusPeriods)
     .where(and(inArray(statusPeriods.studentId, rows.map((r) => r.studentId)), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES])))
   return new Map(current.map((p) => [p.studentId, p.profileId]))
+}
+
+/**
+ * The rule that refuses the form's Ubah status of this one entry, read as bulk Ubah status reads it, with the row read; null
+ * when none does. The caller holds the entry's lock.
+ */
+export async function statusRefusalOf(tx: DbOrTx, id: string, to: StudentStatus, on: string): Promise<{ rule: StatusRefusal; row: Target } | null> {
+  const [row] = await targets({ ids: [id] }, tx, false)
+  const held = (await studyingOf(tx, [row])).get(row.studentId)
+  const rule = statusRefusal(row, to, on, !!held && held !== id)
+  return rule && { rule, row }
 }
 
 // What applyBulkStatus would do with the same body: it refuses Training as a target, and skips the same students

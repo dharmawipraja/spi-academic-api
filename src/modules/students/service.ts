@@ -22,7 +22,7 @@ import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
 import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/schema.ts'
-import { WaitingBecause, WisudaWord, wisudaStatus } from '../graduation/words.ts'
+import { WaitingBecause, WisudaWord, lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
@@ -34,8 +34,11 @@ import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
 import { endMagangForStatus, insertMagang } from '../magang/service.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
-import { addPeriod, currentPeriod, firstPeriod, fixPeriod, periodsOf, removeLatestPeriod } from './periods.ts'
-import { CURRENT_STATUSES, GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { addPeriod, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
+import type { StatusRefusal } from './periods.ts'
+import { statusRefusalOf } from './bulk.ts'
+import type { Target } from './bulk.ts'
+import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 export const StudentSummary = z.object({
@@ -144,6 +147,14 @@ export const beforeMagangStart = (message: string) => new AppError(400, 'BEFORE_
 // That end, named with the place and its day (M-23); `which` is "sekarang" for a running magang
 export const beforePlaceStart = (place: { name: string; startedOn: string }, which: 'sekarang' | 'yang terakhir') =>
   beforeMagangStart(`Tempat magangnya ${which}, ${place.name}, mulai ${formatTanggal(place.startedOn)}. Pilih tanggal pada atau setelahnya.`)
+// The form's words for each refusal of Ubah status (statusRefusal); bulk Ubah status has its own for a list (SKIP_WORDS)
+const statusRefused: Record<StatusRefusal, (r: Target) => AppError> = {
+  STATUS_LOCKED: (r) => statusLocked(r.status, lulusUndoNameOf(r.lulusVia)),
+  SEDANG_MAGANG: () => useKembaliMagang(),
+  ANOTHER_PROFILE_ACTIVE: () => anotherActive(),
+  BEFORE_MAGANG_START: (r) => beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince! }, 'sekarang'),
+  PERIOD_DATE: (r) => periodDate(r.statusSince, null),
+}
 // Names the rule, not only a choice of program
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
@@ -694,10 +705,14 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       // Again under the row lock: a sync may have matched the student since the check above, and none can until this commits.
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
       if (keys.includes('nim')) assertNimMovable(student.paidAmount)
-      if (isFinal(cur.status) && keys.some((k) => k === 'status' || k === 'statusSince')) throw statusLocked(cur.status, await lulusUndoName(tx, id))
-      // Training is entered with Mulai magang and left for In house with Kembali dari tempat magang; Cuti and Keluar end the magang (below)
+      // A new status meets the rules bulk Ubah status skips by (statusRefusal), said in the form's words; a new Sejak alone
+      // on a closed entry is refused the same way
+      if (keys.includes('status')) {
+        const refused = await statusRefusalOf(tx, id, status, wanted.statusSince!)
+        if (refused) throw statusRefused[refused.rule](refused.row)
+      } else if (isFinal(cur.status) && keys.includes('statusSince')) throw statusLocked(cur.status, await lulusUndoName(tx, id))
+      // Training is entered with Mulai magang; Kembali dari tempat magang, Cuti and Keluar leave it (the magang ends below)
       if (keys.includes('status') && status === 'training') throw useMulaiMagang()
-      if (keys.includes('status') && cur.status === 'training' && status === 'in_house') throw useKembaliMagang()
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang
       // on it. A Naik program entry is history the next program grew from, and it never sits in a kelas.
       const lockedKeys: (keyof StudentFields)[] = cur.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : cur.status === 'lulus' ? ['level', 'jurusanId'] : []
@@ -750,11 +765,6 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         const cohort = locked.get(next.cohortId)
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
-      }
-      if (keys.includes('status') && CURRENT_STATUSES.includes(next.status)) {
-        const [other] = await tx.select({ id: statusPeriods.id }).from(statusPeriods)
-          .where(and(eq(statusPeriods.studentId, profile.studentId), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES]), ne(statusPeriods.studentProfileId, id)))
-        if (other) throw anotherActive()
       }
       let moved: { left: number; joined: number } | undefined
       if (membershipChanged) {
