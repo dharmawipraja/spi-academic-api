@@ -194,7 +194,7 @@ async function seedScenario(db: Db) {
     if (members.length) await db.insert(enrollments).values(members.flatMap((studentProfileId) => made.map((o) => ({ studentProfileId, offeringId: o.id }))))
   }
 
-  // Kelas kuliah tasks 13-16: rooms, and a dosen and jadwal on every class but FBS B's MK103, which Tugas 14 sets (and
+  // Mata kuliah tasks 13-16: rooms, and a dosen and jadwal on every class but FBS B's MK103, which Tugas 14 sets (and
   // which then clashes with FBS A's MK103: same dosen, same room, same morning)
   const room = Object.fromEntries((await db.insert(rooms).values(['Ruang 101', 'Ruang 102', 'Mock-up Restaurant', 'Main Kitchen', 'Front Office Lab'].map((name) => ({ name }))).returning()).map((r) => [r.name, r.id]))
   // [kelas, course (index into mk), day, starts, ends, room, dosen (index)]
