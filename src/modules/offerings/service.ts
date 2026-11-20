@@ -20,6 +20,7 @@ import { notInHouseMessage } from '../students/service.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
+import { rooms } from '../rooms/schema.ts'
 import { heldRow } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
@@ -227,18 +228,30 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
+// One weekly row as the views show it: the room by name (and id, once picked from the room list)
 export const ScheduleSlot = z.object({
   day: z.number().int().min(1).max(7),
   startsAt: z.string().regex(HHMM),
   endsAt: z.string().regex(HHMM),
-  room: z.string().trim().max(50).nullable().transform((v) => v || null),
-}).refine((s) => s.endsAt > s.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] }).openapi('ScheduleSlot')
+  room: z.string().nullable(),
+  roomId: z.string().nullable(),
+}).openapi('ScheduleSlot')
+
+// One weekly row as staff set it: the room is picked from the fixed list (the owner, 2026-11-20), or left empty
+export const SlotInput = z.object({
+  day: z.number().int().min(1).max(7),
+  startsAt: z.string().regex(HHMM),
+  endsAt: z.string().regex(HHMM),
+  roomId: z.uuid().nullable(),
+}).refine((s) => s.endsAt > s.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] }).openapi('SlotInput')
+export type SlotInput = z.infer<typeof SlotInput>
 
 // A class's week: within the campus day, and no two rows of one class at overlapping times on the same day. Clashes with
 // other classes only warn (the owner, 2026-11-20), so they are the web's to show.
-export const ClassWeek = z.array(ScheduleSlot).max(14)
+export const ClassWeek = z.array(SlotInput).max(14)
   .refine((rows) => rows.every((r) => r.startsAt >= '06:00' && r.endsAt <= '22:00'), { message: 'Jadwal harus di antara jam 06.00 dan 22.00' })
-  .refine((rows) => !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal kelas kuliah ini bertumpuk pada hari yang sama' })
+  // Pairwise, so only on a list within the cap (zod runs refinements even after .max fails)
+  .refine((rows) => rows.length > 14 || !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal kelas kuliah ini bertumpuk pada hari yang sama' })
 export type ScheduleSlot = z.infer<typeof ScheduleSlot>
 
 export const ClassOffering = z.object({
@@ -311,7 +324,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     cohort: { id: r.cohortId, name: cohortName(r) },
     course: { id: r.courseId, code: r.code, name: r.courseName, sks: r.sks },
     lecturers: lecturers.filter((l) => l.offeringId === r.id).map((l) => ({ id: l.id, name: l.name })),
-    slots: slots.filter((x) => x.offeringId === r.id).map((x) => ({ day: x.day, startsAt: hhmm(x.startsAt), endsAt: hhmm(x.endsAt), room: x.room })),
+    slots: slots.filter((x) => x.offeringId === r.id).map((x) => ({ day: x.day, startsAt: hhmm(x.startsAt), endsAt: hhmm(x.endsAt), room: x.room, roomId: x.roomId })),
     studentCount: counts.find((c) => c.offeringId === r.id)?.n ?? 0,
     cancelled: r.cancelledAt !== null,
     termClosed: r.term.closedAt !== null,
@@ -431,14 +444,18 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
   })
 }
 
-export async function setSlots(id: string, slots: ScheduleSlot[], actor: Actor): Promise<ClassOffering> {
+export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
     const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
     const before = (await loadOffering(tx, id))!.slots
+    // Each room's name is copied next to its id; a room deleted meanwhile is refused (the share lock keeps the rest)
+    const ids = [...new Set(slots.map((s) => s.roomId).filter((r): r is string => !!r))]
+    const names = new Map(ids.length ? (await tx.select({ id: rooms.id, name: rooms.name }).from(rooms).where(inArray(rooms.id, ids)).for('share')).map((r) => [r.id, r.name]) : [])
+    if (names.size !== ids.length) throw new AppError(400, 'ROOM_NOT_FOUND', 'Ada ruang yang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
     await tx.delete(offeringSlots).where(eq(offeringSlots.offeringId, id))
-    if (slots.length) await tx.insert(offeringSlots).values(slots.map((s) => ({ offeringId: id, ...s })))
+    if (slots.length) await tx.insert(offeringSlots).values(slots.map((s) => ({ offeringId: id, ...s, room: s.roomId ? names.get(s.roomId)! : null })))
     await recordAudit({ actorId: actor.id, action: 'class_offering.schedule_changed', entityType: 'class_offering', entityId: id, before: { slots: before }, after: { slots }, ip: actor.ip }, tx)
     return (await loadOffering(tx, id))!
   })

@@ -10,6 +10,7 @@ import { jurusan } from '../modules/jurusan/schema.ts'
 import { classOfferings } from '../modules/offerings/schema.ts'
 import { generateClasses, planClasses, setLecturers, setSlots } from '../modules/offerings/service.ts'
 import { students } from '../modules/students/schema.ts'
+import { rooms } from '../modules/rooms/schema.ts'
 import { terms } from '../modules/terms/schema.ts'
 import { activateTerm, usualTermDates } from '../modules/terms/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
@@ -198,9 +199,13 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
     .where(eq(classOfferings.termId, term.id))
     .orderBy(asc(jurusan.code), asc(cohorts.level), desc(cohorts.intakeYear), asc(cohorts.label), asc(courses.code))
   const timetable = buildTimetable(offerings, lecturers)
+  // The room list, made when missing like the courses; a jadwal picks from it
+  const roomNames = Object.values(DEMO_ROOMS).flat()
+  await db.insert(rooms).values(roomNames.map((name) => ({ name }))).onConflictDoNothing()
+  const roomId = new Map((await db.select({ id: rooms.id, name: rooms.name }).from(rooms).where(inArray(rooms.name, roomNames))).map((r) => [r.name, r.id]))
   for (const p of timetable) {
     await setLecturers(p.offeringId, p.lecturerIds, actor)
-    await setSlots(p.offeringId, p.slots, actor)
+    await setSlots(p.offeringId, p.slots.map(({ room, ...s }) => ({ ...s, roomId: roomId.get(room)! })), actor)
   }
   const name = `${term.kind === 'ganjil' ? 'Ganjil' : 'Genap'} ${term.academicYear}/${term.academicYear + 1}`
   return { term: name, courses: courseIds.size, packages, classes: timetable.length, lecturers: lecturers.length }

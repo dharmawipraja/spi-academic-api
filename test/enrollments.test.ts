@@ -12,7 +12,7 @@ import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen,
 const app = createApp()
 const gen = (cookie: string, termId: string, cohortId: string) =>
   call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId, cohorts: [{ cohortId, semester: 1 }] } })
-const slot = { day: 2, startsAt: '08:00', endsAt: '10:00', room: 'R1' }
+const slot = { day: 2, startsAt: '08:00', endsAt: '10:00', roomId: null }
 
 async function setup() {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
@@ -101,7 +101,7 @@ test('a student sees their own KRS for the active term only', async () => {
   expect(await res.json()).toEqual({
     term: { id: term.id, name: 'Ganjil 2027/2028' },
     items: [
-      { offeringId: expect.any(String), course: { code: 'MK101', name: 'Mata Kuliah MK101', sks: 3 }, cohortName: 'FBS D2 2026 A', lecturers: ['Bu Sari'], slots: [slot] },
+      { offeringId: expect.any(String), course: { code: 'MK101', name: 'Mata Kuliah MK101', sks: 3 }, cohortName: 'FBS D2 2026 A', lecturers: ['Bu Sari'], slots: [{ ...slot, room: null }] },
       { offeringId: expect.any(String), course: { code: 'MK102', name: 'Mata Kuliah MK102', sks: 2 }, cohortName: 'FBS D2 2026 A', lecturers: [], slots: [] },
     ],
     totalSks: 5,

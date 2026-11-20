@@ -8,6 +8,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../src/modules/cur
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
+import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
 
@@ -197,7 +198,8 @@ test('lecturers and slots are replaced as a whole and show on the list', async (
   const sari = await makeDosen({ name: 'Bu Sari' })
   const andi = await makeDosen({ name: 'Pak Andi' })
   expect((await put(cookie, o1, 'lecturers', { userIds: [sari.id, andi.id] })).status).toBe(200)
-  const slots = [{ day: 3, startsAt: '13:00', endsAt: '15:00', room: '' }, { day: 1, startsAt: '07:30', endsAt: '09:00', room: ' Lab Bar ' }]
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Bar' }).returning()
+  const slots = [{ day: 3, startsAt: '13:00', endsAt: '15:00', roomId: null }, { day: 1, startsAt: '07:30', endsAt: '09:00', roomId: lab.id }]
   expect((await put(cookie, o1, 'slots', { slots })).status).toBe(200)
   const list = async () => (await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}`, { cookie })).json()).items
   const item = (await list()).find((i: { course: { code: string } }) => i.course.code === 'MK101')
@@ -205,7 +207,7 @@ test('lecturers and slots are replaced as a whole and show on the list', async (
     course: { code: 'MK101' }, cohort: { name: 'FBS D2 2026 A' }, semester: 1, studentCount: 1,
     term: { name: 'Ganjil 2027/2028' },
     lecturers: [{ name: 'Bu Sari' }, { name: 'Pak Andi' }],
-    slots: [{ day: 1, startsAt: '07:30', endsAt: '09:00', room: 'Lab Bar' }, { day: 3, startsAt: '13:00', endsAt: '15:00', room: null }],
+    slots: [{ day: 1, startsAt: '07:30', endsAt: '09:00', room: 'Lab Bar', roomId: lab.id }, { day: 3, startsAt: '13:00', endsAt: '15:00', room: null, roomId: null }],
   })
   expect((await list()).map((i: { course: { code: string } }) => i.course.code)).toEqual(['MK101', 'MK102'])
   const res = await put(cookie, o1, 'slots', { slots: [] })
@@ -229,7 +231,7 @@ test('only active dosen can be assigned', async () => {
 
 test('bad slot times are a 422', async () => {
   const { o1, cookie } = await generated()
-  const good = { day: 1, startsAt: '07:30', endsAt: '09:00', room: null }
+  const good = { day: 1, startsAt: '07:30', endsAt: '09:00', roomId: null }
   for (const bad of [{ startsAt: '09:00', endsAt: '07:30' }, { startsAt: '24:00' }, { day: 8 }, { day: 0 }, { startsAt: '05:30' }, { endsAt: '22:30' }]) {
     expect((await put(cookie, o1, 'slots', { slots: [{ ...good, ...bad }] })).status).toBe(422)
   }

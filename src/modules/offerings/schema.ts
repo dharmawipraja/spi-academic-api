@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, pgEnum, pgTable, primaryKey, text, time, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
+import { rooms } from '../rooms/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
@@ -44,7 +45,10 @@ export const offeringSlots = pgTable('offering_slots', {
   day: integer().notNull(),
   startsAt: time().notNull(),
   endsAt: time().notNull(),
+  // A copy of the room's name, kept in step by a rename (rooms/service.ts), so views read it without a join and the
+  // previous release, which writes only this, still works
   room: text(),
+  roomId: uuid().references(() => rooms.id, { onDelete: 'restrict' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('offering_slots_day_range', sql`${t.day} between 1 and 7`),
