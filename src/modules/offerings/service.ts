@@ -41,6 +41,10 @@ export const ClassPlanRow = z.object({
   proposedSemester: z.number().int(),
   maxSemester: z.number().int(),
   generated: z.boolean(),
+  jurusanId: z.string(),
+  // Kurikulum courses for proposedSemester with no class of this kelas this term (cancelled ones count as present),
+  // counted by course so an extra class cannot hide a missing one. 0 when the kurikulum is empty
+  missingCourses: z.number().int(),
   packageCourses: z.number().int(),
   // Classes the kelas already has this term, cancelled ones included (a run never makes those again). Fewer than
   // packageCourses on a generated kelas means the paket gained a course since
@@ -74,17 +78,21 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   const training = new Map(members.filter((m) => m.status === 'training').map((m) => [m.cohortId, m.n]))
   // ganjil comes before genap within a year
   const history = await db
-    .select({ cohortId: classOfferings.cohortId, semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
+    .select({ cohortId: classOfferings.cohortId, courseId: classOfferings.courseId, semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
     .from(classOfferings)
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
     .where(lte(terms.academicYear, term.academicYear))
   // Stored semester of the cohort's offerings in this term, and in the latest earlier term
   const here = new Map<string, number>()
+  const hereCourses = new Map<string, Set<string>>()
   const made = new Map<string, number>()
   const before = new Map<string, { rank: number; semester: number }>()
   for (const h of history) {
     if (h.termId === termId) made.set(h.cohortId, (made.get(h.cohortId) ?? 0) + 1)
-    if (h.termId === termId) here.set(h.cohortId, h.semester)
+    if (h.termId === termId) {
+      here.set(h.cohortId, h.semester)
+      hereCourses.set(h.cohortId, (hereCourses.get(h.cohortId) ?? new Set()).add(h.courseId))
+    }
     else if (termRank(h) < termRank(term) && termRank(h) > (before.get(h.cohortId)?.rank ?? -1)) before.set(h.cohortId, { rank: termRank(h), semester: h.semester })
   }
   const students = new Map(studying.map((r) => [r.cohortId, r.n]))
@@ -97,17 +105,19 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(inArray(cohorts.id, ids))
     .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.level), asc(cohorts.label))
-  const sizes = new Map((await db
-    .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, n: count() })
+  const pkgRows = await db
+    .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, courseId: curriculumPackageCourses.courseId })
     .from(curriculumPackages)
     .innerJoin(curriculumPackageCourses, eq(curriculumPackageCourses.packageId, curriculumPackages.id))
-    .groupBy(curriculumPackages.jurusanId, curriculumPackages.level, curriculumPackages.semester)).map((r) => [pkgKey(r.jurusanId, r.level, r.semester), r.n]))
+  const pkgCourseIds = new Map<string, string[]>()
+  for (const r of pkgRows) pkgCourseIds.set(pkgKey(r.jurusanId, r.level, r.semester), [...(pkgCourseIds.get(pkgKey(r.jurusanId, r.level, r.semester)) ?? []), r.courseId])
 
   return {
     term: termView(term),
     items: rows.map((r) => {
       const stored = here.get(r.id)
       const proposedSemester = stored ?? (before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester)
+      const pkg = pkgCourseIds.get(pkgKey(r.jurusanId, r.level, proposedSemester)) ?? []
       return {
         cohort: { id: r.id, name: cohortName({ ...r, jurusanCode: r.jurusanCode }) },
         level: r.level,
@@ -118,7 +128,9 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         proposedSemester,
         maxSemester: LEVEL_SEMESTERS[r.level],
         generated: stored !== undefined,
-        packageCourses: sizes.get(pkgKey(r.jurusanId, r.level, proposedSemester)) ?? 0,
+        jurusanId: r.jurusanId,
+        missingCourses: pkg.filter((c) => !hereCourses.get(r.id)?.has(c)).length,
+        packageCourses: pkg.length,
         existingClasses: made.get(r.id) ?? 0,
       }
     }),

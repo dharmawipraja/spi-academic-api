@@ -10,7 +10,7 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, jurusanId, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohorts: { cohortId: string; semester: number }[]) =>
@@ -34,7 +34,7 @@ test('the plan proposes the current semester before a cohort has any classes', a
   const { cohort, term, cookie } = await setup()
   const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
   expect((await res.json()).items).toEqual([{
-    cohort: { id: cohort.id, name: 'FBS D2 2026 A' }, level: 'd2', activeStudents: 1, trainingStudents: 0,
+    cohort: { id: cohort.id, name: 'FBS D2 2026 A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, level: 'd2', activeStudents: 1, trainingStudents: 0,
     currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
   }])
 })
@@ -329,4 +329,21 @@ test('lecturers list counts Training students supervised', async () => {
   await insertMagang(db, { profileId: done.profileId, supervisorId: andi.id, partnerId: hotel.id, startedOn: null, endedOn: '2026-10-01', endedAs: 'kembali' })
   const items = (await (await call(app, 'GET', '/api/lecturers', { cookie })).json()).items
   expect(items.map((i: { name: string; supervising: number }) => [i.name, i.supervising])).toEqual([['Bu Rina', 0], ['Pak Andi', 2]])
+})
+
+test('the plan counts kurikulum courses a generated kelas still lacks, by course', async () => {
+  const { cohort, k1, term, cookie } = await setup()
+  expect((await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])).status).toBe(200)
+  const plan = async () => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()).items[0]
+  expect(await plan()).toMatchObject({ jurusanId: await jurusanId('FBS'), missingCourses: 0 })
+  const k3 = await makeCourse('MK103')
+  await db.insert(curriculumPackageCourses).values({ packageId: (await db.select().from(curriculumPackages))[0].id, courseId: k3.id })
+  expect((await plan()).missingCourses).toBe(1)
+  const [o1] = await db.select().from(classOfferings).where(eq(classOfferings.courseId, k1.id))
+  expect((await cancel(cookie, o1.id)).status).toBe(200)
+  expect((await plan()).missingCourses).toBe(1)
+  // An extra class of a course outside the kurikulum must not hide the missing one
+  const k999 = await makeCourse('MK999')
+  await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: k999.id, semester: 1 })
+  expect((await plan()).missingCourses).toBe(1)
 })

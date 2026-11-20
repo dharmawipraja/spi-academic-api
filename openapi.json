@@ -393,6 +393,12 @@
           "generated": {
             "type": "boolean"
           },
+          "jurusanId": {
+            "type": "string"
+          },
+          "missingCourses": {
+            "type": "integer"
+          },
           "packageCourses": {
             "type": "integer"
           },
@@ -409,6 +415,8 @@
           "proposedSemester",
           "maxSemester",
           "generated",
+          "jurusanId",
+          "missingCourses",
           "packageCourses",
           "existingClasses"
         ]
