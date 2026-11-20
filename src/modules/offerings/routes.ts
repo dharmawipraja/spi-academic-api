@@ -11,14 +11,14 @@ import {
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
-const closed = { 409: errors('Semester kelas kuliah ini sudah lewat (TERM_CLOSED)') }
+const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
 
 const planRoute = createRoute({
   ...common,
   method: 'get',
   path: '/plan',
   request: { query: z.object({ termId: z.uuid() }) },
-  responses: { 200: { content: json(ClassPlan), description: 'Rencana kelas kuliah per kelas' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassPlan), description: 'Rencana mata kuliah per kelas' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const generateRoute = createRoute({
@@ -35,7 +35,7 @@ const generateRoute = createRoute({
       required: true,
     },
   },
-  responses: { 200: { content: json(GenerateClassesResult), description: 'Hasil pembuatan kelas kuliah' }, ...authErrors, 404: errors('Semester atau kelas tidak ditemukan'), 409: errors('Belum ada semester aktif (NO_ACTIVE_TERM), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(GenerateClassesResult), description: 'Hasil pembuatan mata kuliah' }, ...authErrors, 404: errors('Semester atau kelas tidak ditemukan'), 409: errors('Belum ada semester yang berjalan (NO_ACTIVE_TERM), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid') },
 })
 
 const listRoute = createRoute({
@@ -43,7 +43,7 @@ const listRoute = createRoute({
   method: 'get',
   path: '/',
   request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional() }) },
-  responses: { 200: { content: json(pageSchema(ClassOffering).openapi('ClassOfferingPage')), description: 'Daftar kelas kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(pageSchema(ClassOffering).openapi('ClassOfferingPage')), description: 'Daftar mata kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const getRoute = createRoute({
@@ -52,7 +52,7 @@ const getRoute = createRoute({
   method: 'get',
   path: '/{id}',
   request: { params: IdParam },
-  responses: { 200: { content: json(ClassOfferingDetail), description: 'Kelas kuliah beserta mahasiswanya' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOfferingDetail), description: 'Mata kuliah beserta mahasiswanya' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const lecturersRoute = createRoute({
@@ -68,7 +68,7 @@ const lecturersRoute = createRoute({
       required: true,
     },
   },
-  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...closed, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...closed, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const fillLecturersRoute = createRoute({
@@ -76,7 +76,7 @@ const fillLecturersRoute = createRoute({
   method: 'post',
   path: '/fill-lecturers',
   request: { body: { content: json(z.object({ termId: z.uuid() })), required: true } },
-  responses: { 200: { content: json(FillLecturersResult), description: 'Kelas kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong' }, ...authErrors, ...closed, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(FillLecturersResult), description: 'Mata kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong' }, ...authErrors, ...closed, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
 })
 
 const slotsRoute = createRoute({
@@ -84,7 +84,7 @@ const slotsRoute = createRoute({
   method: 'put',
   path: '/{id}/slots',
   request: { params: IdParam, body: { content: json(z.object({ slots: ClassWeek })), required: true } },
-  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closed, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closed, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const cancelRoute = createRoute({
@@ -92,7 +92,7 @@ const cancelRoute = createRoute({
   method: 'post',
   path: '/{id}/cancel',
   request: { params: IdParam },
-  responses: { 200: { content: json(ClassOffering), description: 'Kelas kuliah dibatalkan: tidak dibuat lagi oleh Buat kelas kuliah, hilang dari daftar dan KRS' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Mata kuliah dibatalkan: tidak dibuat lagi oleh Buat mata kuliah, hilang dari daftar dan KRS' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
 })
 
 const restoreRoute = createRoute({
@@ -100,7 +100,7 @@ const restoreRoute = createRoute({
   method: 'post',
   path: '/{id}/restore',
   request: { params: IdParam },
-  responses: { 200: { content: json(ClassOffering), description: 'Kelas kuliah dipulihkan bersama mahasiswanya' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Mata kuliah dipulihkan bersama mahasiswanya' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
 })
 
 const enrollRoute = createRoute({
@@ -109,9 +109,9 @@ const enrollRoute = createRoute({
   path: '/{id}/enrollments',
   request: { params: IdParam, body: { content: json(z.object({ studentProfileId: z.uuid() })), required: true } },
   responses: {
-    201: { content: json(ClassOfferingDetail), description: 'Mahasiswa ditambahkan ke kelas kuliah' },
+    201: { content: json(ClassOfferingDetail), description: 'Mahasiswa ditambahkan ke mata kuliah' },
     400: errors('Mahasiswa tidak berstatus In house'), ...authErrors,
-    404: errors('Kelas kuliah atau mahasiswa tidak ditemukan'), 409: errors('Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, kelas kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid'),
+    404: errors('Mata kuliah atau mahasiswa tidak ditemukan'), 409: errors('Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, mata kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid'),
   },
 })
 
@@ -120,7 +120,7 @@ const unenrollRoute = createRoute({
   method: 'delete',
   path: '/{id}/enrollments/{enrollmentId}',
   request: { params: IdParam.extend({ enrollmentId: z.uuid() }) },
-  responses: { 204: { description: 'Mahasiswa dikeluarkan dari kelas kuliah' }, ...authErrors, ...closed, 404: errors('Data KRS tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 204: { description: 'Mahasiswa dikeluarkan dari mata kuliah' }, ...authErrors, ...closed, 404: errors('Data KRS tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const krsRoute = createRoute({

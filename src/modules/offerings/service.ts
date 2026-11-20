@@ -147,7 +147,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     // reaches; the share lock holds it until this run ends.
     await assertTermOpen(tx, input.termId)
     const active = await lockActiveTerm(tx)
-    if (!active) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu buat kelas kuliah.')
+    if (!active) throw noActiveTerm('Belum ada semester yang berjalan. Mulai semester dulu, lalu buat mata kuliahnya.')
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
@@ -172,7 +172,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .from(curriculumPackages)
         .innerJoin(curriculumPackageCourses, eq(curriculumPackageCourses.packageId, curriculumPackages.id))
         .where(and(eq(curriculumPackages.jurusanId, c.jurusanId), eq(curriculumPackages.level, c.level), eq(curriculumPackages.semester, semester)))
-      if (!pkgCourses.length) { skip(`Paket kurikulum semester ${semester} belum ada`); continue }
+      if (!pkgCourses.length) { skip(`Kurikulum semester ${semester} masih kosong`); continue }
       const history = await tx
         .selectDistinct({ semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
         .from(classOfferings)
@@ -184,7 +184,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         const live = await tx.select({ id: classOfferings.id }).from(classOfferings)
           .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId), isNull(classOfferings.cancelledAt))).limit(1)
         if (live.length) {
-          skip(`Kelas kuliah kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
+          skip(`Mata kuliah kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua mata kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
           continue
         }
         await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))
@@ -267,7 +267,7 @@ export type SlotInput = z.infer<typeof SlotInput>
 export const ClassWeek = z.array(SlotInput).max(14)
   .refine((rows) => rows.every((r) => r.startsAt >= '06:00' && r.endsAt <= '22:00'), { message: 'Jadwal harus di antara jam 06.00 dan 22.00' })
   // Pairwise, so only on a list within the cap (zod runs refinements even after .max fails)
-  .refine((rows) => rows.length > 14 || !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal kelas kuliah ini bertumpuk pada hari yang sama' })
+  .refine((rows) => rows.length > 14 || !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal mata kuliah ini bertumpuk pada hari yang sama' })
 export type ScheduleSlot = z.infer<typeof ScheduleSlot>
 
 export const ClassOffering = z.object({
@@ -302,7 +302,7 @@ export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
 
 export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int(), active: z.boolean() }).openapi('LecturerOption')
 
-const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
+const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 const hhmm = (t: string) => t.slice(0, 5)
 
 type Db = Pick<typeof db, 'select'>
@@ -388,7 +388,7 @@ export async function getOffering(id: string, viewer: SessionUser): Promise<Clas
   return detail
 }
 
-const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa sudah terdaftar di kelas kuliah ini')
+const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa sudah terdaftar di mata kuliah ini')
 
 export async function enrollStudent(offeringId: string, studentProfileId: string, actor: Actor): Promise<ClassOfferingDetail> {
   try {
@@ -532,7 +532,7 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Pr
   })
 }
 
-const cancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Kelas kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
+const cancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Mata kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
 
 /**
  * Batalkan kelas kuliah: the class stays, so Buat kelas kuliah doesn't make it again, and leaves every list and KRS. Its

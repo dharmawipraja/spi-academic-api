@@ -5296,7 +5296,7 @@
             }
           },
           "409": {
-            "description": "Kelas masih memiliki mahasiswa atau kelas kuliah",
+            "description": "Kelas masih memiliki mahasiswa atau mata kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -5512,7 +5512,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Rencana kelas kuliah per kelas",
+            "description": "Rencana mata kuliah per kelas",
             "content": {
               "application/json": {
                 "schema": {
@@ -5617,7 +5617,7 @@
         },
         "responses": {
           "200": {
-            "description": "Hasil pembuatan kelas kuliah",
+            "description": "Hasil pembuatan mata kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -5667,7 +5667,7 @@
             }
           },
           "409": {
-            "description": "Belum ada semester aktif (NO_ACTIVE_TERM), atau semesternya sudah lewat (TERM_CLOSED)",
+            "description": "Belum ada semester yang berjalan (NO_ACTIVE_TERM), atau semesternya sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5743,7 +5743,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Daftar kelas kuliah",
+            "description": "Daftar mata kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -5808,7 +5808,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Kelas kuliah beserta mahasiswanya",
+            "description": "Mata kuliah beserta mahasiswanya",
             "content": {
               "application/json": {
                 "schema": {
@@ -5838,7 +5838,7 @@
             }
           },
           "404": {
-            "description": "Kelas kuliah tidak ditemukan",
+            "description": "Mata kuliah tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5946,7 +5946,7 @@
             }
           },
           "404": {
-            "description": "Kelas kuliah tidak ditemukan",
+            "description": "Mata kuliah tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -5956,7 +5956,7 @@
             }
           },
           "409": {
-            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6009,7 +6009,7 @@
         },
         "responses": {
           "200": {
-            "description": "Kelas kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong",
+            "description": "Mata kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong",
             "content": {
               "application/json": {
                 "schema": {
@@ -6059,7 +6059,7 @@
             }
           },
           "409": {
-            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6166,7 +6166,7 @@
             }
           },
           "404": {
-            "description": "Kelas kuliah tidak ditemukan",
+            "description": "Mata kuliah tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -6176,7 +6176,7 @@
             }
           },
           "409": {
-            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6240,7 +6240,7 @@
         },
         "responses": {
           "201": {
-            "description": "Mahasiswa ditambahkan ke kelas kuliah",
+            "description": "Mahasiswa ditambahkan ke mata kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -6280,7 +6280,7 @@
             }
           },
           "404": {
-            "description": "Kelas kuliah atau mahasiswa tidak ditemukan",
+            "description": "Mata kuliah atau mahasiswa tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -6290,7 +6290,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, kelas kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)",
+            "description": "Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, mata kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6344,7 +6344,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Mahasiswa dikeluarkan dari kelas kuliah"
+            "description": "Mahasiswa dikeluarkan dari mata kuliah"
           },
           "401": {
             "description": "Belum masuk",
@@ -6377,7 +6377,7 @@
             }
           },
           "409": {
-            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6422,7 +6422,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Kelas kuliah dibatalkan: tidak dibuat lagi oleh Buat kelas kuliah, hilang dari daftar dan KRS",
+            "description": "Mata kuliah dibatalkan: tidak dibuat lagi oleh Buat mata kuliah, hilang dari daftar dan KRS",
             "content": {
               "application/json": {
                 "schema": {
@@ -6452,7 +6452,7 @@
             }
           },
           "404": {
-            "description": "Kelas kuliah tidak ditemukan",
+            "description": "Mata kuliah tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -6462,7 +6462,7 @@
             }
           },
           "409": {
-            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6507,7 +6507,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Kelas kuliah dipulihkan bersama mahasiswanya",
+            "description": "Mata kuliah dipulihkan bersama mahasiswanya",
             "content": {
               "application/json": {
                 "schema": {
@@ -6537,7 +6537,7 @@
             }
           },
           "404": {
-            "description": "Kelas kuliah tidak ditemukan",
+            "description": "Mata kuliah tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -6547,7 +6547,7 @@
             }
           },
           "409": {
-            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6942,7 +6942,7 @@
             }
           },
           "409": {
-            "description": "Mata kuliah masih dipakai di kurikulum atau kelas kuliah",
+            "description": "Mata kuliah masih dipakai di kurikulum atau mata kuliah",
             "content": {
               "application/json": {
                 "schema": {
@@ -7193,7 +7193,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Daftar paket kurikulum",
+            "description": "Daftar kurikulum",
             "content": {
               "application/json": {
                 "schema": {
@@ -7302,7 +7302,7 @@
         },
         "responses": {
           "200": {
-            "description": "Paket kurikulum disimpan",
+            "description": "Kurikulum disimpan",
             "content": {
               "application/json": {
                 "schema": {
@@ -13462,7 +13462,7 @@
             }
           },
           "409": {
-            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya kelas kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya kelas kuliah diganti saat belum ada semester aktif (NO_ACTIVE_TERM)",
+            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13694,7 +13694,7 @@
         },
         "responses": {
           "201": {
-            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan kelas kuliahnya mulai semester aktif); yang sudah Lulus tidak berubah.",
+            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan mata kuliahnya mulai semester yang berjalan); yang sudah Lulus tidak berubah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13744,7 +13744,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa sedang Training (TRAINING_IN_PROGRESS), Keluar atau sudah Naik program (NOT_CONTINUABLE), sudah lanjut dari data ini (NOT_NEWEST_PROGRAM), sudah punya data lain yang berstatus In house, Training atau Cuti, atau punya kelas kuliah saat belum ada semester aktif (NO_ACTIVE_TERM)",
+            "description": "Mahasiswa sedang Training (TRAINING_IN_PROGRESS), Keluar atau sudah Naik program (NOT_CONTINUABLE), sudah lanjut dari data ini (NOT_NEWEST_PROGRAM), sudah punya data lain yang berstatus In house, Training atau Cuti, atau punya mata kuliah saat belum ada semester yang berjalan (NO_ACTIVE_TERM)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13829,7 +13829,7 @@
             }
           },
           "409": {
-            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya kelas kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE)",
+            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14045,7 +14045,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Semua program mahasiswa dan kelas kuliah di program ini dan sebelumnya",
+            "description": "Semua program mahasiswa dan mata kuliah di program ini dan sebelumnya",
             "content": {
               "application/json": {
                 "schema": {
@@ -14308,7 +14308,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Semester diaktifkan; semester sebelumnya ditutup",
+            "description": "Semester dimulai; semester sebelumnya ditutup",
             "content": {
               "application/json": {
                 "schema": {
@@ -14628,7 +14628,7 @@
             }
           },
           "409": {
-            "description": "Semester sudah memiliki kelas kuliah",
+            "description": "Semester sudah memiliki mata kuliah",
             "content": {
               "application/json": {
                 "schema": {

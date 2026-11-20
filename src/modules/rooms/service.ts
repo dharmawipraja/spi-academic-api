@@ -13,7 +13,7 @@ export type Room = z.infer<typeof Room>
 
 const notFound = () => new AppError(404, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan')
 const nameTaken = () => new AppError(409, 'ROOM_NAME_TAKEN', 'Nama ruang ini sudah ada')
-const inUse = () => new AppError(409, 'ROOM_IN_USE', 'Ruang ini masih dipakai jadwal kelas kuliah, jadi tidak bisa dihapus')
+const inUse = () => new AppError(409, 'ROOM_IN_USE', 'Ruang ini masih dipakai jadwal mata kuliah, jadi tidak bisa dihapus')
 
 const view = (r: typeof rooms.$inferSelect): Room => ({ id: r.id, name: r.name })
 // The unique index on lower(name) catches a race past nothing (there is no pre-check); the foreign key guards deletes

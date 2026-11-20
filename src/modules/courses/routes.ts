@@ -56,7 +56,7 @@ const deleteRoute = createRoute({
     204: { description: 'Mata kuliah dihapus' },
     ...authErrors,
     404: errors('Mata kuliah tidak ditemukan'),
-    409: errors('Mata kuliah masih dipakai di kurikulum atau kelas kuliah'),
+    409: errors('Mata kuliah masih dipakai di kurikulum atau mata kuliah'),
     422: errors('Data tidak valid'),
   },
 })

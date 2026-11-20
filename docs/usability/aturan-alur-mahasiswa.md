@@ -227,7 +227,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 176 | In house D1 | Lanjut program ke D3 | Staf Akademik | Boleh melompati satu program; data D1 menjadi Naik program | | |
 | 177 | Naik program (D1, sudah lanjut ke D2) | Lanjut program dari data D1 | Staf Akademik | Ditolak | | |
 | 178 | Lulus D1, sudah lanjut ke D2 | Lanjut program dari data D1 | Staf Akademik | Ditolak: lanjut program hanya dari data program terbaru | | |
-| 179 | In house D1 di kelas A, sudah punya kelas kuliah semester ini | Lanjut program ke D2 | Staf Akademik | Data D1 menjadi Naik program, keluar dari kelas A dan dari kelas kuliahnya mulai semester ini | | |
+| 179 | In house D1 di kelas A, sudah punya kelas kuliah semester ini | Lanjut program ke D2 | Staf Akademik | Data D1 menjadi Naik program, keluar dari kelas A dan dari mata kuliahnya mulai semester ini | | |
 | 180 | Naik program D1, sudah lanjut ke D2 | Urungkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 kembali In house | | |
 | 181 | Lulus D1, sudah lanjut ke D2 | Urungkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 tetap Lulus | | |
 | 182 | In house, data pertama (bukan hasil Lanjut program) | Urungkan lanjut program | Staf Akademik | Ditolak: tidak ada lanjut program yang bisa diurungkan | | |
@@ -237,36 +237,36 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 186 | Naik program | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program data Naik program tidak diubah | | |
 | 187 | Lulus | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program yang sudah diselesaikan tidak diubah; gunakan Lanjut program | | |
 | 188 | In house | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Program berubah | | |
-| 189 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program hanya bisa dikoreksi sebelum ada kelas kuliah | | |
+| 189 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program hanya bisa dikoreksi sebelum ada mata kuliah | | |
 
 ## Kelas dan kelas kuliah
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 190 | In house di kelas A, sudah punya kelas kuliah semester ini | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B; keluar dari kelas kuliah kelas A dan masuk ke kelas kuliah kelas B | | |
+| 190 | In house di kelas A, sudah punya kelas kuliah semester ini | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B; keluar dari mata kuliah kelas A dan masuk ke mata kuliah kelas B | | |
 | 191 | Naik program D1, dulu di kelas A | Pindah ke kelas B | Staf Akademik | Ditolak: data Naik program tidak masuk kelas lagi | | |
-| 192 | In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif | Pindah ke kelas B | Staf Akademik | Ditolak: aktifkan semester dulu, agar kelas kuliahnya ikut pindah dengan benar | | |
-| 193 | In house di kelas A, kelas kuliahnya belum dibuat | Buat kelas kuliah untuk kelas A | Staf Akademik | Kelas kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya | | |
-| 194 | In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif | Buat kelas kuliah untuk kelas A | Staf Akademik | Ditolak: aktifkan semester dulu | | |
+| 192 | In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif | Pindah ke kelas B | Staf Akademik | Ditolak: mulai semester dulu, agar mata kuliahnya ikut pindah dengan benar | | |
+| 193 | In house di kelas A, kelas kuliahnya belum dibuat | Buat mata kuliah untuk kelas A | Staf Akademik | Mata kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya | | |
+| 194 | In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif | Buat mata kuliah untuk kelas A | Staf Akademik | Ditolak: mulai semester dulu | | |
 
 ## Magang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 195 | Training di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke kelas kuliah kelas A semester ini | | |
+| 195 | Training di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke mata kuliah kelas A semester ini | | |
 
 ## Status perkuliahan
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 196 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah status ke Cuti | Staf Akademik | Cuti; tetap tercatat di kelas kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS | | |
-| 197 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Ubah status ke In house | Staf Akademik | In house dan langsung masuk lagi ke kelas kuliah kelas A semester ini | | |
+| 196 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah status ke Cuti | Staf Akademik | Cuti; tetap tercatat di mata kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS | | |
+| 197 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Ubah status ke In house | Staf Akademik | In house dan langsung masuk lagi ke mata kuliah kelas A semester ini | | |
 
 ## Kelas dan kelas kuliah
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 198 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari kelas kuliah kelas A; masuk ke kelas kuliah kelas B begitu kembali In house | | |
+| 198 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari mata kuliah kelas A; masuk ke mata kuliah kelas B begitu kembali In house | | |
 
 ## Siapa boleh melakukan apa
 
@@ -278,7 +278,7 @@ Pengguna dengan peran lain mendapat penolakan. Pimpinan dan calon mahasiswa belu
 
 **Admin Sistem:** Tambah pengguna · Ubah atau nonaktifkan pengguna · Atur peran pengguna · Reset kata sandi · Tambah pegawai · Ubah pegawai · Impor pegawai
 
-**Staf Akademik:** Tambah jurusan · Ubah jurusan · Hapus jurusan · Tambah mata kuliah · Ubah mata kuliah · Hapus mata kuliah · Impor mata kuliah · Atur paket kurikulum · Impor kurikulum · Tambah kelas · Ubah kelas · Hapus kelas · Impor kelas · Tambah semester · Aktifkan semester · Nonaktifkan semester · Hapus semester · Buat kelas kuliah · Batalkan kelas kuliah · Pulihkan kelas kuliah · Atur dosen kelas kuliah · Atur jadwal kelas kuliah · Tambah mahasiswa ke kelas kuliah · Keluarkan mahasiswa dari kelas kuliah · Tambah mitra · Ubah mitra · Unggah MoU mitra · Tambah mahasiswa · Ubah data atau status mahasiswa · Perbaiki tanggal di riwayat status · Impor mahasiswa · Pratinjau ubah status massal · Ubah status perkuliahan massal · Ubah status alumni · Lanjut program · Urungkan lanjut program · Mulai magang · Kembali dari tempat magang · Pindah tempat · Ganti dosen pembimbing · Urungkan langkah magang terakhir · Perbaiki tempat magang · Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing) · Unggah laporan akhir (Lulus bila biaya kuliah lunas) · Luluskan · Urungkan unggah laporan · Urungkan lulus · Tindakan wisuda (Tandai sudah bayar, Hapus tanda bayar, Tidak ikut, Ikutkan gelombang ini, Batal wisuda, Ikutkan wisuda lagi) · Urungkan tindakan wisuda · Buka gelombang wisuda · Ubah gelombang wisuda · Hapus gelombang wisuda (sebelum upacara) · Catat kehadiran dan tutup gelombang wisuda · Koreksi kehadiran
+**Staf Akademik:** Tambah jurusan · Ubah jurusan · Hapus jurusan · Tambah ruang · Ubah nama ruang · Hapus ruang · Tambah mata kuliah · Ubah mata kuliah · Hapus mata kuliah · Impor mata kuliah · Atur kurikulum · Impor kurikulum · Tambah kelas · Ubah kelas · Hapus kelas · Impor kelas · Tambah semester · Mulai semester · Nonaktifkan semester · Ubah tanggal semester · Hapus semester · Buat mata kuliah · Batalkan mata kuliah ini · Pulihkan mata kuliah · Atur dosen mata kuliah · Isi dengan dosen yang terakhir mengajar · Atur jadwal mata kuliah · Tambah mahasiswa ke mata kuliah · Keluarkan mahasiswa dari mata kuliah · Tambah mitra · Ubah mitra · Unggah MoU mitra · Tambah mahasiswa · Ubah data atau status mahasiswa · Perbaiki tanggal di riwayat status · Impor mahasiswa · Pratinjau ubah status massal · Ubah status perkuliahan massal · Ubah status alumni · Lanjut program · Urungkan lanjut program · Mulai magang · Kembali dari tempat magang · Pindah tempat · Ganti dosen pembimbing · Urungkan langkah magang terakhir · Perbaiki tempat magang · Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing) · Unggah laporan akhir (Lulus bila biaya kuliah lunas) · Luluskan · Urungkan unggah laporan · Urungkan lulus · Tindakan wisuda (Tandai sudah bayar, Hapus tanda bayar, Tidak ikut, Ikutkan gelombang ini, Batal wisuda, Ikutkan wisuda lagi) · Urungkan tindakan wisuda · Buka gelombang wisuda · Ubah gelombang wisuda · Hapus gelombang wisuda (sebelum upacara) · Catat kehadiran dan tutup gelombang wisuda · Koreksi kehadiran
 
 **Dosen:** Dosen memindahkan tempat magang mahasiswa bimbingannya
 

@@ -16,7 +16,7 @@ const listRoute = createRoute({
   method: 'get',
   path: '/',
   request: { query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), level: z.enum(LEVELS).optional() }) },
-  responses: { 200: { content: json(pageSchema(CurriculumPackage).openapi('CurriculumPackagePage')), description: 'Daftar paket kurikulum' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(pageSchema(CurriculumPackage).openapi('CurriculumPackagePage')), description: 'Daftar kurikulum' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const saveRoute = createRoute({
@@ -29,7 +29,7 @@ const saveRoute = createRoute({
     body: { content: json(z.object({ courseIds: z.array(z.uuid()).refine((ids) => new Set(ids).size === ids.length, 'Mata kuliah tidak boleh ganda') })), required: true },
   },
   responses: {
-    200: { content: json(CurriculumPackage), description: 'Paket kurikulum disimpan' },
+    200: { content: json(CurriculumPackage), description: 'Kurikulum disimpan' },
     ...authErrors,
     400: errors('Semester melebihi jumlah semester program'),
     404: errors('Jurusan atau mata kuliah tidak ditemukan'),

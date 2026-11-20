@@ -111,7 +111,7 @@ test('a term spent on magang is not a semester: the next classes follow the last
 test('a cohort without a package, or past its last semester, is skipped and keeps its semester', async () => {
   const { cohort, term, cookie } = await setup()
   const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 3 }])).json()).items
-  expect(items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: 'Paket kurikulum semester 3 belum ada' })
+  expect(items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: 'Kurikulum semester 3 masih kosong' })
   expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 5 }])).json()).items[0].skipped).toBe('Semester melebihi jumlah semester program')
   expect((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester).toBe(1)
 })
@@ -121,7 +121,7 @@ test('switching an already generated cohort to another semester in the same term
   await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
   await makePackage({ semester: 2, courseIds: [(await makeCourse('MK201')).id] })
   const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 2 }])).json()).items
-  expect(items[0].skipped).toBe('Kelas kuliah kelas ini sudah dibuat untuk semester ke-1. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-2.')
+  expect(items[0].skipped).toBe('Mata kuliah kelas ini sudah dibuat untuk semester ke-1. Batalkan semua mata kuliahnya dulu untuk menggantinya ke semester ke-2.')
   expect(await db.select().from(classOfferings)).toHaveLength(2)
   // With every class of that run cancelled, the run is replaced, its rows with it
   for (const o of await db.select().from(classOfferings)) expect((await cancel(cookie, o.id)).status).toBe(200)

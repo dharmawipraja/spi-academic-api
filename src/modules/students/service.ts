@@ -126,7 +126,7 @@ const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan ti
 const heldBy = (what: string, name?: string) => `${what} ini sudah dipakai ${name ?? 'mahasiswa lain'}. Untuk program berikutnya, gunakan Lanjut program.`
 const nimTaken = (name?: string) => new AppError(409, 'NIM_TAKEN', heldBy('NIM', name))
 const nikTaken = (name?: string) => new AppError(409, 'NIK_TAKEN', heldBy('NIK', name))
-const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah mahasiswa punya kelas kuliah. Untuk program berikutnya, gunakan Lanjut program.')
+const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah mahasiswa punya mata kuliah. Untuk program berikutnya, gunakan Lanjut program.')
 const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
@@ -490,7 +490,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       const active = await lockActiveTerm(tx)
       if (closing) {
         if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
-          throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ditinggalkan. Aktifkan semester dulu di halaman Semester, lalu lanjutkan programnya.')
+          throw noActiveTerm('Belum ada semester yang berjalan, jadi mata kuliah mahasiswa ini tidak bisa ditinggalkan. Mulai semester dulu, lalu lanjutkan programnya.')
         }
         // Closed first: the new entry is In house, and a student studies one program at a time (status_periods_one_studying).
         // The membership ends at the period's own created_at (both now()), which is how its undo finds the kelas left.
@@ -522,7 +522,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
 }
 
 const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada lanjut program yang bisa diurungkan.')
-const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya kelas kuliah, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
+const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya mata kuliah, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
 
 /**
  * Urungkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
@@ -587,8 +587,8 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
 }
 
 export const notInHouseMessage = (status: StudentStatus) => status === 'training'
-  ? 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.'
-  : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.`
+  ? 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke mata kuliah.'
+  : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut mata kuliah; ubah statusnya dulu bila sudah kembali kuliah.`
 
 const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited
@@ -701,7 +701,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
         // they leave. Classes follow the kelas from the active term on; with none active nobody knows which are still to come
         const active = await lockActiveTerm(tx)
         if (!active && (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) {
-          throw noActiveTerm('Belum ada semester aktif, jadi kelas kuliah mahasiswa ini tidak bisa ikut pindah. Aktifkan semester dulu di halaman Semester, lalu pindahkan kelasnya.')
+          throw noActiveTerm('Belum ada semester yang berjalan, jadi mata kuliah mahasiswa ini tidak bisa ikut pindah. Mulai semester dulu, lalu pindahkan kelasnya.')
         }
       }
       // The open kelas must still fit after a jurusan, program or tahun masuk change

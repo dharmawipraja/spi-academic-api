@@ -158,7 +158,7 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
 
 // Buat kelas kuliah reads the active semester while another staff member activates a different one. The run must see
 // one of the two, never "no active semester" in between.
-test(`Buat kelas kuliah during Aktifkan semester never answers "Belum ada semester aktif" (x${N})`, async () => {
+test(`Buat kelas kuliah during Aktifkan semester never answers "Belum ada semester yang berjalan" (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })

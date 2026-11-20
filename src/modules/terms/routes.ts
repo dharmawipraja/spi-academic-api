@@ -33,7 +33,7 @@ const activateRoute = createRoute({
   method: 'post',
   path: '/{id}/activate',
   request: { params: IdParam },
-  responses: { 200: { content: json(Term), description: 'Semester diaktifkan; semester sebelumnya ditutup' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Semester sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(Term), description: 'Semester dimulai; semester sebelumnya ditutup' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Semester sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)'), 422: errors('Data tidak valid') },
 })
 
 const deactivateRoute = createRoute({
@@ -65,7 +65,7 @@ const deleteRoute = createRoute({
     400: errors('Semester aktif tidak dapat dihapus'),
     ...authErrors,
     404: errors('Semester tidak ditemukan'),
-    409: errors('Semester sudah memiliki kelas kuliah'),
+    409: errors('Semester sudah memiliki mata kuliah'),
     422: errors('Data tidak valid'),
   },
 })

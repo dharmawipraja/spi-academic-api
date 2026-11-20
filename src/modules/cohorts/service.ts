@@ -36,7 +36,7 @@ export type Cohort = z.infer<typeof Cohort>
 
 const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const exists = () => new AppError(409, 'COHORT_EXISTS', 'Kelas ini sudah ada')
-const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau kelas kuliah')
+const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau mata kuliah')
 const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
@@ -117,7 +117,7 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
       if ((patch.currentSemester ?? current.currentSemester) > LEVEL_SEMESTERS[current.level]) throw outOfRange()
       if (patch.currentSemester !== undefined && patch.currentSemester !== current.currentSemester
         && (await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, id)).limit(1)).length) {
-        throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya kelas kuliah, jadi semester berjalannya mengikuti kelas kuliah itu dan tidak bisa diubah di sini.')
+        throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya mata kuliah, jadi semester ke-nya mengikuti mata kuliah itu dan tidak bisa diubah di sini.')
       }
       if (patch.label !== undefined && patch.label !== current.label) {
         const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(and(eq(cohorts.jurusanId, current.jurusanId), eq(cohorts.level, current.level), eq(cohorts.intakeYear, current.intakeYear), eq(cohorts.label, patch.label)))
