@@ -5,8 +5,8 @@ import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.t
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
-  ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, GenerateClassesResult, LecturerOption,
-  cancelOffering, enrollStudent, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
+  ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, FillLecturersResult, GenerateClassesResult, LecturerOption,
+  cancelOffering, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 
@@ -69,6 +69,14 @@ const lecturersRoute = createRoute({
     },
   },
   responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...closed, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const fillLecturersRoute = createRoute({
+  ...common,
+  method: 'post',
+  path: '/fill-lecturers',
+  request: { body: { content: json(z.object({ termId: z.uuid() })), required: true } },
+  responses: { 200: { content: json(FillLecturersResult), description: 'Kelas kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong' }, ...authErrors, ...closed, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
 })
 
 const slotsRoute = createRoute({
@@ -146,6 +154,7 @@ export const offeringRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listOfferings(c.req.valid('query')), 200))
   .openapi(getRoute, async (c) => c.json(await getOffering(c.req.valid('param').id, c.get('user')), 200))
   .openapi(lecturersRoute, async (c) => c.json(await setLecturers(c.req.valid('param').id, c.req.valid('json').userIds, actorOf(c)), 200))
+  .openapi(fillLecturersRoute, async (c) => c.json(await fillLecturers(c.req.valid('json').termId, actorOf(c)), 200))
   .openapi(slotsRoute, async (c) => c.json(await setSlots(c.req.valid('param').id, c.req.valid('json').slots, actorOf(c)), 200))
   .openapi(enrollRoute, async (c) => c.json(await enrollStudent(c.req.valid('param').id, c.req.valid('json').studentProfileId, actorOf(c)), 201))
   .openapi(unenrollRoute, async (c) => {

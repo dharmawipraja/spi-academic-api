@@ -47,6 +47,7 @@ export type AuditAction =
   | 'employee.exported'
   | 'class_offering.generated'
   | 'class_offering.lecturers_changed'
+  | 'class_offering.lecturers_filled'
   | 'class_offering.schedule_changed'
   | 'class_offering.deleted'
   | 'class_offering.cancelled'

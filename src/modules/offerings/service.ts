@@ -460,6 +460,60 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
   })
 }
 
+export const FillLecturersResult = z.object({ filled: z.number().int(), notFound: z.number().int() }).openapi('FillLecturersResult')
+export type FillLecturersResult = z.infer<typeof FillLecturersResult>
+
+/**
+ * Isi dengan dosen yang terakhir mengajar: every live class of the term with no dosen gets the active dosen of the latest
+ * earlier class of the same course (latest term, then newest class). Classes that already have a dosen are left alone.
+ * No class-rows lock: nothing here touches enrollments or the active term, only offering_lecturers, which setLecturers
+ * guards with the class row lock and the share lock on users, as this does.
+ */
+export async function fillLecturers(termId: string, actor: Actor): Promise<FillLecturersResult> {
+  return db.transaction(async (tx) => {
+    const [term] = await tx.select().from(terms).where(eq(terms.id, termId)).for('share')
+    if (!term) throw termNotFound()
+    await assertTermOpen(tx, termId)
+    // Locked before their dosen are read, so a setLecturers on one of them finishes (or waits) first; id order avoids deadlocks
+    const live = await tx.select({ id: classOfferings.id, courseId: classOfferings.courseId }).from(classOfferings)
+      .where(and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt))).orderBy(asc(classOfferings.id)).for('update')
+    const taught = new Set((await tx.select({ id: offeringLecturers.offeringId }).from(offeringLecturers).where(inArray(offeringLecturers.offeringId, live.map((o) => o.id)))).map((r) => r.id))
+    const empty = live.filter((o) => !taught.has(o.id))
+    if (!empty.length) return { filled: 0, notFound: 0 }
+    const earlier = (await tx
+      .select({ offeringId: classOfferings.id, courseId: classOfferings.courseId, createdAt: classOfferings.createdAt, academicYear: terms.academicYear, kind: terms.kind, userId: offeringLecturers.userId })
+      .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).innerJoin(offeringLecturers, eq(offeringLecturers.offeringId, classOfferings.id))
+      .where(and(inArray(classOfferings.courseId, [...new Set(empty.map((o) => o.courseId))]), isNull(classOfferings.cancelledAt))))
+      .filter((r) => termRank(r) < termRank(term))
+    const latest = new Map<string, { offeringId: string; rank: number; at: number }>()
+    for (const r of earlier) {
+      const best = latest.get(r.courseId)
+      const cand = { offeringId: r.offeringId, rank: termRank(r), at: r.createdAt.getTime() }
+      if (!best || cand.rank > best.rank || (cand.rank === best.rank && cand.at > best.at)) latest.set(r.courseId, cand)
+    }
+    const wanted = [...new Set(earlier.filter((r) => latest.get(r.courseId)?.offeringId === r.offeringId).map((r) => r.userId))]
+    const active = new Set(wanted.length
+      ? (await tx.select({ id: users.id }).from(users)
+        .where(and(inArray(users.id, wanted), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
+        .for('share', { of: users })).map((u) => u.id)
+      : [])
+    const rows: { offeringId: string; userId: string }[] = []
+    const filled: { offeringId: string; userIds: string[] }[] = []
+    for (const o of empty) {
+      const src = latest.get(o.courseId)
+      const userIds = src ? earlier.filter((r) => r.offeringId === src.offeringId && active.has(r.userId)).map((r) => r.userId).sort() : []
+      if (!userIds.length) continue
+      filled.push({ offeringId: o.id, userIds })
+      rows.push(...userIds.map((userId) => ({ offeringId: o.id, userId })))
+    }
+    if (rows.length) {
+      await tx.insert(offeringLecturers).values(rows)
+      await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_filled', entityType: 'term', entityId: termId, after: { termId, filled }, ip: actor.ip }, tx)
+    }
+    return { filled: filled.length, notFound: empty.length - filled.length }
+  })
+}
+
 export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
     const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')

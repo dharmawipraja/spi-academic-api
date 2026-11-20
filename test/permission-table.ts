@@ -50,6 +50,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/class-offerings/{id}/cancel', label: 'Batalkan kelas kuliah', roles: STAF, source: 'D5' },
   { op: 'POST /api/class-offerings/{id}/restore', label: 'Pulihkan kelas kuliah', roles: STAF, source: 'D5' },
   { op: 'PUT /api/class-offerings/{id}/lecturers', label: 'Atur dosen kelas kuliah', roles: STAF, source: 'D5' },
+  { op: 'POST /api/class-offerings/fill-lecturers', label: 'Isi dengan dosen yang terakhir mengajar', roles: STAF, source: 'Siapkan semester' },
   { op: 'PUT /api/class-offerings/{id}/slots', label: 'Atur jadwal kelas kuliah', roles: STAF, source: 'D5' },
   { op: 'POST /api/class-offerings/{id}/enrollments', label: 'Tambah mahasiswa ke kelas kuliah', roles: STAF, source: 'D5 (changing a student\'s KRS)' },
   { op: 'DELETE /api/class-offerings/{id}/enrollments/{enrollmentId}', label: 'Keluarkan mahasiswa dari kelas kuliah', roles: STAF, source: 'D5 (changing a student\'s KRS)' },
