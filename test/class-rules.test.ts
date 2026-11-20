@@ -203,3 +203,42 @@ test('fill-lecturers at the same moment as switching the copied dosen off never 
     expect(stuck, `round ${i}`).toEqual([])
   }
 })
+
+test('fill-lecturers picks the later-created class of the latest earlier term, and the highest id when created at the same moment', async () => {
+  const cookie = await cookieFor(app)
+  const mk = await makeCourse('MK101', 3)
+  const [a, b, c] = await Promise.all(['A', 'B', 'C'].map((n) => makeDosen({ name: `Dosen ${n}` })))
+  const old = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
+  const prev = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await klass(old.id, mk.id, 'O', { dosen: [a.id] })
+  // Different createdAt: the later one wins whatever its id
+  const first = await klass(prev.id, mk.id, 'P1', { dosen: [b.id] })
+  const second = await klass(prev.id, mk.id, 'P2', { dosen: [c.id] })
+  await ownerDb.execute(sql`update class_offerings set created_at = '2026-01-01' where id = ${first}`)
+  await ownerDb.execute(sql`update class_offerings set created_at = '2026-01-02' where id = ${second}`)
+  const target = await klass(now.id, mk.id, 'T')
+  expect((await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })).status).toBe(200)
+  expect(await lecturersOf(target)).toEqual([c.id])
+
+  // Same createdAt: the highest id wins, every time
+  await db.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, target))
+  await ownerDb.execute(sql`update class_offerings set created_at = '2026-01-01' where id in (${first}, ${second})`)
+  const winner = first > second ? b.id : c.id
+  expect((await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })).status).toBe(200)
+  expect(await lecturersOf(target)).toEqual([winner])
+})
+
+test('fill-lecturers leaves a class empty when the latest teacher is active but no longer has the dosen role', async () => {
+  const cookie = await cookieFor(app)
+  const mk = await makeCourse('MK101', 3)
+  const sari = await makeDosen({ name: 'Bu Sari' })
+  const old = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await klass(old.id, mk.id, 'A', { dosen: [sari.id] })
+  await ownerDb.execute(sql`delete from user_roles where user_id = ${sari.id}`)
+  const target = await klass(now.id, mk.id, 'B')
+  const res = await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })
+  expect([res.status, await res.json()]).toEqual([200, { filled: 0, notFound: 1 }])
+  expect(await lecturersOf(target)).toEqual([])
+})

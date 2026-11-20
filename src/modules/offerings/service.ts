@@ -485,11 +485,12 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
       .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).innerJoin(offeringLecturers, eq(offeringLecturers.offeringId, classOfferings.id))
       .where(and(inArray(classOfferings.courseId, [...new Set(empty.map((o) => o.courseId))]), isNull(classOfferings.cancelledAt))))
       .filter((r) => termRank(r) < termRank(term))
+    // Classes made by one Buat mata kuliah share a createdAt, so the id is the last tie-break and the pick never depends on row order
     const latest = new Map<string, { offeringId: string; rank: number; at: number }>()
     for (const r of earlier) {
       const best = latest.get(r.courseId)
       const cand = { offeringId: r.offeringId, rank: termRank(r), at: r.createdAt.getTime() }
-      if (!best || cand.rank > best.rank || (cand.rank === best.rank && cand.at > best.at)) latest.set(r.courseId, cand)
+      if (!best || cand.rank > best.rank || (cand.rank === best.rank && (cand.at > best.at || (cand.at === best.at && cand.offeringId > best.offeringId)))) latest.set(r.courseId, cand)
     }
     const wanted = [...new Set(earlier.filter((r) => latest.get(r.courseId)?.offeringId === r.offeringId).map((r) => r.userId))]
     const active = new Set(wanted.length
