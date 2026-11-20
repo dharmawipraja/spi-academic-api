@@ -6,6 +6,7 @@ import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
 import { syncActiveTerm } from '../students/classes.ts'
 import { terms } from './schema.ts'
 
@@ -29,6 +30,7 @@ const exists = () => new AppError(409, 'TERM_EXISTS', 'Semester ini sudah ada')
 // that waited on an Aktifkan finds the old row no longer active and can't see the new one yet (Postgres re-checks the
 // locked row only), so one more read, with a fresh snapshot, sees the semester that was just activated.
 export async function lockActiveTerm(tx: DbOrTx): Promise<typeof terms.$inferSelect | undefined> {
+  await classRowsShared(tx)
   const read = () => tx.select().from(terms).where(eq(terms.isActive, true)).for('share')
   const [active] = await read()
   return active ?? (await read())[0]
@@ -83,7 +85,9 @@ export async function createTerm(input: { academicYear: number; kind: 'ganjil' |
 
 export async function activateTerm(id: string, actor: Actor): Promise<Term> {
   return db.transaction(async (tx) => {
-    // Every term locked, in one order: the closed marks below read and write them all
+    // First the class-rows lock, exclusive, so no status change or kelas move reads the active term mid-switch; then
+    // every term, in one order: the closed marks below read and write them all
+    await classRowsExclusive(tx)
     const all = await tx.select().from(terms).orderBy(terms.id).for('update')
     const target = all.find((t) => t.id === id)
     if (!target) throw notFound()
@@ -100,8 +104,9 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     const earlier = all.filter((t) => termRank(t) < termRank(target) && !t.closedAt).map((t) => t.id)
     for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
     const [row] = await tx.update(terms).set({ isActive: true, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
-    await syncActiveTerm(tx)
-    await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id }, ip: actor.ip }, tx)
+    // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
+    const synced = await syncActiveTerm(tx)
+    await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }) }, ip: actor.ip }, tx)
     return termView(row)
   })
 }

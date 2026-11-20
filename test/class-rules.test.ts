@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
 // The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
@@ -64,6 +65,8 @@ test('activating a term brings the class lists in step with changes made while n
   const rows = await db.select({ who: enrollments.studentProfileId, left: enrollments.leftReason }).from(enrollments)
   expect(rows.find((r) => r.who === leaving.profileId)?.left).toBe('status')
   expect(rows.find((r) => r.who === joining.profileId)?.left).toBeNull()
+  const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'term.activated' order by id desc limit 1`))] as { after: object }[]
+  expect(log.after).toMatchObject({ classesLeft: 1, classesJoined: 1 })
 })
 
 test('two staff at once: Buat kelas kuliah while a Cuti student comes back, and a dosen switched off while being put on a class', async () => {
@@ -84,4 +87,28 @@ test('two staff at once: Buat kelas kuliah while a Cuti student comes back, and 
   expect([assign.status, off.status].sort()).toEqual(assign.status === 200 ? [200, 409] : [200, 400])
   const stuck = [...(await ownerDb.execute(sql`select 1 from offering_lecturers l join users u on u.id = l.user_id where not u.is_active`))]
   expect(stuck).toEqual([])
+})
+
+// Aktifkan locks every term and rewrites class rows, so it is raced against what else moves rows: N rounds each
+test('Aktifkan semester at the same moment as a status change or a kelas move leaves every class rule holding', { timeout: 120_000 }, async () => {
+  const N = Number(process.env.RACE_N ?? 4)
+  const cookie = await cookieFor(app)
+  const other = await cookieFor(app)
+  const mk = await makeCourse('MK101', 3)
+  await makePackage({ semester: 1, courseIds: [mk.id] })
+  for (let i = 0; i < N; i++) {
+    const term = await makeTerm({ academicYear: 2030 + i, kind: 'ganjil' })
+    const a = await makeCohort({ intakeYear: 2026, label: `A${i}` })
+    const b = await makeCohort({ intakeYear: 2026, label: `B${i}` })
+    const s = await makeStudent({ cohortId: a.id, nim: `26FBS8${String(i).padStart(3, '0')}` })
+    // Classes made ahead for both kelas; the term becomes active while the student changes
+    for (const k of [a, b]) await db.insert(classOfferings).values({ termId: term.id, cohortId: k.id, courseId: mk.id, semester: 1 })
+    const change = i % 2 ? { cohortId: b.id } : { status: 'cuti', statusReason: 'Sakit' }
+    const [act, ch] = await Promise.all([
+      call(app, 'POST', `/api/terms/${term.id}/activate`, { cookie }),
+      call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: other, json: change }),
+    ])
+    expect([act.status, ch.status], await ch.clone().text()).toEqual([200, 200])
+    expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name), `round ${i}: ${JSON.stringify(change)}`).toEqual([])
+  }
 })

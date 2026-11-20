@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/client.ts'
+import { classRowsShared } from '../../db/locks.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods } from './schema.ts'
@@ -17,6 +18,7 @@ export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftRea
 const termRank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
 
 async function openTerms(tx: DbOrTx): Promise<{ active: string; later: string[] } | null> {
+  await classRowsShared(tx)
   const all = await tx.select().from(terms)
   const active = all.find((t) => t.isActive)
   return active ? { active: active.id, later: all.filter((t) => termRank(t) > termRank(active)).map((t) => t.id) } : null
@@ -102,14 +104,16 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
  * change or a kelas move then only waits), so the term that becomes active catches up: a student no longer In house is
  * marked left in its classes, and every In house kelas member joins their kelas's classes.
  */
-export async function syncActiveTerm(tx: DbOrTx): Promise<void> {
+export async function syncActiveTerm(tx: DbOrTx): Promise<{ classesLeft: number; classesJoined: number }> {
   const t = await openTerms(tx)
-  if (!t) return
+  if (!t) return { classesLeft: 0, classesJoined: 0 }
   const notInHouse = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) <> 'in_house'`
-  await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse))
-  if (t.later.length) await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse))
+  const marked = await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id })
+  const gone = t.later.length ? await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse)).returning({ id: enrollments.id }) : []
   const members = await tx.select({ profileId: cohortMemberships.studentProfileId, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
     .where(and(isNull(cohortMemberships.endedAt), eq(currentPeriods.status, 'in_house')))
-  for (const m of members) await joinClasses(tx, m.profileId, m.cohortId)
+  let classesJoined = 0
+  for (const m of members) classesJoined += await joinClasses(tx, m.profileId, m.cohortId)
+  return { classesLeft: marked.length + gone.length, classesJoined }
 }

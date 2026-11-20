@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, notExis
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { LEVEL_SEMESTERS } from '../../types.ts'
@@ -112,7 +113,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         level: r.level,
         activeStudents: students.get(r.id) ?? 0,
         trainingStudents: training.get(r.id) ?? 0,
-        currentSemester: before.get(r.id)?.semester ?? r.currentSemester,
+        // As the Kelas page reads it: this term's classes once made, else the latest earlier ones, else the starting semester
+        currentSemester: here.get(r.id) ?? before.get(r.id)?.semester ?? r.currentSemester,
         proposedSemester,
         maxSemester: LEVEL_SEMESTERS[r.level],
         generated: stored !== undefined,
@@ -125,6 +127,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
 
 export async function generateClasses(input: { termId: string; cohorts: { cohortId: string; semester: number }[] }, actor: Actor): Promise<GenerateClassesResult> {
   return db.transaction(async (tx) => {
+    // Before any term row: Aktifkan takes the class-rows lock first, then the terms (db/locks.ts)
+    await classRowsShared(tx)
     const [thisTerm] = await tx.select().from(terms).where(eq(terms.id, input.termId)).for('share')
     if (!thisTerm) throw termNotFound()
     // A closed term is history. A run waits for an active term, which says which classes a kelas move or a status change
