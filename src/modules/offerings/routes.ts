@@ -5,7 +5,7 @@ import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.t
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
-  ClassOffering, ClassOfferingDetail, ClassPlan, GenerateClassesResult, LecturerOption, ScheduleSlot,
+  ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, GenerateClassesResult, LecturerOption,
   cancelOffering, enrollStudent, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
@@ -75,7 +75,7 @@ const slotsRoute = createRoute({
   ...common,
   method: 'put',
   path: '/{id}/slots',
-  request: { params: IdParam, body: { content: json(z.object({ slots: z.array(ScheduleSlot).max(14) })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ slots: ClassWeek })), required: true } },
   responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closed, 404: errors('Kelas kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 

@@ -233,6 +233,12 @@ export const ScheduleSlot = z.object({
   endsAt: z.string().regex(HHMM),
   room: z.string().trim().max(50).nullable().transform((v) => v || null),
 }).refine((s) => s.endsAt > s.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] }).openapi('ScheduleSlot')
+
+// A class's week: within the campus day, and no two rows of one class at overlapping times on the same day. Clashes with
+// other classes only warn (the owner, 2026-11-20), so they are the web's to show.
+export const ClassWeek = z.array(ScheduleSlot).max(14)
+  .refine((rows) => rows.every((r) => r.startsAt >= '06:00' && r.endsAt <= '22:00'), { message: 'Jadwal harus di antara jam 06.00 dan 22.00' })
+  .refine((rows) => !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal kelas kuliah ini bertumpuk pada hari yang sama' })
 export type ScheduleSlot = z.infer<typeof ScheduleSlot>
 
 export const ClassOffering = z.object({

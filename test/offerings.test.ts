@@ -230,9 +230,12 @@ test('only active dosen can be assigned', async () => {
 test('bad slot times are a 422', async () => {
   const { o1, cookie } = await generated()
   const good = { day: 1, startsAt: '07:30', endsAt: '09:00', room: null }
-  for (const bad of [{ startsAt: '09:00', endsAt: '07:30' }, { startsAt: '24:00' }, { day: 8 }, { day: 0 }]) {
+  for (const bad of [{ startsAt: '09:00', endsAt: '07:30' }, { startsAt: '24:00' }, { day: 8 }, { day: 0 }, { startsAt: '05:30' }, { endsAt: '22:30' }]) {
     expect((await put(cookie, o1, 'slots', { slots: [{ ...good, ...bad }] })).status).toBe(422)
   }
+  // Two rows of one class that overlap on the same day; back to back, or on another day, is fine
+  expect((await put(cookie, o1, 'slots', { slots: [good, { ...good, startsAt: '08:00', endsAt: '10:00' }] })).status).toBe(422)
+  expect((await put(cookie, o1, 'slots', { slots: [good, { ...good, startsAt: '09:00', endsAt: '10:00' }, { ...good, day: 2 }] })).status).toBe(200)
 })
 
 test('a lecturer sees only the classes they teach, and never student contact details', async () => {
