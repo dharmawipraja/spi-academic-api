@@ -355,9 +355,9 @@ async function lockKelas(tx: DbOrTx, ids: (string | null | undefined)[]) {
 type Placement = { ojtPartnerId: string; supervisorId: string; startedOn: string | null; endedOn?: string }
 
 // The account, its student row, its profile, its first status period, a magang with a placement and, with a kelas, an
-// open membership, inside the caller's transaction; returns the profile ID. The password is random and never shown: staff
-// hand out accounts later, so no one knows it.
-async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string; placement: Placement | null; fromImport?: boolean }, actor: Actor): Promise<string> {
+// open membership, inside the caller's transaction; returns the profile ID and how many kelas kuliah it joined. The
+// password is random and never shown: staff hand out accounts later, so no one knows it.
+async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string; placement: Placement | null; fromImport?: boolean }, actor: Actor): Promise<{ id: string; classesJoined: number }> {
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [student] = await tx
     .insert(students)
@@ -379,8 +379,11 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
   const { placement: m } = s
   const magangId = m ? await insertMagang(tx, { profileId: profile.id, supervisorId: m.supervisorId, partnerId: m.ojtPartnerId, startedOn: m.startedOn, fromImport: true, ...(m.endedOn && { endedOn: m.endedOn, endedAs: 'kembali' as const }) }) : null
   await firstPeriod(tx, profile.id, student.id, { status: s.status, startedOn: s.statusSince, reason: s.statusReason, magangId })
-  if (s.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: s.cohortId })
-  return profile.id
+  if (!s.cohortId) return { id: profile.id, classesJoined: 0 }
+  await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: s.cohortId })
+  // A student who arrives after Buat kelas kuliah joins the kelas's classes at once, as one who changes kelas does
+  const { joined } = await moveClasses(tx, profile.id, null, s.status === 'in_house' ? s.cohortId : null)
+  return { id: profile.id, classesJoined: joined }
 }
 
 export type StudentInput = {
@@ -440,8 +443,8 @@ export async function createStudent(rest: StudentInput, actor: Actor): Promise<S
       // A NIK is one person: the same one under another NIM would be the same human entered twice
       const nikHolder = fields.nik ? await holder(students.nik, fields.nik) : undefined
       if (nikHolder) throw nikTaken(nikHolder.name)
-      const id = await insertStudent(tx, { ...fields, ...figures, passwordHash: UNUSABLE_PASSWORD_HASH, placement: null }, actor)
-      await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: fields, ip: actor.ip }, tx)
+      const { id, classesJoined } = await insertStudent(tx, { ...fields, ...figures, passwordHash: UNUSABLE_PASSWORD_HASH, placement: null }, actor)
+      await recordAudit({ actorId: actor.id, action: 'student.created', entityType: 'student', entityId: id, after: { ...fields, ...(classesJoined && { classesJoined }) }, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
   } catch (err) {

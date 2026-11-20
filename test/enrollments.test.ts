@@ -6,7 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohortId: string) =>
@@ -214,6 +214,26 @@ test('a student who changes kelas leaves the old kelas classes and joins the new
   expect((await move(cookie, sA.profileId, null)).status).toBe(200)
   const after = await heldBy(sA.profileId)
   expect([after(term.id, c.id), after(next.id, c.id), after(past.id, a.id)]).toEqual([0, 0, 2])
+})
+
+test('a new In house student joins their kelas classes when saved; one saved on Cuti or with no kelas does not', async () => {
+  const { term, a, cookie } = await setup()
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  await gen(cookie, next.id, a.id)
+  const body = { name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd2', jurusanId: await jurusanId('FBS'), phone: '081234567890' }
+  const create = async (nim: string, extra: object) => (await call(app, 'POST', '/api/students', { cookie, json: { ...body, nim, ...extra } })).json()
+  const s = await create('26FBS2010', { cohortId: a.id })
+  const n = await heldBy(s.id)
+  // This term and the one made ahead, as a kelas change would
+  expect([n(term.id, a.id), n(next.id, a.id)]).toEqual([2, 2])
+  expect((await audits('student.created'))[0].after).toMatchObject({ cohortId: a.id, classesJoined: 4 })
+  // Nothing left for Buat kelas kuliah to add
+  expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ enrollmentsCreated: 0 })
+
+  const cuti = await create('26FBS2011', { cohortId: a.id, status: 'cuti', statusReason: 'Sakit' })
+  const none = await create('26FBS2012', {})
+  expect((await heldBy(cuti.id))(term.id, a.id)).toBe(0)
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, none.id))).toEqual([])
 })
 
 test('a kelas change keeps a class the student already retakes with the new kelas, and puts nobody on Cuti into classes', async () => {
