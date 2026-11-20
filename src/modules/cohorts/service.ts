@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -11,7 +11,9 @@ import { LEVEL_SEMESTERS } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
+import { classOfferings } from '../offerings/schema.ts'
 import { cohortMemberships } from '../students/schema.ts'
+import { terms } from '../terms/schema.ts'
 import { cohorts } from './schema.ts'
 
 export const Cohort = z.object({
@@ -20,7 +22,11 @@ export const Cohort = z.object({
   level: z.enum(['d1', 'd2', 'd3']),
   intakeYear: z.number().int(),
   label: z.string(),
+  // Semester Berjalan: the semester of its classes in the latest term up to the active one; before its first classes, the
+  // starting semester set on the kelas. A term away on magang has no classes, so it doesn't count (the owner, 2026-11-20)
   currentSemester: z.number().int(),
+  // Once the kelas has classes, its semester follows them and can't be typed in
+  hasClasses: z.boolean(),
   name: z.string(),
 }).openapi('Cohort')
 export type Cohort = z.infer<typeof Cohort>
@@ -39,10 +45,14 @@ const columns = {
   level: cohorts.level,
   intakeYear: cohorts.intakeYear,
   label: cohorts.label,
-  currentSemester: cohorts.currentSemester,
+  currentSemester: sql<number>`coalesce((select o.semester from ${classOfferings} o join ${terms} t on t.id = o.term_id
+    where o.cohort_id = ${cohorts.id} and (t.is_active or t.academic_year * 2 + (t.kind = 'genap')::int
+      < coalesce((select a.academic_year * 2 + (a.kind = 'genap')::int from ${terms} a where a.is_active), 2147483647))
+    order by t.academic_year desc, t.kind desc limit 1), ${cohorts.currentSemester})`.mapWith(Number),
+  hasClasses: sql<boolean>`exists (select 1 from ${classOfferings} o where o.cohort_id = ${cohorts.id})`,
   jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
 }
-type Row = { id: string; level: Level; intakeYear: number; label: string; currentSemester: number; jurusan: { id: string; code: string; name: string } }
+type Row = { id: string; level: Level; intakeYear: number; label: string; currentSemester: number; hasClasses: boolean; jurusan: { id: string; code: string; name: string } }
 
 const view = (r: Row): Cohort => ({ ...r, name: cohortName({ jurusanCode: r.jurusan.code, ...r }) })
 
@@ -99,6 +109,10 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
       const [current] = await tx.select().from(cohorts).where(eq(cohorts.id, id)).for('update')
       if (!current) throw notFound()
       if ((patch.currentSemester ?? current.currentSemester) > LEVEL_SEMESTERS[current.level]) throw outOfRange()
+      if (patch.currentSemester !== undefined && patch.currentSemester !== current.currentSemester
+        && (await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, id)).limit(1)).length) {
+        throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya kelas kuliah, jadi semester berjalannya mengikuti kelas kuliah itu dan tidak bisa diubah di sini.')
+      }
       if (patch.label !== undefined && patch.label !== current.label) {
         const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(and(eq(cohorts.jurusanId, current.jurusanId), eq(cohorts.level, current.level), eq(cohorts.intakeYear, current.intakeYear), eq(cohorts.label, patch.label)))
         if (taken) throw exists()

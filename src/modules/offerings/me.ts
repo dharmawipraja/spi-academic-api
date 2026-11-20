@@ -1,11 +1,11 @@
-import { and, eq, exists, inArray } from 'drizzle-orm'
+import { and, eq, exists, isNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
-import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { classOfferings, enrollments, offeringLecturers } from './schema.ts'
-import { ClassOffering, STUDYING_STATUSES, ScheduleSlot, offeringViews } from './service.ts'
+import { ClassOffering, ScheduleSlot, offeringViews } from './service.ts'
 
 const TermRef = z.object({ id: z.string(), name: z.string() })
 
@@ -33,11 +33,11 @@ async function activeTerm() {
 export async function myKrs(userId: string): Promise<MyKrs> {
   const term = await activeTerm()
   if (!term) return { term: null, items: [], totalSks: 0 }
+  // Classes the student is still in: one left for magang, Cuti, another kelas or program, or taken out, keeps its row but
+  // is not this term's KRS
   const mine = db.select().from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId))
-    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    // Only the program the student is In house in: a finished or paused one keeps its rows but is not this term's KRS
-    .where(and(eq(enrollments.offeringId, classOfferings.id), eq(students.userId, userId), inArray(currentPeriods.status, STUDYING_STATUSES)))
-  const offerings = await offeringViews(db, and(eq(classOfferings.termId, term.id), exists(mine)))
+    .where(and(eq(enrollments.offeringId, classOfferings.id), eq(students.userId, userId), isNull(enrollments.leftAt)))
+  const offerings = await offeringViews(db, and(eq(classOfferings.termId, term.id), isNull(classOfferings.cancelledAt), exists(mine)))
   const items = offerings
     .map((o) => ({ offeringId: o.id, course: { code: o.course.code, name: o.course.name, sks: o.course.sks }, cohortName: o.cohort.name, lecturers: o.lecturers.map((l) => l.name), slots: o.slots }))
     .sort((a, b) => a.course.code.localeCompare(b.course.code))
@@ -48,5 +48,5 @@ export async function myTeaching(userId: string): Promise<MyTeaching> {
   const term = await activeTerm()
   if (!term) return { term: null, items: [] }
   const teaches = db.select().from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, classOfferings.id), eq(offeringLecturers.userId, userId)))
-  return { term, items: await offeringViews(db, and(eq(classOfferings.termId, term.id), exists(teaches))) }
+  return { term, items: await offeringViews(db, and(eq(classOfferings.termId, term.id), isNull(classOfferings.cancelledAt), exists(teaches))) }
 }

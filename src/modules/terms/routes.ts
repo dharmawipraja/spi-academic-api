@@ -23,8 +23,8 @@ const createTermRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'post',
   path: '/',
-  request: { body: { content: json(z.object({ academicYear: z.number().int().min(2000).max(2100), kind: z.enum(['ganjil', 'genap']) })), required: true } },
-  responses: { 201: { content: json(Term), description: 'Semester dibuat' }, ...authErrors, 409: errors('Semester ini sudah ada'), 422: errors('Data tidak valid') },
+  request: { body: { content: json(z.object({ academicYear: z.number().int().min(2000).max(2100), kind: z.enum(['ganjil', 'genap']), startsOn: z.iso.date(), endsOn: z.iso.date() })), required: true } },
+  responses: { 201: { content: json(Term), description: 'Semester dibuat' }, ...authErrors, 400: errors('Tanggal selesai tidak setelah tanggal mulai (TERM_DATES)'), 409: errors('Semester ini sudah ada'), 422: errors('Data tidak valid') },
 })
 
 const activateRoute = createRoute({
@@ -33,7 +33,7 @@ const activateRoute = createRoute({
   method: 'post',
   path: '/{id}/activate',
   request: { params: IdParam },
-  responses: { 200: { content: json(Term), description: 'Semester diaktifkan' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(Term), description: 'Semester diaktifkan; semester sebelumnya ditutup' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Semester sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)'), 422: errors('Data tidak valid') },
 })
 
 const deactivateRoute = createRoute({

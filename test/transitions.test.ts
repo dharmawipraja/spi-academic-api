@@ -53,7 +53,7 @@ async function build(state: State): Promise<Ctx> {
   const placed = { statusSince: '2026-08-01' }
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: 'd1' as const, totalFee: 1000 }
   const waitsForLunas = state.startsWith('menunggu_lunas') || state.startsWith('diluluskan')
-  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state === 'keluar_from_training_d2_studying' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_returned' || waitsForLunas
+  const studying = state.startsWith('returned') || state === 'cuti_from_training' || state === 'keluar_from_training_d2_studying' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_away' || waitsForLunas
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -106,10 +106,11 @@ async function build(state: State): Promise<Ctx> {
     Object.assign(ctx, { termId: kelas.term.id, kelasA: kelas.a.id, kelasB: kelas.b.id })
     const gen = (cohortId: string) => ok(call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: kelas.term.id, cohorts: [{ cohortId, semester: 1 }] } }), 'buat kelas kuliah')
     if (state.startsWith('kelas_with_classes')) for (const k of [kelas.a, kelas.b]) await gen(k.id)
-    // Kelas A's classes are made while the student is away, so they aren't put in; then they come back
-    if (state === 'kelas_returned') {
-      await gen(kelas.a.id)
-      await ok(call(app, 'POST', '/api/magang/return', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'kembali dari tempat magang')
+    // Kelas A's classes are made while the student is away, so they aren't put in
+    if (state === 'kelas_away') await gen(kelas.a.id)
+    if (state === 'kelas_cuti') {
+      for (const k of [kelas.a, kelas.b]) await gen(k.id)
+      await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Sakit' } }), 'cuti')
     }
     if (state.endsWith('_no_term')) await ok(call(app, 'POST', `/api/terms/${kelas.term.id}/deactivate`, { cookie: staf }), 'nonaktifkan')
   }
@@ -234,7 +235,6 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'ubah_program': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { level: 'd2' } })
     case 'pindah_kelas': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { cohortId: c.kelasB } })
     case 'buat_kelas_kuliah': return post('/api/class-offerings/generate', { termId: c.termId, cohorts: [{ cohortId: c.kelasA, semester: 1 }] })
-    case 'kelas_classes': return post(`/api/students/${c.profileId}/kelas-classes`)
   }
 }
 
@@ -242,7 +242,7 @@ async function snap(c: Ctx): Promise<Snap> {
   const [p] = await q(sql`select cp.status as study_status, cp.reason as status_reason, p.alumni_status, m.name as ojt, w.word as wisuda, w.fee_paid_at, w.round_id,
     (select count(*)::int from student_profiles o where o.student_id = p.student_id) as profiles,
     (select k.label from cohort_memberships m join cohorts k on k.id = m.cohort_id where m.student_profile_id = p.id and m.ended_at is null) as kelas,
-    (select coalesce(string_agg(distinct k.label, ',' order by k.label), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id) as classes,
+    (select coalesce(string_agg(distinct k.label, ',' order by k.label), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id and e.left_at is null) as classes,
     (select coalesce(g.ended_as::text, 'ongoing') || ':' || (select t.name from magang_places pl join partners t on t.id = pl.partner_id where pl.magang_id = g.id order by pl.started_on desc nulls last limit 1)
       from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1) as magang,
     (select u.name from users u where u.id = lm.supervisor_id) as dosen,

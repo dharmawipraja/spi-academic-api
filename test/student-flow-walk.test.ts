@@ -36,7 +36,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   const LEVELS = ['d1', 'd2', 'd3'] as const
   // One semester under way, one already over and one made ahead; every program has a paket for semester 1
   const termNow = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
-  const termPast = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const termPast = await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })
   const termNext = await makeTerm({ academicYear: 2027, kind: 'genap' })
   const courseIds = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
   for (const jurusan of ['FBS', 'HK']) for (const level of LEVELS) await makePackage({ jurusan, level, semester: 1, courseIds })
@@ -143,8 +143,13 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         return r() < 0.5
           ? patch(`/api/magang/places/${place.id}`, pick([{ partnerId: pick([partner, partner2])!.id }, { startedOn: day }])!)
           : patch(`/api/magang/${place.magang_id}`, pick([{ endedOn: day }, { supervisorId: pick([dosen1, dosen2])!.id }])!) }],
-      // Tambah ke kelas kuliah semester ini: mostly for a student back from the tempat magang, any student otherwise
-      [3, 'kelas-classes', async () => { const s = pick(await students()); if (!s) return; return post(`/api/students/${s.id}/kelas-classes`) }],
+      // Staff take a student out of a class by hand, cancel or restore a class, or set its dosen (a dosen teaching can't be switched off)
+      [3, 'hand-remove', async () => { const e = pick(await q(sql`select id, offering_id from enrollments where left_reason is null or left_reason = 'status'`)); if (!e) return
+        return call(app, 'DELETE', `/api/class-offerings/${e.offering_id}/enrollments/${e.id}`, { cookie }) }],
+      [2, 'cancel-restore', async () => { const o = pick(await q(sql`select id, cancelled_at from class_offerings`)); if (!o) return
+        return post(`/api/class-offerings/${o.id}/${o.cancelled_at ? 'restore' : 'cancel'}`) }],
+      [3, 'set-lecturers', async () => { const o = pick(await q(sql`select id from class_offerings`)); if (!o) return
+        return call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: pick([[], [dosen1.id], [dosen2.id], [dosen1.id, dosen2.id]])!.map(String) } }) }],
       [4, 'change-supervisor', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/supervisor', { target: { ids }, supervisorId: pick([dosen1, dosen2])!.id }) }],
       // Kasir changes a student's figures, lunas half the time (paid up or overpaid; else part paid, no total yet, or the NIM
@@ -272,7 +277,9 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from audit_logs where action = 'student.continue_cancelled' limit 1`)).length) reached.add('continue-cancelled')
     for (const x of await q(sql`select distinct coalesce('undone-' || (after->>'step'), 'magang-fixed') as k from audit_logs where action in ('magang.undone', 'magang.fixed')`)) reached.add(x.k)
     if ((await q(sql`select 1 from audit_logs where action = 'magang.undone' and after ? 'supervisorId' limit 1`)).length) reached.add('undone-under-replacement-dosen')
-    if ((await q(sql`select 1 from audit_logs where action = 'student.classes_added' limit 1`)).length) reached.add('kelas-classes-added')
+    if ((await q(sql`select 1 from audit_logs where action = 'class_offering.cancelled' limit 1`)).length) reached.add('class-cancelled')
+    // A class row left by a status change that came back with the student
+    if ((await q(sql`select 1 from enrollments e join audit_logs a on a.entity_id = e.student_profile_id::text where e.left_at is null and a.action = 'student.updated' and a.after->>'status' = 'in_house' limit 1`)).length) reached.add('back-in-class')
     // Tahun masuk changed on an entry after a later program grew from it
     if ((await q(sql`select 1 from audit_logs u join audit_logs c on c.action = 'student.continued' and c.before->>'profileId' = u.entity_id and c.id < u.id
       where u.action = 'student.updated' and u.after ? 'intakeYear' limit 1`)).length) reached.add('intake-year-after-lanjut')

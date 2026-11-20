@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { heldRow } from '../src/modules/students/classes.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus } from './helpers.ts'
 
 const app = createApp()
@@ -87,7 +88,9 @@ test('removing an enrollment needs the matching offering', async () => {
   expect((await wrong.json()).error).toEqual({ code: 'ENROLLMENT_NOT_FOUND', message: 'Data KRS tidak ditemukan' })
   expect((await call(app, 'DELETE', `/api/class-offerings/${e.offeringId}/enrollments/${e.id}`, { cookie })).status).toBe(204)
   expect(await audits('enrollment.deleted')).toEqual([expect.objectContaining({ entityType: 'enrollment', entityId: e.id })])
-  expect(await db.select().from(enrollments).where(eq(enrollments.id, e.id))).toHaveLength(0)
+  // The row stays, marked: a re-run of Buat kelas kuliah then knows staff took the student out
+  expect((await db.select().from(enrollments).where(eq(enrollments.id, e.id))).map((r) => r.leftReason)).toEqual(['removed'])
+  expect((await call(app, 'DELETE', `/api/class-offerings/${e.offeringId}/enrollments/${e.id}`, { cookie })).status).toBe(404)
 })
 
 test('a student sees their own KRS for the active term only', async () => {
@@ -168,7 +171,7 @@ test('running Buat kelas kuliah again takes in a new member but does not put bac
   const joined = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })
   const again = await (await gen(cookie, term.id, a.id)).json()
   expect(again.items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 2 })
-  const inClass = async (offeringId: string) => (await db.select().from(enrollments).where(eq(enrollments.offeringId, offeringId))).map((e) => e.studentProfileId).sort()
+  const inClass = async (offeringId: string) => (await db.select().from(enrollments).where(and(eq(enrollments.offeringId, offeringId), heldRow))).map((e) => e.studentProfileId).sort()
   expect(await inClass(m1)).toEqual([joined.profileId])
   expect(await inClass(m2)).toEqual([sA.profileId, joined.profileId].sort())
   // A course added to the package later becomes a new class, and everyone In house goes into it
@@ -184,9 +187,9 @@ test('running Buat kelas kuliah again takes in a new member but does not put bac
   expect(await inClass(m2)).toEqual([sA.profileId])
 })
 
-// How many classes the student holds, per term and kelas
+// How many classes the student holds, per term and kelas: rows not left (or left only by a status change, still listed)
 const heldBy = async (studentProfileId: string) => {
-  const rows = await db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, studentProfileId))
+  const rows = await db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(and(eq(enrollments.studentProfileId, studentProfileId), heldRow))
   return (termId: string, cohortId: string) => rows.filter((r) => r.termId === termId && r.cohortId === cohortId).length
 }
 const move = (cookie: string, studentProfileId: string, cohortId: string | null) => call(app, 'PATCH', `/api/students/${studentProfileId}`, { cookie, json: { cohortId } })
@@ -255,9 +258,11 @@ test('a kelas change keeps a class the student already retakes with the new kela
   expect((await move(cookie, cuti.profileId, c.id)).status).toBe(200)
   const held = await heldBy(cuti.profileId)
   expect([held(term.id, a.id), held(term.id, c.id)]).toEqual([0, 0])
-  // Back In house, the next run of Buat kelas kuliah takes them into the new kelas
+  // Back In house, they join the new kelas's classes at once (the owner, 2026-11-20), so a run has nothing to add
   await setStatus(cuti.profileId, 'in_house')
-  expect((await (await gen(cookie, term.id, c.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 2 })
+  const back = await heldBy(cuti.profileId)
+  expect([back(term.id, a.id), back(term.id, c.id)]).toEqual([0, 2])
+  expect((await (await gen(cookie, term.id, c.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
 })
 
 test('with no active semester, a student who holds classes keeps their kelas until one is active', async () => {

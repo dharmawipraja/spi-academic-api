@@ -121,19 +121,41 @@ export const RULES: Rule[] = [
     join magang m on m.student_profile_id = p.id and m.ended_as is null
     where cp.status = 'training' and not exists (
       select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)` },
+  // A row "in" a class: not left. A hand-added retake may sit in another kelas's class.
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
     join students s on s.id = p.student_id
-    where t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
+    where e.left_at is null and o.cancelled_at is null
+    and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
     and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)
-    -- Staff may add a student by hand to another kelas's class (a retake): only a hand-add writes enrollment.created, and
-    -- it counts as such only when the student was not in that kelas at the time. A class held as a member and kept after
-    -- leaving, by hand or by Buat kelas kuliah, is the break this rule is for.
+    -- A retake: added by hand (enrollment.created) while the student was not in that kelas. A class held as a member and
+    -- kept after leaving, by hand or by Buat kelas kuliah, is the break this rule is for.
     and not exists (select 1 from audit_logs a where a.action = 'enrollment.created' and a.entity_type = 'enrollment' and a.entity_id = e.id::text
       and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id
         and m.started_at <= a.created_at and (m.ended_at is null or m.ended_at > a.created_at)))` },
+  // Kept by enrollments_one_course_per_term too; a row left by a status change still holds the course
   { name: 'two classes of one course in one term for one student', broken: sql`
-    select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1` },
+    select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id where e.left_reason is null or e.left_reason = 'status'
+    group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1` },
+  // Leaving In house marks this term's classes and drops later ones (students/classes.ts followStatus)
+  { name: 'a student in a class of the term under way, or a later one, who is not In house', needsActiveTerm: true, broken: sql`
+    select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
+    join current_periods cp on cp.student_profile_id = e.student_profile_id join student_profiles p on p.id = e.student_profile_id join students s on s.id = p.student_id
+    where e.left_at is null and cp.status <> 'in_house'
+    and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)` },
+  // A new student, a kelas move and a return to In house all join the kelas's classes; taken out by hand still leaves a row
+  { name: 'an In house kelas member with no row in any of the kelas\'s classes this term', needsActiveTerm: true, broken: sql`
+    select s.nim from cohort_memberships m join current_periods cp on cp.student_profile_id = m.student_profile_id and cp.status = 'in_house'
+    join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
+    where m.ended_at is null
+    and exists (select 1 from class_offerings o join terms t on t.id = o.term_id where o.cohort_id = m.cohort_id and t.is_active and o.cancelled_at is null)
+    and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
+      where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)` },
+  // A dosen is replaced on their classes before being switched off or losing the role (users/service.ts assertNotTeaching)
+  { name: 'a class of a term that is not over taught by someone who is not an active dosen', broken: sql`
+    select o.id from offering_lecturers l join class_offerings o on o.id = l.offering_id join terms t on t.id = o.term_id
+    where t.closed_at is null and o.cancelled_at is null
+    and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = l.user_id and u.is_active)` },
   { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
     select s.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
     where m.ended_at is null

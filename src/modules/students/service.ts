@@ -24,10 +24,9 @@ import { cohortName } from '../cohorts/service.ts'
 import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/schema.ts'
 import { WaitingBecause, WisudaWord, lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
-import { terms } from '../terms/schema.ts'
-import { lockActiveTerm, noActiveTerm, termRank } from '../terms/service.ts'
+import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
@@ -37,6 +36,7 @@ import { MagangState, magangStateSql } from '../magang/state.ts'
 import { addStep, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
 import { statusRefusalOf } from './bulk.ts'
+import { leaveClasses, moveClasses } from './classes.ts'
 import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -497,10 +497,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         await addStep(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()) })
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
-        if (active) {
-          const later = (await tx.select().from(terms)).filter((t) => termRank(t) >= termRank(active)).map((t) => t.id)
-          classesLeft = (await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, id), inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(inArray(classOfferings.termId, later))))).returning({ id: enrollments.id })).length
-        }
+        classesLeft = await leaveClasses(tx, id, 'moved')
       }
       const { cohortId, ...program } = next
       const [profile] = await tx
@@ -592,62 +589,6 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
 export const notInHouseMessage = (status: StudentStatus) => status === 'training'
   ? 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.'
   : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.`
-const notInHouse = (status: StudentStatus) => new AppError(400, 'NOT_IN_HOUSE', notInHouseMessage(status))
-const noKelas = () => new AppError(400, 'NO_KELAS', 'Mahasiswa ini belum punya kelas. Pilih kelasnya dulu di halaman mahasiswa, lalu coba lagi.')
-
-/**
- * Tambah ke kelas kuliah semester ini (W-16): an In house student joins the active semester's kelas kuliah of their kelas
- * whose course they don't hold that semester yet. For a student back from the tempat magang with classes left. Returns
- * how many were added: none the second time.
- */
-export async function addKelasClasses(id: string, actor: Actor): Promise<{ added: number }> {
-  return db.transaction(async (tx) => {
-    // In updateStudent's order: the entry, its kelas (shared, as Buat kelas kuliah takes them), then the semester
-    const [profile] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
-    if (!profile) throw notFound()
-    const { status } = await currentPeriod(tx, id)
-    if (status !== 'in_house') throw notInHouse(status)
-    const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
-    if (!open) throw noKelas()
-    await lockKelas(tx, [open.cohortId])
-    const active = await lockActiveTerm(tx)
-    if (!active) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu coba lagi.')
-    const inTerm = eq(classOfferings.termId, active.id)
-    const held = new Set((await tx.select({ courseId: classOfferings.courseId }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
-      .where(and(eq(enrollments.studentProfileId, id), inTerm))).map((r) => r.courseId))
-    const join = (await tx.select({ id: classOfferings.id, courseId: classOfferings.courseId }).from(classOfferings).where(and(inTerm, eq(classOfferings.cohortId, open.cohortId))))
-      .filter((o) => !held.has(o.courseId))
-    if (join.length) {
-      await tx.insert(enrollments).values(join.map((o) => ({ studentProfileId: id, offeringId: o.id })))
-      await recordAudit({ actorId: actor.id, action: 'student.classes_added', entityType: 'student', entityId: id, after: { cohortId: open.cohortId, termId: active.id, added: join.length }, ip: actor.ip }, tx)
-    }
-    return { added: join.length }
-  })
-}
-
-// A student who changes kelas leaves the old kelas's classes and joins the new one's, in the term under way and in any
-// later term whose classes were made ahead, so the class lists match the kelas. Earlier terms are history and stay.
-// Only an In house student is put into classes (`to` is null otherwise), and never into a course they already hold in
-// that term, a retake added by hand for instance.
-async function moveClasses(tx: DbOrTx, studentProfileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number }> {
-  const all = await tx.select().from(terms)
-  const active = all.find((t) => t.isActive)
-  if (!active) return { left: 0, joined: 0 }
-  const termIds = all.filter((t) => termRank(t) >= termRank(active)).map((t) => t.id)
-  const classesOf = (cohortId: string) =>
-    tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings).where(and(inArray(classOfferings.termId, termIds), eq(classOfferings.cohortId, cohortId)))
-  const old = from ? (await classesOf(from)).map((o) => o.id) : []
-  const left = old.length ? (await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, studentProfileId), inArray(enrollments.offeringId, old))).returning({ id: enrollments.id })).length : 0
-  if (!to) return { left, joined: 0 }
-  const held = new Set((await tx
-    .select({ termId: classOfferings.termId, courseId: classOfferings.courseId })
-    .from(enrollments)
-    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
-    .where(and(eq(enrollments.studentProfileId, studentProfileId), inArray(classOfferings.termId, termIds)))).map((r) => `${r.termId}:${r.courseId}`))
-  const join = (await classesOf(to)).filter((o) => !held.has(`${o.termId}:${o.courseId}`))
-  if (join.length) await tx.insert(enrollments).values(join.map((o) => ({ studentProfileId, offeringId: o.id })))
-  return { left, joined: join.length }
-}
 
 const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited

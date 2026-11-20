@@ -1271,35 +1271,24 @@ test('the partner, kelas, angkatan and lama6 filters narrow the list', async () 
   expect(summary.magang).toMatchObject({ startedOn: null, placeSince: monthsAgo(1) })
 }, 20_000) // Fifteen list reads, each with every facet: under a whole-suite run they take longer than the 5 s default
 
-test('kelas-classes adds a returned student to this term\'s classes of their kelas, once', async () => {
+test('starting magang keeps this term\'s classes on their lists, marked; Kembali brings them back and joins any made meanwhile', async () => {
   const cookie = await cookieFor(app)
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id] })
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   const { hotel, dosen } = await setup()
   const s = await makeStudent({ nim: '26FBS1001', cohortId: kelas.id, statusSince: '2026-08-01' })
+  expect((await post('/api/class-offerings/generate', { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] }, cookie)).status).toBe(200)
+  const rows = async (termId = term.id) => (await q(sql`select e.left_reason from enrollments e where e.student_profile_id = ${s.profileId} and e.term_id = ${termId} order by e.left_reason nulls first`)).map((r) => r.left_reason)
+  expect(await rows()).toEqual([null, null])
   await start({ target: { ids: [s.profileId] }, ojtPartnerId: hotel.id, supervisorId: dosen.id, since: '2026-09-01' }, cookie)
-  // Buat kelas kuliah while the student is away, for this semester and one made ahead: a Training student isn't put in classes
+  // Away at the tempat magang: still on this term's lists, marked, and out of the KRS and the headcount
+  expect(await rows()).toEqual(['status', 'status'])
+  // A term made ahead while away takes nobody on Training
   const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
-  for (const t of [term, next]) expect((await post('/api/class-offerings/generate', { termId: t.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] }, cookie)).status).toBe(200)
-  const add = () => post(`/api/students/${s.profileId}/kelas-classes`, undefined, cookie)
-  const enrolled = async (termId = term.id) => (await q(sql`select count(*)::int as n from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.term_id = ${termId}`))[0].n
-  const away = await add()
-  expect([away.status, (await away.json()).error]).toEqual([400, { code: 'NOT_IN_HOUSE', message: 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.' }])
+  expect((await post('/api/class-offerings/generate', { termId: next.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] }, cookie)).status).toBe(200)
+  expect(await rows(next.id)).toEqual([])
+  // Kembali: the same rows come back, and the term made ahead is joined too (the owner, 2026-11-20)
   await back([s.profileId], '2026-10-20')
-  expect(await (await add()).json()).toEqual({ added: 2 })
-  // This semester's only: the semester made ahead is left to Buat kelas kuliah
-  expect([await enrolled(), await enrolled(next.id)]).toEqual([2, 0])
-  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.classes_added'))).toMatchObject([{ entityId: s.profileId, after: { added: 2 } }])
-  // Once: a second press adds nothing and records nothing
-  expect(await (await add()).json()).toEqual({ added: 0 })
-  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.classes_added'))).toHaveLength(1)
-  // No kelas, and no active semester, each say what to do
-  const noKelas = await makeStudent({ nim: '26FBS1002', ...fbs })
-  const none = await post(`/api/students/${noKelas.profileId}/kelas-classes`, undefined, cookie)
-  expect([none.status, (await none.json()).error]).toEqual([400, { code: 'NO_KELAS', message: 'Mahasiswa ini belum punya kelas. Pilih kelasnya dulu di halaman mahasiswa, lalu coba lagi.' }])
-  await post(`/api/terms/${term.id}/deactivate`, undefined, cookie)
-  const noTerm = await add()
-  expect([noTerm.status, (await noTerm.json()).error]).toEqual([409, { code: 'NO_ACTIVE_TERM', message: 'Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu coba lagi.' }])
-  expect(await errorOf(await post(`/api/students/${crypto.randomUUID()}/kelas-classes`, undefined, cookie))).toEqual([404, 'STUDENT_NOT_FOUND'])
+  expect([await rows(), await rows(next.id)]).toEqual([[null, null], [null, null]])
 })

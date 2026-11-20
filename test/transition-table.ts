@@ -10,7 +10,9 @@
 // Selesai magang the way back to In house, Cuti and Keluar end it as Berhenti); MW18 = 2026-11-18-magang-wisuda-v2-design.md
 // (each entry's dated status history: one owner per date, every bulk action skips and names; Kembali dari tempat magang,
 // Urungkan, the latest magang decides the list); V2 = the same 2026-11-18 design, for the laporan on the magang,
-// Luluskan and their Urungkan (§5.2, §6.3: the laporan day decides the gelombang). A source ending
+// Luluskan and their Urungkan (§5.2, §6.3: the laporan day decides the gelombang); P20 = the owner on 2026-11-20 (the
+// kurikulum and perkuliahan audit: back In house rejoins the kelas's classes, a student who leaves stays on the list,
+// marked). A source ending
 // "to confirm" has no written decision behind it, and the sign-off document flags the row.
 import type { Level } from '../src/types.ts'
 
@@ -53,9 +55,9 @@ export type State =
   // staff's own reason "biaya kuliah belum lunas" (the words closing writes itself), then the gelombang closed
   | 'menunggu_lunas_early' | 'keluar_from_training_d2_studying' | 'lulus_tidak_ikut_typed'
   | 'kelas_with_classes' | 'kelas_with_classes_no_term' | 'kelas_no_classes' | 'kelas_no_classes_no_term'
-  // kelas_returned: in kelas A, Mulai magang, then Buat kelas kuliah for A (a Training student isn't put in), then Kembali;
-  // back_from_cuti: Cuti, then In house from today (no magang)
-  | 'kelas_returned' | 'back_from_cuti'
+  // kelas_away: in kelas A, Mulai magang, then Buat kelas kuliah for A (a Training student isn't put in); kelas_cuti:
+  // kelas_with_classes, then Cuti; back_from_cuti: Cuti, then In house from today (no magang)
+  | 'kelas_away' | 'kelas_cuti' | 'back_from_cuti'
   // naik: D1 upgraded to D2 before Lulus (the row runs on D1; ctx.newProfileId is D2); lulus_continued: a Lulus D1 with a D2 entry;
   // naik_kelas: as naik, from kelas A; naik_d2_*: as naik, and the D2 has since joined a kelas with classes, started magang, or gone Cuti
   | 'naik' | 'lulus_continued' | 'naik_kelas' | 'naik_d2_classes' | 'naik_d2_ojt' | 'naik_d2_cuti'
@@ -88,8 +90,6 @@ export type Action =
   | { do: 'hapus_gelombang' } | { do: 'buka_gelombang'; tutup: 'future' | 'past' } | { do: 'ubah_gelombang'; change: 'tutup_later' | 'ceremony_before' | 'ceremony_later' }
   | { do: 'alumni'; to: 'landbase' | null; tomorrow?: boolean } | { do: 'batalkan_lanjut' } | { do: 'lanjut_program'; level?: Level; jurusan?: 'FBS' | 'HK' } | { do: 'ubah_program' }
   | { do: 'pindah_kelas' } | { do: 'buat_kelas_kuliah' }
-  // Tambah ke kelas kuliah semester ini (POST /api/students/{id}/kelas-classes)
-  | { do: 'kelas_classes' }
 
 // What can be read off a student afterwards; only the fields named are compared
 // kelas: the open kelas's label; classes: the labels of the kelas whose kelas kuliah the student is in
@@ -137,7 +137,7 @@ export const ROWS: Row[] = [
   { situasi: 'Cuti', aksi: 'Mulai magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: hanya mahasiswa In house yang mulai magang', source: 'M, MW17§5', state: 'cuti', action: { do: 'mulai_magang' }, allowed: false, answer: 'skipped:BUKAN_IN_HOUSE' },
   { situasi: 'Naik program', aksi: 'Mulai magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: hanya mahasiswa In house yang mulai magang', source: 'M, L15, MW17§5', state: 'naik', action: { do: 'mulai_magang' }, allowed: false, answer: 'skipped:BUKAN_IN_HOUSE' },
 
-  { situasi: 'Training', aksi: 'Kembali dari tempat magang', oleh: STAF, hasil: 'Menjadi In house pada hari itu; magangnya berakhir Kembali dan menunggu laporan; kelas dan kelas kuliah tidak berubah', source: 'MW18§5.2', state: 'training', action: { do: 'kembali_magang' }, allowed: true, to: { study: 'in_house', magang: 'kembali:Hotel A', classes: '' } },
+  { situasi: 'Training', aksi: 'Kembali dari tempat magang', oleh: STAF, hasil: 'Menjadi In house pada hari itu; magangnya berakhir Kembali dan menunggu laporan; kelasnya tidak berubah', source: 'MW18§5.2', state: 'training', action: { do: 'kembali_magang' }, allowed: true, to: { study: 'in_house', magang: 'kembali:Hotel A', classes: '' } },
   { situasi: 'In house', aksi: 'Kembali dari tempat magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: hanya mahasiswa yang sedang magang', source: 'MW18§5.2', state: 'in_house', action: { do: 'kembali_magang' }, allowed: false, answer: 'skipped:TIDAK_SEDANG_MAGANG' },
   { situasi: 'Menunggu laporan (sudah kembali dari tempat magang)', aksi: 'Kembali dari tempat magang', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: sudah kembali', source: 'MW18§5.2', state: 'returned', action: { do: 'kembali_magang' }, allowed: false, answer: 'skipped:TIDAK_SEDANG_MAGANG' },
   { situasi: 'Menunggu laporan (sudah kembali dari tempat magang)', aksi: 'Mulai magang di tempat lain', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: sudah kembali dan menunggu laporan akhir; bila ia pindah tempat, bukan kembali, pakai Urungkan kembali lalu Pindah tempat', source: 'MW18§5.2 (owner 2026-11-19, replaces M-1)', state: 'returned', action: { do: 'mulai_magang' }, allowed: false, answer: 'skipped:SUDAH_KEMBALI' },
@@ -323,8 +323,8 @@ export const ROWS: Row[] = [
   { situasi: 'In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif', aksi: 'Pindah ke kelas B', oleh: STAF, hasil: 'Ditolak: aktifkan semester dulu, agar kelas kuliahnya ikut pindah dengan benar', source: 'Q1', state: 'kelas_with_classes_no_term', action: { do: 'pindah_kelas' }, allowed: false, answer: 'NO_ACTIVE_TERM' },
   { situasi: 'In house di kelas A, kelas kuliahnya belum dibuat', aksi: 'Buat kelas kuliah untuk kelas A', oleh: STAF, hasil: 'Kelas kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya', source: 'D5', state: 'kelas_no_classes', action: { do: 'buat_kelas_kuliah' }, allowed: true, to: { kelas: 'A', classes: 'A' } },
   { situasi: 'In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif', aksi: 'Buat kelas kuliah untuk kelas A', oleh: STAF, hasil: 'Ditolak: aktifkan semester dulu', source: 'Q1', state: 'kelas_no_classes_no_term', action: { do: 'buat_kelas_kuliah' }, allowed: false, answer: 'NO_ACTIVE_TERM' },
-  { situasi: 'In house di kelas A, baru kembali dari tempat magang, belum ikut kelas kuliah kelas A semester ini', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Masuk ke kelas kuliah kelas A semester aktif yang belum diikutinya', source: 'MW18§5.5 (W-16)', state: 'kelas_returned', action: { do: 'kelas_classes' }, allowed: true, to: { study: 'in_house', kelas: 'A', classes: 'A' } },
-  { situasi: 'Training', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Ditolak: hanya mahasiswa In house; catat Kembali dari tempat magang dulu', source: 'MW18§5.5 (W-16)', state: 'training', action: { do: 'kelas_classes' }, allowed: false, answer: 'NOT_IN_HOUSE' },
-  { situasi: 'In house tanpa kelas', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Ditolak: pilih kelasnya dulu', source: 'MW18§5.5 (W-16)', state: 'in_house', action: { do: 'kelas_classes' }, allowed: false, answer: 'NO_KELAS' },
-  { situasi: 'In house di kelas A, tidak ada semester aktif', aksi: 'Tambah ke kelas kuliah semester ini', oleh: STAF, hasil: 'Ditolak: aktifkan semester dulu', source: 'MW18§5.5 (W-16), Q1', state: 'kelas_no_classes_no_term', action: { do: 'kelas_classes' }, allowed: false, answer: 'NO_ACTIVE_TERM' },
+  { situasi: 'Training di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang', aksi: 'Kembali dari tempat magang', oleh: STAF, hasil: 'Menjadi In house dan langsung masuk ke kelas kuliah kelas A semester ini', source: 'P20', state: 'kelas_away', action: { do: 'kembali_magang' }, allowed: true, to: { study: 'in_house', kelas: 'A', classes: 'A' } },
+  { situasi: 'In house di kelas A, sudah punya kelas kuliah semester ini', aksi: 'Ubah status ke Cuti', oleh: STAF, hasil: 'Cuti; tetap tercatat di kelas kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS', source: 'P20', state: 'kelas_with_classes', action: { do: 'status', to: 'cuti', reason: true }, allowed: true, to: { study: 'cuti', kelas: 'A', classes: '' } },
+  { situasi: 'Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada', aksi: 'Ubah status ke In house', oleh: STAF, hasil: 'In house dan langsung masuk lagi ke kelas kuliah kelas A semester ini', source: 'P20', state: 'kelas_cuti', action: { do: 'status', to: 'in_house' }, allowed: true, to: { study: 'in_house', kelas: 'A', classes: 'A' } },
+  { situasi: 'Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada', aksi: 'Pindah ke kelas B', oleh: STAF, hasil: 'Pindah ke kelas B dan keluar dari kelas kuliah kelas A; masuk ke kelas kuliah kelas B begitu kembali In house', source: 'P20', state: 'kelas_cuti', action: { do: 'pindah_kelas' }, allowed: true, to: { study: 'cuti', kelas: 'B', classes: '' } },
 ]

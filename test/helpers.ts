@@ -7,6 +7,7 @@ import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.t
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
+import { usualTermDates } from '../src/modules/terms/service.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
@@ -192,8 +193,10 @@ export async function makeStudent(opts: {
   return { userId: user.id, studentId, profileId: profile.id, email: user.email, password: user.password }
 }
 
-export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 'genap'; isActive?: boolean } = {}): Promise<{ id: string }> {
-  const [row] = await db.insert(terms).values({ academicYear: opts.academicYear ?? 2027, kind: opts.kind ?? 'ganjil', isActive: opts.isActive ?? false }).returning({ id: terms.id })
+export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 'genap'; isActive?: boolean; closed?: boolean } = {}): Promise<{ id: string }> {
+  const academicYear = opts.academicYear ?? 2027
+  const kind = opts.kind ?? 'ganjil'
+  const [row] = await db.insert(terms).values({ academicYear, kind, isActive: opts.isActive ?? false, ...usualTermDates(academicYear, kind), closedAt: opts.closed ? new Date() : null }).returning({ id: terms.id })
   return row
 }
 

@@ -233,6 +233,9 @@
           "currentSemester": {
             "type": "integer"
           },
+          "hasClasses": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -244,6 +247,7 @@
           "intakeYear",
           "label",
           "currentSemester",
+          "hasClasses",
           "name"
         ]
       },
@@ -309,6 +313,21 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "startsOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endsOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -316,7 +335,10 @@
           "academicYear",
           "kind",
           "name",
-          "isActive"
+          "isActive",
+          "startsOn",
+          "endsOn",
+          "closed"
         ]
       },
       "ClassPlanRow": {
@@ -348,6 +370,9 @@
           "activeStudents": {
             "type": "integer"
           },
+          "trainingStudents": {
+            "type": "integer"
+          },
           "currentSemester": {
             "type": "integer"
           },
@@ -371,6 +396,7 @@
           "cohort",
           "level",
           "activeStudents",
+          "trainingStudents",
           "currentSemester",
           "proposedSemester",
           "maxSemester",
@@ -546,6 +572,12 @@
           },
           "studentCount": {
             "type": "integer"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "termClosed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -556,7 +588,9 @@
           "course",
           "lecturers",
           "slots",
-          "studentCount"
+          "studentCount",
+          "cancelled",
+          "termClosed"
         ]
       },
       "ScheduleSlot": {
@@ -631,6 +665,9 @@
                         "lulus",
                         "naik_program"
                       ]
+                    },
+                    "left": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -639,7 +676,8 @@
                     "nim",
                     "name",
                     "cohortName",
-                    "status"
+                    "status",
+                    "left"
                   ]
                 }
               }
@@ -3914,17 +3952,6 @@
         ],
         "additionalProperties": false
       },
-      "KelasClassesResult": {
-        "type": "object",
-        "properties": {
-          "added": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "added"
-        ]
-      },
       "StudentHistory": {
         "type": "object",
         "properties": {
@@ -5531,7 +5558,7 @@
             }
           },
           "409": {
-            "description": "Belum ada semester aktif (NO_ACTIVE_TERM)",
+            "description": "Belum ada semester aktif (NO_ACTIVE_TERM), atau semesternya sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5722,72 +5749,6 @@
             }
           }
         }
-      },
-      "delete": {
-        "tags": [
-          "class-offerings"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Kelas kuliah dihapus"
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Kelas kuliah tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/class-offerings/{id}/lecturers": {
@@ -5877,6 +5838,16 @@
           },
           "404": {
             "description": "Kelas kuliah tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5992,6 +5963,16 @@
               }
             }
           },
+          "409": {
+            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {
@@ -6097,7 +6078,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini",
+            "description": "Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, kelas kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6175,6 +6156,186 @@
           },
           "404": {
             "description": "Data KRS tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-offerings/{id}/cancel": {
+      "post": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kelas kuliah dibatalkan: tidak dibuat lagi oleh Buat kelas kuliah, hilang dari daftar dan KRS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassOffering"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kelas kuliah tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-offerings/{id}/restore": {
+      "post": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kelas kuliah dipulihkan bersama mahasiswanya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassOffering"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kelas kuliah tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester kelas kuliah ini sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13117,101 +13278,6 @@
         }
       }
     },
-    "/api/students/{id}/kelas-classes": {
-      "post": {
-        "tags": [
-          "students"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Mahasiswa In house ditambahkan ke kelas kuliah kelasnya yang belum diikutinya, mulai semester aktif; added 0 bila sudah ikut semua",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KelasClassesResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Mahasiswa bukan In house (NOT_IN_HOUSE), atau belum punya kelas (NO_KELAS)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mahasiswa tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Belum ada semester aktif (NO_ACTIVE_TERM)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/students/import-template": {
       "get": {
         "tags": [
@@ -13562,11 +13628,21 @@
                       "ganjil",
                       "genap"
                     ]
+                  },
+                  "startsOn": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "endsOn": {
+                    "type": "string",
+                    "format": "date"
                   }
                 },
                 "required": [
                   "academicYear",
-                  "kind"
+                  "kind",
+                  "startsOn",
+                  "endsOn"
                 ]
               }
             }
@@ -13584,7 +13660,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13659,7 +13735,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Semester diaktifkan",
+            "description": "Semester diaktifkan; semester sebelumnya ditutup",
             "content": {
               "application/json": {
                 "schema": {
@@ -13690,6 +13766,16 @@
           },
           "404": {
             "description": "Semester tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)",
             "content": {
               "application/json": {
                 "schema": {

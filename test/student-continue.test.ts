@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { heldRow } from '../src/modules/students/classes.ts'
 import { periodsOf } from '../src/modules/students/periods.ts'
 import { cohortMemberships, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
@@ -139,8 +140,9 @@ test('upgrade leaves the D1 kelas and its classes from the active term on', asyn
   const res = await lanjut(s.profileId, { cohortId: kelasD2.id })
   expect(res.status).toBe(201)
   const d2 = await res.json()
+  // Held rows: those the old program left stay, marked moved
   const classes = (profileId: string) => db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments)
-    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, profileId))
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(and(eq(enrollments.studentProfileId, profileId), heldRow))
   expect(await openKelas(s.profileId)).toHaveLength(0)
   expect(await classes(s.profileId)).toEqual([{ termId: past.id, cohortId: kelasA.id }])
   expect(await classes(d2.id)).toEqual([{ termId: term.id, cohortId: kelasD2.id }])
@@ -292,7 +294,7 @@ test('one NIM, one person: another student cannot take it, by the form or in the
 
 const cancel = async (id: string) => call(app, 'POST', `/api/students/${id}/cancel-continue`, { cookie: await cookieFor(app) })
 const classesOf = (profileId: string) => db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments)
-  .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, profileId))
+  .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(and(eq(enrollments.studentProfileId, profileId), heldRow))
 
 test('cancel after an upgrade from In house restores D1', async () => {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })

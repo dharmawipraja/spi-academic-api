@@ -1,0 +1,115 @@
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import type { DbOrTx } from '../../db/client.ts'
+import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { terms } from '../terms/schema.ts'
+import { cohortMemberships, currentPeriods } from './schema.ts'
+import type { StudentStatus } from './schema.ts'
+
+// How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
+// so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
+// later term hasn't started, so its rows simply go. With no active term nobody knows which terms are still to come, and
+// nothing moves.
+
+/** A row the student still counts in: in the class, or left In house mid-term and kept on its list, marked */
+export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
+
+// As terms/service.ts termRank (not imported: that module calls back into this one)
+const termRank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
+
+async function openTerms(tx: DbOrTx): Promise<{ active: string; later: string[] } | null> {
+  const all = await tx.select().from(terms)
+  const active = all.find((t) => t.isActive)
+  return active ? { active: active.id, later: all.filter((t) => termRank(t) > termRank(active)).map((t) => t.id) } : null
+}
+
+/**
+ * The student leaves their classes (only `kelas`'s, when given): this term's stay on the list marked `reason`, later terms'
+ * go. `status` (left In house) marks only rows still in; `moved` also takes rows already marked `status`. Returns how many.
+ */
+export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'status' | 'moved', kelas?: string): Promise<number> {
+  const t = await openTerms(tx)
+  if (!t) return 0
+  const mine = and(
+    eq(enrollments.studentProfileId, profileId),
+    reason === 'status' ? isNull(enrollments.leftReason) : heldRow,
+    kelas ? inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))) : undefined,
+  )
+  const marked = await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, eq(enrollments.termId, t.active))).returning({ id: enrollments.id })
+  const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, inArray(enrollments.termId, t.later))).returning({ id: enrollments.id }) : []
+  return marked.length + gone.length
+}
+
+/**
+ * The student joins their kelas's classes in this term and later ones. A row that left with the kelas or with a status
+ * comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term is skipped.
+ * Returns how many classes they are in again or anew.
+ */
+export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string): Promise<number> {
+  const t = await openTerms(tx)
+  if (!t) return 0
+  const termIds = [t.active, ...t.later]
+  const classes = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings)
+    .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt)))
+  if (!classes.length) return 0
+  const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
+    .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
+  const held = new Set(rows.filter((r) => r.leftReason === null || r.leftReason === 'status').map((r) => `${r.termId}:${r.courseId}`))
+  const revive: string[] = []
+  const add: { studentProfileId: string; offeringId: string; source: 'kelas' }[] = []
+  for (const c of classes) {
+    const key = `${c.termId}:${c.courseId}`
+    const own = rows.find((r) => r.offeringId === c.id)
+    if (own && own.leftReason === null) continue
+    if (own && own.leftReason !== 'status' && own.leftReason !== 'moved') continue
+    // A course held in another class that term (a retake by hand) stays there
+    if (held.has(key) && !(own?.leftReason === 'status')) continue
+    held.add(key)
+    if (own) revive.push(own.id)
+    else add.push({ studentProfileId: profileId, offeringId: c.id, source: 'kelas' })
+  }
+  if (revive.length) await tx.update(enrollments).set({ leftAt: null, leftReason: null }).where(inArray(enrollments.id, revive))
+  if (add.length) await tx.insert(enrollments).values(add)
+  return revive.length + add.length
+}
+
+/** A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's */
+export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number }> {
+  const left = from ? await leaveClasses(tx, profileId, 'moved', from) : 0
+  return { left, joined: to ? await joinClasses(tx, profileId, to) : 0 }
+}
+
+/**
+ * Classes follow a status change (the owner, 2026-11-20): leaving In house keeps this term's classes on their lists, marked;
+ * coming back In house, from Cuti, from the tempat magang or by an undo, brings them back and joins the kelas's classes.
+ * Called by every status step and undo (addStep, removeLatestPeriod).
+ */
+export async function followStatus(tx: DbOrTx, profileId: string, from: StudentStatus, to: StudentStatus): Promise<void> {
+  if (from === to) return
+  if (from === 'in_house') {
+    await leaveClasses(tx, profileId, 'status')
+    return
+  }
+  if (to !== 'in_house') return
+  const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
+  // A retake by hand in another kelas's class comes back too; it was left only because of the status
+  const t = await openTerms(tx)
+  if (t) await tx.update(enrollments).set({ leftAt: null, leftReason: null }).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active)))
+  if (open) await joinClasses(tx, profileId, open.cohortId)
+}
+
+/**
+ * Aktifkan semester brings every class list in step with who studies now. While no term is active nothing moves (a status
+ * change or a kelas move then only waits), so the term that becomes active catches up: a student no longer In house is
+ * marked left in its classes, and every In house kelas member joins their kelas's classes.
+ */
+export async function syncActiveTerm(tx: DbOrTx): Promise<void> {
+  const t = await openTerms(tx)
+  if (!t) return
+  const notInHouse = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) <> 'in_house'`
+  await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse))
+  if (t.later.length) await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse))
+  const members = await tx.select({ profileId: cohortMemberships.studentProfileId, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
+    .where(and(isNull(cohortMemberships.endedAt), eq(currentPeriods.status, 'in_house')))
+  for (const m of members) await joinClasses(tx, m.profileId, m.cohortId)
+}

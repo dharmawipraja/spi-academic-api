@@ -13,6 +13,12 @@ import { userRoles, users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { magang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
+import { cohorts } from '../cohorts/schema.ts'
+import { cohortName } from '../cohorts/service.ts'
+import { courses } from '../courses/schema.ts'
+import { jurusan } from '../jurusan/schema.ts'
+import { classOfferings, offeringLecturers } from '../offerings/schema.ts'
+import { terms } from '../terms/schema.ts'
 
 export const UserSummary = z
   .object({
@@ -124,6 +130,24 @@ async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
   }
 }
 
+// A dosen who still teaches a class of a term that isn't over can't be switched off or lose the role either: the class
+// would keep a dosen who can no longer act (the owner, 2026-11-20). Staf Akademik replaces them on each class first.
+async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
+  const teaching = await tx.select({ code: courses.code, name: courses.name, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    .from(offeringLecturers)
+    .innerJoin(classOfferings, eq(classOfferings.id, offeringLecturers.offeringId))
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId))
+    .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
+    .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
+    .where(and(eq(offeringLecturers.userId, id), isNull(terms.closedAt), isNull(classOfferings.cancelledAt)))
+    .orderBy(asc(courses.code))
+  if (teaching.length) {
+    const classes = teaching.map((t) => `${t.code} ${t.name} (${cohortName({ jurusanCode: t.jurusanCode, level: t.level, intakeYear: t.intakeYear, label: t.label })})`)
+    throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} kelas kuliah ini di halaman Kelas Kuliah: ${classes.join(', ')}.`, { classes })
+  }
+}
+
 export async function updateUser(
   id: string,
   patch: { name?: string; email?: string; isActive?: boolean },
@@ -136,7 +160,10 @@ export async function updateUser(
       const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
       if (!current) throw notFound()
       if (email !== undefined && (await emailInUse(tx, email, id))) throw emailTaken()
-      if (patch.isActive === false && current.isActive) await assertNotSupervising(tx, id)
+      if (patch.isActive === false && current.isActive) {
+        await assertNotSupervising(tx, id)
+        await assertNotTeaching(tx, id)
+      }
 
       const changes = { name: patch.name, email, isActive: patch.isActive }
       const keys = (Object.keys(changes) as (keyof typeof changes)[]).filter((k) => changes[k] !== undefined)
@@ -162,7 +189,10 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
     const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
     if (!current) throw notFound()
     const before = inRolesOrder((await tx.select().from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role))
-    if (before.includes('dosen') && !next.includes('dosen')) await assertNotSupervising(tx, id)
+    if (before.includes('dosen') && !next.includes('dosen')) {
+      await assertNotSupervising(tx, id)
+      await assertNotTeaching(tx, id)
+    }
     await tx.delete(userRoles).where(eq(userRoles.userId, id))
     await tx.insert(userRoles).values(next.map((role) => ({ userId: id, role })))
     await recordAudit({ actorId: actor.id, action: 'user.roles_changed', entityType: 'user', entityId: id, before: { roles: before }, after: { roles: next }, ip: actor.ip }, tx)

@@ -11,7 +11,7 @@ import { classOfferings } from '../modules/offerings/schema.ts'
 import { generateClasses, planClasses, setLecturers, setSlots } from '../modules/offerings/service.ts'
 import { students } from '../modules/students/schema.ts'
 import { terms } from '../modules/terms/schema.ts'
-import { activateTerm } from '../modules/terms/service.ts'
+import { activateTerm, usualTermDates } from '../modules/terms/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { LEVEL_SEMESTERS } from '../types.ts'
 import type { Level } from '../types.ts'
@@ -180,7 +180,7 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
 
   // This term, made active unless staff already chose one
   const wanted = termOn(opts.now ?? new Date())
-  await db.insert(terms).values(wanted).onConflictDoNothing()
+  await db.insert(terms).values({ ...wanted, ...usualTermDates(wanted.academicYear, wanted.kind) }).onConflictDoNothing()
   let [term] = await db.select().from(terms).where(eq(terms.isActive, true))
   if (!term) {
     const [made] = await db.select().from(terms).where(and(eq(terms.academicYear, wanted.academicYear), eq(terms.kind, wanted.kind)))

@@ -1,0 +1,87 @@
+import { and, eq, sql } from 'drizzle-orm'
+import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { courses } from '../src/modules/courses/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+
+// The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
+const app = createApp()
+
+async function setup() {
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const mk = await makeCourse('MK101', 3)
+  await makePackage({ semester: 1, courseIds: [mk.id] })
+  const cookie = await cookieFor(app)
+  const gen = () => call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+  return { term, kelas, mk, cookie, gen }
+}
+const code = async (res: Response) => [res.status, (await res.json()).error?.code]
+
+test('a dosen who teaches a class of a term that is not over can\'t be switched off or lose the role until replaced', async () => {
+  const { cookie, gen } = await setup()
+  expect((await gen()).status).toBe(200)
+  const [o] = await db.select().from(classOfferings)
+  const dosen = await makeDosen({ name: 'Bu Sari' })
+  await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
+  const admin = await cookieFor(app, 'admin_sistem')
+  const off = await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })
+  expect(off.status).toBe(409)
+  const body = (await off.json()).error
+  expect(body).toMatchObject({ code: 'STILL_TEACHING', details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2026 A)'] } })
+  expect(await code(await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }))).toEqual([409, 'STILL_TEACHING'])
+  // Replaced on the class: now it goes through
+  await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [] } })
+  expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
+})
+
+test('a class keeps the SKS it was made with; Semester Berjalan follows the classes and is locked once there are some', async () => {
+  const { kelas, mk, cookie, gen } = await setup()
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
+  expect((await gen()).status).toBe(200)
+  await db.update(courses).set({ sks: 4 }).where(eq(courses.id, mk.id))
+  const [o] = await db.select().from(classOfferings)
+  expect(o.sks).toBe(3)
+  expect((await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()).course.sks).toBe(3)
+  expect((await (await call(app, 'GET', `/api/students/${s.profileId}/history`, { cookie })).json()).classes).toHaveLength(1)
+  const list = (await (await call(app, 'GET', '/api/cohorts?pageSize=100', { cookie })).json()).items
+  expect(list.find((c: { id: string }) => c.id === kelas.id)).toMatchObject({ currentSemester: 1, hasClasses: true })
+  expect(await code(await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { currentSemester: 2 } }))).toEqual([409, 'COHORT_HAS_CLASSES'])
+  expect((await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { label: 'C' } })).status).toBe(200)
+})
+
+test('activating a term brings the class lists in step with changes made while none was active', async () => {
+  const { term, kelas, cookie, gen } = await setup()
+  const leaving = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
+  expect((await gen()).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${term.id}/deactivate`, { cookie })).status).toBe(200)
+  // With no active term, a status change and a new member wait
+  await setStatus(leaving.profileId, 'cuti', 'Sakit')
+  const joining = await makeStudent({ cohortId: kelas.id, nim: '26FBS3002' })
+  expect((await call(app, 'POST', `/api/terms/${term.id}/activate`, { cookie })).status).toBe(200)
+  const rows = await db.select({ who: enrollments.studentProfileId, left: enrollments.leftReason }).from(enrollments)
+  expect(rows.find((r) => r.who === leaving.profileId)?.left).toBe('status')
+  expect(rows.find((r) => r.who === joining.profileId)?.left).toBeNull()
+})
+
+test('two staff at once: Buat kelas kuliah while a Cuti student comes back, and a dosen switched off while being put on a class', async () => {
+  const { kelas, cookie, gen } = await setup()
+  const back = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001', status: 'cuti' })
+  const [run, ret] = await Promise.all([gen(), call(app, 'PATCH', `/api/students/${back.profileId}`, { cookie: await cookieFor(app), json: { status: 'in_house' } })])
+  expect([run.status, ret.status]).toEqual([200, 200])
+  expect(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, back.profileId), sql`${enrollments.leftAt} is null`))).toHaveLength(1)
+
+  const [o] = await db.select().from(classOfferings)
+  const dosen = await makeDosen({ name: 'Pak Andi' })
+  const admin = await cookieFor(app, 'admin_sistem')
+  const [assign, off] = await Promise.all([
+    call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } }),
+    call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } }),
+  ])
+  // One wins: never an inactive dosen left on a class of a term that isn't over
+  expect([assign.status, off.status].sort()).toEqual(assign.status === 200 ? [200, 409] : [200, 400])
+  const stuck = [...(await ownerDb.execute(sql`select 1 from offering_lecturers l join users u on u.id = l.user_id where not u.is_active`))]
+  expect(stuck).toEqual([])
+})

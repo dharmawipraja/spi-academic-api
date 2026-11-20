@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -13,6 +13,7 @@ import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { ClassOffering, offeringViews } from '../offerings/service.ts'
 import { partners } from '../partners/schema.ts'
 import { terms } from '../terms/schema.ts'
+import { heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
 import { currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
 
@@ -91,7 +92,8 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
-    .where(inArray(enrollments.studentProfileId, upToViewed.map((e) => e.id)))
+    // Classes the entry sat in, or left mid-term because of a status; not ones it moved out of, was taken out of, or cancelled
+    .where(and(inArray(enrollments.studentProfileId, upToViewed.map((e) => e.id)), heldRow, isNull(classOfferings.cancelledAt)))
     .orderBy(asc(courses.code))
   const levelOf = new Map(upToViewed.map((e) => [e.id, e.level]))
   // Dosen and jadwal as the Kelas Kuliah page shows them

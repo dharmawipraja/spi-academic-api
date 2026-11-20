@@ -4,14 +4,16 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
+import { usualTermDates } from '../src/modules/terms/service.ts'
 import { call, cookieFor } from './helpers.ts'
 
 const app = createApp()
+const body = (academicYear: number, kind: 'ganjil' | 'genap') => ({ academicYear, kind, ...usualTermDates(academicYear, kind) })
 
 test('activating a term switches the active one in one step', async () => {
   const cookie = await cookieFor(app)
-  const a = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()
-  const b = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'genap' } })).json()
+  const a = await (await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'ganjil') })).json()
+  const b = await (await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'genap') })).json()
   expect(a.name).toBe('Ganjil 2026/2027')
   await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
   await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })
@@ -27,15 +29,15 @@ test('the database refuses a second active term', async () => {
 
 test('a term is unique per year and kind, and the active one cannot be deleted', async () => {
   const cookie = await cookieFor(app)
-  const t = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()
-  expect((await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()).error.code).toBe('TERM_EXISTS')
+  const t = await (await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'ganjil') })).json()
+  expect((await (await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'ganjil') })).json()).error.code).toBe('TERM_EXISTS')
   await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })
   expect((await (await call(app, 'DELETE', `/api/terms/${t.id}`, { cookie })).json()).error.code).toBe('TERM_ACTIVE')
 })
 
 test('the active term can be switched off, leaving none active, and then deleted', async () => {
   const cookie = await cookieFor(app)
-  const t = await (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).json()
+  const t = await (await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'ganjil') })).json()
   await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })
   const res = await call(app, 'POST', `/api/terms/${t.id}/deactivate`, { cookie })
   expect(res.status).toBe(200)
@@ -49,17 +51,34 @@ test('the active term can be switched off, leaving none active, and then deleted
 
 test('two simultaneous activations leave exactly one active term and no 500', async () => {
   const cookie = await cookieFor(app)
-  const [a, b, c] = await Promise.all([2026, 2027, 2028].map(async (academicYear) => (await call(app, 'POST', '/api/terms', { cookie, json: { academicYear, kind: 'ganjil' } })).json()))
+  const [a, b, c] = await Promise.all([2026, 2027, 2028].map(async (academicYear) => (await call(app, 'POST', '/api/terms', { cookie, json: body(academicYear, 'ganjil') })).json()))
   await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
   const res = await Promise.all([b, c].map((t) => call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })))
-  expect(res.map((r) => r.status)).toEqual([200, 200])
-  expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(1)
+  // Whichever came second: 2028 after 2027 is fine; 2027 after 2028 is going back in time (TERM_OLDER). Never a 500
+  expect(res[1].status).toBe(200)
+  expect([200, 409]).toContain(res[0].status)
+  expect((await db.select().from(terms).where(eq(terms.isActive, true))).map((t) => t.id)).toEqual([c.id])
+})
+
+test('a term needs its dates in order, and activating one closes every earlier term for good', async () => {
+  const cookie = await cookieFor(app)
+  const bad = await call(app, 'POST', '/api/terms', { cookie, json: { ...body(2026, 'ganjil'), endsOn: '2026-07-31' } })
+  expect([bad.status, (await bad.json()).error.code]).toEqual([400, 'TERM_DATES'])
+  expect((await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil' } })).status).toBe(422)
+  const [a, b] = await Promise.all([body(2026, 'ganjil'), body(2026, 'genap')].map(async (json) => (await call(app, 'POST', '/api/terms', { cookie, json })).json()))
+  expect(a).toMatchObject({ startsOn: '2026-08-01', endsOn: '2027-01-31', closed: false })
+  await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })
+  const list = (await (await call(app, 'GET', '/api/terms', { cookie })).json()).items
+  expect(list.map((t: { name: string; isActive: boolean; closed: boolean }) => [t.name, t.isActive, t.closed])).toEqual([['Genap 2026/2027', true, false], ['Ganjil 2026/2027', false, true]])
+  const again = await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  expect([again.status, (await again.json()).error.code]).toEqual([409, 'TERM_CLOSED'])
 })
 
 test('only Staf Akademik manages terms', async () => {
   const cookie = await cookieFor(app, 'pimpinan')
   const [t] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil' }).returning()
-  expect((await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2027, kind: 'ganjil' } })).status).toBe(403)
+  expect((await call(app, 'POST', '/api/terms', { cookie, json: body(2027, 'ganjil') })).status).toBe(403)
   expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(403)
   expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(0)
   await db.update(terms).set({ isActive: true }).where(eq(terms.id, t.id))

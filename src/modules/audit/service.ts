@@ -48,6 +48,8 @@ export type AuditAction =
   | 'class_offering.lecturers_changed'
   | 'class_offering.schedule_changed'
   | 'class_offering.deleted'
+  | 'class_offering.cancelled'
+  | 'class_offering.restored'
   | 'enrollment.created'
   | 'enrollment.deleted'
   | 'graduation.round_created'

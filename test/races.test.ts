@@ -151,7 +151,8 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
       call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: two, json: { cohortId: b.id } }),
     ])
     expect([gen.status, move.status], `${await gen.clone().text()} ${await move.clone().text()}`).toEqual([200, 200])
-    expect(await count(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.cohort_id = ${a.id}`)).toBe(0)
+    // Rows the move left stay, marked moved; none is still held
+    expect(await count(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.cohort_id = ${a.id} and (e.left_reason is null or e.left_reason = 'status')`)).toBe(0)
   }
 }, TIMEOUT)
 
@@ -160,15 +161,16 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
 test(`Buat kelas kuliah during Aktifkan semester never answers "Belum ada semester aktif" (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
-  const now = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
-  const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
-  const later = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  // Time only moves forward, so each round activates a newer term; the run is for one after all of them
+  const later = await makeTerm({ academicYear: 2099, kind: 'ganjil' })
   await makePackage({ semester: 1, courseIds: [(await makeCourse('MK101')).id] })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   for (let i = 0; i < N; i++) {
+    const next = await makeTerm({ academicYear: 2027 + i, kind: 'ganjil' })
     const [gen, act] = await Promise.all([
       call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: later.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } }),
-      call(app, 'POST', `/api/terms/${i % 2 ? now.id : next.id}/activate`, { cookie: two }),
+      call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: two }),
     ])
     expect([gen.status, act.status], await gen.clone().text()).toEqual([200, 200])
   }

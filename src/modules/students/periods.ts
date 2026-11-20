@@ -12,6 +12,7 @@ import { CURRENT_STATUSES, currentPeriods, statusPeriods, studentProfiles } from
 import type { StudentStatus } from './schema.ts'
 import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries } from './service.ts'
 import type { StudentSummary } from './service.ts'
+import { followStatus } from './classes.ts'
 
 // The view lives in schema.ts, where drizzle-kit sees it
 export { currentPeriods }
@@ -79,6 +80,7 @@ export async function addStep(tx: DbOrTx, profileId: string, p: { status: Studen
   const [row] = await tx.insert(statusPeriods)
     .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId })
     .returning(columns)
+  await followStatus(tx, profileId, cur.status, p.status)
   return row
 }
 
@@ -106,6 +108,7 @@ export async function removeLatestPeriod(tx: DbOrTx, profileId: string): Promise
   if (!current) throw new Error(`entry ${profileId} has only one status period`)
   await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id))
   await tx.update(statusPeriods).set({ current: true }).where(eq(statusPeriods.id, current.id))
+  await followStatus(tx, profileId, removed.status, current.status)
   return { removed, current }
 }
 

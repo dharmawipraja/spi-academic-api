@@ -18,11 +18,12 @@ import { cohortMemberships, currentPeriods, studentProfiles, studentStatusEnum, 
 import { currentPeriod } from '../students/periods.ts'
 import { notInHouseMessage } from '../students/service.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { Term, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
+import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
+import { heldRow } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 
-// Phase 5 adds 'ojt'
+// Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
 export const STUDYING_STATUSES: StudentStatus[] = ['in_house']
 
 const CohortRef = z.object({ id: z.string(), name: z.string() })
@@ -31,13 +32,16 @@ export const ClassPlanRow = z.object({
   cohort: CohortRef,
   level: z.enum(['d1', 'd2', 'd3']),
   activeStudents: z.number().int(),
+  // Members away at a tempat magang: a kelas whose members are all on magang gets no classes this term
+  trainingStudents: z.number().int(),
+  // The kelas's semester before this term: its classes' in the latest earlier term, else the starting one set on the kelas
   currentSemester: z.number().int(),
   proposedSemester: z.number().int(),
   maxSemester: z.number().int(),
   generated: z.boolean(),
   packageCourses: z.number().int(),
-  // Classes the kelas already has this term. Fewer than packageCourses on a generated kelas means a run would make the
-  // rest again, a class staff deleted included
+  // Classes the kelas already has this term, cancelled ones included (a run never makes those again). Fewer than
+  // packageCourses on a generated kelas means the paket gained a course since
   existingClasses: z.number().int(),
 }).openapi('ClassPlanRow')
 
@@ -58,12 +62,14 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   const [term] = await db.select().from(terms).where(eq(terms.id, termId))
   if (!term) throw termNotFound()
 
-  const studying = await db
-    .select({ cohortId: cohortMemberships.cohortId, n: count() })
+  const members = await db
+    .select({ cohortId: cohortMemberships.cohortId, status: currentPeriods.status, n: count() })
     .from(cohortMemberships)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
-    .where(and(isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, STUDYING_STATUSES)))
-    .groupBy(cohortMemberships.cohortId)
+    .where(and(isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, [...STUDYING_STATUSES, 'training'])))
+    .groupBy(cohortMemberships.cohortId, currentPeriods.status)
+  const studying = members.filter((m) => m.status !== 'training')
+  const training = new Map(members.filter((m) => m.status === 'training').map((m) => [m.cohortId, m.n]))
   // ganjil comes before genap within a year
   const history = await db
     .select({ cohortId: classOfferings.cohortId, semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
@@ -81,7 +87,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   }
   const students = new Map(studying.map((r) => [r.cohortId, r.n]))
 
-  const ids = [...new Set([...students.keys(), ...here.keys()])]
+  const ids = [...new Set([...students.keys(), ...here.keys(), ...training.keys()])]
   if (!ids.length) return { term: termView(term), items: [] }
   const rows = await db
     .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, currentSemester: cohorts.currentSemester })
@@ -104,7 +110,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         cohort: { id: r.id, name: cohortName({ ...r, jurusanCode: r.jurusanCode }) },
         level: r.level,
         activeStudents: students.get(r.id) ?? 0,
-        currentSemester: r.currentSemester,
+        trainingStudents: training.get(r.id) ?? 0,
+        currentSemester: before.get(r.id)?.semester ?? r.currentSemester,
         proposedSemester,
         maxSemester: LEVEL_SEMESTERS[r.level],
         generated: stored !== undefined,
@@ -119,11 +126,11 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
   return db.transaction(async (tx) => {
     const [thisTerm] = await tx.select().from(terms).where(eq(terms.id, input.termId)).for('share')
     if (!thisTerm) throw termNotFound()
-    // A term that is already over is history: a run there may make missing classes, but takes nobody new into old ones.
-    // Only the active term says which are over, so a run waits for one; the share lock holds it until this run ends.
+    // A closed term is history. A run waits for an active term, which says which classes a kelas move or a status change
+    // reaches; the share lock holds it until this run ends.
+    await assertTermOpen(tx, input.termId)
     const active = await lockActiveTerm(tx)
     if (!active) throw noActiveTerm('Belum ada semester aktif. Aktifkan semester dulu di halaman Semester, lalu buat kelas kuliah.')
-    const pastTerm = termRank(thisTerm) < termRank(active)
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
@@ -156,44 +163,52 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .where(eq(classOfferings.cohortId, cohortId))
       const storedHere = history.find((h) => h.termId === input.termId)?.semester
       if (storedHere !== undefined && semester !== storedHere) {
-        skip(`Kelas kuliah semester ini sudah dibuat untuk semester ${storedHere}. Hapus dulu untuk mengganti semester.`)
-        continue
+        // Another semester number only once every class of that run is cancelled: those go, with the rows they had
+        const live = await tx.select({ id: classOfferings.id }).from(classOfferings)
+          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId), isNull(classOfferings.cancelledAt))).limit(1)
+        if (live.length) {
+          skip(`Kelas kuliah kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
+          continue
+        }
+        await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))
       }
-      const thisRank = termRank(thisTerm)
 
       const created = await tx
         .insert(classOfferings)
         .values(pkgCourses.map((p) => ({ termId: input.termId, cohortId, courseId: p.courseId, semester })))
         .onConflictDoNothing()
         .returning({ id: classOfferings.id })
-      // Every member goes into the offerings made in this run. The cohort's older offerings only take members who hold none
-      // of them yet (new in the kelas, or back from Cuti): a re-run must not put back a student staff took out of one class
-      // by hand. A student who changes kelas is moved between the classes at that moment, so needs nothing here. In a past
-      // term the older offerings take nobody.
-      // The insert-select relies on the enrollments column list and defaults; revisit it when the table changes.
+      // Every member goes into the offerings made in this run. The cohort's older offerings only take members who have no
+      // row in any of them yet: a re-run must not put back a student taken out by hand. Kelas moves and status changes
+      // keep rows in step themselves (students/classes.ts). Cancelled classes take nobody.
+      // The insert-select names every enrollments column in table order (drizzle requires it); revisit it when the table changes.
       // The first notExists skips students already holding the course in this term (any kelas), which also keeps re-runs idempotent.
       const held = alias(classOfferings, 'held')
       const ofKelas = alias(classOfferings, 'of_kelas')
       const madeNow = created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined
-      const enrolled = pastTerm && !madeNow ? [] : await tx
+      const enrolled = await tx
         .insert(enrollments)
         .select(
           tx
-            .select({ id: sql<string>`gen_random_uuid()`.as('id'), studentProfileId: studentProfiles.id, offeringId: classOfferings.id, createdAt: sql<Date>`now()`.as('created_at') })
+            .select({
+              id: sql<string>`gen_random_uuid()`.as('id'), studentProfileId: studentProfiles.id, offeringId: classOfferings.id,
+              termId: classOfferings.termId, courseId: classOfferings.courseId, source: sql<'generated'>`'generated'::enrollment_source`.as('source'),
+              leftAt: sql<null>`null::timestamptz`.as('left_at'), leftReason: sql<null>`null::enrollment_left`.as('left_reason'), createdAt: sql<Date>`now()`.as('created_at'),
+            })
             .from(studentProfiles)
             .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), eq(cohortMemberships.cohortId, cohortId), isNull(cohortMemberships.endedAt)))
             .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-            .innerJoin(classOfferings, and(eq(classOfferings.termId, input.termId), eq(classOfferings.cohortId, cohortId)))
+            .innerJoin(classOfferings, and(eq(classOfferings.termId, input.termId), eq(classOfferings.cohortId, cohortId), isNull(classOfferings.cancelledAt)))
             .where(and(
               inArray(currentPeriods.status, STUDYING_STATUSES),
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
-                  .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
+                  .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId), heldRow)),
               ),
               or(
                 madeNow,
-                pastTerm ? undefined : notExists(
+                notExists(
                   tx.select({ one: sql`1` }).from(enrollments)
                     .innerJoin(ofKelas, eq(ofKelas.id, enrollments.offeringId))
                     .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(ofKelas.termId, input.termId), eq(ofKelas.cohortId, cohortId))),
@@ -203,8 +218,6 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         )
         .onConflictDoNothing()
         .returning({ id: enrollments.id })
-      // A past term must not move the cohort backwards
-      if (semester !== c.currentSemester && !history.some((h) => termRank(h) > thisRank)) await tx.update(cohorts).set({ currentSemester: semester, updatedAt: new Date() }).where(eq(cohorts.id, cohortId))
       items.push({ ...result, offeringsCreated: created.length, enrollmentsCreated: enrolled.length, skipped: null })
     }
     await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items }, ip: actor.ip }, tx)
@@ -230,7 +243,11 @@ export const ClassOffering = z.object({
   course: z.object({ id: z.string(), code: z.string(), name: z.string(), sks: z.number().int() }),
   lecturers: z.array(z.object({ id: z.string(), name: z.string() })),
   slots: z.array(ScheduleSlot),
+  // Students still in the class; one who left In house this term stays on its list, marked, but isn't counted
   studentCount: z.number().int(),
+  cancelled: z.boolean(),
+  // The term is over: nothing about the class can change
+  termClosed: z.boolean(),
 }).openapi('ClassOffering')
 export type ClassOffering = z.infer<typeof ClassOffering>
 
@@ -242,6 +259,8 @@ export const ClassOfferingDetail = ClassOffering.extend({
     name: z.string(),
     cohortName: z.string().nullable(),
     status: z.enum(studentStatusEnum.enumValues),
+    // Left In house during this term (magang, Cuti, Keluar): kept on the list, marked, with `status` saying why
+    left: z.boolean(),
   })),
 }).openapi('ClassOfferingDetail')
 export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
@@ -257,9 +276,10 @@ type Db = Pick<typeof db, 'select'>
 export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { limit: number; offset: number }): Promise<ClassOffering[]> {
   const query = tx
     .select({
-      id: classOfferings.id, semester: classOfferings.semester, term: terms,
+      id: classOfferings.id, semester: classOfferings.semester, term: terms, cancelledAt: classOfferings.cancelledAt,
       cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label,
-      courseId: courses.id, code: courses.code, courseName: courses.name, sks: courses.sks,
+      // The SKS the class was made with (filled by a trigger), so a later edit of the course leaves it
+      courseId: courses.id, code: courses.code, courseName: courses.name, sks: sql<number>`coalesce(${classOfferings.sks}, ${courses.sks})`.mapWith(Number),
     })
     .from(classOfferings)
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
@@ -274,9 +294,9 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
   const [lecturers, slots, counts] = await Promise.all([
     tx.select({ offeringId: offeringLecturers.offeringId, id: users.id, name: users.name }).from(offeringLecturers).innerJoin(users, eq(users.id, offeringLecturers.userId)).where(inArray(offeringLecturers.offeringId, ids)).orderBy(asc(users.name), asc(users.id)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, ids)).orderBy(asc(offeringSlots.day), asc(offeringSlots.startsAt), asc(offeringSlots.id)),
-    // Only students still In house count: one who left for magang, Cuti, Keluar or Lulus keeps the row but is no longer in the room
-    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, enrollments.studentProfileId))
-      .where(and(inArray(enrollments.offeringId, ids), inArray(currentPeriods.status, STUDYING_STATUSES))).groupBy(enrollments.offeringId),
+    // Rows still in the class: the count stays right for a past term after its students moved on
+    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments)
+      .where(and(inArray(enrollments.offeringId, ids), isNull(enrollments.leftAt))).groupBy(enrollments.offeringId),
   ])
   return rows.map((r) => ({
     id: r.id,
@@ -287,6 +307,8 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     lecturers: lecturers.filter((l) => l.offeringId === r.id).map((l) => ({ id: l.id, name: l.name })),
     slots: slots.filter((x) => x.offeringId === r.id).map((x) => ({ day: x.day, startsAt: hhmm(x.startsAt), endsAt: hhmm(x.endsAt), room: x.room })),
     studentCount: counts.find((c) => c.offeringId === r.id)?.n ?? 0,
+    cancelled: r.cancelledAt !== null,
+    termClosed: r.term.closedAt !== null,
   }))
 }
 
@@ -303,7 +325,7 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   const offering = await loadOffering(tx, id)
   if (!offering) return undefined
   const enrolled = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
@@ -312,12 +334,12 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .leftJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
-    .where(eq(enrollments.offeringId, id))
+    .where(and(eq(enrollments.offeringId, id), heldRow))
     .orderBy(asc(students.nim))
   return {
     ...offering,
     students: enrolled.map((s) => ({
-      enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status,
+      enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status, left: s.left === 'status',
       cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, label: s.label }),
     })),
   }
@@ -336,34 +358,46 @@ const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa s
 export async function enrollStudent(offeringId: string, studentProfileId: string, actor: Actor): Promise<ClassOfferingDetail> {
   try {
     return await db.transaction(async (tx) => {
-      const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
+      const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
       if (!offering) throw offeringNotFound()
+      await assertTermOpen(tx, offering.termId)
+      if (offering.cancelledAt) throw cancelled()
       // Locking the student serialises two adds for the same person
       const [student] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
       if (!student) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
       const { status } = await currentPeriod(tx, studentProfileId)
       if (!STUDYING_STATUSES.includes(status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', notInHouseMessage(status))
-      const held = await tx
-        .select({ offeringId: enrollments.offeringId })
+      const rows = await tx
+        .select({ id: enrollments.id, offeringId: enrollments.offeringId, leftReason: enrollments.leftReason })
         .from(enrollments)
-        .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
-        .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(classOfferings.termId, offering.termId), eq(classOfferings.courseId, offering.courseId)))))
-      if (held.some((h) => h.offeringId === offeringId)) throw alreadyEnrolled()
-      if (held.length) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
-      const [created] = await tx.insert(enrollments).values({ studentProfileId, offeringId }).returning({ id: enrollments.id })
+        .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(enrollments.termId, offering.termId), eq(enrollments.courseId, offering.courseId)))))
+      const own = rows.find((r) => r.offeringId === offeringId)
+      if (own?.leftReason === null || own?.leftReason === 'status') throw alreadyEnrolled()
+      if (rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+      // Taken out earlier (by hand, a kelas move or a cancel): the same row comes back, so its history stays in one place
+      const [created] = own
+        ? await tx.update(enrollments).set({ leftAt: null, leftReason: null, source: 'manual' }).where(eq(enrollments.id, own.id)).returning({ id: enrollments.id })
+        : await tx.insert(enrollments).values({ studentProfileId, offeringId, source: 'manual' }).returning({ id: enrollments.id })
       await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: created.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
       return (await loadDetail(tx, offeringId))!
     })
   } catch (err) {
-    throw pgError(err).code === '23505' && pgError(err).constraint === 'enrollments_student_offering_key' ? alreadyEnrolled() : err
+    const e = pgError(err)
+    if (e.code === '23505' && e.constraint === 'enrollments_student_offering_key') throw alreadyEnrolled()
+    if (e.code === '23505' && e.constraint === 'enrollments_one_course_per_term') throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+    throw err
   }
 }
 
 export async function removeEnrollment(offeringId: string, enrollmentId: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
+    const [offering] = await tx.select({ termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
+    if (!offering) throw offeringNotFound()
+    await assertTermOpen(tx, offering.termId)
+    // The row stays, marked: a re-run of Buat kelas kuliah and a kelas rejoin then know staff took the student out
     const [row] = await tx
-      .delete(enrollments)
-      .where(and(eq(enrollments.id, enrollmentId), eq(enrollments.offeringId, offeringId)))
+      .update(enrollments).set({ leftAt: sql`now()`, leftReason: 'removed' })
+      .where(and(eq(enrollments.id, enrollmentId), eq(enrollments.offeringId, offeringId), heldRow))
       .returning({ studentProfileId: enrollments.studentProfileId })
     if (!row) throw new AppError(404, 'ENROLLMENT_NOT_FOUND', 'Data KRS tidak ditemukan')
     await recordAudit({ actorId: actor.id, action: 'enrollment.deleted', entityType: 'enrollment', entityId: enrollmentId, before: { offeringId, studentProfileId: row.studentProfileId }, ip: actor.ip }, tx)
@@ -372,8 +406,9 @@ export async function removeEnrollment(offeringId: string, enrollmentId: string,
 
 export async function setLecturers(id: string, userIds: string[], actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
-    const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
+    await assertTermOpen(tx, locked.termId)
     if (userIds.length) {
       const ok = await tx
         .select({ id: users.id })
@@ -392,8 +427,9 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
 
 export async function setSlots(id: string, slots: ScheduleSlot[], actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
-    const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
+    await assertTermOpen(tx, locked.termId)
     const before = (await loadOffering(tx, id))!.slots
     await tx.delete(offeringSlots).where(eq(offeringSlots.offeringId, id))
     if (slots.length) await tx.insert(offeringSlots).values(slots.map((s) => ({ offeringId: id, ...s })))
@@ -402,13 +438,40 @@ export async function setSlots(id: string, slots: ScheduleSlot[], actor: Actor):
   })
 }
 
-export async function deleteOffering(id: string, actor: Actor): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [locked] = await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+const cancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Kelas kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
+
+/**
+ * Batalkan kelas kuliah: the class stays, so Buat kelas kuliah doesn't make it again, and leaves every list and KRS. Its
+ * students' rows are marked `cancelled`, so a course they then take in another class isn't counted twice.
+ */
+export async function cancelOffering(id: string, actor: Actor): Promise<ClassOffering> {
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
+    await assertTermOpen(tx, locked.termId)
+    if (locked.cancelledAt) return (await loadOffering(tx, id))!
     const before = (await loadDetail(tx, id))!
-    await tx.delete(classOfferings).where(eq(classOfferings.id, id))
-    await recordAudit({ actorId: actor.id, action: 'class_offering.deleted', entityType: 'class_offering', entityId: id, before, ip: actor.ip }, tx)
+    await tx.update(classOfferings).set({ cancelledAt: sql`now()`, updatedAt: new Date() }).where(eq(classOfferings.id, id))
+    await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'cancelled' }).where(and(eq(enrollments.offeringId, id), heldRow))
+    await recordAudit({ actorId: actor.id, action: 'class_offering.cancelled', entityType: 'class_offering', entityId: id, before, ip: actor.ip }, tx)
+    return (await loadOffering(tx, id))!
+  })
+}
+
+/** Pulihkan: the class is back, with the students it had when cancelled, except any who took the course elsewhere since */
+export async function restoreOffering(id: string, actor: Actor): Promise<ClassOffering> {
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    if (!locked) throw offeringNotFound()
+    await assertTermOpen(tx, locked.termId)
+    if (!locked.cancelledAt) return (await loadOffering(tx, id))!
+    await tx.update(classOfferings).set({ cancelledAt: null, updatedAt: new Date() }).where(eq(classOfferings.id, id))
+    const elsewhere = tx.select({ one: sql`1` }).from(sql`${enrollments} as other`)
+      .where(sql`other.student_profile_id = ${enrollments.studentProfileId} and other.term_id = ${locked.termId} and other.course_id = ${locked.courseId} and other.offering_id <> ${id} and (other.left_reason is null or other.left_reason = 'status')`)
+    const back = await tx.update(enrollments).set({ leftAt: null, leftReason: null })
+      .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere))).returning({ id: enrollments.id })
+    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length }, ip: actor.ip }, tx)
+    return (await loadOffering(tx, id))!
   })
 }
 

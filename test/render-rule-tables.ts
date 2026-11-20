@@ -10,7 +10,7 @@ const SECTION: Record<Action['do'], string> = {
   status: 'Status perkuliahan', sejak: 'Status perkuliahan', perbaiki_status: 'Status perkuliahan', mulai_magang: 'Magang', kembali_magang: 'Magang', pindah_tempat: 'Magang', ganti_pembimbing: 'Magang', pindah_by_dosen: 'Magang', urungkan_magang: 'Magang', perbaiki_magang: 'Magang', upload: 'Lulus (syarat lulus: laporan akhir)', luluskan: 'Lulus (syarat lulus: laporan akhir)', urungkan_laporan: 'Urungkan unggah laporan dan Urungkan lulus', urungkan_lulus: 'Urungkan unggah laporan dan Urungkan lulus',
   wisuda: 'Status wisuda', urungkan_wisuda: 'Status wisuda', alumni: 'Status alumni',
   buka_gelombang: 'Buka dan tutup gelombang', ubah_gelombang: 'Buka dan tutup gelombang', tutup: 'Buka dan tutup gelombang', hapus_gelombang: 'Buka dan tutup gelombang', koreksi: 'Koreksi kehadiran',
-  lanjut_program: 'Program', batalkan_lanjut: 'Program', ubah_program: 'Program', pindah_kelas: 'Kelas dan kelas kuliah', buat_kelas_kuliah: 'Kelas dan kelas kuliah', kelas_classes: 'Kelas dan kelas kuliah',
+  lanjut_program: 'Program', batalkan_lanjut: 'Program', ubah_program: 'Program', pindah_kelas: 'Kelas dan kelas kuliah', buat_kelas_kuliah: 'Kelas dan kelas kuliah',
 }
 const ROLE: Record<string, string> = { admin_sistem: 'Admin Sistem', staf_akademik: 'Staf Akademik', dosen: 'Dosen', pimpinan: 'Pimpinan', mahasiswa: 'Mahasiswa', calon_mahasiswa: 'Calon mahasiswa' }
 const cell = (s: string) => s.replace(/\|/g, '/')

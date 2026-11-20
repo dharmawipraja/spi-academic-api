@@ -1,4 +1,4 @@
-import { count, desc, eq } from 'drizzle-orm'
+import { and, count, desc, eq, isNull } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -6,13 +6,19 @@ import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { syncActiveTerm } from '../students/classes.ts'
 import { terms } from './schema.ts'
 
 // Which semesters are over is read from the active one, so what depends on it waits while none is active
 export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TERM', message)
 
 export const Term = z
-  .object({ id: z.string(), academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), name: z.string(), isActive: z.boolean() })
+  .object({
+    id: z.string(), academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), name: z.string(), isActive: z.boolean(),
+    startsOn: z.string().nullable(), endsOn: z.string().nullable(),
+    // Closed: a later semester has been activated, so this one's classes and rosters are history and can't change
+    closed: z.boolean(),
+  })
   .openapi('Term')
 export type Term = z.infer<typeof Term>
 
@@ -28,6 +34,11 @@ export async function lockActiveTerm(tx: DbOrTx): Promise<typeof terms.$inferSel
   return active ?? (await read())[0]
 }
 
+/** The usual days of a term, which the Semester form suggests: Ganjil August to January, Genap February to July */
+export const usualTermDates = (academicYear: number, kind: 'ganjil' | 'genap') => kind === 'ganjil'
+  ? { startsOn: `${academicYear}-08-01`, endsOn: `${academicYear + 1}-01-31` }
+  : { startsOn: `${academicYear + 1}-02-01`, endsOn: `${academicYear + 1}-07-31` }
+
 // Terms in time order: ganjil comes before genap of the same academic year
 export const termRank = (t: { academicYear: number; kind: string }): number => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
 
@@ -37,7 +48,18 @@ export const termView = (r: typeof terms.$inferSelect): Term => ({
   kind: r.kind,
   name: `${r.kind === 'ganjil' ? 'Ganjil' : 'Genap'} ${r.academicYear}/${r.academicYear + 1}`,
   isActive: r.isActive,
+  startsOn: r.startsOn,
+  endsOn: r.endsOn,
+  closed: r.closedAt !== null,
 })
+
+const nameOf = (r: { academicYear: number; kind: string }) => termView({ ...r, kind: r.kind as 'ganjil' | 'genap' } as typeof terms.$inferSelect).name
+
+/** Refuses a change to the classes of a closed semester (the owner, 2026-11-20: no corrections to past rosters for now) */
+export async function assertTermOpen(tx: DbOrTx, termId: string): Promise<void> {
+  const [t] = await tx.select({ academicYear: terms.academicYear, kind: terms.kind, closedAt: terms.closedAt }).from(terms).where(eq(terms.id, termId))
+  if (t?.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${nameOf(t)} sudah lewat, jadi kelas kuliah dan pesertanya tidak bisa diubah lagi.`)
+}
 
 // Year descending, then genap before ganjil (enum order is ganjil, genap)
 export async function listTerms(q: { page: number; pageSize: number }) {
@@ -46,7 +68,8 @@ export async function listTerms(q: { page: number; pageSize: number }) {
   return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
 
-export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap' }, actor: Actor): Promise<Term> {
+export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap'; startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
+  if (input.endsOn <= input.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
   try {
     return await db.transaction(async (tx) => {
       const [row] = await tx.insert(terms).values(input).returning()
@@ -60,13 +83,24 @@ export async function createTerm(input: { academicYear: number; kind: 'ganjil' |
 
 export async function activateTerm(id: string, actor: Actor): Promise<Term> {
   return db.transaction(async (tx) => {
-    const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    // Every term locked, in one order: the closed marks below read and write them all
+    const all = await tx.select().from(terms).orderBy(terms.id).for('update')
+    const target = all.find((t) => t.id === id)
     if (!target) throw notFound()
-    // Lock the active row so a concurrent activation finishes first and our UPDATE sees its result
-    const [active] = await tx.select({ id: terms.id }).from(terms).where(eq(terms.isActive, true)).for('update')
+    const active = all.find((t) => t.isActive)
+    if (target.isActive) return termView(target)
+    // Time only moves forward: a term older than the active one or one already closed is history (closed first, it names the reason)
+    if (target.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${termView(target).name} sudah lewat dan tidak bisa diaktifkan lagi.`)
+    if (all.some((t) => (t.isActive || t.closedAt) && termRank(t) > termRank(target))) {
+      throw new AppError(409, 'TERM_OLDER', `Semester ${termView(target).name} lebih lama dari semester yang sudah berjalan, jadi tidak bisa diaktifkan.`)
+    }
     // Deactivate first: terms_one_active is checked per statement
     await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.isActive, true))
+    // Every earlier term is now history
+    const earlier = all.filter((t) => termRank(t) < termRank(target) && !t.closedAt).map((t) => t.id)
+    for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
     const [row] = await tx.update(terms).set({ isActive: true, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    await syncActiveTerm(tx)
     await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id }, ip: actor.ip }, tx)
     return termView(row)
   })

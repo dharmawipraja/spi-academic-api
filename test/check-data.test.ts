@@ -18,7 +18,7 @@ test('on clean data every rule passes, and the class rule is skipped, not passed
   expect(exitCode).toBe(0)
   expect(report).not.toHaveBeenCalled()
   expect(results).toHaveLength(RULES.length)
-  expect(results.filter((r) => r.status !== 'pass').map((r) => [r.name, r.status])).toEqual([[RULES.find((r) => r.needsActiveTerm)!.name, 'skipped']])
+  expect(results.filter((r) => r.status !== 'pass').map((r) => [r.name, r.status])).toEqual(RULES.filter((r) => r.needsActiveTerm).map((r) => [r.name, 'skipped']))
   await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   expect((await runCheck(db, report)).results.every((r) => r.status === 'pass')).toBe(true)
 })
@@ -300,15 +300,26 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     await ownerDb.execute(sql`update cohort_memberships set ended_at = now() where student_profile_id = ${s.profileId}`)
     await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${b.id})`)
   }],
-  ['one course twice in a term', 'two classes of one course in one term for one student', async () => {
+  ['a Cuti student still in a class of this term', 'a student in a class of the term under way, or a later one, who is not In house', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+    const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+    const s = await makeStudent({ nim: '26FBS1001', cohortId: k.id, status: 'cuti' })
+    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
+  }],
+  ['an In house member left out of the kelas classes', 'an In house kelas member with no row in any of the kelas\'s classes this term', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+    const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+    await makeStudent({ nim: '26FBS1001', cohortId: k.id })
+    await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1)`)
+  }],
+  ['a switched-off dosen still teaching', 'a class of a term that is not over taught by someone who is not an active dosen', async () => {
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
-    const course = await makeCourse('MK101')
-    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
-    for (const label of ['A', 'B']) {
-      const k = await makeCohort({ intakeYear: 2026, label })
-      const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[]
-      await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
-    }
+    const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    const d = await makeDosen()
+    await ownerDb.execute(sql`insert into offering_lecturers (offering_id, user_id) values (${o.id}, ${d.id})`)
+    await ownerDb.execute(sql`update users set is_active = false where id = ${d.id}`)
   }],
   ['in a kelas of another program', 'a student in two kelas at once, or in a kelas of another program', async () => {
     const hk = await makeCohort({ jurusan: 'HK', level: 'd1', intakeYear: 2026, label: 'A' })
@@ -336,6 +347,16 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
 ]
 // [what breaks, the rule, the constraint that refuses it, the statement]
 const HELD: [string, string, string, () => Promise<unknown>][] = [
+  ['one course twice in a term', 'two classes of one course in one term for one student', 'enrollments_one_course_per_term', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+    const course = await makeCourse('MK101')
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    for (const label of ['A', 'B']) {
+      const k = await makeCohort({ intakeYear: 2026, label })
+      const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[]
+      await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
+    }
+  }],
   ['a laporan on a magang that did not end Kembali', 'a laporan akhir on a magang that did not end Kembali', 'magang_laporan_kembali', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
     return ownerDb.execute(sql`update magang set laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = '2026-10-05', laporan_received_at = '2026-10-05T03:00:00Z' where student_profile_id = ${s.profileId}`)
