@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
-import { call, cookieFor } from './helpers.ts'
+import { call, cookieFor, makeTerm } from './helpers.ts'
 
 const app = createApp()
 const body = (academicYear: number, kind: 'ganjil' | 'genap') => ({ academicYear, kind, ...usualTermDates(academicYear, kind) })
@@ -84,4 +84,30 @@ test('only Staf Akademik manages terms', async () => {
   await db.update(terms).set({ isActive: true }).where(eq(terms.id, t.id))
   expect((await call(app, 'POST', `/api/terms/${t.id}/deactivate`, { cookie })).status).toBe(403)
   expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(1)
+})
+
+test('Ubah tanggal changes an open term and audits it', async () => {
+  const cookie = await cookieFor(app)
+  const t = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const res = await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: '2027-02-03', endsOn: '2027-07-30' } })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ id: t.id, startsOn: '2027-02-03', endsOn: '2027-07-30' })
+  const audits = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.dates_changed'))
+  expect(audits.length).toBe(1)
+  expect(audits[0].entityId).toBe(t.id)
+})
+
+test('Ubah tanggal is refused on a closed term and for dates in the wrong order', async () => {
+  const cookie = await cookieFor(app)
+  const dates = { startsOn: '2027-02-03', endsOn: '2027-07-30' }
+  const closed = await makeTerm({ closed: true })
+  const res = await call(app, 'PATCH', `/api/terms/${closed.id}`, { cookie, json: dates })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error.code).toBe('TERM_CLOSED')
+  const open = await makeTerm({ academicYear: 2028 })
+  const bad = await call(app, 'PATCH', `/api/terms/${open.id}`, { cookie, json: { startsOn: '2027-07-30', endsOn: '2027-02-03' } })
+  expect(bad.status).toBe(400)
+  expect((await bad.json()).error.code).toBe('TERM_DATES')
+  expect((await call(app, 'PATCH', '/api/terms/00000000-0000-4000-8000-000000000000', { cookie, json: dates })).status).toBe(404)
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.dates_changed'))).toHaveLength(0)
 })

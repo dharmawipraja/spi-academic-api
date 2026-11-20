@@ -44,6 +44,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/terms', label: 'Tambah semester', roles: STAF, source: 'D5' },
   { op: 'POST /api/terms/{id}/activate', label: 'Aktifkan semester', roles: STAF, source: 'D5' },
   { op: 'POST /api/terms/{id}/deactivate', label: 'Nonaktifkan semester', roles: STAF, source: 'D5' },
+  { op: 'PATCH /api/terms/{id}', label: 'Ubah tanggal semester', roles: STAF, source: 'Siapkan semester' },
   { op: 'DELETE /api/terms/{id}', label: 'Hapus semester', roles: STAF, source: 'D5' },
   { op: 'POST /api/class-offerings/generate', label: 'Buat kelas kuliah', roles: STAF, source: 'D5' },
   { op: 'POST /api/class-offerings/{id}/cancel', label: 'Batalkan kelas kuliah', roles: STAF, source: 'D5' },

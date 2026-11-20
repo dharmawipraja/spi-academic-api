@@ -83,6 +83,18 @@ export async function createTerm(input: { academicYear: number; kind: 'ganjil' |
   }
 }
 
+export async function updateTermDates(id: string, input: { startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    if (!row) throw notFound()
+    await assertTermOpen(tx, id)
+    if (input.endsOn <= input.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
+    const [updated] = await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    await recordAudit({ actorId: actor.id, action: 'term.dates_changed', entityType: 'term', entityId: id, before: { startsOn: row.startsOn, endsOn: row.endsOn }, after: input, ip: actor.ip }, tx)
+    return termView(updated)
+  })
+}
+
 export async function activateTerm(id: string, actor: Actor): Promise<Term> {
   return db.transaction(async (tx) => {
     // First the class-rows lock, exclusive, so no status change or kelas move reads the active term mid-switch; then
