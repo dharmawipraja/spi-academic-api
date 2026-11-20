@@ -144,7 +144,7 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
     .orderBy(asc(courses.code))
   if (teaching.length) {
     const classes = teaching.map((t) => `${t.code} ${t.name} (${cohortName({ jurusanCode: t.jurusanCode, level: t.level, intakeYear: t.intakeYear, label: t.label })})`)
-    throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} mata kuliah ini. Ganti dosennya dulu di langkah Pilih dosen atau di halaman kelasnya: ${classes.join(', ')}.`, { classes })
+    throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} mata kuliah ini dulu: ${classes.join(', ')}.`, { classes })
   }
 }
 

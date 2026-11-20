@@ -31,7 +31,11 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
   const off = await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })
   expect(off.status).toBe(409)
   const body = (await off.json()).error
-  expect(body).toMatchObject({ code: 'STILL_TEACHING', details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2026 A)'] } })
+  expect(body).toMatchObject({
+    code: 'STILL_TEACHING',
+    message: 'Minta Staf Akademik mengganti dosen pengampu 1 mata kuliah ini dulu: MK101 Mata Kuliah MK101 (FBS D2 2026 A).',
+    details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2026 A)'] },
+  })
   expect(await code(await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }))).toEqual([409, 'STILL_TEACHING'])
   // Replaced on the class: now it goes through
   await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [] } })
