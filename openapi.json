@@ -4056,11 +4056,29 @@
                     "name"
                   ]
                 },
-                "kelas": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                "lecturers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ]
+                  }
+                },
+                "slots": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduleSlot"
+                  }
                 }
               },
               "required": [
@@ -4069,7 +4087,8 @@
                 "level",
                 "term",
                 "course",
-                "kelas"
+                "lecturers",
+                "slots"
               ]
             }
           },

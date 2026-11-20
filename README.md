@@ -34,6 +34,7 @@ The API logs in to Postgres as `academic_app` (`DATABASE_URL`). That role can re
 ```bash
 pnpm seed:demo            # about 140 made-up students and 5 dosen on @demo.local emails, plus 10 partners (mitra)
 pnpm seed:demo --reset    # remove them again
+pnpm seed:kelas           # after seed:demo: courses, curriculum, this semester (made active) and its kelas kuliah with dosen and a clash-free weekly schedule
 ```
 
 It refuses to run with `NODE_ENV=production` or when the database already holds real students. Demo students share one random password that never gets printed, so to log in as one, reset their password from the Pengguna page.
@@ -50,6 +51,7 @@ It refuses to run with `NODE_ENV=production` or when the database already holds 
 | `pnpm db:migrate` | Apply migrations, set up the `academic_app` role, and seed reference data |
 | `pnpm seed:admin` | Create an Admin Sistem account |
 | `pnpm seed:demo` | Fill the dev database with demo students, dosen and partners (`--reset` removes them) |
+| `pnpm seed:kelas` | Add demo courses, curriculum, the current semester and its scheduled kelas kuliah (run after `seed:demo`) |
 | `pnpm openapi:export` | Write `openapi.json` |
 
 A task is done when `pnpm test` and `pnpm typecheck` both pass.

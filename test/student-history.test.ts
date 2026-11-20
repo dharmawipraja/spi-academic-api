@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, jurusanId, lanjutBody, makeCohort, makeCourse, makeStudent, makeTerm } from './helpers.ts'
+import { classOfferings, enrollments, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
+import { call, cookieFor, jurusanId, lanjutBody, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
 
@@ -20,12 +20,17 @@ test('history lists every program, and classes only up to the entry viewed', asy
   const [o1] = await db.insert(classOfferings).values({ termId: t1.id, cohortId: kelasD1.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
   const [o2] = await db.insert(classOfferings).values({ termId: t2.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
   await db.insert(enrollments).values([{ studentProfileId: s.profileId, offeringId: o1.id }, { studentProfileId: d2.id, offeringId: o2.id }])
+  const dosen = await makeDosen({ name: 'I Ketut Wirata' })
+  await db.insert(offeringLecturers).values({ offeringId: o2.id, userId: dosen.id })
+  await db.insert(offeringSlots).values({ offeringId: o2.id, day: 2, startsAt: '08:00', endsAt: '12:00', room: 'Main Kitchen' })
 
   const onD2 = await (await history(d2.id)).json()
   expect(onD2.programs.map((p: { level: string }) => p.level)).toEqual(['d1', 'd2'])
   expect(onD2.classes.map((c: { level: string; course: { code: string } }) => [c.level, c.course.code])).toEqual([['d2', 'MK201'], ['d1', 'MK101']])
   expect(onD2.classes[0].term).toEqual({ academicYear: 2027, kind: 'ganjil' })
-  expect(onD2.classes[0].kelas).toBe('FBS D2 2027 A')
+  // Dosen and jadwal of the class, as the Kelas Kuliah page shows them
+  expect(onD2.classes[0]).toMatchObject({ lecturers: [{ id: dosen.id, name: 'I Ketut Wirata' }], slots: [{ day: 2, startsAt: '08:00', endsAt: '12:00', room: 'Main Kitchen' }] })
+  expect(onD2.classes[1]).toMatchObject({ lecturers: [], slots: [] })
 
   // Viewing D1: both programs still listed, but D2's class is not
   const onD1 = await (await history(s.profileId)).json()

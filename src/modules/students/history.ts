@@ -4,14 +4,13 @@ import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
-import { cohorts } from '../cohorts/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { magang, magangEndEnum, magangPlaces } from '../magang/schema.ts'
 import { undoStepOf } from '../magang/service.ts'
 import { MagangUndoStep } from '../magang/state.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { ClassOffering, offeringViews } from '../offerings/service.ts'
 import { partners } from '../partners/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { fixRefusal } from './periods.ts'
@@ -39,7 +38,8 @@ export const StudentHistory = z.object({
     level: Level,
     term: z.object({ academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']) }),
     course: z.object({ code: z.string(), name: z.string() }),
-    kelas: z.string().nullable(),
+    lecturers: ClassOffering.shape.lecturers,
+    slots: ClassOffering.shape.slots,
   })),
   // This entry's magang, newest first; Mulai is the first place's day. Each place oldest first, from the day it began
   // (null only on an imported magang's first place) to the next place's day or the magang's end (Kembali or Berhenti)
@@ -85,21 +85,20 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
 
   const rows = await db
     .select({
-      enrollmentId: enrollments.id, profileId: enrollments.studentProfileId, term: { academicYear: terms.academicYear, kind: terms.kind }, course: { code: courses.code, name: courses.name },
-      cohort: { level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, jurusanCode: jurusan.code },
+      enrollmentId: enrollments.id, profileId: enrollments.studentProfileId, offeringId: enrollments.offeringId, term: { academicYear: terms.academicYear, kind: terms.kind }, course: { code: courses.code, name: courses.name },
     })
     .from(enrollments)
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
-    .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
-    .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(inArray(enrollments.studentProfileId, upToViewed.map((e) => e.id)))
     .orderBy(asc(courses.code))
   const levelOf = new Map(upToViewed.map((e) => [e.id, e.level]))
+  // Dosen and jadwal as the Kelas Kuliah page shows them
+  const views = new Map(rows.length ? (await offeringViews(db, inArray(classOfferings.id, rows.map((r) => r.offeringId)))).map((v) => [v.id, v]) : [])
   // Within a year the genap term follows the ganjil one
   const classes = rows
-    .map(({ cohort, ...r }) => ({ ...r, level: levelOf.get(r.profileId)!, kelas: cohortName(cohort) }))
+    .map(({ offeringId, ...r }) => ({ ...r, level: levelOf.get(r.profileId)!, lecturers: views.get(offeringId)!.lecturers, slots: views.get(offeringId)!.slots }))
     .sort((a, b) => b.term.academicYear - a.term.academicYear || (a.term.kind === b.term.kind ? 0 : a.term.kind === 'genap' ? -1 : 1))
 
   const records = await db
