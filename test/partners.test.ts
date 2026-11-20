@@ -154,7 +154,9 @@ test('two saves of the same name at the same instant leave one Mitra and a 409',
   const cookie = await cookieFor(app)
   const res = await Promise.all(['Hotel Kuta', ' hotel  KUTA '].map((name) => call(app, 'POST', '/api/partners', { cookie, json: { ...mulia, name } })))
   expect(res.map((r) => r.status).sort()).toEqual([201, 409])
-  expect((await res.find((r) => r.status === 409)!.json()).error).toMatchObject({ code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
+  // Either save can win, and the 409 names the Mitra that won
+  const { name } = await res.find((r) => r.status === 201)!.json()
+  expect((await res.find((r) => r.status === 409)!.json()).error).toMatchObject({ code: 'PARTNER_NAME_TAKEN', message: `Mitra ${name} sudah ada.` })
 })
 
 // The race handler on its own, fed the error the database really raises (the service's pre-check would stop these first)
