@@ -216,7 +216,8 @@ async function seedScenario(db: Db) {
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
   for (const code of ['FBS', 'FBP']) {
     const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd1', semester: 2 }).returning({ id: curriculumPackages.id })
-    await db.insert(curriculumPackageCourses).values(mk2.map((c) => ({ packageId: pkg.id, courseId: c.id })))
+    // MK103 (Dasar Food & Beverage) is in semester 2 too, already taught by a dosen: "Isi dengan dosen yang terakhir mengajar" has something to fill
+    await db.insert(curriculumPackageCourses).values([...mk2, mk[2]].map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
 
   // Training, last year's intake: the laporan akhir (one still owes biaya kuliah)
@@ -329,6 +330,7 @@ async function selfCheck(db: Db) {
     ['Classes with a jadwal for the Kalender (Tugas 16)', sql`select count(*) as n from offering_slots`, 11],
     ['A paket for D1 semester 2 in two jurusan, none in HK (Tugas 13)', sql`select count(distinct jurusan_id) as n from curriculum_packages where level = 'd1' and semester = 2`, 2],
     ['No later semester yet: Tugas 13 adds Genap 2026/2027', sql`select (not exists (select 1 from terms where academic_year = 2026 and kind = 'genap'))::int as n`, 1],
+    ['A semester 2 course already taught by a dosen (Isi dengan dosen yang terakhir mengajar, Tugas 13)', sql`select count(distinct pc.course_id) as n from curriculum_package_courses pc join curriculum_packages p on p.id = pc.package_id join class_offerings o on o.course_id = pc.course_id join offering_lecturers l on l.offering_id = o.id where p.semester = 2`, 1],
   ]
   // Every wisuda word has a student, and a task for it
   for (const w of WISUDA_WORDS) needs.push([`Wisuda: ${w}`, sql`select count(*) as n from wisuda_status where word = ${w}`, 1])
