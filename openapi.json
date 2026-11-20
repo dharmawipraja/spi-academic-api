@@ -6942,7 +6942,7 @@
             }
           },
           "409": {
-            "description": "Mata kuliah masih dipakai di kurikulum atau mata kuliah",
+            "description": "Mata kuliah masih dipakai di kurikulum atau di jadwal semester (COURSE_IN_USE)",
             "content": {
               "application/json": {
                 "schema": {
