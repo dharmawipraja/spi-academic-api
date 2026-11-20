@@ -236,6 +236,12 @@
           "hasClasses": {
             "type": "boolean"
           },
+          "studentCount": {
+            "type": "integer"
+          },
+          "inHouseCount": {
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           }
@@ -248,6 +254,8 @@
           "label",
           "currentSemester",
           "hasClasses",
+          "studentCount",
+          "inHouseCount",
           "name"
         ]
       },

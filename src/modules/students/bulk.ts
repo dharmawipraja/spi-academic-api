@@ -197,7 +197,7 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     // Every skip is decided before anything is written
     const { since, changing, skipped } = decide(rows, await studyingOf(tx, rows), body)
     // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the status day
-    for (const r of changing) await addStep(tx, r.id, { status: body.status, startedOn: since, reason })
+    for (const r of changing) await addStep(tx, r.id, { status: body.status, startedOn: since, reason, actor })
     // A student who has left can't sign in, so the sessions they still hold end here
     if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)
     for (const r of changing) {

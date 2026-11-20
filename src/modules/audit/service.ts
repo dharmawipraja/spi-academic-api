@@ -50,6 +50,7 @@ export type AuditAction =
   | 'class_offering.deleted'
   | 'class_offering.cancelled'
   | 'class_offering.restored'
+  | 'student.classes_followed'
   | 'room.created'
   | 'room.updated'
   | 'room.deleted'

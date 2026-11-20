@@ -24,6 +24,8 @@ import { studentMeRoutes, studentRoutes } from './modules/students/routes.ts'
 import { termRoutes } from './modules/terms/routes.ts'
 import { userRoutes } from './modules/users/routes.ts'
 import type { AppEnv } from './types.ts'
+import { bodyLimit } from 'hono/body-limit'
+import { AppError } from './lib/errors.ts'
 
 export function createApp(): OpenAPIHono<AppEnv> {
   const app = createRouter().basePath('/api')
@@ -36,6 +38,11 @@ export function createApp(): OpenAPIHono<AppEnv> {
     await next()
   })
   app.use(originCheck)
+  // Every request body has a ceiling, read before the body is parsed: an upload's file goes up to 10 MB (with the form
+  // around it), anything else is a JSON form that never needs more than 1 MB. Import routes keep their own 10 MB limit.
+  const jsonLimit = bodyLimit({ maxSize: 1024 * 1024, onError: () => { throw new AppError(413, 'PAYLOAD_TOO_LARGE', 'Data yang dikirim terlalu besar') } })
+  const formLimit = bodyLimit({ maxSize: 11 * 1024 * 1024, onError: () => { throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB') } })
+  app.use((c, next) => (c.req.header('content-type')?.startsWith('multipart/form-data') ? formLimit(c, next) : jsonLimit(c, next)))
   // API responses carry personal data and temporary passwords; routes that need caching set their own header
   app.use(async (c, next) => {
     await next()

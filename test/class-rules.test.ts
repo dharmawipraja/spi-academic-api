@@ -48,9 +48,25 @@ test('a class keeps the SKS it was made with; Semester Berjalan follows the clas
   expect((await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()).course.sks).toBe(3)
   expect((await (await call(app, 'GET', `/api/students/${s.profileId}/history`, { cookie })).json()).classes).toHaveLength(1)
   const list = (await (await call(app, 'GET', '/api/cohorts?pageSize=100', { cookie })).json()).items
-  expect(list.find((c: { id: string }) => c.id === kelas.id)).toMatchObject({ currentSemester: 1, hasClasses: true })
+  expect(list.find((c: { id: string }) => c.id === kelas.id)).toMatchObject({ currentSemester: 1, hasClasses: true, studentCount: 1, inHouseCount: 1 })
   expect(await code(await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { currentSemester: 2 } }))).toEqual([409, 'COHORT_HAS_CLASSES'])
   expect((await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { label: 'C' } })).status).toBe(200)
+})
+
+test('a status change audits the classes it marks or brings back, under who made it', async () => {
+  const { kelas, cookie, gen } = await setup()
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
+  expect((await gen()).status).toBe(200)
+  const [o] = await db.select().from(classOfferings)
+  for (const json of [{ status: 'cuti', statusReason: 'Sakit' }, { status: 'in_house' }]) {
+    expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json })).status).toBe(200)
+  }
+  const rows = [...(await ownerDb.execute(sql`select actor_id, after from audit_logs where action = 'student.classes_followed' and entity_id = ${s.profileId} order by id`))] as { actor_id: string | null; after: object }[]
+  expect(rows.map((r) => r.after)).toEqual([
+    { from: 'in_house', to: 'cuti', classesLeft: [o.id], classesJoined: [] },
+    { from: 'cuti', to: 'in_house', classesLeft: [], classesJoined: [o.id] },
+  ])
+  expect(rows.every((r) => r.actor_id !== null)).toBe(true)
 })
 
 test('activating a term brings the class lists in step with changes made while none was active', async () => {

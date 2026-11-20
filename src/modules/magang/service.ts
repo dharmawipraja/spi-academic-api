@@ -121,7 +121,7 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
         starting.push(r)
       }
       for (const r of starting) {
-        await addStep(tx, r.id, { status: 'training', startedOn, magang: { supervisorId: input.supervisorId, partnerId: input.ojtPartnerId } })
+        await addStep(tx, r.id, { status: 'training', startedOn, magang: { supervisorId: input.supervisorId, partnerId: input.ojtPartnerId }, actor })
         await recordAudit({
           actorId: actor.id, action: 'magang.started', entityType: 'student', entityId: r.id,
           before: { status: r.status, statusSince: r.statusSince },
@@ -156,7 +156,7 @@ export async function returnMagang(target: BulkTarget, input: { on?: string }, a
       }
       for (const r of returning) {
         // In house from that day ends the running magang as Kembali
-        await addStep(tx, r.id, { status: 'in_house', startedOn: on })
+        await addStep(tx, r.id, { status: 'in_house', startedOn: on, actor })
         await recordAudit({
           actorId: actor.id, action: 'magang.returned', entityType: 'student', entityId: r.id,
           before: { status: r.status, statusSince: r.statusSince }, after: { status: 'in_house', statusSince: on, magang: 'kembali' }, ip: actor.ip,
@@ -321,7 +321,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         const place = (await placesOf(tx, [m.id])).at(-1)!
         // Every step but Pindah began the current period: it goes, and the one before is current again with its own day.
         // Before the magang is deleted, which the period names.
-        const back = last.step === 'pindah' ? undefined : (await removeLatestPeriod(tx, r.id)).current
+        const back = last.step === 'pindah' ? undefined : (await removeLatestPeriod(tx, r.id, actor)).current
         if (last.step === 'mulai') await tx.delete(magang).where(eq(magang.id, m.id))
         else if (last.step === 'pindah') await tx.delete(magangPlaces).where(eq(magangPlaces.id, place.id))
         else await tx.update(magang).set({ endedOn: null, endedAs: null, ...(replacement && { supervisorId: replacement }), updatedAt: new Date() }).where(eq(magang.id, m.id))

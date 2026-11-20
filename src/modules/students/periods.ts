@@ -61,7 +61,8 @@ const endOf = (to: StudentStatus): 'kembali' | 'berhenti' => {
  * and as Berhenti for Cuti or Keluar, not before its current place began. Training made without a magang (some test
  * setups) leaves with none to end.
  */
-export async function addStep(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magang?: { supervisorId: string; partnerId: string } }, today = witaDate(new Date())): Promise<Period> {
+// `actor` is who made the step, for the audit row of the classes that follow it
+export async function addStep(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magang?: { supervisorId: string; partnerId: string }; actor?: Actor }, today = witaDate(new Date())): Promise<Period> {
   const [cur] = await tx.select({ ...columns, studentId: statusPeriods.studentId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
   const running = cur.status === 'training' ? (await runningOf(tx, [profileId])).get(profileId) : undefined
   // The place first: it began on or after the period, so this names the later day
@@ -80,7 +81,7 @@ export async function addStep(tx: DbOrTx, profileId: string, p: { status: Studen
   const [row] = await tx.insert(statusPeriods)
     .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId })
     .returning(columns)
-  await followStatus(tx, profileId, cur.status, p.status)
+  await followStatus(tx, profileId, cur.status, p.status, p.actor)
   return row
 }
 
@@ -103,12 +104,12 @@ export function statusRefusal(e: { status: StudentStatus; statusSince: string | 
 }
 
 /** Urungkan: the latest period goes and the one before it is current again. Callers make sure there is one before it. */
-export async function removeLatestPeriod(tx: DbOrTx, profileId: string): Promise<{ removed: Period; current: Period }> {
+export async function removeLatestPeriod(tx: DbOrTx, profileId: string, actor?: Actor): Promise<{ removed: Period; current: Period }> {
   const [removed, current] = await periodsOf(tx, profileId)
   if (!current) throw new Error(`entry ${profileId} has only one status period`)
   await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id))
   await tx.update(statusPeriods).set({ current: true }).where(eq(statusPeriods.id, current.id))
-  await followStatus(tx, profileId, removed.status, current.status)
+  await followStatus(tx, profileId, removed.status, current.status, actor)
   return { removed, current }
 }
 

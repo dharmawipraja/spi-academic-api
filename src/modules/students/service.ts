@@ -494,10 +494,10 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         }
         // Closed first: the new entry is In house, and a student studies one program at a time (status_periods_one_studying).
         // The membership ends at the period's own created_at (both now()), which is how its undo finds the kelas left.
-        await addStep(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()) })
+        await addStep(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()), actor })
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
-        classesLeft = await leaveClasses(tx, id, 'moved')
+        classesLeft = (await leaveClasses(tx, id, 'moved')).length
       }
       const { cohortId, ...program } = next
       const [profile] = await tx
@@ -568,7 +568,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
       await tx.delete(statusPeriods).where(eq(statusPeriods.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
-      const back = restore ? (await removeLatestPeriod(tx, earlier.id)).current : was
+      const back = restore ? (await removeLatestPeriod(tx, earlier.id, actor)).current : was
       const { status, startedOn: statusSince } = back
       let moved = { left: 0, joined: 0 }
       if (kelas) {
@@ -719,7 +719,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
 
       // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the new status's day
       const stopsMagang = keys.includes('status') && cur.status === 'training'
-      if (keys.includes('status')) await addStep(tx, id, { status: next.status, startedOn: next.statusSince!, reason: next.statusReason })
+      if (keys.includes('status')) await addStep(tx, id, { status: next.status, startedOn: next.statusSince!, reason: next.statusReason, actor })
       // Only the Sejak or the reason changed: Perbaiki on the current period, under its rules (one owner per date)
       else if (keys.includes('statusSince') || keys.includes('statusReason')) {
         await fixPeriod(tx, id, cur.id, { startedOn: keys.includes('statusSince') ? next.statusSince! : undefined, reason: keys.includes('statusReason') ? next.statusReason! : undefined })

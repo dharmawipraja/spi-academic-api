@@ -178,7 +178,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
         }, tx)
         // The step ends the magang as Kembali, and only then may it hold a laporan (magang_laporan_kembali)
         if (lulusThatDay) lulus = await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor)
-        else await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn }, today)
+        else await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn, actor }, today)
         await tx.update(magang).set({ ...laporan, endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
       } else {
         // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
@@ -308,7 +308,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too
       if (m.endedByLaporan && current.status === 'in_house') {
         if (current.magangId !== m.id) throw stepChanged()
-        ;({ removed, current } = await removeLatestPeriod(tx, entry.id))
+        ;({ removed, current } = await removeLatestPeriod(tx, entry.id, actor))
       }
       await tx.update(magang).set({ laporanDriveId: null, laporanName: null, laporanReceivedOn: null, laporanReceivedAt: null, endedByLaporan: false, updatedAt: new Date() }).where(eq(magang.id, m.id))
       let reopened: { magangId: string; supervisorId: string; replacement?: string } | null = null

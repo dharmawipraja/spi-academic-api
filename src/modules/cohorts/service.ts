@@ -12,7 +12,7 @@ import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings } from '../offerings/schema.ts'
-import { cohortMemberships } from '../students/schema.ts'
+import { cohortMemberships, currentPeriods } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { cohorts } from './schema.ts'
 
@@ -27,6 +27,9 @@ export const Cohort = z.object({
   currentSemester: z.number().int(),
   // Once the kelas has classes, its semester follows them and can't be typed in
   hasClasses: z.boolean(),
+  // Students in the kelas now, and how many of them are In house (the ones who sit in its classes)
+  studentCount: z.number().int(),
+  inHouseCount: z.number().int(),
   name: z.string(),
 }).openapi('Cohort')
 export type Cohort = z.infer<typeof Cohort>
@@ -50,9 +53,12 @@ const columns = {
       < coalesce((select a.academic_year * 2 + (a.kind = 'genap')::int from ${terms} a where a.is_active), 2147483647))
     order by t.academic_year desc, t.kind desc limit 1), ${cohorts.currentSemester})`.mapWith(Number),
   hasClasses: sql<boolean>`exists (select 1 from ${classOfferings} o where o.cohort_id = ${cohorts.id})`,
+  studentCount: sql<number>`(select count(*) from ${cohortMemberships} m where m.cohort_id = ${cohorts.id} and m.ended_at is null)`.mapWith(Number),
+  inHouseCount: sql<number>`(select count(*) from ${cohortMemberships} m join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id
+    where m.cohort_id = ${cohorts.id} and m.ended_at is null and cp.status = 'in_house')`.mapWith(Number),
   jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
 }
-type Row = { id: string; level: Level; intakeYear: number; label: string; currentSemester: number; hasClasses: boolean; jurusan: { id: string; code: string; name: string } }
+type Row = { id: string; level: Level; intakeYear: number; label: string; currentSemester: number; hasClasses: boolean; studentCount: number; inHouseCount: number; jurusan: { id: string; code: string; name: string } }
 
 const view = (r: Row): Cohort => ({ ...r, name: cohortName({ jurusanCode: r.jurusan.code, ...r }) })
 
