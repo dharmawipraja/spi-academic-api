@@ -1,13 +1,13 @@
 # Staff usability session kit
 
-Three Staf Akademik each try thirteen real tasks on a practice copy of the system while you watch, before version 1 is released. Before that, a one-hour premortem with the same staff. Only staff can show where a screen confuses them or where a rule doesn't match how SPI works. The automated tests can't, because they check the code against our own reading of the rules.
+Three Staf Akademik each try seventeen real tasks on a practice copy of the system while you watch, before version 1 is released. Before that, a one-hour premortem with the same staff. Only staff can show where a screen confuses them or where a rule doesn't match how SPI works. The automated tests can't, because they check the code against our own reading of the rules.
 
 You run the sessions. This kit has the setup, the premortem, the tasks (in Bahasa Indonesia, for participants) and what to watch for.
 
 | Item | Detail |
 |---|---|
 | People | 3 Staf Akademik who will use the system, one at a time. You lead, and one person takes notes if you can. |
-| Time | Premortem 60 min with everyone. Then 45–60 min per participant. |
+| Time | Premortem 60 min with everyone. Then 60–75 min per participant. |
 | Place | This laptop, with the practice copy. Participants use the mouse and keyboard; you sit beside them. |
 | Files | In this folder: `laporan-akhir-contoh.pdf` (task 4), `template-mahasiswa.xlsx` (the app's own blank template, for the Excel step below) and `mahasiswa-baru.xlsx` (task 11 fallback). Copy them to the desktop. |
 | Excel | This laptop has no Excel. **Before the sessions**, ask one staff member to open `template-mahasiswa.xlsx` in Excel on an SPI computer, fill in the two students below, save it as `mahasiswa-baru-excel.xlsx` and bring it on a USB stick. The payment columns stay empty: payment comes from the fake kasir, which already knows both NIMs. Task 11 imports that file, so it's the first test of a file saved by Excel. Ni Wayan Sukerti: NIM 26HK1005, perempuan, Housekeeping D1, masuk 2026, angkatan 26, kelas A, No HP 081233445501, In house. I Gusti Ngurah Rai: NIM 26HK1006, laki-laki, same, No HP 081233445502. |
@@ -40,6 +40,7 @@ Magang and Wisuda were rebuilt on 2026-11-18, so the tasks below were rewritten 
 - Not run on the practice copy yet:
   - tasks 4, 5 and the upload in task 6, because Google Drive was unreachable (see above);
   - tasks 1, 3 and 9 to 12, which were not re-run on the practice copy after the rebuild. They were last clicked through on 2026-11-16, before it, and tasks 3 and 12 have changed since (status periods, "Urungkan lanjut program").
+- Tasks 13 to 16, added 2026-11-21: their starting data is checked by every `pnpm latihan:reset`, and the same screens were clicked through on the dev copy that day (the Buat kelas kuliah dialog, the clash warning, Batalkan and Pulihkan, the Kalender). They were not clicked through on the practice copy itself.
 - A screen problem is still possible: that's what the sessions are for.
 
 ## 2. Premortem (60 min, before the sessions)
@@ -109,6 +110,16 @@ Cut these out, one card per task, in this order. Task 5 needs task 4, and task 8
 
 > **Tugas 12.** Gede Surya Pratama (NIM 26FBS1006) tidak jadi lulus D1; dia langsung melanjutkan ke D2 F&B Service, masuk 2026, angkatan 26, kelas A. Catat. Lalu ternyata keputusan itu salah, dan dia tetap di D1. Kembalikan.
 
+The last four are about kelas kuliah (the timetable side). Run them last and in order: in Tugas 13 a participant may activate Genap by mistake, which closes Ganjil for good on that copy, so it must not come before the student tasks.
+
+> **Tugas 13.** Semester Ganjil 2026/2027 masih berjalan. Siapkan semester berikutnya, Genap 2026/2027, termasuk kelas kuliahnya, supaya jadwalnya bisa diatur lebih awal. Semester Ganjil tetap berjalan sampai selesai.
+
+> **Tugas 14.** Mata kuliah Dasar Food & Beverage untuk kelas FBS D1 2026 B belum punya dosen dan jadwal. Dosennya Ibu Ni Luh Dewi, setiap Rabu pukul 08.00 sampai 12.00 di Mock-up Restaurant. Atur.
+
+> **Tugas 15.** Kelas kuliah Bahasa Inggris Hotel untuk kelas HK D1 2026 A ternyata dibuat karena keliru: kelas itu tidak mengambilnya semester ini. Batalkan. Lalu ternyata keputusan itu salah, dan kelas itu tetap mengambilnya. Kembalikan seperti semula.
+
+> **Tugas 16.** Seorang dosen bertanya: kelas FBP D1 2026 A kuliah apa saja pada hari Kamis, pukul berapa, dan di ruang mana? Cari jawabannya di aplikasi.
+
 ## 5. What each task should end with (for you, not the participant)
 
 | Task | Done when | Watch for |
@@ -126,6 +137,10 @@ Cut these out, one card per task, in this order. Task 5 needs task 4, and task 8
 | 10 | Putu Rina is in kelas A, with kelas A's kelas kuliah | Do they find Ubah on the Program card of her page? Do they read the note above Simpan program that her kelas kuliah move too? |
 | 11 | Both students imported, after the check step; they found the template download | **This is the Excel rehearsal:** the first time a file saved by Excel goes back in. Note any error word for word. If the import fails on it, use `mahasiswa-baru.xlsx` to finish the task, note the failure as severity 4, and keep the Excel file for me. |
 | 12 | Gede has a D2 entry, In house, in kelas FBS D2 2026 A, with the same NIM and the same payment figures; his D1 shows Naik program and no kelas. After Urungkan lanjut program, only the D1 entry is left, In house, back in kelas A | Do they find Lanjut program on his page (Naik program is not in the status list)? Do they find "Urungkan lanjut program…", a small link on the D2 tab, and understand that it only works while the new program is untouched? |
+| 13 | Genap 2026/2027 exists, **not active**, with dates 1 Feb – 31 Jul 2027 (filled in for them). Its kelas kuliah are made at semester ke-2 for FBS D1 2026 A and B, FBP D1 2026 A, and FBS D1 2025 A (one student In house, four on magang). Both HK kelas are skipped with "Paket Kurikulum D1 semester ke-2 belum diisi". Ganjil is still active | Do they activate Genap? The Aktifkan dialog says it closes Ganjil for good: do they read it? Do they find that Buat kelas kuliah works for a semester that isn't active, by picking Genap in the Kelas Kuliah filter? Do they understand the summary line ("4 siap dibuat · 0 sudah lengkap · 2 dilewati") and the skip reasons? |
+| 14 | FBS B's Dasar Food & Beverage has Ibu Ni Luh Dewi and Rabu 08.00–12.00 at Mock-up Restaurant. The editor warned it clashes with FBS A's class (same dosen, same room, same morning); saving still worked | Do they notice the orange clash warning, and what do they do: save anyway, change the time, or ask? Either is fine; we want to know if the warning reads clearly. Do they realise the dosen is saved as soon as they pick her, while the jadwal needs Simpan ("Belum disimpan")? Do they find the room in the list? |
+| 15 | HK A's Bahasa Inggris Hotel is back, not cancelled, with Siti, Andi and Dewi (Bagus is Cuti, so he isn't in it) | Do they find Batalkan kelas kuliah on the class page, and read that Buat kelas kuliah won't make it again? Do they find Pulihkan afterwards, or look for a way to make the class again? |
+| 16 | They answer: Pengantar Hospitality 08.00–10.00 and Bahasa Inggris Hotel 10.00–12.00, both in Ruang 102 | Do they use the Kalender tab (and click the kelas), filter the Daftar by kelas, or open each class? How long does it take? |
 
 ## 6. After the sessions
 

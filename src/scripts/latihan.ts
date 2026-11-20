@@ -93,7 +93,7 @@ async function scenario() {
 
 // The starting situation every task in the session kit needs (docs/usability/kit.md)
 async function seedScenario(db: Db) {
-  const { users, userRoles, students, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, jurusan, wisudaRecords } = schema
+  const { users, userRoles, students, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, jurusan, wisudaRecords, rooms, offeringLecturers, offeringSlots } = schema
   const staffHash = await hashPassword(LATIHAN_PASSWORD)
   const account = async (name: string, email: string, roles: Role[]) => {
     const [u] = await db.insert(users).values({ name, email, passwordHash: staffHash, mustChangePassword: false }).returning({ id: users.id })
@@ -192,6 +192,31 @@ async function seedScenario(db: Db) {
     const made = await db.insert(classOfferings).values(mk.map((c) => ({ termId: term.id, cohortId: kelas[k], courseId: c.id, semester: 1 }))).returning({ id: classOfferings.id })
     const members = inHouseIds.filter(([, kk]) => kk === k).map(([id]) => id)
     if (members.length) await db.insert(enrollments).values(members.flatMap((studentProfileId) => made.map((o) => ({ studentProfileId, offeringId: o.id }))))
+  }
+
+  // Kelas kuliah tasks 13-16: rooms, and a dosen and jadwal on every class but FBS B's MK103, which Tugas 14 sets (and
+  // which then clashes with FBS A's MK103: same dosen, same room, same morning)
+  const room = Object.fromEntries((await db.insert(rooms).values(['Ruang 101', 'Ruang 102', 'Mock-up Restaurant', 'Main Kitchen', 'Front Office Lab'].map((name) => ({ name }))).returning()).map((r) => [r.name, r.id]))
+  // [kelas, course (index into mk), day, starts, ends, room, dosen (index)]
+  const week: [string, number, number, string, string, string, number][] = [
+    ['FBSA', 0, 1, '08:00', '10:00', 'Ruang 101', 0], ['FBSA', 1, 2, '08:00', '10:00', 'Ruang 101', 1], ['FBSA', 2, 3, '08:00', '12:00', 'Mock-up Restaurant', 2],
+    ['FBSB', 0, 1, '10:00', '12:00', 'Ruang 101', 0], ['FBSB', 1, 2, '10:00', '12:00', 'Ruang 102', 1],
+    ['FBPA', 0, 4, '08:00', '10:00', 'Ruang 102', 0], ['FBPA', 1, 4, '10:00', '12:00', 'Ruang 102', 1], ['FBPA', 2, 5, '08:00', '12:00', 'Main Kitchen', 2],
+    ['HKA', 0, 1, '13:00', '15:00', 'Ruang 101', 0], ['HKA', 1, 2, '13:00', '15:00', 'Ruang 102', 1], ['HKA', 2, 3, '13:00', '15:00', 'Front Office Lab', 2],
+  ]
+  for (const [k, c, day, startsAt, endsAt, name, d] of week) {
+    const [o] = await db.select({ id: classOfferings.id }).from(classOfferings).where(sql`${classOfferings.cohortId} = ${kelas[k]} and ${classOfferings.courseId} = ${mk[c].id}`)
+    await db.insert(offeringLecturers).values({ offeringId: o.id, userId: dosen[d] })
+    await db.insert(offeringSlots).values({ offeringId: o.id, day, startsAt, endsAt, room: name, roomId: room[name] })
+  }
+  // Tugas 13 prepares Genap: semester 2 has a paket for F&B Service and F&B Product, none for Housekeeping, so HK A is skipped with its reason
+  const mk2 = await db.insert(courses).values([
+    { code: 'MK201', name: 'Bahasa Inggris Hotel II', sks: 2 },
+    { code: 'MK202', name: 'Restaurant Service', sks: 3 },
+  ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
+  for (const code of ['FBS', 'FBP']) {
+    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd1', semester: 2 }).returning({ id: curriculumPackages.id })
+    await db.insert(curriculumPackageCourses).values(mk2.map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
 
   // Training, last year's intake: the laporan akhir (one still owes biaya kuliah)
@@ -299,6 +324,11 @@ async function selfCheck(db: Db) {
     ['A closed gelombang with one Tidak hadir (Koreksi kehadiran)', sql`select count(*) as n from wisuda_entries e join graduation_rounds g on g.id = e.round_id where g.closed_at is not null and e.outcome = 'tidak_hadir'`, 1],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],
+    ['Rooms to pick in a jadwal (Tugas 14)', sql`select count(*) as n from rooms`, 5],
+    ['FBS B\'s MK103 with no dosen and no jadwal (Tugas 14)', sql`select count(*) as n from class_offerings o join courses c on c.id = o.course_id where c.code = 'MK103' and not exists (select 1 from offering_lecturers l where l.offering_id = o.id) and not exists (select 1 from offering_slots s where s.offering_id = o.id)`, 1],
+    ['Classes with a jadwal for the Kalender (Tugas 16)', sql`select count(*) as n from offering_slots`, 11],
+    ['A paket for D1 semester 2 in two jurusan, none in HK (Tugas 13)', sql`select count(distinct jurusan_id) as n from curriculum_packages where level = 'd1' and semester = 2`, 2],
+    ['No later semester yet: Tugas 13 adds Genap 2026/2027', sql`select (not exists (select 1 from terms where academic_year = 2026 and kind = 'genap'))::int as n`, 1],
   ]
   // Every wisuda word has a student, and a task for it
   for (const w of WISUDA_WORDS) needs.push([`Wisuda: ${w}`, sql`select count(*) as n from wisuda_status where word = ${w}`, 1])
