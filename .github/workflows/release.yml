@@ -1,0 +1,86 @@
+# Releases main's latest commit. Pick patch, minor or major: once the checks pass, it tags that commit with the next
+# version (minor after v1.3.2 gives v1.4.0), writes a GitHub Release listing the commits since the last one as
+# features, fixes and other, and, with "deploy" ticked, deploys it through deploy.yml (deploy/README.md, Releasing).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: patch for fixes only, minor for new features or screens, major for a release that needs manual steps
+        type: choice
+        options: [patch, minor, major]
+      deploy:
+        description: Deploy it once it's tagged
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # The whole history with its tags, to find the last release and list the commits since
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag the commit and write its release
+        id: tag
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases come only from main, not $GITHUB_REF. Nothing was tagged."
+            exit 1
+          fi
+          released=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
+          if [ -n "$released" ]; then
+            echo "::error::This commit is already released as $released. Nothing was tagged. To deploy it, run Deploy with $released."
+            exit 1
+          fi
+          # Sorted as versions, so v1.10.0 comes after v1.9.0
+          last=$(git tag --list --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          IFS=. read -r major minor patch <<< "${last:-v0.0.0}"
+          major=${major#v}
+          case $BUMP in
+            major) tag=v$((major + 1)).0.0 ;;
+            minor) tag=v$major.$((minor + 1)).0 ;;
+            patch) tag=v$major.$minor.$((patch + 1)) ;;
+          esac
+          if [ -n "$last" ]; then
+            # Grouped by the commit message's prefix (ARCHITECTURE.md: feat:, fix:, chore:, test:, docs:)
+            notes=$(git log --no-merges --format=%s "$last..HEAD" | awk '
+              /^feat: / { feat = feat "- " substr($0, 7) "\n"; next }
+              /^fix: / { fix = fix "- " substr($0, 6) "\n"; next }
+              { other = other "- " $0 "\n" }
+              END {
+                if (feat) printf "### Features\n\n%s\n", feat
+                if (fix) printf "### Fixes\n\n%s\n", fix
+                if (other) printf "### Other\n\n%s", other
+              }')
+          else
+            notes='The first tagged release.'
+          fi
+          # Creates the tag on the commit the checks passed, through GitHub's API
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes "$notes"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: release
+    if: inputs.deploy
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets: inherit

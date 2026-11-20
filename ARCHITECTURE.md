@@ -46,7 +46,7 @@ There is one API process and one database. There are no queues, no caches and no
 | PostgreSQL | 18 | `postgres:18-alpine` image. From 18 the image keeps data in `/var/lib/postgresql/<major>/docker`, so the volume mounts at `/var/lib/postgresql`. A major upgrade needs a dump and restore (or `pg_upgrade`); changing the tag alone starts an empty database. |
 | Caddy | 2 | `caddy:2-alpine` image, the base of the web image (`academic-web/Dockerfile`). |
 | Docker Compose | v2 or later | Dev database, and the API's stack on Coolify (`compose.coolify.yml`). |
-| Coolify | 4 | Runs production on the VPS: builds from GitHub's `main` when a deploy is started from GitHub Actions, HTTPS, database and volume backups. Hostinger installs it with the VPS. |
+| Coolify | 4 | Runs production on the VPS: builds a release (a tagged commit on GitHub's `main`) when GitHub Actions deploys it, HTTPS, database and volume backups. Hostinger installs it with the VPS. |
 
 Library versions are whatever is latest stable when a repo is scaffolded, and `pnpm-lock.yaml` is the record. Major upgrades are their own commit with the tests passing.
 
@@ -201,7 +201,7 @@ src/
 - Secrets live in `.env` (dev) and in each Coolify resource's environment variables (production). None of them is ever committed. The database owner's URL goes only to the `backup` and `migrate` containers; the API container's environment never has it.
 - Raw SQL is only written through Drizzle's `sql` template tag, never built by joining strings.
 - Caddy sends a Content-Security-Policy (`academic-web/Caddyfile`). Only our own scripts run: no inline scripts and no `eval`. The browser only talks to our own origin and Sentry, and no other site can frame the app. Styles allow inline because sonner and Radix's scroll lock add `<style>` tags at runtime. Loading anything from another site (a script, font, image or API) means adding it to the policy and walking the app in a browser to check for violations.
-- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it: run it before pushing, and GitHub Actions runs it again before every deploy.
+- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it: run it before pushing, and GitHub Actions runs it again before every release.
 
 ## 8. Infrastructure and operations
 
@@ -212,7 +212,7 @@ src/
 | Dev | `docker compose up -d` runs Postgres with two databases: `academic_dev` for the app and `academic_test`, which only the tests use. Production's database is `academic_prod`, in its own Postgres on the VPS. The API and web run on the host with `pnpm dev`. |
 | Production | Coolify on one Hostinger VPS: a PostgreSQL resource, the API stack (`compose.coolify.yml`: `backup`, `migrate`, `academic-api`) and the web image (`academic-web/Dockerfile`). Only Coolify's proxy is public; the API and the database have no domain or published port. |
 
-There is no staging server. `pnpm check` in both repos is the gate before pushing `main`, and GitHub Actions runs it again on every push. Deploying is a separate step, done by hand (section 8.6).
+There is no staging server. `pnpm check` in both repos is the gate before pushing `main`, and GitHub Actions runs it again on every push. Releasing and deploying are a separate step, done by hand (section 8.6).
 
 ### 8.2 Environment variables
 
@@ -274,8 +274,8 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 ### 8.6 Deploying
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
 - The VPS comes from Hostinger with Coolify installed. SSH takes keys only (root too, with a key, because Coolify manages the server as root over SSH). Hostinger's firewall, which sits outside the server so Docker can't publish past it, lets in only 22, 80 and 443 once Coolify's dashboard has its own domain. Setup steps are in `deploy/README.md`.
-- Deploys are manual. Auto Deploy is off on both Coolify resources, so a push to `main` deploys nothing. A manual run of the repo's CI workflow with **deploy** ticked runs the checks on main's latest commit and, if they pass, calls the resource's deploy webhook in Coolify, which builds that commit (the API stack or the web image) and swaps it in. The web resource keeps its last 5 images for Coolify's Rollback; the API rolls back with `git revert`, a push and a deploy. Neither touches the database.
-- GitHub Actions (`.github/workflows/ci.yml` in each repo) runs `pnpm check` and builds the production image on every push and pull request; the API's job gets a Postgres 18 service for the tests. A push or pull request never deploys. Its `deploy` job runs only on a manual run on `main` with **deploy** ticked, and stops if `main` moved while the checks ran. Coolify's own Deploy and Redeploy buttons skip the checks: they're for building the same commit again (after an environment change, a fixed failed deploy or a restore), or for when GitHub Actions is down.
+- Releases and deploys are manual, and each repo has its own versions (`v1.4.0`). Auto Deploy is off on both Coolify resources, so a push to `main` deploys nothing. The repo's Release workflow, run by hand with patch, minor or major picked, runs the checks on main's latest commit, tags it with the next version and writes a GitHub Release. With **deploy** ticked it then runs the Deploy workflow, which sets the resource's commit to the tag's through Coolify's API, asks Coolify to deploy, and waits until the deploy ends. Coolify builds that commit (the API stack or the web image) and swaps it in; the run fails if Coolify built any other commit, or if the site doesn't answer within a minute (for the API, `/api/health` with the release's commit). Rolling back is a deploy of an older tag; for the API only the previous release is safe (the migration rules above). Neither touches the database.
+- GitHub Actions in each repo: `ci.yml` runs `pnpm check`, actionlint on the workflow files (with ShellCheck on their scripts) and a build of the production image on every push and pull request, and `release.yml` runs it again before tagging; the API's job gets a Postgres 18 service for the tests. `deploy.yml` deploys a tag that `release.yml` made, after a release or by hand. Coolify's own Deploy and Redeploy buttons rebuild the release Coolify is set to: they're for building it again after an environment change, a fixed failed deploy or a restore.
 - Coolify has no rolling updates for Docker Compose, so the API is down for a few seconds on every deploy, and stays down if its backup or migrate step fails. The web resource (Dockerfile) swaps containers only once the new one passes its health check.
 - Seed the first admin from the API container's terminal in Coolify: `node src/scripts/seed-admin.ts --email ... --name ...`.
 

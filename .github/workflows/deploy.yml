@@ -1,0 +1,120 @@
+# Deploys a release: Coolify builds the commit that a tag such as v1.4.0 points to, and the run waits for the deploy,
+# then for the site to answer. Release runs it when "deploy" is ticked. Started by hand (a rollback, or a release made without deploying), leave
+# "Use workflow from" on main and type the tag, so this file's current version runs, not the one saved in that tag
+# (deploy/README.md, Releasing).
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to deploy, such as v1.4.0 (the repo's Releases page lists them)
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # Room for Coolify to build the image; an API deploy also dumps the database and migrates
+    timeout-minutes: 30
+    # One at a time, so two runs can't each pin a different commit before either one deploys
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - name: Ask Coolify to deploy the tag's commit, wait for it, then ask the site
+        env:
+          TAG: ${{ inputs.tag }}
+          COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$COOLIFY_URL" ] || [ -z "$COOLIFY_APP_UUID" ] || [ -z "$COOLIFY_TOKEN" ] || [ -z "$SITE_URL" ]; then
+            echo "::error::COOLIFY_URL, COOLIFY_APP_UUID, COOLIFY_TOKEN or SITE_URL isn't set, so nothing was deployed (deploy/README.md, CI and deploys)."
+            exit 1
+          fi
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG isn't a release tag like v1.4.0. Nothing was deployed."
+            exit 1
+          fi
+          # tags/ looks up the tag, never a branch with the same name, and answers with the commit it points to
+          if ! sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha); then
+            echo "::error::There is no tag $TAG. Nothing was deployed."
+            exit 1
+          fi
+          # Only the Release workflow makes a tag together with a GitHub Release by its bot. A tag pushed by hand may be on
+          # a commit that never passed the checks, or isn't on main.
+          author=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .author.login 2> /dev/null || true)
+          if [ "$author" != 'github-actions[bot]' ]; then
+            echo "::error::$TAG wasn't made by the Release workflow, so it may never have passed the checks. Nothing was deployed."
+            exit 1
+          fi
+          coolify() {
+            curl --fail-with-body --silent --show-error --max-time 60 --header "Authorization: Bearer $COOLIFY_TOKEN" "$@"
+          }
+          api=${COOLIFY_URL%/}/api/v1
+          # Pins the resource to that commit. Coolify (v4.2.0 or newer) then builds it, and its own Deploy button
+          # rebuilds this release from now on, not main's latest commit.
+          coolify --request PATCH --header 'Content-Type: application/json' \
+            --data "{\"git_commit_sha\":\"$sha\"}" "$api/applications/$COOLIFY_APP_UUID"
+          echo
+          response=$(coolify --request POST "$api/deploy?uuid=$COOLIFY_APP_UUID&force=false")
+          echo "$response"
+          deployment=$(jq -r '.deployments[0].deployment_uuid // empty' <<< "$response")
+          if [ -z "$deployment" ]; then
+            echo "::error::Coolify didn't start a deploy (its answer is above), though it's now set to $TAG. Run this again."
+            exit 1
+          fi
+          echo "Coolify is deploying $TAG ($sha) as deployment $deployment."
+          # Follows the deployment to its end, which needs the token's read permission
+          while sleep 10; do
+            if ! info=$(coolify "$api/deployments/$deployment"); then
+              echo "::error::Coolify didn't answer about deployment $deployment (the token needs read). The deploy goes on: Coolify's Deployments tab shows how it ends."
+              exit 1
+            fi
+            status=$(jq -r .status <<< "$info")
+            commit=$(jq -r .commit <<< "$info")
+            # Coolify puts the commit it builds here once it has looked at the repository. Before v4.2.0 that's main's
+            # latest commit, whatever the resource is set to.
+            if [[ $commit =~ ^[0-9a-f]{40}$ ]] && [ "$commit" != "$sha" ]; then
+              echo "::error::Coolify is deploying $commit, not $TAG ($sha), and goes on although this run stops. Is Coolify older than v4.2.0? (deploy/README.md, CI and deploys)"
+              exit 1
+            fi
+            echo "$status"
+            case $status in
+              finished)
+                if [ "$commit" != "$sha" ]; then
+                  echo "::error::Coolify finished deployment $deployment but says it built \"$commit\", not $TAG ($sha)."
+                  exit 1
+                fi
+                break
+                ;;
+              queued | in_progress) ;;
+              *)
+                echo "::error::Coolify's deployment of $TAG ended as $status. Its log is in the resource's Deployments tab in Coolify."
+                exit 1
+                ;;
+            esac
+          done
+          # Coolify's "finished" means its steps ended. The API itself says which commit answers, through the site's /api.
+          health=${SITE_URL%/}/api/health
+          for _ in $(seq 12); do
+            version=$(curl --silent --max-time 10 "$health" | jq -r '.version // empty' 2> /dev/null || true)
+            if [ "$version" = "$sha" ]; then
+              echo "$TAG is deployed: $health answers with its commit."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Coolify deployed $TAG, but after a minute $health answers with \"${version:-nothing}\", not $sha. The API's logs are in Coolify."
+          exit 1
