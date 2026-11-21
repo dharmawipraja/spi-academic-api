@@ -5,7 +5,7 @@
 //   pnpm latihan:api     the API on :3100 (with a fake kasir on :3199), for the web's `pnpm dev:latihan` on :5174
 // Participants sign in as peserta1@latihan.local, peserta2@… and peserta3@… with LATIHAN_PASSWORD below.
 import { spawn, spawnSync } from 'node:child_process'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
@@ -303,6 +303,19 @@ async function seedScenario(db: Db) {
     const r = await applyAction({ ...body, ids: [await recordOf(profileId)] }, actor)
     if (r.changed !== 1) throw new Error(`Latihan wisuda action skipped: ${JSON.stringify(r.skipped)}`)
   }
+
+  // Absensi on the first held meetings of FBS A's classes, mixed statuses and a Materi, so the Pertemuan list's fill
+  // states and the Rekap absensi have something to show
+  const PATTERN = ['hadir', 'hadir', 'hadir', 'izin', 'hadir', 'sakit', 'hadir', 'alpa'] as const
+  const today = witaDate(new Date())
+  for (const o of await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas.FBSA))) {
+    const held = (await db.select().from(schema.classMeetings).where(eq(schema.classMeetings.offeringId, o.id)).orderBy(schema.classMeetings.date)).filter((m) => m.date <= today).slice(0, 3)
+    const listed = await db.select({ id: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.offeringId, o.id), isNull(enrollments.leftAt)))
+    for (const [n, m] of held.entries()) {
+      await db.update(schema.classMeetings).set({ materi: `Materi pertemuan ${n + 1}` }).where(eq(schema.classMeetings.id, m.id))
+      if (listed.length) await db.insert(schema.meetingAttendance).values(listed.map((s, i) => ({ meetingId: m.id, studentProfileId: s.id, status: PATTERN[(i + n) % PATTERN.length] })))
+    }
+  }
 }
 
 // Every rule holds, and every task finds what it needs; a reset that can't promise both stops here
@@ -334,6 +347,7 @@ async function selfCheck(db: Db) {
     ['FBS B\'s MK103 with no dosen and no jadwal (Tugas 14)', sql`select count(*) as n from class_offerings o join courses c on c.id = o.course_id where c.code = 'MK103' and not exists (select 1 from offering_lecturers l where l.offering_id = o.id) and not exists (select 1 from offering_slots s where s.offering_id = o.id)`, 1],
     ['Classes with a jadwal for the Kalender (Tugas 16)', sql`select count(*) as n from offering_slots`, 11],
     ['Meetings for the Kalender (pertemuan)', sql`select count(distinct offering_id) as n from class_meetings`, 11],
+    ['Absensi filled on held meetings (Rekap absensi)', sql`select count(distinct meeting_id) as n from meeting_attendance`, 3],
     ['A paket for D1 semester 2 in two jurusan, none in HK (Tugas 13)', sql`select count(distinct jurusan_id) as n from curriculum_packages where level = 'd1' and semester = 2`, 2],
     ['No later semester yet: Tugas 13 adds Genap 2026/2027', sql`select (not exists (select 1 from terms where academic_year = 2026 and kind = 'genap'))::int as n`, 1],
     ['A semester 2 course already taught by a dosen who has it on their list (Isi dosen otomatis, Tugas 13)', sql`select count(distinct pc.course_id) as n from curriculum_package_courses pc join curriculum_packages p on p.id = pc.package_id join class_offerings o on o.course_id = pc.course_id join offering_lecturers l on l.offering_id = o.id join employee_courses ec on ec.user_id = l.user_id and ec.course_id = pc.course_id where p.semester = 2`, 1],
