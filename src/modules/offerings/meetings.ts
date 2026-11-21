@@ -124,6 +124,12 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
           await tx.update(classMeetings).set({ needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, m.id))
           result.updated++
         }
+        // A past meeting that never had a dosen (the jadwal was saved before the dosen) gets the mata kuliah's, so they can
+        // fill its absensi; one that had a dosen keeps who taught it
+        if (m.date <= today && !own(m) && !dosenOf(m.id).length && dosen.length) {
+          await tx.insert(meetingLecturers).values(dosen.map((userId) => ({ meetingId: m.id, userId })))
+          result.updated++
+        }
         continue
       }
       const same = m.date === e.originalDate && hhmm(m.originalStartsAt) === e.originalStartsAt && hhmm(m.startsAt) === e.startsAt && hhmm(m.endsAt) === e.endsAt && m.roomId === e.roomId

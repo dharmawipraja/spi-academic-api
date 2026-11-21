@@ -277,7 +277,7 @@ const saveAttendanceRoute = createRoute({
   path: '/{id}/attendance',
   request: {
     params: IdParam,
-    body: { content: json(z.object({ materi: z.string().max(1000).nullable(), statuses: z.array(z.object({ studentProfileId: z.uuid(), status: AttendanceStatusSchema.nullable() })).max(200) })), required: true },
+    body: { content: json(z.object({ materi: z.string().max(1000).nullable().optional(), statuses: z.array(z.object({ studentProfileId: z.uuid(), status: AttendanceStatusSchema.nullable() })).max(200) })), required: true },
   },
   responses: {
     200: { content: json(AttendanceView), description: 'Absensi disimpan; mahasiswa yang tidak dikirim tetap, null mengosongkan' },

@@ -26,7 +26,7 @@ export const AttendanceView = z.object({
   students: z.array(AttendanceRow),
 }).openapi('AttendanceView')
 export type AttendanceView = z.infer<typeof AttendanceView>
-export type AttendanceInput = { materi: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
+export type AttendanceInput = { materi?: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
 
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
@@ -68,12 +68,17 @@ export async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 
     tx.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, nim: students.nim, name: users.name })
       .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
       .where(eq(enrollments.offeringId, f.offeringId)).orderBy(asc(users.name), asc(students.nim)),
-    tx.select({ studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status }).from(meetingAttendance).where(eq(meetingAttendance.meetingId, f.id)),
+    // With their names: a student given a status stays listed even if their class row is gone (a later term's rows are deleted)
+    tx.select({ studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
+      .from(meetingAttendance).innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+      .where(eq(meetingAttendance.meetingId, f.id)),
   ])
   const statusOf = new Map(marks.map((m) => [m.studentProfileId, m.status]))
-  return rows
-    .filter((r) => statusOf.has(r.studentProfileId) || listedOn(r, f.date, f.termStartsOn))
-    .map((r) => ({ studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, status: statusOf.get(r.studentProfileId) ?? null }))
+  const listed = new Map(rows.filter((r) => listedOn(r, f.date, f.termStartsOn)).map((r) => [r.studentProfileId, { studentProfileId: r.studentProfileId, nim: r.nim, name: r.name }]))
+  for (const m of marks) listed.set(m.studentProfileId, { studentProfileId: m.studentProfileId, nim: m.nim, name: m.name })
+  return [...listed.values()]
+    .map((r) => ({ ...r, status: statusOf.get(r.studentProfileId) ?? null }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim))
 }
 
 async function viewOf(tx: DbOrTx, meetingId: string, today: string): Promise<AttendanceView> {
@@ -125,7 +130,8 @@ export async function saveAttendance(meetingId: string, input: AttendanceInput, 
       }
       changed.push({ studentProfileId, before: was, after })
     }
-    const materi = input.materi?.trim() || null
+    // Materi only when sent: a save of statuses alone leaves the note someone else may have just written
+    const materi = input.materi === undefined ? f.materi : input.materi?.trim() || null
     const materiChanged = materi !== f.materi
     if (materiChanged) await tx.update(classMeetings).set({ materi, updatedAt: new Date() }).where(eq(classMeetings.id, meetingId))
     if (changed.length || materiChanged) {
@@ -157,10 +163,15 @@ export async function attendanceSummary(offeringId: string): Promise<AttendanceS
   const rows = await db.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, nim: students.nim, name: users.name })
     .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .where(eq(enrollments.offeringId, offeringId)).orderBy(asc(users.name), asc(students.nim))
-  const marks = await db.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status })
-    .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(eq(classMeetings.offeringId, offeringId))
+  const marks = await db.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
+    .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId))
+    .innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+    .where(eq(classMeetings.offeringId, offeringId))
   const heldIds = new Set(held.map((m) => m.id))
-  return rows.map((r) => {
+  // A student with absensi but no class row any more (a later term's rows are deleted) still has a line
+  const gone = [...new Map(marks.filter((k) => !rows.some((r) => r.studentProfileId === k.studentProfileId)).map((k) => [k.studentProfileId, k])).values()]
+    .map((k) => ({ studentProfileId: k.studentProfileId, source: 'manual' as const, createdAt: new Date(8.64e15), leftAt: null, nim: k.nim, name: k.name }))
+  return [...rows, ...gone].sort((a, b) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map((r) => {
     const mine = marks.filter((k) => k.studentProfileId === r.studentProfileId && heldIds.has(k.meetingId))
     const count = (s: AttendanceStatus) => mine.filter((k) => k.status === s).length
     const empty = held.filter((m) => listedOn(r, m.date, o.termStartsOn) && !mine.some((k) => k.meetingId === m.id)).length

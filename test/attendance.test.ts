@@ -234,3 +234,36 @@ test('a dosen sees the meetings of their mata kuliah and their pengganti meeting
   expect(mine.map((x: { id: string; offering: { course: { code: string } } }) => [x.id, x.offering.course.code])).toEqual([[other.id, 'MK101']])
   expect((await (await call(app, 'GET', '/api/me/meetings', { cookie: sariCookie })).json()).items).toEqual([])
 })
+
+// Final review fixes
+test('a student whose class row is gone stays listed and counted where they have a status, and can be emptied', async () => {
+  const { staf, o, enrol, meetingOn } = await setup()
+  const ayu = await enrol('Ayu', '26FBS1001')
+  const m = await meetingOn(HELD)
+  await save(staf, m.id, { statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
+  await db.delete(enrollments).where(eq(enrollments.studentProfileId, ayu.profileId))
+  expect((await (await read(staf, m.id)).json()).students.map((r: Row) => [r.name, r.status])).toEqual([['Ayu', 'hadir']])
+  const summary = (await (await call(app, 'GET', `/api/class-offerings/${o.id}/attendance-summary`, { cookie: staf })).json()).items
+  expect(summary.map((r: { name: string; hadir: number }) => [r.name, r.hadir])).toEqual([['Ayu', 1]])
+  expect((await save(staf, m.id, { statuses: [{ studentProfileId: ayu.profileId, status: null }] })).status).toBe(200)
+})
+
+test('a dosen set after the jadwal teaches the past meetings that had no dosen, so they can fill them', async () => {
+  const staf = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: (await makeCohort({ intakeYear: 2026, label: 'B' })).id, courseId: (await makeCourse('MK102', 3)).id, semester: 1 }).returning()
+  await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })
+  const sari = await makeDosen({ name: 'Bu Sari' })
+  await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie: staf, json: { userIds: [sari.id] } })
+  const [early] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-08-03')))
+  expect((await read(await loginAs(app, sari), early.id)).status).toBe(200)
+})
+
+test('a save without materi leaves the Materi someone else wrote', async () => {
+  const { staf, enrol, meetingOn } = await setup()
+  const ayu = await enrol('Ayu', '26FBS1001')
+  const m = await meetingOn(HELD)
+  await save(staf, m.id, { materi: 'Mise en place', statuses: [] })
+  const res = await save(staf, m.id, { statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
+  expect((await res.json()).meeting.materi).toBe('Mise en place')
+})

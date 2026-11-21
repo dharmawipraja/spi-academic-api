@@ -11269,7 +11269,6 @@
                   }
                 },
                 "required": [
-                  "materi",
                   "statuses"
                 ]
               }

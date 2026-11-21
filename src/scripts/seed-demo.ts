@@ -8,7 +8,7 @@ import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
 import { magang } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
-import { enrollments, meetingLecturers, offeringLecturers } from '../modules/offerings/schema.ts'
+import { enrollments, meetingAttendance, meetingLecturers, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../modules/students/schema.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
@@ -76,6 +76,8 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
     if (profileIds.length) {
       // The audit rows of Lanjut program, which the service writes
       await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'student'), inArray(auditLogs.entityId, profileIds)))
+      // Absensi staff gave demo students while practising
+      await tx.delete(meetingAttendance).where(inArray(meetingAttendance.studentProfileId, profileIds))
       await tx.delete(enrollments).where(inArray(enrollments.studentProfileId, profileIds))
       await tx.delete(cohortMemberships).where(inArray(cohortMemberships.studentProfileId, profileIds))
       await tx.delete(wisudaEntries).where(inArray(wisudaEntries.studentProfileId, profileIds))

@@ -6,7 +6,7 @@ import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scrip
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { RULES, checkData } from '../src/db/invariants.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
-import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
@@ -121,6 +121,9 @@ test('reset removes only demo students, class enrollments included', async () =>
     .values({ termId: (await makeTerm()).id, cohortId: cohort.id, courseId: (await makeCourse('X1')).id, semester: 1 })
     .returning({ id: classOfferings.id })
   await db.insert(enrollments).values({ studentProfileId: demo.id, offeringId: offering.id })
+  // A demo student given absensi (staff practising on the demo set) doesn't stop the reset
+  const [meeting] = await db.insert(classMeetings).values({ offeringId: offering.id, originalDate: '2027-08-02', originalStartsAt: '08:00', date: '2027-08-02', startsAt: '08:00', endsAt: '10:00' }).returning({ id: classMeetings.id })
+  await db.insert(meetingAttendance).values({ meetingId: meeting.id, studentProfileId: demo.id, status: 'hadir' })
   const [demoDosen] = await db.select({ id: users.id }).from(users).where(like(users.email, 'dosen%@demo.local')).limit(1)
   await db.insert(offeringLecturers).values({ offeringId: offering.id, userId: demoDosen.id })
   const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
@@ -131,6 +134,7 @@ test('reset removes only demo students, class enrollments included', async () =>
   expect((await db.select().from(partners)).map((p) => p.name)).toEqual(['Mitra Asli'])
   expect(await db.select({ id: studentProfiles.id }).from(studentProfiles)).toEqual([{ id: real.profileId }])
   expect(await db.select().from(enrollments)).toHaveLength(0)
+  expect(await db.select().from(meetingAttendance)).toHaveLength(0)
   expect(await db.select().from(classOfferings)).toHaveLength(1)
   expect(await db.select().from(users).where(like(users.email, '%@demo.local'))).toHaveLength(0)
   expect(await db.select().from(offeringLecturers)).toHaveLength(0)
