@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
 // The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
 const app = createApp()
@@ -57,6 +57,9 @@ test('Staf Akademik switching off a dosen who still teaches is told to replace t
   })
   const admin = await cookieFor(app, 'admin_sistem')
   expect((await (await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: admin, json: { isActive: false } })).json()).error.message).toMatch(/^Minta Staf Akademik/)
+  // Someone who is Staf Akademik as well as Admin Sistem replaces the dosen themselves
+  const both = await loginAs(app, await createUser({ roles: ['staf_akademik', 'admin_sistem'] }))
+  expect((await (await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: both, json: { isActive: false } })).json()).error.message).toMatch(/^Ganti dulu dosen pengampu/)
 })
 
 test('a class keeps the SKS it was made with; semester ke-N follows the classes and is locked once there are some', async () => {

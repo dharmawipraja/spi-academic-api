@@ -194,6 +194,9 @@ test('Staf Akademik sees only dosen, Admin Sistem everyone', async () => {
   expect(Object.fromEntries(list.facets.status.map((f: { value: string; count: number }) => [f.value, f.count]))).toEqual({ aktif: 1, nonaktif: 1 })
   const sheet = await readXlsx(await call(app, 'GET', '/api/employees/export', { cookie: staf }))
   expect(sheet.slice(1).map((r) => r[0])).toEqual(['Dosen A', 'Dosen B'])
+  // A Peran filter the Dosen page has no control for (an old bookmark) doesn't empty the list
+  expect((await (await call(app, 'GET', '/api/employees?role=pimpinan', { cookie: staf })).json()).total).toBe(2)
+  expect((await readXlsx(await call(app, 'GET', '/api/employees/export?role=pimpinan', { cookie: staf }))).length).toBe(3)
   const both = await loginAs(app, await createUser({ name: 'Both', roles: ['staf_akademik', 'admin_sistem'] }))
   expect((await (await call(app, 'GET', '/api/employees', { cookie: both })).json()).total).toBe(5)
 })
@@ -222,6 +225,20 @@ test('Staf Akademik switches a dosen-only account off and on', async () => {
   expect(off.status).toBe(200)
   expect((await off.json()).isActive).toBe(false)
   expect((await call(app, 'GET', '/api/auth/me', { cookie: dosenCookie })).status).toBe(401)
+  expect((await (await set(true)).json()).isActive).toBe(true)
+})
+
+test('an inactive dosen can still get mata kuliah, and switching off again or back on works', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const mk = await makeCourse('HK201')
+  const dosen = await createUser({ roles: ['dosen'], isActive: false })
+  const courses = await call(app, 'PUT', `/api/employees/${dosen.id}/courses`, { cookie: staf, json: { courseIds: [mk.id] } })
+  expect(courses.status).toBe(200)
+  expect(await courses.json()).toMatchObject({ isActive: false, courses: [{ code: 'HK201' }] })
+  const set = (isActive: boolean) => call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: staf, json: { isActive } })
+  const again = await set(false)
+  expect(again.status).toBe(200)
+  expect((await again.json()).isActive).toBe(false)
   expect((await (await set(true)).json()).isActive).toBe(true)
 })
 

@@ -205,8 +205,8 @@ export async function setEmployeeStatus(userId: string, isActive: boolean, actor
   try {
     await updateUser(userId, { isActive }, actor)
   } catch (err) {
-    // The shared messages ask the admin to get Staf Akademik to replace the dosen; Staf Akademik does that themselves
-    if (err instanceof AppError && !isAdmin(actor)) {
+    // The shared messages ask the admin to get Staf Akademik to replace the dosen; Staf Akademik (even one who is also admin) does that themselves
+    if (err instanceof AppError && actor.roles.includes('staf_akademik')) {
       if (err.code === 'STILL_TEACHING') {
         const { classes } = err.details as { classes: string[] }
         throw new AppError(409, err.code, `Ganti dulu dosen pengampu ${classes.length} mata kuliah ini: ${classes.join(', ')}.`, err.details)

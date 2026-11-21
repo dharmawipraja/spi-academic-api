@@ -99,7 +99,8 @@ async function facets(f: Filter): Promise<EmployeePage['facets']> {
   return { role: withZeros(EMPLOYEE_ROLES, byRole), status: withZeros(STATUSES, byStatus) }
 }
 
-const scoped = <T extends Filter>(q: T, viewer: Role[]): T => ({ ...q, dosenOnly: !isAdmin({ roles: viewer }) })
+// The Dosen view has no Peran filter, so a role left in the query (an old bookmark) is dropped rather than emptying the list
+const scoped = <T extends Filter>(q: T, viewer: Role[]): T => (isAdmin({ roles: viewer }) ? { ...q, dosenOnly: false } : { ...q, role: undefined, dosenOnly: true })
 
 export async function listEmployees(query: Filter & Sorting & { page: number; pageSize: number }, viewer: Role[]): Promise<EmployeePage> {
   const q = scoped(query, viewer)
