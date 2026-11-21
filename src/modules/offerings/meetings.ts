@@ -164,7 +164,7 @@ export const Meeting = z.object({
 export type Meeting = z.infer<typeof Meeting>
 
 export const WeekMeeting = Meeting.extend({
-  offering: z.object({ id: z.string(), course: z.object({ code: z.string(), name: z.string() }), cohort: z.object({ id: z.string(), name: z.string() }) }),
+  offering: z.object({ id: z.string(), course: z.object({ id: z.string(), code: z.string(), name: z.string() }), cohort: z.object({ id: z.string(), name: z.string() }) }),
 }).openapi('WeekMeeting')
 export type WeekMeeting = z.infer<typeof WeekMeeting>
 
@@ -222,14 +222,14 @@ export async function listMeetings(tx: DbOrTx, offeringId: string): Promise<Meet
  * few thousand, fine for SPI, query by date range if that grows.
  */
 export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, to: string): Promise<WeekMeeting[]> {
-  const live = await tx.select({ id: classOfferings.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+  const live = await tx.select({ id: classOfferings.id, courseId: courses.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
     .from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
   const views = await meetingViews(tx, live.map((o) => o.id))
   const inRange = (d: string) => d >= from && d <= to
   return live.flatMap((o) => (views.get(o.id) ?? [])
     .filter((m) => inRange(m.date) || inRange(m.originalDate))
-    .map((m) => ({ ...m, offering: { id: o.id, course: { code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })))
+    .map((m) => ({ ...m, offering: { id: o.id, course: { id: o.courseId, code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })))
     .sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt))
 }
 

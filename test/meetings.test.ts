@@ -197,6 +197,7 @@ test('the Kalender range lists every live mata kuliah meeting in the week, a mov
   const first = await week('2027-08-02', '2027-08-08')
   expect(first.map((m) => [m.offering.course.code, m.date, m.originalDate]).sort()).toEqual([['MK101', '2027-08-12', '2027-08-02'], ['MK102', '2027-08-02', '2027-08-02']])
   expect(first[0].offering.cohort.name).toMatch(/2027/)
+  expect(first[0].offering.course).toHaveProperty('id')
 })
 
 test('a range longer than six weeks, or backwards, is refused', async () => {
