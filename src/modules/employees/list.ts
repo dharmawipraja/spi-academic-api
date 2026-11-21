@@ -6,11 +6,12 @@ import { FacetCount } from '../../lib/pagination.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
-import type { Actor, EmployeeRole } from '../../types.ts'
+import type { Actor, EmployeeRole, Role } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { employeeProfiles } from './schema.ts'
-import { EmployeeSummary, ROLE_LABELS, hasEmployeeRole, summaries } from './service.ts'
+import { courses } from '../courses/schema.ts'
+import { employeeCourses, employeeProfiles } from './schema.ts'
+import { EmployeeSummary, ROLE_LABELS, hasEmployeeRole, isAdmin, summaries } from './service.ts'
 
 const STATUSES = ['aktif', 'nonaktif'] as const
 
@@ -31,7 +32,8 @@ export const EmployeePage = z.object({
 }).openapi('EmployeePage')
 type EmployeePage = z.infer<typeof EmployeePage>
 
-type Filter = { search?: string; role?: EmployeeRole[]; status?: (typeof STATUSES)[number][] }
+// dosenOnly: Staf Akademik without Admin Sistem sees dosen only, whatever the filters say
+type Filter = { search?: string; role?: EmployeeRole[]; status?: (typeof STATUSES)[number][]; dosenOnly?: boolean }
 type Sorting = { sort?: EmployeeSort; dir?: 'asc' | 'desc' }
 type FacetKey = 'role' | 'status'
 
@@ -44,7 +46,16 @@ function employeeWhere(f: Filter, except?: FacetKey) {
   const status = except === 'status' || !f.status?.length ? undefined : f.status
   return and(
     hasEmployeeRole(users.id),
-    term ? or(ilike(users.name, term), ilike(users.email, term), ilike(employeeProfiles.employeeNumber, term), ilike(employeeProfiles.position, term)) : undefined,
+    f.dosenOnly ? exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))) : undefined,
+    term
+      ? or(
+          ilike(users.name, term),
+          ilike(users.email, term),
+          ilike(employeeProfiles.employeeNumber, term),
+          ilike(employeeProfiles.position, term),
+          exists(db.select().from(employeeCourses).innerJoin(courses, eq(courses.id, employeeCourses.courseId)).where(and(eq(employeeCourses.userId, users.id), or(ilike(courses.code, term), ilike(courses.name, term))))),
+        )
+      : undefined,
     role ? exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), inArray(userRoles.role, role)))) : undefined,
     status ? inArray(statusOf, status) : undefined,
   )
@@ -88,7 +99,10 @@ async function facets(f: Filter): Promise<EmployeePage['facets']> {
   return { role: withZeros(EMPLOYEE_ROLES, byRole), status: withZeros(STATUSES, byStatus) }
 }
 
-export async function listEmployees(q: Filter & Sorting & { page: number; pageSize: number }): Promise<EmployeePage> {
+const scoped = <T extends Filter>(q: T, viewer: Role[]): T => ({ ...q, dosenOnly: !isAdmin({ roles: viewer }) })
+
+export async function listEmployees(query: Filter & Sorting & { page: number; pageSize: number }, viewer: Role[]): Promise<EmployeePage> {
+  const q = scoped(query, viewer)
   const where = employeeWhere(q)
   const [[{ total }], items, facet] = await Promise.all([
     db.select({ total: count() }).from(users).leftJoin(employeeProfiles, eq(employeeProfiles.userId, users.id)).where(where),
@@ -102,20 +116,24 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'name', header: 'Nama', example: '' },
   { key: 'employeeNumber', header: 'NIP', example: '', text: true },
   { key: 'position', header: 'Jabatan', example: '' },
+  { key: 'courses', header: 'Mata Kuliah', example: '' },
   { key: 'roles', header: 'Peran', example: '' },
   { key: 'email', header: 'Email', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
   { key: 'status', header: 'Status', example: '' },
 ]
 
-export async function exportEmployees(q: Filter & Sorting, actor: Actor): Promise<Uint8Array> {
+export async function exportEmployees(query: Filter & Sorting, actor: Actor, viewer: Role[]): Promise<Uint8Array> {
+  const q = scoped(query, viewer)
   const rows = await summaries(employeeWhere(q), db, undefined, orderBy(q))
-  const { sort: _sort, dir: _dir, ...filter } = q
+  // The filter as asked; the actor's role already says whether the view was dosen only
+  const { sort: _sort, dir: _dir, ...filter } = query
   await recordAudit({ actorId: actor.id, action: 'employee.exported', entityType: 'employee', after: { count: rows.length, filter }, ip: actor.ip })
   return writeSheet(EXPORT_COLUMNS, rows.map((e) => ({
     name: e.name,
     employeeNumber: e.employeeNumber ?? '',
     position: e.position ?? '',
+    courses: e.courses.map((c) => c.code).join(', '),
     roles: e.roles.map((r) => ROLE_LABELS[r]).join(', '),
     email: e.email ?? '',
     phone: e.phone ?? '',

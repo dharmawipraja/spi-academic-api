@@ -71,8 +71,8 @@ test('employee filters combine, each counted with the others applied, and the do
   expect(names(await list('?sort=status')).at(-1)).toBe('Ayu Lestari')
 
   const rows = await readXlsx(await call(app, 'GET', '/api/employees/export?role=dosen', { cookie }))
-  expect(rows[0]).toEqual(['Nama', 'NIP', 'Jabatan', 'Peran', 'Email', 'No HP', 'Status'])
-  expect(rows.slice(1).map((r) => [r[0], r[1], r[3], r[6]])).toEqual([
+  expect(rows[0]).toEqual(['Nama', 'NIP', 'Jabatan', 'Mata Kuliah', 'Peran', 'Email', 'No HP', 'Status'])
+  expect(rows.slice(1).map((r) => [r[0], r[1], r[4], r[7]])).toEqual([
     ['Ayu Lestari', '', 'Dosen', 'Nonaktif'],
     ['Budi Santoso', '', 'Staf Akademik, Dosen', 'Aktif'],
     ['Ketut Ardana', '1002', 'Dosen', 'Aktif'],
@@ -181,4 +181,34 @@ test('deleting a course removes it from dosen lists', async () => {
   expect((await call(app, 'DELETE', `/api/courses/${a.id}`, { cookie: staf })).status).toBe(204)
   const list = await (await call(app, 'GET', '/api/employees', { cookie: staf })).json()
   expect(list.items.find((e: { userId: string }) => e.userId === dosen.id).courses).toEqual([])
+})
+
+test('Staf Akademik sees only dosen, Admin Sistem everyone', async () => {
+  const staf = await loginAs(app, await createUser({ name: 'Staf', roles: ['staf_akademik'] }))
+  await createUser({ name: 'Dosen A', roles: ['dosen'] })
+  await createUser({ name: 'Dosen B', roles: ['dosen'], isActive: false })
+  await createUser({ name: 'Pimpinan', roles: ['pimpinan'] })
+  const list = await (await call(app, 'GET', '/api/employees', { cookie: staf })).json()
+  expect(list.items.map((e: { name: string }) => e.name)).toEqual(['Dosen A', 'Dosen B'])
+  expect(list.total).toBe(2)
+  expect(Object.fromEntries(list.facets.status.map((f: { value: string; count: number }) => [f.value, f.count]))).toEqual({ aktif: 1, nonaktif: 1 })
+  const sheet = await readXlsx(await call(app, 'GET', '/api/employees/export', { cookie: staf }))
+  expect(sheet.slice(1).map((r) => r[0])).toEqual(['Dosen A', 'Dosen B'])
+  const both = await loginAs(app, await createUser({ name: 'Both', roles: ['staf_akademik', 'admin_sistem'] }))
+  expect((await (await call(app, 'GET', '/api/employees', { cookie: both })).json()).total).toBe(5)
+})
+
+test('search matches a mata kuliah code or name, still dosen only for Staf Akademik', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const a = await makeCourse('HK101')
+  const dosen = await createUser({ name: 'Ketut', roles: ['dosen'] })
+  await call(app, 'PUT', `/api/employees/${dosen.id}/courses`, { cookie: staf, json: { courseIds: [a.id] } })
+  await createUser({ name: 'HK101 Staf', roles: ['staf_akademik'] })
+  const names = async (q: string) => (await (await call(app, 'GET', `/api/employees?search=${q}`, { cookie: staf })).json()).items.map((e: { name: string }) => e.name)
+  expect(await names('hk101')).toEqual(['Ketut'])
+  expect(await names('Mata%20Kuliah%20HK')).toEqual(['Ketut'])
+  const sheet = await readXlsx(await call(app, 'GET', '/api/employees/export', { cookie: staf }))
+  const col = sheet[0].indexOf('Mata Kuliah')
+  expect(col).toBe(3)
+  expect(sheet[1][col]).toBe('HK101')
 })
