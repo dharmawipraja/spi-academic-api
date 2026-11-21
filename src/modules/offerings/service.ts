@@ -571,19 +571,29 @@ export async function cancelOffering(id: string, actor: Actor): Promise<ClassOff
 }
 
 /** Pulihkan: the class is back, with the students it had when cancelled, except any who took the course elsewhere since */
-export async function restoreOffering(id: string, actor: Actor): Promise<ClassOffering> {
+// droppedLecturers: names of the dosen taken off because they were switched off (or lost the Dosen role) while it was cancelled
+export const RestoredOffering = ClassOffering.extend({ droppedLecturers: z.array(z.string()) }).openapi('RestoredOffering')
+
+export async function restoreOffering(id: string, actor: Actor): Promise<z.infer<typeof RestoredOffering>> {
   return db.transaction(async (tx) => {
     const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
-    if (!locked.cancelledAt) return (await loadOffering(tx, id))!
+    if (!locked.cancelledAt) return { ...(await loadOffering(tx, id))!, droppedLecturers: [] }
     await tx.update(classOfferings).set({ cancelledAt: null, updatedAt: new Date() }).where(eq(classOfferings.id, id))
+    // Switching a dosen off ignores cancelled classes, so one may have gone while this was cancelled; the share lock (as in
+    // setLecturers) makes a switch-off running now either finish first, and be dropped here, or wait and see a live class
+    const named = await tx.select({ id: users.id, name: users.name, isActive: users.isActive }).from(offeringLecturers)
+      .innerJoin(users, eq(users.id, offeringLecturers.userId)).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(users.id)).for('share', { of: users })
+    const dosen = new Set(named.length ? (await tx.select({ id: userRoles.userId }).from(userRoles).where(and(inArray(userRoles.userId, named.map((u) => u.id)), eq(userRoles.role, 'dosen')))).map((r) => r.id) : [])
+    const gone = named.filter((u) => !u.isActive || !dosen.has(u.id))
+    if (gone.length) await tx.delete(offeringLecturers).where(and(eq(offeringLecturers.offeringId, id), inArray(offeringLecturers.userId, gone.map((u) => u.id))))
     const elsewhere = tx.select({ one: sql`1` }).from(sql`${enrollments} as other`)
       .where(sql`other.student_profile_id = ${enrollments.studentProfileId} and other.term_id = ${locked.termId} and other.course_id = ${locked.courseId} and other.offering_id <> ${id} and (other.left_reason is null or other.left_reason = 'status')`)
     const back = await tx.update(enrollments).set({ leftAt: null, leftReason: null })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere))).returning({ id: enrollments.id })
-    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length }, ip: actor.ip }, tx)
-    return (await loadOffering(tx, id))!
+    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
+    return { ...(await loadOffering(tx, id))!, droppedLecturers: gone.map((u) => u.name) }
   })
 }
 

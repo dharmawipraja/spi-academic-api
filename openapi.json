@@ -764,6 +764,27 @@
           "roomId"
         ]
       },
+      "RestoredOffering": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClassOffering"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "droppedLecturers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "droppedLecturers"
+            ]
+          }
+        ]
+      },
       "CoursePage": {
         "type": "object",
         "properties": {
@@ -6542,11 +6563,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Mata kuliah dipulihkan bersama mahasiswanya",
+            "description": "Mata kuliah dipulihkan bersama mahasiswanya; dosen yang sudah tidak aktif dilepas (droppedLecturers)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ClassOffering"
+                  "$ref": "#/components/schemas/RestoredOffering"
                 }
               }
             }

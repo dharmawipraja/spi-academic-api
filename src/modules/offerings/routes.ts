@@ -6,7 +6,7 @@ import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
   ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, FillLecturersResult, GenerateClassesResult, LecturerOption,
-  cancelOffering, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
+  RestoredOffering, cancelOffering, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 
@@ -100,7 +100,7 @@ const restoreRoute = createRoute({
   method: 'post',
   path: '/{id}/restore',
   request: { params: IdParam },
-  responses: { 200: { content: json(ClassOffering), description: 'Mata kuliah dipulihkan bersama mahasiswanya' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(RestoredOffering), description: 'Mata kuliah dipulihkan bersama mahasiswanya; dosen yang sudah tidak aktif dilepas (droppedLecturers)' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
 })
 
 const enrollRoute = createRoute({

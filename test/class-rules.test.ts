@@ -326,3 +326,24 @@ test('the dosen picker lists dosen who have the mata kuliah on their list first,
   expect(await pick(`?courseId=${mk.id}`)).toEqual([['Zaki', true], ['Ayu', false]])
   expect(await pick('')).toEqual([['Ayu', false], ['Zaki', false]])
 })
+
+test('Pulihkan drops a dosen switched off while the class was cancelled, and says who', async () => {
+  const cookie = await cookieFor(app)
+  const admin = await cookieFor(app, 'admin_sistem')
+  const mk = await makeCourse('MK101', 3)
+  const [sari, andi] = await Promise.all(['Bu Sari', 'Pak Andi'].map((name) => makeDosen({ name })))
+  const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const id = await klass(now.id, mk.id, 'A', { dosen: [sari.id, andi.id] })
+  expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
+  // Allowed: a cancelled class doesn't count as teaching
+  expect((await call(app, 'PATCH', `/api/users/${sari.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
+  const res = await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })
+  expect(res.status).toBe(200)
+  const body = await res.json()
+  expect(body.lecturers.map((l: { name: string }) => l.name)).toEqual(['Pak Andi'])
+  expect(body.droppedLecturers).toEqual(['Bu Sari'])
+  expect(await lecturersOf(id)).toEqual([andi.id])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+  const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.restored'`))]
+  expect(log.after).toEqual({ studentsBack: 0, lecturersDropped: [sari.id] })
+})
