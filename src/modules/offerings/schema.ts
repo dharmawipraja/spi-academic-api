@@ -96,11 +96,14 @@ export const classMeetings = pgTable('class_meetings', {
   keptExtra: boolean().notNull().default(false),
   // A make-up (kuliah pengganti) of a date that was cancelled: why that date was cancelled, for "Pengganti dari ... (Nyepi)"
   makeUpReason: text(),
+  // Berita acara: what was taught, written with the absensi
+  materi: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('class_meetings_time_order', sql`${t.endsAt} > ${t.startsAt}`),
   check('class_meetings_reason', sql`${t.cancelledReason} is null or btrim(${t.cancelledReason}) <> ''`),
+  check('class_meetings_materi_length', sql`${t.materi} is null or char_length(${t.materi}) <= 1000`),
   index('class_meetings_offering_date').on(t.offeringId, t.date),
   index('class_meetings_date').on(t.date),
 ])
@@ -110,3 +113,16 @@ export const meetingLecturers = pgTable('meeting_lecturers', {
   meetingId: uuid().notNull().references(() => classMeetings.id, { onDelete: 'cascade' }),
   userId: uuid().notNull().references(() => users.id, { onDelete: 'restrict' }),
 }, (t) => [primaryKey({ columns: [t.meetingId, t.userId] })])
+
+// Absensi: one row per student a meeting's absensi was filled for; no row means not filled yet (spec 2026-11-21-absensi)
+export const attendanceStatusEnum = pgEnum('attendance_status', ['hadir', 'izin', 'sakit', 'alpa'])
+export type AttendanceStatus = (typeof attendanceStatusEnum.enumValues)[number]
+
+export const meetingAttendance = pgTable('meeting_attendance', {
+  // restrict: a meeting (or a mata kuliah) with absensi can't be deleted, so a filled record never goes with it
+  meetingId: uuid().notNull().references(() => classMeetings.id, { onDelete: 'restrict' }),
+  studentProfileId: uuid().notNull().references(() => studentProfiles.id, { onDelete: 'restrict' }),
+  status: attendanceStatusEnum().notNull(),
+  updatedBy: uuid().references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.meetingId, t.studentProfileId] })])
