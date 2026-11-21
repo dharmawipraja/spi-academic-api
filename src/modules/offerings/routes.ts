@@ -76,7 +76,7 @@ const fillLecturersRoute = createRoute({
   method: 'post',
   path: '/fill-lecturers',
   request: { body: { content: json(z.object({ termId: z.uuid() })), required: true } },
-  responses: { 200: { content: json(FillLecturersResult), description: 'Mata kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong' }, ...authErrors, ...closed, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(FillLecturersResult), description: 'Mata kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajarnya bila mata kuliah itu masih ada di daftarnya, atau satu-satunya dosen yang punya mata kuliah itu di daftarnya: filled terisi, notFound tetap kosong (tidak ada dosen), several tetap kosong (lebih dari satu dosen)' }, ...authErrors, ...closed, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
 })
 
 const slotsRoute = createRoute({
@@ -144,7 +144,8 @@ const lecturerListRoute = createRoute({
   method: 'get',
   path: '/',
   // all=1 also lists the dosen switched off (active: false), for Perbaiki of a magang that has ended
-  request: { query: PaginationQuery.extend({ search: z.string().optional(), all: z.literal('1').optional() }) },
+  // courseId puts the dosen who have that mata kuliah on their list first (teaches: true)
+  request: { query: PaginationQuery.extend({ search: z.string().optional(), all: z.literal('1').optional(), courseId: z.uuid().optional() }) },
   responses: { 200: { content: json(pageSchema(LecturerOption).openapi('LecturerPage')), description: 'Daftar dosen aktif; dengan all=1 juga dosen yang sudah tidak aktif' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 

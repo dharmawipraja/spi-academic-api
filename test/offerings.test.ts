@@ -283,7 +283,7 @@ test('the lecturer picker lists active dosen only, for staf_akademik', async () 
   await makeDosen({ name: 'Bu Rina', isActive: false })
   await createUser({ name: 'Budi', roles: ['pimpinan'] })
   const res = await call(app, 'GET', '/api/lecturers?search=an', { cookie })
-  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String), supervising: 0, active: true }])
+  expect((await res.json()).items).toEqual([{ id: expect.any(String), name: 'Pak Andi', email: expect.any(String), supervising: 0, active: true, teaches: false }])
   expect((await call(app, 'GET', '/api/lecturers', { cookie: await cookieFor(app, 'admin_sistem') })).status).toBe(403)
 })
 

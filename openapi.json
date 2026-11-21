@@ -722,11 +722,15 @@
           },
           "notFound": {
             "type": "integer"
+          },
+          "several": {
+            "type": "integer"
           }
         },
         "required": [
           "filled",
-          "notFound"
+          "notFound",
+          "several"
         ]
       },
       "SlotInput": {
@@ -2029,6 +2033,9 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "teaches": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2036,7 +2043,8 @@
           "name",
           "email",
           "supervising",
-          "active"
+          "active",
+          "teaches"
         ]
       },
       "LaporanPreview": {
@@ -6036,7 +6044,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mata kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajar mata kuliahnya: filled kelas terisi, notFound tetap kosong",
+            "description": "Mata kuliah tanpa dosen diisi dengan dosen aktif yang terakhir mengajarnya bila mata kuliah itu masih ada di daftarnya, atau satu-satunya dosen yang punya mata kuliah itu di daftarnya: filled terisi, notFound tetap kosong (tidak ada dosen), several tetap kosong (lebih dari satu dosen)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10521,6 +10529,15 @@
             },
             "required": false,
             "name": "all",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "courseId",
             "in": "query"
           }
         ],

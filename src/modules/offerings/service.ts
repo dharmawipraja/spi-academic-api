@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, notExists, or, sql } from 'drizzle-orm'
+import { employeeCourses } from '../employees/schema.ts'
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -302,7 +303,8 @@ export const ClassOfferingDetail = ClassOffering.extend({
 }).openapi('ClassOfferingDetail')
 export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
 
-export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int(), active: z.boolean() }).openapi('LecturerOption')
+// teaches: the mata kuliah asked for (courseId) is on this dosen's list
+export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int(), active: z.boolean(), teaches: z.boolean() }).openapi('LecturerOption')
 
 const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 const hhmm = (t: string) => t.slice(0, 5)
@@ -465,12 +467,15 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
   })
 }
 
-export const FillLecturersResult = z.object({ filled: z.number().int(), notFound: z.number().int() }).openapi('FillLecturersResult')
+// notFound: no dosen to put on the class; several: no earlier dosen and more than one dosen has the mata kuliah on their list
+export const FillLecturersResult = z.object({ filled: z.number().int(), notFound: z.number().int(), several: z.number().int() }).openapi('FillLecturersResult')
 export type FillLecturersResult = z.infer<typeof FillLecturersResult>
 
 /**
- * Isi dengan dosen yang terakhir mengajar: every live class of the term with no dosen gets the active dosen of the latest
- * earlier class of the same course (latest term, then newest class). Classes that already have a dosen are left alone.
+ * Isi dosen otomatis: every live class of the term with no dosen gets the active dosen of the latest earlier class of the
+ * same course (latest term, then newest class) who still have that mata kuliah on their list (Database Dosen); failing
+ * that, the one active dosen whose list has it. Several such dosen leave it empty for a person to pick. Classes that
+ * already have a dosen are left alone.
  * No class-rows lock: nothing here touches enrollments or the active term, only offering_lecturers, which setLecturers
  * guards with the class row lock and the share lock on users, as this does.
  */
@@ -484,7 +489,7 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
       .where(and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt))).orderBy(asc(classOfferings.id)).for('update')
     const taught = new Set((await tx.select({ id: offeringLecturers.offeringId }).from(offeringLecturers).where(inArray(offeringLecturers.offeringId, live.map((o) => o.id)))).map((r) => r.id))
     const empty = live.filter((o) => !taught.has(o.id))
-    if (!empty.length) return { filled: 0, notFound: 0 }
+    if (!empty.length) return { filled: 0, notFound: 0, several: 0 }
     const earlier = (await tx
       .select({ offeringId: classOfferings.id, courseId: classOfferings.courseId, createdAt: classOfferings.createdAt, academicYear: terms.academicYear, kind: terms.kind, userId: offeringLecturers.userId })
       .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).innerJoin(offeringLecturers, eq(offeringLecturers.offeringId, classOfferings.id))
@@ -497,7 +502,10 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
       const cand = { offeringId: r.offeringId, rank: termRank(r), at: r.createdAt.getTime() }
       if (!best || cand.rank > best.rank || (cand.rank === best.rank && (cand.at > best.at || (cand.at === best.at && cand.offeringId > best.offeringId)))) latest.set(r.courseId, cand)
     }
-    const wanted = [...new Set(earlier.filter((r) => latest.get(r.courseId)?.offeringId === r.offeringId).map((r) => r.userId))]
+    const listed = await tx.select({ userId: employeeCourses.userId, courseId: employeeCourses.courseId }).from(employeeCourses)
+      .where(inArray(employeeCourses.courseId, [...new Set(empty.map((o) => o.courseId))]))
+    const onList = new Set(listed.map((r) => `${r.userId}:${r.courseId}`))
+    const wanted = [...new Set([...earlier.filter((r) => latest.get(r.courseId)?.offeringId === r.offeringId).map((r) => r.userId), ...listed.map((r) => r.userId)])]
     const active = new Set(wanted.length
       ? (await tx.select({ id: users.id }).from(users)
         .where(and(inArray(users.id, wanted), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
@@ -505,10 +513,15 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
       : [])
     const rows: { offeringId: string; userId: string }[] = []
     const filled: { offeringId: string; userIds: string[] }[] = []
+    let several = 0
     for (const o of empty) {
       const src = latest.get(o.courseId)
-      const userIds = src ? earlier.filter((r) => r.offeringId === src.offeringId && active.has(r.userId)).map((r) => r.userId).sort() : []
-      if (!userIds.length) continue
+      let userIds = src ? earlier.filter((r) => r.offeringId === src.offeringId && active.has(r.userId) && onList.has(`${r.userId}:${o.courseId}`)).map((r) => r.userId).sort() : []
+      if (!userIds.length) {
+        userIds = listed.filter((r) => r.courseId === o.courseId && active.has(r.userId)).map((r) => r.userId)
+        if (userIds.length > 1) several++
+        if (userIds.length !== 1) continue
+      }
       filled.push({ offeringId: o.id, userIds })
       rows.push(...userIds.map((userId) => ({ offeringId: o.id, userId })))
     }
@@ -516,7 +529,7 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
       await tx.insert(offeringLecturers).values(rows)
       await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_filled', entityType: 'term', entityId: termId, after: { termId, filled }, ip: actor.ip }, tx)
     }
-    return { filled: filled.length, notFound: empty.length - filled.length }
+    return { filled: filled.length, notFound: empty.length - filled.length - several, several }
   })
 }
 
@@ -574,8 +587,9 @@ export async function restoreOffering(id: string, actor: Actor): Promise<ClassOf
   })
 }
 
-// Active dosen; with `all`, also those switched off, which Perbaiki may name on a magang that has ended
-export async function listLecturers(q: { search?: string; all?: '1'; page: number; pageSize: number }) {
+// Active dosen; with `all`, also those switched off, which Perbaiki may name on a magang that has ended.
+// With courseId, those who have that mata kuliah on their list come first, marked teaches.
+export async function listLecturers(q: { search?: string; all?: '1'; courseId?: string; page: number; pageSize: number }) {
   const term = q.search?.trim() ? `%${q.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
   const where = and(
     q.all ? undefined : eq(users.isActive, true),
@@ -586,6 +600,10 @@ export async function listLecturers(q: { search?: string; all?: '1'; page: numbe
   // Training students this dosen supervises: their ongoing magang
   // (its own sql inside the parentheses, so drizzle keeps users.id qualified in a select with no join)
   const supervising = sql<number>`(${sql`select count(*) from ${magang} where ${magang.supervisorId} = ${users.id} and ${magang.endedAs} is null`})`.mapWith(Number)
-  const items = await db.select({ id: users.id, name: users.name, email: users.email, supervising, active: users.isActive }).from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const teaches = q.courseId
+    ? sql<boolean>`exists(${sql`select 1 from ${employeeCourses} where ${employeeCourses.userId} = ${users.id} and ${employeeCourses.courseId} = ${q.courseId}`})`.mapWith(Boolean)
+    : sql<boolean>`false`.mapWith(Boolean)
+  const items = await db.select({ id: users.id, name: users.name, email: users.email, supervising, active: users.isActive, teaches }).from(users).where(where)
+    .orderBy(...(q.courseId ? [desc(teaches)] : []), asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items, page: q.page, pageSize: q.pageSize, total }
 }

@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
+import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
@@ -163,20 +164,23 @@ test('Aktifkan semester at the same moment as a status change or a kelas move le
   }
 })
 
-// Isi dengan dosen yang terakhir mengajar (Siapkan semester)
+// Isi dosen otomatis (Siapkan semester)
 async function klass(termId: string, courseId: string, label: string, opts: { dosen?: string[]; cancelled?: boolean } = {}) {
   const k = await makeCohort({ intakeYear: 2026, label })
   const [o] = await db.insert(classOfferings).values({ termId, cohortId: k.id, courseId, semester: 1, cancelledAt: opts.cancelled ? new Date() : null }).returning({ id: classOfferings.id })
   if (opts.dosen?.length) await db.insert(offeringLecturers).values(opts.dosen.map((userId) => ({ offeringId: o.id, userId })))
   return o.id
 }
+// The dosen's own mata kuliah list (Database Dosen), which Isi dosen otomatis reads
+const onList = (courseId: string, ...userIds: string[]) => db.insert(employeeCourses).values(userIds.map((userId) => ({ userId, courseId })))
 const lecturersOf = async (id: string) => (await db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, id))).map((r) => r.userId)
 
-test('Isi dengan dosen yang terakhir mengajar copies the latest earlier class of the same course and leaves filled ones alone', async () => {
+test('Isi dosen otomatis copies the latest earlier class of the same course and leaves filled ones alone', async () => {
   const cookie = await cookieFor(app)
   const mk = await makeCourse('MK101', 3)
   const sari = await makeDosen({ name: 'Bu Sari' })
   const andi = await makeDosen({ name: 'Pak Andi' })
+  await onList(mk.id, sari.id, andi.id)
   const t25 = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
   const t26 = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const t27 = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
@@ -185,7 +189,7 @@ test('Isi dengan dosen yang terakhir mengajar copies the latest earlier class of
   const c = await klass(t27.id, mk.id, 'C')
   const d = await klass(t27.id, mk.id, 'D', { dosen: [sari.id] })
   const res = await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: t27.id } })
-  expect([res.status, await res.json()]).toEqual([200, { filled: 1, notFound: 0 }])
+  expect([res.status, await res.json()]).toEqual([200, { filled: 1, notFound: 0, several: 0 }])
   expect(await lecturersOf(c)).toEqual([andi.id])
   expect(await lecturersOf(d)).toEqual([sari.id])
   const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.lecturers_filled'`))]
@@ -199,13 +203,15 @@ test('it skips switched-off dosen, cancelled classes and courses never taught', 
   const sari = await makeDosen({ name: 'Bu Sari' })
   const old = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await onList(mk.id, sari.id)
+  await onList(mk2.id, sari.id)
   await klass(old.id, mk.id, 'A', { dosen: [sari.id] })
   await ownerDb.execute(sql`update users set is_active = false where id = ${sari.id}`)
   const off = await klass(now.id, mk.id, 'B')
   const cancelled = await klass(now.id, mk.id, 'C', { cancelled: true })
   const never = await klass(now.id, mk2.id, 'D')
   const res = await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })
-  expect([res.status, await res.json()]).toEqual([200, { filled: 0, notFound: 2 }])
+  expect([res.status, await res.json()]).toEqual([200, { filled: 0, notFound: 2, several: 0 }])
   for (const id of [off, cancelled, never]) expect(await lecturersOf(id)).toEqual([])
 })
 
@@ -223,6 +229,7 @@ test('fill-lecturers at the same moment as switching the copied dosen off never 
   const mk = await makeCourse('MK101', 3)
   for (let i = 0; i < N; i++) {
     const dosen = await makeDosen({ name: `Pak Race ${i}` })
+    await onList(mk.id, dosen.id)
     const old = await makeTerm({ academicYear: 2000 + 2 * i, kind: 'ganjil', closed: true })
     const now = await makeTerm({ academicYear: 2001 + 2 * i, kind: 'ganjil' })
     await klass(old.id, mk.id, `O${i}`, { dosen: [dosen.id] })
@@ -242,6 +249,7 @@ test('fill-lecturers picks the later-created class of the latest earlier term, a
   const cookie = await cookieFor(app)
   const mk = await makeCourse('MK101', 3)
   const [a, b, c] = await Promise.all(['A', 'B', 'C'].map((n) => makeDosen({ name: `Dosen ${n}` })))
+  await onList(mk.id, a.id, b.id, c.id)
   const old = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
   const prev = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
@@ -269,10 +277,52 @@ test('fill-lecturers leaves a class empty when the latest teacher is active but 
   const sari = await makeDosen({ name: 'Bu Sari' })
   const old = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await onList(mk.id, sari.id)
   await klass(old.id, mk.id, 'A', { dosen: [sari.id] })
   await ownerDb.execute(sql`delete from user_roles where user_id = ${sari.id}`)
   const target = await klass(now.id, mk.id, 'B')
   const res = await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })
-  expect([res.status, await res.json()]).toEqual([200, { filled: 0, notFound: 1 }])
+  expect([res.status, await res.json()]).toEqual([200, { filled: 0, notFound: 1, several: 0 }])
   expect(await lecturersOf(target)).toEqual([])
+})
+
+test('fill-lecturers copies last semester\'s dosen only while the mata kuliah is on their list, else the one dosen whose list has it', async () => {
+  const cookie = await cookieFor(app)
+  const mk = await makeCourse('MK101', 3)
+  const sari = await makeDosen({ name: 'Bu Sari' })
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const old = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await klass(old.id, mk.id, 'A', { dosen: [sari.id] })
+  await onList(mk.id, andi.id)
+  const target = await klass(now.id, mk.id, 'B')
+  const res = await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })
+  expect([res.status, await res.json()]).toEqual([200, { filled: 1, notFound: 0, several: 0 }])
+  expect(await lecturersOf(target)).toEqual([andi.id])
+})
+
+test('a first semester is filled from the lists: one listed dosen fills it, several or none leave it empty, inactive ones don\'t count', async () => {
+  const cookie = await cookieFor(app)
+  const [one, two, none, offOnly] = await Promise.all(['MK101', 'MK102', 'MK103', 'MK104'].map((c) => makeCourse(c, 3)))
+  const [sari, andi, gone] = await Promise.all(['Bu Sari', 'Pak Andi', 'Pak Gone'].map((name) => makeDosen({ name })))
+  await onList(one.id, sari.id, gone.id)
+  await onList(two.id, sari.id, andi.id)
+  await onList(offOnly.id, gone.id)
+  await ownerDb.execute(sql`update users set is_active = false where id = ${gone.id}`)
+  const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const [a, b, c, d] = await Promise.all([one, two, none, offOnly].map((mk, i) => klass(now.id, mk.id, `K${i}`)))
+  const res = await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: now.id } })
+  expect([res.status, await res.json()]).toEqual([200, { filled: 1, notFound: 2, several: 1 }])
+  expect(await lecturersOf(a)).toEqual([sari.id])
+  for (const id of [b, c, d]) expect(await lecturersOf(id)).toEqual([])
+})
+
+test('the dosen picker lists dosen who have the mata kuliah on their list first, marked', async () => {
+  const cookie = await cookieFor(app)
+  const mk = await makeCourse('MK101', 3)
+  const [, zaki] = await Promise.all(['Ayu', 'Zaki'].map((name) => makeDosen({ name })))
+  await onList(mk.id, zaki.id)
+  const pick = async (q: string) => (await (await call(app, 'GET', `/api/lecturers${q}`, { cookie })).json()).items.map((l: { name: string; teaches: boolean }) => [l.name, l.teaches])
+  expect(await pick(`?courseId=${mk.id}`)).toEqual([['Zaki', true], ['Ayu', false]])
+  expect(await pick('')).toEqual([['Ayu', false], ['Zaki', false]])
 })
