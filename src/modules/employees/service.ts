@@ -11,14 +11,15 @@ import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
-import type { Actor, EmployeeRole } from '../../types.ts'
+import type { Actor, EmployeeRole, Role } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { emailTemporaryPassword } from '../users/account-email.ts'
 import type { EmailStatus } from '../users/account-email.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { insertAccount } from '../users/service.ts'
-import { employeeProfiles } from './schema.ts'
+import { courses } from '../courses/schema.ts'
+import { employeeCourses, employeeProfiles } from './schema.ts'
 
 export const EmployeeSummary = z.object({
   userId: z.string(),
@@ -29,10 +30,13 @@ export const EmployeeSummary = z.object({
   position: z.string().nullable(),
   roles: z.array(z.enum(EMPLOYEE_ROLES)),
   isActive: z.boolean(),
+  // The mata kuliah a dosen teaches, by code
+  courses: z.array(z.object({ id: z.string(), code: z.string(), name: z.string() })),
 }).openapi('EmployeeSummary')
 export type EmployeeSummary = z.infer<typeof EmployeeSummary>
 
 const notFound = () => new AppError(404, 'EMPLOYEE_NOT_FOUND', 'Pegawai tidak ditemukan')
+const notALecturer = () => new AppError(400, 'NOT_A_LECTURER', 'Mata kuliah hanya untuk pegawai dengan peran Dosen')
 const numberTaken = () => new AppError(409, 'EMPLOYEE_NUMBER_TAKEN', 'NIP sudah digunakan')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
 
@@ -78,27 +82,52 @@ export async function summaries(where: ReturnType<typeof and>, tx: DbOrTx, page?
     .orderBy(...order)
   const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
   if (!rows.length) return []
-  const roleRows = await tx.select().from(userRoles).where(inArray(userRoles.userId, rows.map((r) => r.userId)))
-  return rows.map((r) => ({ ...r, roles: inRolesOrder(roleRows.filter((x) => x.userId === r.userId).map((x) => x.role)) }))
+  const ids = rows.map((r) => r.userId)
+  const [roleRows, courseRows] = await Promise.all([
+    tx.select().from(userRoles).where(inArray(userRoles.userId, ids)),
+    tx
+      .select({ userId: employeeCourses.userId, id: courses.id, code: courses.code, name: courses.name })
+      .from(employeeCourses)
+      .innerJoin(courses, eq(courses.id, employeeCourses.courseId))
+      .where(inArray(employeeCourses.userId, ids))
+      .orderBy(asc(courses.code)),
+  ])
+  return rows.map((r) => ({
+    ...r,
+    roles: inRolesOrder(roleRows.filter((x) => x.userId === r.userId).map((x) => x.role)),
+    courses: courseRows.filter((x) => x.userId === r.userId).map(({ id, code, name }) => ({ id, code, name })),
+  }))
 }
 
 const load = async (userId: string, tx: DbOrTx = db) => (await summaries(and(eq(users.id, userId), hasEmployeeRole(users.id)), tx))[0]
+
+// Replaces a dosen's mata kuliah; ids are deduped, and one that isn't a course is a validation error
+async function writeCourses(tx: DbOrTx, userId: string, courseIds: string[]): Promise<void> {
+  const ids = [...new Set(courseIds)]
+  if (ids.length && (await tx.select({ id: courses.id }).from(courses).where(inArray(courses.id, ids))).length !== ids.length) {
+    throw new AppError(422, 'VALIDATION_ERROR', 'Ada mata kuliah yang tidak ditemukan. Muat ulang halaman, lalu pilih lagi.')
+  }
+  await tx.delete(employeeCourses).where(eq(employeeCourses.userId, userId))
+  if (ids.length) await tx.insert(employeeCourses).values(ids.map((courseId) => ({ userId, courseId })))
+}
 
 const numberInUse = async (tx: DbOrTx, employeeNumber: string, exceptUserId?: string) =>
   (await tx.select({ id: employeeProfiles.userId }).from(employeeProfiles).where(and(eq(employeeProfiles.employeeNumber, employeeNumber), exceptUserId ? ne(employeeProfiles.userId, exceptUserId) : undefined))).length > 0
 
 export async function createEmployee(
-  input: { name: string; email: string; phone?: string | null; employeeNumber?: string | null; position?: string | null; roles: EmployeeRole[]; sendEmail?: boolean },
+  input: { name: string; email: string; phone?: string | null; employeeNumber?: string | null; position?: string | null; roles: EmployeeRole[]; courseIds?: string[]; sendEmail?: boolean },
   actor: Actor,
 ): Promise<{ employee: EmployeeSummary; temporaryPassword: string; emailStatus: EmailStatus }> {
   const { temporaryPassword, passwordHash } = await newTemporaryPassword()
   const email = normalizeEmail(input.email)
+  if (input.courseIds?.length && !input.roles.includes('dosen')) throw notALecturer()
   let employee: EmployeeSummary
   try {
     employee = await db.transaction(async (tx) => {
       if (input.employeeNumber && (await numberInUse(tx, input.employeeNumber))) throw numberTaken()
       const id = await insertAccount(tx, { name: input.name, email, phone: input.phone, roles: inRolesOrder(input.roles), passwordHash }, actor)
       if (input.employeeNumber || input.position) await tx.insert(employeeProfiles).values({ userId: id, employeeNumber: input.employeeNumber || null, position: input.position || null })
+      if (input.courseIds?.length) await writeCourses(tx, id, input.courseIds)
       return (await load(id, tx))!
     })
   } catch (err) {
@@ -145,6 +174,23 @@ export async function updateEmployee(
   } catch (err) {
     throw mapPgError(err)
   }
+}
+
+/** The actor's roles decide what they may reach: without Admin Sistem only dosen exist for them (404 otherwise). */
+export type Viewer = Actor & { roles: Role[] }
+export const isAdmin = (viewer: { roles: Role[] }) => viewer.roles.includes('admin_sistem')
+
+export async function setEmployeeCourses(userId: string, courseIds: string[], actor: Viewer): Promise<EmployeeSummary> {
+  return db.transaction(async (tx) => {
+    const [user] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, userId), hasEmployeeRole(users.id))).for('update')
+    if (!user) throw notFound()
+    const before = await load(userId, tx)
+    if (!before.roles.includes('dosen')) throw isAdmin(actor) ? notALecturer() : notFound()
+    await writeCourses(tx, userId, courseIds)
+    const after = (await load(userId, tx))!
+    await recordAudit({ actorId: actor.id, action: 'employee.courses_set', entityType: 'employee', entityId: userId, before: { courses: before.courses.map((c) => c.code) }, after: { courses: after.courses.map((c) => c.code) }, ip: actor.ip }, tx)
+    return after
+  })
 }
 
 export const EMPLOYEE_COLUMNS: readonly Column[] = [

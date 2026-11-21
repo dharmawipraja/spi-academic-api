@@ -2,7 +2,9 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { users } from '../src/modules/auth/schema.ts'
-import { call, cookieFor, createUser, loginAs, readXlsx, sheetFile, upload } from './helpers.ts'
+import { and, eq } from 'drizzle-orm'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { call, cookieFor, createUser, loginAs, makeCourse, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -131,4 +133,52 @@ test('a dry run of the employee import answers with the count, makes no account 
   const real = await upload(app, '/api/employees/import', { cookie, file: await file() })
   expect(real.headers.get('content-type')).toContain('spreadsheetml')
   expect(await db.select().from(users)).toHaveLength(before + 1)
+})
+
+const codes = (e: { courses: { code: string }[] }) => e.courses.map((c) => c.code)
+
+test('a dosen gets mata kuliah on create and Staf Akademik can change them', async () => {
+  const admin = await cookieFor(app, 'admin_sistem')
+  const staf = await cookieFor(app, 'staf_akademik')
+  const a = await makeCourse('HK101')
+  const b = await makeCourse('FB201')
+  const res = await call(app, 'POST', '/api/employees', { cookie: admin, json: { name: 'Budi', email: 'budi@spi.test', roles: ['dosen'], courseIds: [a.id, b.id, a.id] } })
+  expect(res.status).toBe(201)
+  const { employee } = await res.json()
+  expect(codes(employee)).toEqual(['FB201', 'HK101'])
+  const put = await call(app, 'PUT', `/api/employees/${employee.userId}/courses`, { cookie: staf, json: { courseIds: [b.id] } })
+  expect(put.status).toBe(200)
+  expect(codes(await put.json())).toEqual(['FB201'])
+  const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'employee.courses_set'), eq(auditLogs.entityId, employee.userId)))
+  expect(audit).toHaveLength(1)
+  expect(audit[0]).toMatchObject({ before: { courses: ['FB201', 'HK101'] }, after: { courses: ['FB201'] } })
+})
+
+test('mata kuliah only belong to dosen', async () => {
+  const admin = await cookieFor(app, 'admin_sistem')
+  const staf = await cookieFor(app, 'staf_akademik')
+  const a = await makeCourse('HK101')
+  const other = await createUser({ roles: ['staf_akademik'] })
+  const dosen = await createUser({ roles: ['dosen'] })
+  const put = (cookie: string, id: string, courseIds: string[]) => call(app, 'PUT', `/api/employees/${id}/courses`, { cookie, json: { courseIds } })
+  expect((await (await put(admin, other.id, [a.id])).json()).error.code).toBe('NOT_A_LECTURER')
+  const hidden = await put(staf, other.id, [a.id])
+  expect(hidden.status).toBe(404)
+  expect((await hidden.json()).error.code).toBe('EMPLOYEE_NOT_FOUND')
+  const unknown = await put(staf, dosen.id, ['00000000-0000-4000-8000-000000000000'])
+  expect(unknown.status).toBe(422)
+  expect((await unknown.json()).error.code).toBe('VALIDATION_ERROR')
+  const created = await call(app, 'POST', '/api/employees', { cookie: admin, json: { name: 'P', email: 'p@spi.test', roles: ['pimpinan'], courseIds: [a.id] } })
+  expect(created.status).toBe(400)
+  expect((await created.json()).error.code).toBe('NOT_A_LECTURER')
+})
+
+test('deleting a course removes it from dosen lists', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const a = await makeCourse('HK101')
+  const dosen = await createUser({ roles: ['dosen'] })
+  expect((await call(app, 'PUT', `/api/employees/${dosen.id}/courses`, { cookie: staf, json: { courseIds: [a.id] } })).status).toBe(200)
+  expect((await call(app, 'DELETE', `/api/courses/${a.id}`, { cookie: staf })).status).toBe(204)
+  const list = await (await call(app, 'GET', '/api/employees', { cookie: staf })).json()
+  expect(list.items.find((e: { userId: string }) => e.userId === dosen.id).courses).toEqual([])
 })

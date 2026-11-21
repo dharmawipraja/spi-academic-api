@@ -1040,6 +1040,28 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "courses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "code",
+                "name"
+              ]
+            }
           }
         },
         "required": [
@@ -1050,7 +1072,8 @@
           "employeeNumber",
           "position",
           "roles",
-          "isActive"
+          "isActive",
+          "courses"
         ]
       },
       "FacetCount": {
@@ -7742,6 +7765,14 @@
                     },
                     "minItems": 1
                   },
+                  "courseIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 200
+                  },
                   "sendEmail": {
                     "type": "boolean",
                     "default": true
@@ -7768,7 +7799,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Mata kuliah hanya untuk pegawai dengan peran Dosen",
             "content": {
               "application/json": {
                 "schema": {
@@ -7934,6 +7965,114 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/employees/{userId}/courses": {
+      "put": {
+        "tags": [
+          "employees"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "courseIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 200
+                  }
+                },
+                "required": [
+                  "courseIds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mata kuliah dosen diganti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Pegawai ini bukan dosen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pegawai tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid, atau ada mata kuliah yang tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {

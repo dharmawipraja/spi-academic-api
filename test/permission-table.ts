@@ -4,7 +4,8 @@
 // only the Tempat magang of their own Training students); P1 = the owner on 2026-11-12 (phase 1 is Staf Akademik only, no
 // Staf Keuangan, student logins later); MW17 = 2026-11-17-magang-wisuda-redesign-design.md (the magang actions are Staf
 // Akademik's); MW18 = 2026-11-18-magang-wisuda-v2-design.md; V2 = the same 2026-11-18 design, for the laporan, Luluskan
-// and their Urungkan (§5.2), and the wisuda actions and their Urungkan (§6.3).
+// and their Urungkan (§5.2), and the wisuda actions and their Urungkan (§6.3); DMK = 2026-11-21-dosen-mata-kuliah-design.md
+// (Staf Akademik sets a dosen's mata kuliah and switches a dosen-only account on and off).
 import type { Role } from '../src/types.ts'
 
 export type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
@@ -24,6 +25,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/employees', label: 'Tambah pegawai', roles: ADMIN, source: 'D5' },
   { op: 'PATCH /api/employees/{userId}', label: 'Ubah pegawai', roles: ADMIN, source: 'D5' },
   { op: 'POST /api/employees/import', label: 'Impor pegawai', roles: ADMIN, source: 'D5' },
+  { op: 'PUT /api/employees/{userId}/courses', label: 'Atur mata kuliah dosen', roles: ['admin_sistem', 'staf_akademik'], source: 'DMK' },
 
   { op: 'POST /api/jurusan', label: 'Tambah jurusan', roles: STAF, source: 'D5' },
   { op: 'PATCH /api/jurusan/{id}', label: 'Ubah jurusan', roles: STAF, source: 'D5' },

@@ -10,14 +10,16 @@ import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { EmployeeFilterQuery, EmployeePage, EmployeeSort, exportEmployees, listEmployees } from './list.ts'
-import { EMPLOYEE_COLUMNS, EmployeeSummary, createEmployee, importEmployees, updateEmployee } from './service.ts'
+import { EMPLOYEE_COLUMNS, EmployeeSummary, createEmployee, importEmployees, setEmployeeCourses, updateEmployee } from './service.ts'
 
 // Staf Akademik may look employees up and download them; only Admin Sistem creates, edits or imports, since that hands out logins and roles
 const common = { tags: ['employees'], security, middleware: allow('admin_sistem') }
+// Staf Akademik also sets a dosen's mata kuliah and status; the service keeps them to dosen
 const lookup = { ...common, middleware: allow('admin_sistem', 'staf_akademik') }
 const Sorting = { sort: EmployeeSort.optional(), dir: z.enum(['asc', 'desc']).optional() }
 const Nip = z.string().trim().max(50)
 const Position = z.string().trim().max(200)
+const CourseIds = z.array(z.uuid()).max(200)
 
 const listRoute = createRoute({
   ...lookup,
@@ -49,6 +51,8 @@ const createEmployeeRoute = createRoute({
         employeeNumber: Nip.nullable().optional(),
         position: Position.nullable().optional(),
         roles: z.array(z.enum(EMPLOYEE_ROLES)).min(1),
+        // Only with the Dosen role
+        courseIds: CourseIds.optional(),
         // Emails the temporary password to the employee's own address, through SPI's Gmail
         sendEmail: z.boolean().default(true),
       })),
@@ -61,8 +65,23 @@ const createEmployeeRoute = createRoute({
       description: 'Pegawai dibuat; kata sandi sementara hanya tampil sekali. emailStatus: sent, failed (akun tetap dibuat), not_configured (Gmail belum diatur), atau not_requested',
     },
     ...authErrors,
+    400: errors('Mata kuliah hanya untuk pegawai dengan peran Dosen'),
     409: errors('NIP atau email sudah digunakan'),
     422: errors('Data tidak valid'),
+  },
+})
+
+const coursesRoute = createRoute({
+  ...lookup,
+  method: 'put',
+  path: '/{userId}/courses',
+  request: { params: z.object({ userId: z.uuid() }), body: { content: json(z.object({ courseIds: CourseIds })), required: true } },
+  responses: {
+    200: { content: json(EmployeeSummary), description: 'Mata kuliah dosen diganti' },
+    400: errors('Pegawai ini bukan dosen'),
+    ...authErrors,
+    404: errors('Pegawai tidak ditemukan'),
+    422: errors('Data tidak valid, atau ada mata kuliah yang tidak ditemukan'),
   },
 })
 
@@ -96,6 +115,7 @@ export const employeeRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listEmployees(c.req.valid('query')), 200))
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportEmployees(c.req.valid('query'), actorOf(c)), 'database-pegawai.xlsx') as never)
   .openapi(createEmployeeRoute, async (c) => c.json(await createEmployee(c.req.valid('json'), actorOf(c)), 201))
+  .openapi(coursesRoute, async (c) => c.json(await setEmployeeCourses(c.req.valid('param').userId, c.req.valid('json').courseIds, { ...actorOf(c), roles: c.get('user').roles }), 200))
   .openapi(updateRoute, async (c) => c.json(await updateEmployee(c.req.valid('param').userId, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({
     tag: 'employees',

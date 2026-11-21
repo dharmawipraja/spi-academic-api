@@ -43,6 +43,7 @@ export type AuditAction =
   | 'student.classes_added'
   | 'student.exported'
   | 'employee.updated'
+  | 'employee.courses_set'
   | 'employee.imported'
   | 'employee.exported'
   | 'class_offering.generated'
