@@ -1,20 +1,37 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, exists, gt, inArray, isNull, lt, ne } from 'drizzle-orm'
+import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { users } from '../auth/schema.ts'
+import { userRoles, users } from '../auth/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { terms } from '../terms/schema.ts'
+import { assertTermOpen } from '../terms/service.ts'
 import { classMeetings, classOfferings, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
 
 // Pertemuan (spec 2026-11-21-pertemuan-design.md): every weekly jadwal row becomes one meeting per week of the semester.
 // A meeting's original date and time (where the weekly jadwal put it) are its identity; Staf Akademik's edits never move them.
+
+export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+export const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
+export const classCancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Mata kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
+const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
+
+/** Every id is an active dosen; share-locked so switching one off waits for this write (and then sees it). */
+export async function assertActiveLecturers(tx: DbOrTx, userIds: string[]): Promise<void> {
+  if (!userIds.length) return
+  const ok = await tx.select({ id: users.id }).from(users)
+    .where(and(inArray(users.id, userIds), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
+    .for('share', { of: users })
+  if (ok.length !== new Set(userIds).size) throw new AppError(400, 'NOT_A_LECTURER', 'Ada dosen pengampu yang dipilih yang bukan dosen aktif. Muat ulang daftar dosen, lalu pilih lagi.')
+}
 
 type WeekRow = { day: number; startsAt: string; endsAt: string; roomId: string | null }
 export type ExpectedMeeting = { originalDate: string; originalStartsAt: string; startsAt: string; endsAt: string; roomId: string | null }
@@ -214,4 +231,107 @@ export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, 
     .filter((m) => inRange(m.date) || inRange(m.originalDate))
     .map((m) => ({ ...m, offering: { id: o.id, course: { code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })))
     .sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt))
+}
+
+// Changing one meeting (Ubah pertemuan, Batalkan, Batal dibatalkan, Kembalikan ke jadwal, Hapus). Each locks the mata
+// kuliah row first, as every class write does, so a rebuild running for it waits or goes first.
+
+async function lockMeeting(tx: DbOrTx, id: string) {
+  const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, id))
+  if (!found) throw meetingNotFound()
+  const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update')
+  await assertTermOpen(tx, o.termId)
+  if (o.cancelledAt) throw classCancelled()
+  const [m] = await tx.select().from(classMeetings).where(eq(classMeetings.id, id)).for('update')
+  if (!m) throw meetingNotFound()
+  const before = { date: m.date, startsAt: hhmm(m.startsAt), endsAt: hhmm(m.endsAt), roomId: m.roomId, cancelledReason: m.cancelledReason, lecturerIds: (await tx.select().from(meetingLecturers).where(eq(meetingLecturers.meetingId, id))).map((l) => l.userId).sort() }
+  return { m, termId: o.termId, before }
+}
+
+const viewOf = async (tx: DbOrTx, m: { id: string; offeringId: string }) => ((await meetingViews(tx, [m.offeringId])).get(m.offeringId) ?? []).find((x) => x.id === m.id)!
+
+async function setLecturersOf(tx: DbOrTx, meetingId: string, userIds: string[]) {
+  await tx.delete(meetingLecturers).where(eq(meetingLecturers.meetingId, meetingId))
+  if (userIds.length) await tx.insert(meetingLecturers).values([...new Set(userIds)].map((userId) => ({ meetingId, userId })))
+}
+
+export type MeetingInput = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[] }
+
+export async function changeMeeting(id: string, input: MeetingInput, actor: Actor): Promise<Meeting> {
+  return db.transaction(async (tx) => {
+    const { m, termId, before } = await lockMeeting(tx, id)
+    const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
+    if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
+    if (input.roomId && !(await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')).length) {
+      throw new AppError(400, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
+    }
+    await assertActiveLecturers(tx, input.lecturerIds)
+    const overlap = await tx.select({ id: classMeetings.id }).from(classMeetings).where(and(
+      eq(classMeetings.offeringId, m.offeringId), eq(classMeetings.date, input.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
+      lt(classMeetings.startsAt, input.endsAt), gt(classMeetings.endsAt, input.startsAt),
+    ))
+    if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain mata kuliah ini pada tanggal itu')
+    await tx.update(classMeetings).set({ date: input.date, startsAt: input.startsAt, endsAt: input.endsAt, roomId: input.roomId, edited: true, needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, id))
+    await setLecturersOf(tx, id, input.lecturerIds)
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.changed', entityType: 'class_meeting', entityId: id, before, after: { ...input, lecturerIds: [...new Set(input.lecturerIds)].sort() }, ip: actor.ip }, tx)
+    return viewOf(tx, m)
+  })
+}
+
+export async function cancelMeeting(id: string, reason: string, actor: Actor): Promise<Meeting> {
+  return db.transaction(async (tx) => {
+    const { m, before } = await lockMeeting(tx, id)
+    await tx.update(classMeetings).set({ cancelledReason: reason, edited: true, updatedAt: new Date() }).where(eq(classMeetings.id, id))
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.cancelled', entityType: 'class_meeting', entityId: id, before, after: { cancelledReason: reason }, ip: actor.ip }, tx)
+    return viewOf(tx, m)
+  })
+}
+
+// Batal dibatalkan: the meeting is on again where it stood; it stays edited, so a rebuild still leaves it
+export async function restoreMeeting(id: string, actor: Actor): Promise<Meeting> {
+  return db.transaction(async (tx) => {
+    const { m, before } = await lockMeeting(tx, id)
+    await tx.update(classMeetings).set({ cancelledReason: null, updatedAt: new Date() }).where(eq(classMeetings.id, id))
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.restored', entityType: 'class_meeting', entityId: id, before, after: { cancelledReason: null }, ip: actor.ip }, tx)
+    return viewOf(tx, m)
+  })
+}
+
+// Kembalikan ke jadwal: the weekly jadwal row its weekday pairs with, and the mata kuliah's dosen, again
+export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
+  return db.transaction(async (tx) => {
+    const { m, termId, before } = await lockMeeting(tx, id)
+    const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
+    const slots = await tx.select().from(offeringSlots).where(eq(offeringSlots.offeringId, m.offeringId))
+    const expected = t.startsOn && t.endsOn ? expectedMeetings(slots, t.startsOn, t.endsOn) : []
+    const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId))
+    const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
+    if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau hapus pertemuan ini.')
+    await tx.update(classMeetings).set({ originalStartsAt: e.originalStartsAt, date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId, edited: false, cancelledReason: null, needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, id))
+    await setLecturersOf(tx, id, (await tx.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, m.offeringId))).map((l) => l.userId))
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.reset', entityType: 'class_meeting', entityId: id, before, after: { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId }, ip: actor.ip }, tx)
+    return viewOf(tx, m)
+  })
+}
+
+// Hapus pertemuan: only a meeting a rebuild flagged (its weekday or date left the jadwal or the semester)
+export async function deleteMeeting(id: string, actor: Actor): Promise<void> {
+  await db.transaction(async (tx) => {
+    const { m, before } = await lockMeeting(tx, id)
+    if (!m.needsCheck) throw new AppError(409, 'MEETING_NOT_FLAGGED', 'Hanya pertemuan yang perlu dicek yang bisa dihapus')
+    await tx.delete(classMeetings).where(eq(classMeetings.id, id))
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.deleted', entityType: 'class_meeting', entityId: id, before: { ...before, offeringId: m.offeringId, originalDate: m.originalDate }, ip: actor.ip }, tx)
+  })
+}
+
+/** Dosen taken off this mata kuliah's meetings to come because they were switched off or lost the role (Pulihkan). */
+export async function dropInactiveMeetingLecturers(tx: DbOrTx, offeringId: string, today = witaDate(new Date())): Promise<string[]> {
+  const rows = await tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name, isActive: users.isActive })
+    .from(meetingLecturers).innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId)).innerJoin(users, eq(users.id, meetingLecturers.userId))
+    .where(and(eq(classMeetings.offeringId, offeringId), gt(classMeetings.date, today))).orderBy(asc(users.id)).for('share', { of: users })
+  if (!rows.length) return []
+  const dosen = new Set((await tx.select({ id: userRoles.userId }).from(userRoles).where(and(inArray(userRoles.userId, [...new Set(rows.map((r) => r.id))]), eq(userRoles.role, 'dosen')))).map((r) => r.id))
+  const gone = rows.filter((r) => !r.isActive || !dosen.has(r.id))
+  for (const g of gone) await tx.delete(meetingLecturers).where(and(eq(meetingLecturers.meetingId, g.meetingId), eq(meetingLecturers.userId, g.id)))
+  return [...new Set(gone.map((g) => g.name))]
 }

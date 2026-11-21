@@ -25,7 +25,7 @@ import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { heldRow } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
-import { listMeetings, syncMeetings } from './meetings.ts'
+import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
@@ -245,7 +245,6 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
   })
 }
 
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
 // One weekly row as the views show it: the room by name (and id, once picked from the room list)
 export const ScheduleSlot = z.object({
@@ -308,7 +307,6 @@ export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
 // teaches: the mata kuliah asked for (courseId) is on this dosen's list
 export const LecturerOption = z.object({ id: z.string(), name: z.string(), email: z.string().nullable(), supervising: z.number().int(), active: z.boolean(), teaches: z.boolean() }).openapi('LecturerOption')
 
-const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 const hhmm = (t: string) => t.slice(0, 5)
 
 type Db = Pick<typeof db, 'select'>
@@ -460,14 +458,7 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
     const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
-    if (userIds.length) {
-      const ok = await tx
-        .select({ id: users.id })
-        .from(users)
-        .where(and(inArray(users.id, userIds), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
-        .for('share', { of: users })
-      if (ok.length !== new Set(userIds).size) throw new AppError(400, 'NOT_A_LECTURER', 'Ada dosen pengampu yang dipilih yang bukan dosen aktif. Muat ulang daftar dosen, lalu pilih lagi.')
-    }
+    await assertActiveLecturers(tx, userIds)
     const before = await tx.select({ userId: offeringLecturers.userId }).from(offeringLecturers).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(offeringLecturers.userId))
     await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))
     if (userIds.length) await tx.insert(offeringLecturers).values(userIds.map((userId) => ({ offeringId: id, userId })))
@@ -562,7 +553,7 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Pr
   })
 }
 
-const cancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Mata kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
+const cancelled = classCancelled
 
 /**
  * Batalkan kelas kuliah: the class stays, so Buat kelas kuliah doesn't make it again, and leaves every list and KRS. Its
@@ -605,8 +596,10 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     const back = await tx.update(enrollments).set({ leftAt: null, leftReason: null })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere))).returning({ id: enrollments.id })
     await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
+    // A dosen pengganti on one of its meetings to come is held to the same rule
+    const fromMeetings = await dropInactiveMeetingLecturers(tx, id)
     await syncMeetings(tx, id, actor)
-    return { ...(await loadOffering(tx, id))!, droppedLecturers: gone.map((u) => u.name) }
+    return { ...(await loadOffering(tx, id))!, droppedLecturers: [...new Set([...gone.map((u) => u.name), ...fromMeetings])] }
   })
 }
 

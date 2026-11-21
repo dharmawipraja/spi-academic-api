@@ -205,3 +205,101 @@ test('a range longer than six weeks, or backwards, is refused', async () => {
   expect((await call(app, 'GET', `/api/class-meetings?termId=${term.id}&from=2027-08-09&to=2027-08-02`, { cookie })).status).toBe(422)
   expect((await call(app, 'GET', `/api/class-meetings?termId=${term.id}&from=2027-08-01&to=2027-09-11`, { cookie })).status).toBe(200)
 })
+
+// Changing one meeting (Task 4)
+const code = async (res: Response) => [res.status, (await res.json()).error?.code]
+async function firstMeeting() {
+  const s = await scheduled()
+  const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, s.id), eq(classMeetings.date, '2027-08-09')))
+  const patch = (json: object) => call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: s.cookie, json: { date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [s.sari.id], ...json } })
+  return { ...s, m, patch }
+}
+
+test('Ubah pertemuan changes date, time, room and dosen of one meeting only, and is audited', async () => {
+  const { id, m, patch, cookie } = await firstMeeting()
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const res = await patch({ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00', roomId: lab.id, lecturerIds: [andi.id] })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ id: m.id, date: '2027-08-12', originalDate: '2027-08-09', startsAt: '13:00', room: { name: 'Lab Kitchen' }, lecturers: [{ name: 'Pak Andi' }], edited: true, changes: ['tanggal', 'jam', 'ruang', 'dosen'] })
+  const others = (await listOf(id, cookie)).filter((x) => x.id !== m.id)
+  expect(others.every((x) => x.changes.length === 0)).toBe(true)
+  const [log] = [...(await ownerDb.execute(sql`select before, after from audit_logs where action = 'class_meeting.changed'`))] as { before: { date: string }; after: { date: string } }[]
+  expect([log.before.date, log.after.date]).toEqual(['2027-08-09', '2027-08-12'])
+})
+
+test('Ubah pertemuan refuses a date outside the semester, bad times, an overlap, an unknown room or an inactive dosen', async () => {
+  const { id, m, patch, cookie } = await firstMeeting()
+  expect(await code(await patch({ date: '2028-02-07' }))).toEqual([400, 'MEETING_DATE'])
+  expect((await patch({ startsAt: '05:00' })).status).toBe(422)
+  expect((await patch({ startsAt: '10:00', endsAt: '09:00' })).status).toBe(422)
+  expect(await code(await patch({ roomId: crypto.randomUUID() }))).toEqual([400, 'ROOM_NOT_FOUND'])
+  const off = await makeDosen({ name: 'Pak Off' })
+  await ownerDb.execute(sql`update users set is_active = false where id = ${off.id}`)
+  expect(await code(await patch({ lecturerIds: [off.id] }))).toEqual([400, 'NOT_A_LECTURER'])
+  // Moved onto the next Monday's meeting of the same mata kuliah
+  expect(await code(await patch({ date: '2027-08-16', startsAt: '09:00', endsAt: '11:00' }))).toEqual([400, 'MEETING_OVERLAP'])
+  expect((await call(app, 'PATCH', `/api/class-meetings/${crypto.randomUUID()}`, { cookie, json: { date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [] } })).status).toBe(404)
+  expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
+  expect(await code(await patch({ startsAt: '09:00', endsAt: '11:00' }))).toEqual([409, 'CLASS_CANCELLED'])
+  void m
+})
+
+test('a meeting of a closed semester can\'t be changed', async () => {
+  const { term, patch } = await firstMeeting()
+  await ownerDb.execute(sql`update terms set closed_at = now(), is_active = false where id = ${term.id}`)
+  expect(await code(await patch({ startsAt: '09:00', endsAt: '11:00' }))).toEqual([409, 'TERM_CLOSED'])
+})
+
+test('Batalkan pertemuan needs a reason, keeps the meeting, and can be undone', async () => {
+  const { id, m, cookie } = await firstMeeting()
+  expect((await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: '  ' } })).status).toBe(422)
+  const res = await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: ' Nyepi ' } })
+  expect(await res.json()).toMatchObject({ cancelledReason: 'Nyepi', edited: true, number: null })
+  expect((await listOf(id, cookie)).find((x) => x.date === '2027-08-16')!.number).toBe(2)
+  const back = await call(app, 'POST', `/api/class-meetings/${m.id}/restore`, { cookie })
+  expect(await back.json()).toMatchObject({ cancelledReason: null, number: 2 })
+})
+
+test('Kembalikan ke jadwal takes the weekly jadwal again, unless its weekday is gone', async () => {
+  const { m, patch, cookie, id } = await firstMeeting()
+  await patch({ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' })
+  await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
+  const res = await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie })
+  expect(await res.json()).toMatchObject({ date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', edited: false, cancelledReason: null, changes: [] })
+  await patch({ startsAt: '13:00', endsAt: '15:00' })
+  // The weekday leaves the weekly jadwal: the edited meeting is flagged, and can't go back to a jadwal that isn't there
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })).status).toBe(200)
+  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([409, 'MEETING_NO_ROW'])
+})
+
+test('Hapus pertemuan works only on a meeting marked perlu dicek', async () => {
+  const { m, patch, cookie, id } = await firstMeeting()
+  expect(await code(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie }))).toEqual([409, 'MEETING_NOT_FLAGGED'])
+  await patch({ startsAt: '13:00', endsAt: '15:00' })
+  await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })
+  expect((await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie })).status).toBe(204)
+  expect(await db.select().from(classMeetings).where(eq(classMeetings.id, m.id))).toEqual([])
+})
+
+test('a dosen pengganti on a meeting to come can\'t be switched off until replaced; Pulihkan drops one switched off meanwhile', async () => {
+  const { id, patch, cookie, m } = await firstMeeting()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  await patch({ lecturerIds: [andi.id] })
+  const admin = await cookieFor(app, 'admin_sistem')
+  const off = await call(app, 'PATCH', `/api/users/${andi.id}`, { cookie: admin, json: { isActive: false } })
+  expect((await off.json()).error).toMatchObject({ code: 'STILL_TEACHING', details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2027 A)'] } })
+  // While the mata kuliah is cancelled the rule doesn't hold it; Pulihkan then takes him off the meeting
+  expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/users/${andi.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
+  const back = await (await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })).json()
+  expect(back.droppedLecturers).toEqual(['Pak Andi'])
+  expect(await lecturersOf(m.id)).toEqual([])
+})
+
+test('a room used by a meeting can\'t be deleted', async () => {
+  const { patch, cookie } = await firstMeeting()
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  await patch({ roomId: lab.id })
+  expect(await code(await call(app, 'DELETE', `/api/rooms/${lab.id}`, { cookie }))).toEqual([409, 'ROOM_IN_USE'])
+})

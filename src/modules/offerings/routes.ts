@@ -9,7 +9,7 @@ import {
   RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
-import { Meeting, WeekMeeting, meetingsBetween } from './meetings.ts'
+import { HHMM, Meeting, WeekMeeting, cancelMeeting, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
@@ -197,8 +197,61 @@ const meetingWeekRoute = createRoute({
   responses: { 200: { content: json(z.object({ items: z.array(WeekMeeting) })), description: 'Pertemuan semua mata kuliah semester ini pada rentang tanggal; yang dipindah muncul di tanggal asal dan tanggal barunya' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
+// One meeting: the same campus-day limits as the weekly jadwal
+const MeetingInput = z.object({
+  date: z.iso.date(),
+  startsAt: z.string().regex(HHMM),
+  endsAt: z.string().regex(HHMM),
+  roomId: z.uuid().nullable(),
+  lecturerIds: z.array(z.uuid()).max(20),
+})
+  .refine((m) => m.endsAt > m.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] })
+  .refine((m) => m.startsAt >= '06:00' && m.endsAt <= '22:00', { message: 'Jadwal harus di antara jam 06.00 dan 22.00', path: ['startsAt'] })
+  .openapi('MeetingInput')
+const meeting = { tags: ['class-meetings'], security, middleware: allow('staf_akademik') }
+const meetingErrors = { ...authErrors, 404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'), 409: errors('Semester sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)'), 422: errors('Data tidak valid') }
+const done = (description: string) => ({ 200: { content: json(Meeting), description } })
+
+const changeMeetingRoute = createRoute({
+  ...meeting,
+  method: 'patch',
+  path: '/{id}',
+  request: { params: IdParam, body: { content: json(MeetingInput), required: true } },
+  responses: { ...done('Pertemuan diubah'), ...meetingErrors, 400: errors('Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau dosen tidak aktif (NOT_A_LECTURER)') },
+})
+const cancelMeetingRoute = createRoute({
+  ...meeting,
+  method: 'post',
+  path: '/{id}/cancel',
+  request: { params: IdParam, body: { content: json(z.object({ reason: z.string().trim().min(1).max(200) })), required: true } },
+  responses: { ...done('Pertemuan dibatalkan'), ...meetingErrors },
+})
+const restoreMeetingRoute = createRoute({ ...meeting, method: 'post', path: '/{id}/restore', request: { params: IdParam }, responses: { ...done('Pertemuan tidak jadi dibatalkan'), ...meetingErrors } })
+const resetMeetingRoute = createRoute({
+  ...meeting,
+  method: 'post',
+  path: '/{id}/reset',
+  request: { params: IdParam },
+  responses: { ...done('Pertemuan kembali mengikuti jadwal mingguan'), ...meetingErrors, 409: errors('Harinya sudah tidak ada di jadwal mingguan (MEETING_NO_ROW), semester sudah lewat atau mata kuliah dibatalkan') },
+})
+const deleteMeetingRoute = createRoute({
+  ...meeting,
+  method: 'delete',
+  path: '/{id}',
+  request: { params: IdParam },
+  responses: { 204: { description: 'Pertemuan dihapus' }, ...meetingErrors, 409: errors('Hanya pertemuan yang perlu dicek (MEETING_NOT_FLAGGED), semester sudah lewat atau mata kuliah dibatalkan') },
+})
+
 export const meetingRoutes = createRouter()
   .openapi(meetingWeekRoute, async (c) => {
     const { termId, from, to } = c.req.valid('query')
     return c.json({ items: await meetingsBetween(db, termId, from, to) }, 200)
+  })
+  .openapi(changeMeetingRoute, async (c) => c.json(await changeMeeting(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
+  .openapi(cancelMeetingRoute, async (c) => c.json(await cancelMeeting(c.req.valid('param').id, c.req.valid('json').reason, actorOf(c)), 200))
+  .openapi(restoreMeetingRoute, async (c) => c.json(await restoreMeeting(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(resetMeetingRoute, async (c) => c.json(await resetMeeting(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(deleteMeetingRoute, async (c) => {
+    await deleteMeeting(c.req.valid('param').id, actorOf(c))
+    return c.body(null, 204)
   })
