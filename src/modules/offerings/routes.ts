@@ -9,6 +9,7 @@ import {
   RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
+import { AttendanceStatusSchema, AttendanceView, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
 
@@ -242,7 +243,36 @@ const deleteMeetingRoute = createRoute({
   responses: { 204: { description: 'Pertemuan dihapus' }, ...meetingErrors, 409: errors('Hanya pertemuan yang perlu dicek (MEETING_NOT_FLAGGED), semester sudah lewat atau mata kuliah dibatalkan') },
 })
 
+// Absensi: Staf Akademik on any meeting, a dosen on a meeting they are a dosen of (404 otherwise)
+const attendance = { tags: ['class-meetings'], security, middleware: allow('staf_akademik', 'dosen') }
+const getAttendanceRoute = createRoute({
+  ...attendance,
+  method: 'get',
+  path: '/{id}/attendance',
+  request: { params: IdParam },
+  responses: { 200: { content: json(AttendanceView), description: 'Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi, dan apakah bisa diisi sekarang' }, ...authErrors, 404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'), 422: errors('Data tidak valid') },
+})
+const saveAttendanceRoute = createRoute({
+  ...attendance,
+  method: 'put',
+  path: '/{id}/attendance',
+  request: {
+    params: IdParam,
+    body: { content: json(z.object({ materi: z.string().max(1000).nullable(), statuses: z.array(z.object({ studentProfileId: z.uuid(), status: AttendanceStatusSchema.nullable() })).max(200) })), required: true },
+  },
+  responses: {
+    200: { content: json(AttendanceView), description: 'Absensi disimpan; mahasiswa yang tidak dikirim tetap, null mengosongkan' },
+    ...authErrors,
+    400: errors('Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST)'),
+    404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'),
+    409: errors('Semester sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 export const meetingRoutes = createRouter()
+  .openapi(getAttendanceRoute, async (c) => c.json(await getAttendance(c.req.valid('param').id, c.get('user')), 200))
+  .openapi(saveAttendanceRoute, async (c) => c.json(await saveAttendance(c.req.valid('param').id, c.req.valid('json'), c.get('user'), actorOf(c)), 200))
   .openapi(meetingWeekRoute, async (c) => {
     const { termId, from, to } = c.req.valid('query')
     return c.json({ items: await meetingsBetween(db, termId, from, to) }, 200)

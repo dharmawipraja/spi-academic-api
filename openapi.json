@@ -2183,6 +2183,83 @@
           "teaches"
         ]
       },
+      "AttendanceView": {
+        "type": "object",
+        "properties": {
+          "meeting": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WeekMeeting"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "materi": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "materi"
+                ]
+              }
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "readOnlyReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "students": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "studentProfileId": {
+                  "type": "string"
+                },
+                "nim": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "hadir",
+                    "izin",
+                    "sakit",
+                    "alpa",
+                    null
+                  ]
+                }
+              },
+              "required": [
+                "studentProfileId",
+                "nim",
+                "name",
+                "status"
+              ]
+            }
+          }
+        },
+        "required": [
+          "meeting",
+          "editable",
+          "readOnlyReason",
+          "students"
+        ]
+      },
       "WeekMeeting": {
         "allOf": [
           {
@@ -10887,6 +10964,227 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-meetings/{id}/attendance": {
+      "get": {
+        "tags": [
+          "class-meetings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi, dan apakah bisa diisi sekarang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pertemuan tidak ditemukan (MEETING_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "class-meetings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "materi": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1000
+                  },
+                  "statuses": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "studentProfileId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "status": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "hadir",
+                            "izin",
+                            "sakit",
+                            "alpa",
+                            null
+                          ]
+                        }
+                      },
+                      "required": [
+                        "studentProfileId",
+                        "status"
+                      ]
+                    },
+                    "maxItems": 200
+                  }
+                },
+                "required": [
+                  "materi",
+                  "statuses"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Absensi disimpan; mahasiswa yang tidak dikirim tetap, null mengosongkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pertemuan tidak ditemukan (MEETING_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semester sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)",
             "content": {
               "application/json": {
                 "schema": {

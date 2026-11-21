@@ -59,6 +59,7 @@ export type AuditAction =
   | 'class_meeting.restored'
   | 'class_meeting.reset'
   | 'class_meeting.deleted'
+  | 'class_meeting.attendance_saved'
   | 'student.classes_followed'
   | 'room.created'
   | 'room.updated'
@@ -144,7 +145,9 @@ const HIDDEN: Record<string, readonly string[]> = {
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
-  user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], class_meeting: [], enrollment: [], partner: [],
+  user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [],
+  // A meeting's absensi per student is student data; its Materi note is not
+  class_meeting: ['students'], partner: [],
 }
 // Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
 // (the `magang` filter stays visible: Menunggu lunas is a laporan fact, the laporan being in, not a kasir one)

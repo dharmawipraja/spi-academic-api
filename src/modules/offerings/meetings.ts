@@ -233,16 +233,31 @@ export async function listMeetings(tx: DbOrTx, offeringId: string): Promise<Meet
  * to (inclusive), so a moved meeting shows at both. shortcut: views every meeting of the term and filters; a term holds a
  * few thousand, fine for SPI, query by date range if that grows.
  */
-export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, to: string): Promise<WeekMeeting[]> {
-  const live = await tx.select({ id: classOfferings.id, courseId: courses.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+// The mata kuliah facts a meeting is shown with (its course and kelas)
+const offeringInfo = (tx: DbOrTx, where: ReturnType<typeof and>) =>
+  tx.select({ id: classOfferings.id, courseId: courses.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
     .from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
-    .where(and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
+    .where(where)
+const withOffering = (m: Meeting, o: Awaited<ReturnType<typeof offeringInfo>>[number]): WeekMeeting =>
+  ({ ...m, offering: { id: o.id, course: { id: o.courseId, code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })
+
+export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, to: string): Promise<WeekMeeting[]> {
+  const live = await offeringInfo(tx, and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
   const views = await meetingViews(tx, live.map((o) => o.id))
   const inRange = (d: string) => d >= from && d <= to
   return live.flatMap((o) => (views.get(o.id) ?? [])
     .filter((m) => inRange(m.date) || inRange(m.originalDate))
-    .map((m) => ({ ...m, offering: { id: o.id, course: { id: o.courseId, code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })))
+    .map((m) => withOffering(m, o)))
     .sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt))
+}
+
+/** One meeting with its mata kuliah, cancelled or not; undefined when there is none. */
+export async function meetingWithOffering(tx: DbOrTx, meetingId: string): Promise<WeekMeeting | undefined> {
+  const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, meetingId))
+  if (!found) return undefined
+  const [o] = await offeringInfo(tx, eq(classOfferings.id, found.offeringId))
+  const m = ((await meetingViews(tx, [found.offeringId])).get(found.offeringId) ?? []).find((x) => x.id === meetingId)
+  return o && m ? withOffering(m, o) : undefined
 }
 
 // Changing one meeting (Ubah pertemuan, Batalkan, Batal dibatalkan, Kembalikan ke jadwal, Hapus). Each locks the mata

@@ -60,6 +60,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/class-meetings/{id}/restore', label: 'Batal dibatalkan (pertemuan)', roles: STAF, source: 'Pertemuan' },
   { op: 'POST /api/class-meetings/{id}/reset', label: 'Kembalikan pertemuan ke jadwal', roles: STAF, source: 'Pertemuan' },
   { op: 'DELETE /api/class-meetings/{id}', label: 'Hapus pertemuan yang perlu dicek', roles: STAF, source: 'Pertemuan' },
+  { op: 'PUT /api/class-meetings/{id}/attendance', label: 'Isi absensi pertemuan', roles: ['staf_akademik', 'dosen'], source: 'Absensi' },
   { op: 'POST /api/class-offerings/{id}/enrollments', label: 'Tambah mahasiswa ke mata kuliah', roles: STAF, source: 'D5 (changing a student\'s KRS)' },
   { op: 'DELETE /api/class-offerings/{id}/enrollments/{enrollmentId}', label: 'Keluarkan mahasiswa dari mata kuliah', roles: STAF, source: 'D5 (changing a student\'s KRS)' },
   { op: 'POST /api/partners', label: 'Tambah mitra', roles: STAF, source: 'D5 (master data)' },

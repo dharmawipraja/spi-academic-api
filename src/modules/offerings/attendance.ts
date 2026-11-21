@@ -1,0 +1,142 @@
+import { z } from '@hono/zod-openapi'
+import { and, asc, eq } from 'drizzle-orm'
+import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { witaDate } from '../../lib/time.ts'
+import type { Actor, SessionUser } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { users } from '../auth/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
+import { terms } from '../terms/schema.ts'
+import { assertTermOpen } from '../terms/service.ts'
+import { WeekMeeting, classCancelled, meetingWithOffering } from './meetings.ts'
+import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers } from './schema.ts'
+import type { AttendanceStatus } from './schema.ts'
+
+// Absensi (spec 2026-11-21-absensi-design.md): for now only a record. Nothing is calculated from it or enforced.
+
+export const AttendanceStatusSchema = z.enum(attendanceStatusEnum.enumValues)
+export const AttendanceRow = z.object({ studentProfileId: z.string(), nim: z.string(), name: z.string(), status: AttendanceStatusSchema.nullable() })
+export const AttendanceView = z.object({
+  meeting: WeekMeeting.extend({ materi: z.string().nullable() }),
+  // Fillable now; when not, readOnlyReason says why (closed semester, cancelled, not held yet)
+  editable: z.boolean(),
+  readOnlyReason: z.string().nullable(),
+  students: z.array(AttendanceRow),
+}).openapi('AttendanceView')
+export type AttendanceView = z.infer<typeof AttendanceView>
+export type AttendanceInput = { materi: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
+
+const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
+const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
+
+type MeetingFacts = { id: string; offeringId: string; date: string; cancelledReason: string | null; materi: string | null; termStartsOn: string | null; termClosed: boolean; offeringCancelled: boolean }
+
+async function factsOf(tx: DbOrTx, meetingId: string): Promise<MeetingFacts | undefined> {
+  const [r] = await tx.select({
+    id: classMeetings.id, offeringId: classMeetings.offeringId, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason, materi: classMeetings.materi,
+    termStartsOn: terms.startsOn, closedAt: terms.closedAt, offeringCancelledAt: classOfferings.cancelledAt,
+  }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId)).innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .where(eq(classMeetings.id, meetingId))
+  return r && { ...r, termClosed: r.closedAt !== null, offeringCancelled: r.offeringCancelledAt !== null }
+}
+
+// Staf Akademik sees every meeting; a dosen only one they are a dosen of (the mata kuliah's, or as dosen pengganti)
+async function assertCanSee(tx: DbOrTx, meetingId: string, viewer: SessionUser): Promise<void> {
+  if (isStaff(viewer)) return
+  const mine = await tx.select({ id: meetingLecturers.userId }).from(meetingLecturers).where(and(eq(meetingLecturers.meetingId, meetingId), eq(meetingLecturers.userId, viewer.id)))
+  if (!mine.length) throw meetingNotFound()
+}
+
+// Why a meeting can't be filled now, in the order the checks run; null when it can
+function readOnlyReason(f: MeetingFacts, today: string): string | null {
+  if (f.termClosed) return 'Semester ini sudah lewat, jadi absensinya tidak bisa diubah lagi.'
+  if (f.offeringCancelled) return 'Mata kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi absensinya.'
+  if (f.cancelledReason !== null) return 'Pertemuan ini dibatalkan, jadi tidak ada absensinya.'
+  if (f.date > today) return 'Absensi diisi mulai tanggal pertemuannya.'
+  return null
+}
+
+/**
+ * Who is on a meeting's list: the mata kuliah's students on that date, plus anyone already given a status there. A row
+ * made by Buat kelas kuliah counts from the semester's start (those students were in from the start, even when the rows
+ * were made later); a row added later counts from its WITA day. Leaving counts from left_at's day. A rejoin reuses the
+ * row, so the meetings between leaving and coming back list the student too (the spec accepts that).
+ */
+export async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeringId' | 'date' | 'termStartsOn'>) {
+  const [rows, marks] = await Promise.all([
+    tx.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, nim: students.nim, name: users.name })
+      .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+      .where(eq(enrollments.offeringId, f.offeringId)).orderBy(asc(users.name), asc(students.nim)),
+    tx.select({ studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status }).from(meetingAttendance).where(eq(meetingAttendance.meetingId, f.id)),
+  ])
+  const statusOf = new Map(marks.map((m) => [m.studentProfileId, m.status]))
+  const joined = (r: (typeof rows)[number]) => (r.source === 'generated' && f.termStartsOn ? f.termStartsOn : witaDate(r.createdAt))
+  return rows
+    .filter((r) => statusOf.has(r.studentProfileId) || (joined(r) <= f.date && (!r.leftAt || witaDate(r.leftAt) > f.date)))
+    .map((r) => ({ studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, status: statusOf.get(r.studentProfileId) ?? null }))
+}
+
+async function viewOf(tx: DbOrTx, meetingId: string, today: string): Promise<AttendanceView> {
+  const f = (await factsOf(tx, meetingId))!
+  const meeting = (await meetingWithOffering(tx, meetingId))!
+  const reason = readOnlyReason(f, today)
+  return { meeting: { ...meeting, materi: f.materi }, editable: reason === null, readOnlyReason: reason, students: await attendanceRoster(tx, f) }
+}
+
+export async function getAttendance(meetingId: string, viewer: SessionUser): Promise<AttendanceView> {
+  if (!(await factsOf(db, meetingId))) throw meetingNotFound()
+  await assertCanSee(db, meetingId, viewer)
+  return viewOf(db, meetingId, witaDate(new Date()))
+}
+
+/**
+ * Save a meeting's absensi: the statuses sent (null empties a row; students not sent keep theirs) and the Materi note.
+ * Locks the mata kuliah row, as every class write does, then the meeting.
+ */
+export async function saveAttendance(meetingId: string, input: AttendanceInput, viewer: SessionUser, actor: Actor): Promise<AttendanceView> {
+  return db.transaction(async (tx) => {
+    const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, meetingId))
+    if (!found) throw meetingNotFound()
+    await assertCanSee(tx, meetingId, viewer)
+    const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update')
+    await assertTermOpen(tx, o.termId)
+    if (o.cancelledAt) throw classCancelled()
+    await tx.select({ id: classMeetings.id }).from(classMeetings).where(eq(classMeetings.id, meetingId)).for('update')
+    const f = (await factsOf(tx, meetingId))!
+    const today = witaDate(new Date())
+    if (f.cancelledReason !== null) throw new AppError(409, 'MEETING_CANCELLED', 'Pertemuan ini dibatalkan, jadi tidak ada absensinya.')
+    if (f.date > today) throw new AppError(409, 'MEETING_NOT_HELD', 'Absensi diisi mulai tanggal pertemuannya.')
+
+    const roster = await attendanceRoster(tx, f)
+    const before = new Map(roster.map((r) => [r.studentProfileId, r.status]))
+    if (input.statuses.some((s) => !before.has(s.studentProfileId))) {
+      throw new AppError(400, 'NOT_ON_LIST', 'Ada mahasiswa yang tidak terdaftar di pertemuan ini. Muat ulang halaman.')
+    }
+    const changed: { studentProfileId: string; before: AttendanceStatus | null; after: AttendanceStatus | null }[] = []
+    for (const s of new Map(input.statuses.map((x) => [x.studentProfileId, x.status]))) {
+      const [studentProfileId, after] = s
+      const was = before.get(studentProfileId) ?? null
+      if (was === after) continue
+      if (after === null) {
+        await tx.delete(meetingAttendance).where(and(eq(meetingAttendance.meetingId, meetingId), eq(meetingAttendance.studentProfileId, studentProfileId)))
+      } else {
+        await tx.insert(meetingAttendance).values({ meetingId, studentProfileId, status: after, updatedBy: actor.id })
+          .onConflictDoUpdate({ target: [meetingAttendance.meetingId, meetingAttendance.studentProfileId], set: { status: after, updatedBy: actor.id, updatedAt: new Date() } })
+      }
+      changed.push({ studentProfileId, before: was, after })
+    }
+    const materi = input.materi?.trim() || null
+    const materiChanged = materi !== f.materi
+    if (materiChanged) await tx.update(classMeetings).set({ materi, updatedAt: new Date() }).where(eq(classMeetings.id, meetingId))
+    if (changed.length || materiChanged) {
+      await recordAudit({
+        actorId: actor.id, action: 'class_meeting.attendance_saved', entityType: 'class_meeting', entityId: meetingId,
+        after: { ...(changed.length ? { students: changed } : {}), ...(materiChanged ? { materi: { before: f.materi, after: materi } } : {}) },
+        ip: actor.ip,
+      }, tx)
+    }
+    return viewOf(tx, meetingId, today)
+  })
+}
