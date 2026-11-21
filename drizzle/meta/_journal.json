@@ -36,6 +36,13 @@
       "when": 1795248374620,
       "tag": "0004_abandoned_spirit",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795262718740,
+      "tag": "0005_mushy_slayback",
+      "breakpoints": true
     }
   ]
 }

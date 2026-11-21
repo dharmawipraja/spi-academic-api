@@ -156,6 +156,11 @@ export const RULES: Rule[] = [
     select o.id from offering_lecturers l join class_offerings o on o.id = l.offering_id join terms t on t.id = o.term_id
     where t.closed_at is null and o.cancelled_at is null
     and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = l.user_id and u.is_active)` },
+  // A dosen pengganti on a meeting still to come is held to the same rule (switching off checks future meetings too)
+  { name: 'a future meeting taught by someone who is not an active dosen', broken: sql`
+    select m.id from meeting_lecturers l join class_meetings m on m.id = l.meeting_id join class_offerings o on o.id = m.offering_id join terms t on t.id = o.term_id
+    where t.closed_at is null and o.cancelled_at is null and m.date > (now() at time zone 'Asia/Makassar')::date
+    and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = l.user_id and u.is_active)` },
   { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
     select s.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
     where m.ended_at is null

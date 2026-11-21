@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, integer, pgEnum, pgTable, primaryKey, text, time, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, date, index, integer, pgEnum, pgTable, primaryKey, text, time, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
@@ -73,3 +73,36 @@ export const enrollments = pgTable('enrollments', {
   // A student holds a course once per term: still in the class, or left In house mid-term and marked on its list
   uniqueIndex('enrollments_one_course_per_term').on(t.studentProfileId, t.termId, t.courseId).where(sql`${t.leftReason} is null or ${t.leftReason} = 'status'`),
 ])
+
+// Pertemuan: one row per meeting, made from the weekly jadwal (offering_slots) by syncMeetings (meetings.ts). Absensi will
+// hang off these rows, so a meeting is edited in place, never recreated, once it is edited or past.
+export const classMeetings = pgTable('class_meetings', {
+  id: uuid().primaryKey().defaultRandom(),
+  offeringId: uuid().notNull().references(() => classOfferings.id, { onDelete: 'cascade' }),
+  // Where the weekly jadwal put it (WITA day and time): the identity a rebuild matches on, never changed by an edit
+  originalDate: date().notNull(),
+  originalStartsAt: time().notNull(),
+  date: date().notNull(),
+  startsAt: time().notNull(),
+  endsAt: time().notNull(),
+  roomId: uuid().references(() => rooms.id, { onDelete: 'restrict' }),
+  // Changed by Staf Akademik (or cancelled): a rebuild leaves it alone
+  edited: boolean().notNull().default(false),
+  // Set when the meeting is cancelled (Batalkan pertemuan)
+  cancelledReason: text(),
+  // Its weekday left the weekly jadwal, or its date the semester, after it was edited: Staf Akademik checks it
+  needsCheck: boolean().notNull().default(false),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('class_meetings_time_order', sql`${t.endsAt} > ${t.startsAt}`),
+  check('class_meetings_reason', sql`${t.cancelledReason} is null or btrim(${t.cancelledReason}) <> ''`),
+  index('class_meetings_offering_date').on(t.offeringId, t.date),
+  index('class_meetings_date').on(t.date),
+])
+
+// Who teaches a meeting: the mata kuliah's dosen when made, or a dosen pengganti for that meeting only
+export const meetingLecturers = pgTable('meeting_lecturers', {
+  meetingId: uuid().notNull().references(() => classMeetings.id, { onDelete: 'cascade' }),
+  userId: uuid().notNull().references(() => users.id, { onDelete: 'restrict' }),
+}, (t) => [primaryKey({ columns: [t.meetingId, t.userId] })])
