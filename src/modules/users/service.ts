@@ -16,6 +16,7 @@ import { studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { cohortName } from '../cohorts/service.ts'
 import { courses } from '../courses/schema.ts'
+import { employeeCourses } from '../employees/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings, offeringLecturers } from '../offerings/schema.ts'
 import { terms } from '../terms/schema.ts'
@@ -192,6 +193,8 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
     if (before.includes('dosen') && !next.includes('dosen')) {
       await assertNotSupervising(tx, id)
       await assertNotTeaching(tx, id)
+      // The mata kuliah list belongs to the Dosen role; left behind it would show and could no longer be edited
+      await tx.delete(employeeCourses).where(eq(employeeCourses.userId, id))
     }
     await tx.delete(userRoles).where(eq(userRoles.userId, id))
     await tx.insert(userRoles).values(next.map((role) => ({ userId: id, role })))

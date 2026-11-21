@@ -249,3 +249,25 @@ test('Staf Akademik switching off a dosen who still supervises is told to replac
     details: { students: [{ nim: '26FBS1001', name: 'Test User' }] },
   })
 })
+
+test('Staf Akademik cannot switch off a dosen who also holds a non-staff role, nor reach a non-dosen at all', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const both = await createUser({ roles: ['dosen', 'mahasiswa'] })
+  const res = await call(app, 'PATCH', `/api/employees/${both.id}/status`, { cookie: staf, json: { isActive: false } })
+  expect(res.status).toBe(403)
+  expect((await res.json()).error.code).toBe('STATUS_ADMIN_ONLY')
+  const pimpinan = await createUser({ roles: ['pimpinan'] })
+  const hidden = await call(app, 'PATCH', `/api/employees/${pimpinan.id}/status`, { cookie: staf, json: { isActive: false } })
+  expect(hidden.status).toBe(404)
+  expect((await hidden.json()).error.code).toBe('EMPLOYEE_NOT_FOUND')
+})
+
+test('losing the Dosen role clears the mata kuliah list', async () => {
+  const admin = await cookieFor(app, 'admin_sistem')
+  const a = await makeCourse('HK101')
+  const user = await createUser({ roles: ['dosen', 'staf_akademik'] })
+  await call(app, 'PUT', `/api/employees/${user.id}/courses`, { cookie: admin, json: { courseIds: [a.id] } })
+  expect((await call(app, 'PUT', `/api/users/${user.id}/roles`, { cookie: admin, json: { roles: ['staf_akademik'] } })).status).toBe(200)
+  const list = await (await call(app, 'GET', '/api/employees', { cookie: admin })).json()
+  expect(list.items.find((e: { userId: string }) => e.userId === user.id).courses).toEqual([])
+})

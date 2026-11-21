@@ -197,9 +197,11 @@ export async function setEmployeeCourses(userId: string, courseIds: string[], ac
 // The rules on switching off (not yourself, not while teaching or supervising, sessions revoked) live in updateUser.
 // shortcut: the role check reads before updateUser's transaction, so a role added in that instant slips past; fine at SPI's size.
 export async function setEmployeeStatus(userId: string, isActive: boolean, actor: Viewer): Promise<EmployeeSummary> {
+  // Every role the account holds, not only the employee ones load() shows: a dosen who is also a mahasiswa is not dosen-only
+  const roles = (await db.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, userId))).map((r) => r.role)
   const employee = await load(userId)
-  if (!employee || (!isAdmin(actor) && !employee.roles.includes('dosen'))) throw notFound()
-  if (!isAdmin(actor) && employee.roles.length !== 1) throw new AppError(403, 'STATUS_ADMIN_ONLY', 'Status akun ini diubah oleh Admin Sistem')
+  if (!employee || (!isAdmin(actor) && !roles.includes('dosen'))) throw notFound()
+  if (!isAdmin(actor) && roles.length !== 1) throw new AppError(403, 'STATUS_ADMIN_ONLY', 'Status akun ini diubah oleh Admin Sistem')
   try {
     await updateUser(userId, { isActive }, actor)
   } catch (err) {
