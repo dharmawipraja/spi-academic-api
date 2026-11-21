@@ -1,9 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
-import { checkData } from '../src/db/invariants.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
-import { makeCohort, makeCourse, makeDosen, makeTerm, ownerDb } from './helpers.ts'
+import { makeCohort, makeCourse, makeTerm, ownerDb } from './helpers.ts'
 
 // Pertemuan: one row per meeting, built from the weekly jadwal (spec 2026-11-21-pertemuan-design.md)
 
@@ -22,16 +21,4 @@ test('a meeting needs an end after its start and a reason when cancelled', async
   await expect(insert('08:00', null)).rejects.toMatchObject({ cause: { constraint_name: 'class_meetings_time_order' } })
   await expect(insert('10:00', '  ')).rejects.toMatchObject({ cause: { constraint_name: 'class_meetings_reason' } })
   await expect(insert('10:00', 'Nyepi')).resolves.toBeDefined()
-})
-
-test('checkData flags a future meeting of a live mata kuliah taught by someone who is not an active dosen', async () => {
-  const { id } = await offering()
-  const sari = await makeDosen({ name: 'Bu Sari' })
-  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-    values (${id}, '2099-09-07', '08:00', '2099-09-07', '08:00', '10:00') returning id`))] as { id: string }[]
-  await ownerDb.execute(sql`insert into meeting_lecturers (meeting_id, user_id) values (${m.id}, ${sari.id})`)
-  const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
-  expect(await broken()).toEqual([])
-  await ownerDb.execute(sql`update users set is_active = false where id = ${sari.id}`)
-  expect(await broken()).toEqual(['a future meeting taught by someone who is not an active dosen'])
 })

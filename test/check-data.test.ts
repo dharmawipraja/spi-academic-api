@@ -321,6 +321,15 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     await ownerDb.execute(sql`insert into offering_lecturers (offering_id, user_id) values (${o.id}, ${d.id})`)
     await ownerDb.execute(sql`update users set is_active = false where id = ${d.id}`)
   }],
+  ['a switched-off dosen pengganti on a meeting to come', 'a future meeting taught by someone who is not an active dosen', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+    const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at) values (${o.id}, '2099-09-07', '08:00', '2099-09-07', '08:00', '10:00') returning id`))] as { id: string }[]
+    const d = await makeDosen()
+    await ownerDb.execute(sql`insert into meeting_lecturers (meeting_id, user_id) values (${m.id}, ${d.id})`)
+    await ownerDb.execute(sql`update users set is_active = false where id = ${d.id}`)
+  }],
   ['in a kelas of another program', 'a student in two kelas at once, or in a kelas of another program', async () => {
     const hk = await makeCohort({ jurusan: 'HK', level: 'd1', intakeYear: 2026, label: 'A' })
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
