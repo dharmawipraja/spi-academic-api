@@ -42,6 +42,23 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
 })
 
+test('Staf Akademik switching off a dosen who still teaches is told to replace them first', async () => {
+  const { cookie, gen } = await setup()
+  await gen()
+  const [o] = await db.select().from(classOfferings)
+  const dosen = await makeDosen({ name: 'Bu Sari' })
+  await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
+  const off = await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie, json: { isActive: false } })
+  expect(off.status).toBe(409)
+  expect((await off.json()).error).toMatchObject({
+    code: 'STILL_TEACHING',
+    message: 'Ganti dulu dosen pengampu 1 mata kuliah ini: MK101 Mata Kuliah MK101 (FBS D2 2026 A).',
+    details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2026 A)'] },
+  })
+  const admin = await cookieFor(app, 'admin_sistem')
+  expect((await (await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: admin, json: { isActive: false } })).json()).error.message).toMatch(/^Minta Staf Akademik/)
+})
+
 test('a class keeps the SKS it was made with; semester ke-N follows the classes and is locked once there are some', async () => {
   const { kelas, mk, cookie, gen } = await setup()
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })

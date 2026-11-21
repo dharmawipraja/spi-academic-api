@@ -26,6 +26,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'PATCH /api/employees/{userId}', label: 'Ubah pegawai', roles: ADMIN, source: 'D5' },
   { op: 'POST /api/employees/import', label: 'Impor pegawai', roles: ADMIN, source: 'D5' },
   { op: 'PUT /api/employees/{userId}/courses', label: 'Atur mata kuliah dosen', roles: ['admin_sistem', 'staf_akademik'], source: 'DMK' },
+  { op: 'PATCH /api/employees/{userId}/status', label: 'Aktifkan atau nonaktifkan dosen', roles: ['admin_sistem', 'staf_akademik'], source: 'DMK' },
 
   { op: 'POST /api/jurusan', label: 'Tambah jurusan', roles: STAF, source: 'D5' },
   { op: 'PATCH /api/jurusan/{id}', label: 'Ubah jurusan', roles: STAF, source: 'D5' },

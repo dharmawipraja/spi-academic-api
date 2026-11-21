@@ -10,7 +10,7 @@ import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { EmployeeFilterQuery, EmployeePage, EmployeeSort, exportEmployees, listEmployees } from './list.ts'
-import { EMPLOYEE_COLUMNS, EmployeeSummary, createEmployee, importEmployees, setEmployeeCourses, updateEmployee } from './service.ts'
+import { EMPLOYEE_COLUMNS, EmployeeSummary, createEmployee, importEmployees, setEmployeeCourses, setEmployeeStatus, updateEmployee } from './service.ts'
 
 // Staf Akademik may look employees up and download them; only Admin Sistem creates, edits or imports, since that hands out logins and roles
 const common = { tags: ['employees'], security, middleware: allow('admin_sistem') }
@@ -85,6 +85,22 @@ const coursesRoute = createRoute({
   },
 })
 
+const statusRoute = createRoute({
+  ...lookup,
+  method: 'patch',
+  path: '/{userId}/status',
+  request: { params: z.object({ userId: z.uuid() }), body: { content: json(z.object({ isActive: z.boolean() })), required: true } },
+  responses: {
+    200: { content: json(EmployeeSummary), description: 'Status akun diubah' },
+    400: errors('Tidak dapat menonaktifkan akun sendiri'),
+    ...authErrors,
+    // 403 also when Staf Akademik targets an account with a role other than Dosen (STATUS_ADMIN_ONLY)
+    404: errors('Pegawai tidak ditemukan'),
+    409: errors('Dosen masih mengajar atau membimbing (STILL_TEACHING, STILL_SUPERVISING)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const updateRoute = createRoute({
   ...common,
   method: 'patch',
@@ -116,6 +132,7 @@ export const employeeRoutes = createRouter()
   .openapi(exportRoute, async (c) => xlsxResponse(c, await exportEmployees(c.req.valid('query'), actorOf(c), c.get('user').roles), 'database-pegawai.xlsx') as never)
   .openapi(createEmployeeRoute, async (c) => c.json(await createEmployee(c.req.valid('json'), actorOf(c)), 201))
   .openapi(coursesRoute, async (c) => c.json(await setEmployeeCourses(c.req.valid('param').userId, c.req.valid('json').courseIds, { ...actorOf(c), roles: c.get('user').roles }), 200))
+  .openapi(statusRoute, async (c) => c.json(await setEmployeeStatus(c.req.valid('param').userId, c.req.valid('json').isActive, { ...actorOf(c), roles: c.get('user').roles }), 200))
   .openapi(updateRoute, async (c) => c.json(await updateEmployee(c.req.valid('param').userId, c.req.valid('json'), actorOf(c)), 200))
   .route('/', importRoutes({
     tag: 'employees',

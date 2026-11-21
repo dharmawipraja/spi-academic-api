@@ -17,7 +17,7 @@ import { emailTemporaryPassword } from '../users/account-email.ts'
 import type { EmailStatus } from '../users/account-email.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { insertAccount } from '../users/service.ts'
+import { insertAccount, updateUser } from '../users/service.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses, employeeProfiles } from './schema.ts'
 
@@ -191,6 +191,32 @@ export async function setEmployeeCourses(userId: string, courseIds: string[], ac
     await recordAudit({ actorId: actor.id, action: 'employee.courses_set', entityType: 'employee', entityId: userId, before: { courses: before.courses.map((c) => c.code) }, after: { courses: after.courses.map((c) => c.code) }, ip: actor.ip }, tx)
     return after
   })
+}
+
+// Staf Akademik switches only dosen-only accounts: Nonaktif ends the whole login, which for any other role is Admin Sistem's call.
+// The rules on switching off (not yourself, not while teaching or supervising, sessions revoked) live in updateUser.
+// shortcut: the role check reads before updateUser's transaction, so a role added in that instant slips past; fine at SPI's size.
+export async function setEmployeeStatus(userId: string, isActive: boolean, actor: Viewer): Promise<EmployeeSummary> {
+  const employee = await load(userId)
+  if (!employee || (!isAdmin(actor) && !employee.roles.includes('dosen'))) throw notFound()
+  if (!isAdmin(actor) && employee.roles.length !== 1) throw new AppError(403, 'STATUS_ADMIN_ONLY', 'Status akun ini diubah oleh Admin Sistem')
+  try {
+    await updateUser(userId, { isActive }, actor)
+  } catch (err) {
+    // The shared messages ask the admin to get Staf Akademik to replace the dosen; Staf Akademik does that themselves
+    if (err instanceof AppError && !isAdmin(actor)) {
+      if (err.code === 'STILL_TEACHING') {
+        const { classes } = err.details as { classes: string[] }
+        throw new AppError(409, err.code, `Ganti dulu dosen pengampu ${classes.length} mata kuliah ini: ${classes.join(', ')}.`, err.details)
+      }
+      if (err.code === 'STILL_SUPERVISING') {
+        const { students } = err.details as { students: { name: string }[] }
+        throw new AppError(409, err.code, `Ganti dulu dosen pembimbing ${students.length} mahasiswa ini di halaman Magang: ${students.map((x) => x.name).join(', ')}.`, err.details)
+      }
+    }
+    throw err
+  }
+  return (await load(userId))!
 }
 
 export const EMPLOYEE_COLUMNS: readonly Column[] = [

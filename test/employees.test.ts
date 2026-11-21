@@ -4,7 +4,7 @@ import { db } from '../src/db/client.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { and, eq } from 'drizzle-orm'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCourse, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCourse, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -211,4 +211,41 @@ test('search matches a mata kuliah code or name, still dosen only for Staf Akade
   const col = sheet[0].indexOf('Mata Kuliah')
   expect(col).toBe(3)
   expect(sheet[1][col]).toBe('HK101')
+})
+
+test('Staf Akademik switches a dosen-only account off and on', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const dosen = await createUser({ roles: ['dosen'] })
+  const dosenCookie = await loginAs(app, dosen)
+  const set = (isActive: boolean) => call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: staf, json: { isActive } })
+  const off = await set(false)
+  expect(off.status).toBe(200)
+  expect((await off.json()).isActive).toBe(false)
+  expect((await call(app, 'GET', '/api/auth/me', { cookie: dosenCookie })).status).toBe(401)
+  expect((await (await set(true)).json()).isActive).toBe(true)
+})
+
+test('Staf Akademik cannot change status of an account with another role', async () => {
+  const stafUser = await createUser({ roles: ['staf_akademik', 'dosen'] })
+  const staf = await loginAs(app, stafUser)
+  const other = await createUser({ roles: ['staf_akademik', 'dosen'] })
+  const refused = await call(app, 'PATCH', `/api/employees/${other.id}/status`, { cookie: staf, json: { isActive: false } })
+  expect(refused.status).toBe(403)
+  expect((await refused.json()).error).toMatchObject({ code: 'STATUS_ADMIN_ONLY', message: 'Status akun ini diubah oleh Admin Sistem' })
+  expect((await (await call(app, 'PATCH', `/api/employees/${stafUser.id}/status`, { cookie: staf, json: { isActive: false } })).json()).error.code).toBe('STATUS_ADMIN_ONLY')
+  const admin = await cookieFor(app, 'admin_sistem')
+  expect((await call(app, 'PATCH', `/api/employees/${other.id}/status`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
+})
+
+test('Staf Akademik switching off a dosen who still supervises is told to replace them on the Magang page', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const dosen = await makeDosen({ name: 'Bu Sari' })
+  const hotel = await makePartner()
+  await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: hotel.id, supervisorId: dosen.id })
+  const off = await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: staf, json: { isActive: false } })
+  expect(off.status).toBe(409)
+  expect((await off.json()).error).toEqual({
+    code: 'STILL_SUPERVISING', message: 'Ganti dulu dosen pembimbing 1 mahasiswa ini di halaman Magang: Test User.',
+    details: { students: [{ nim: '26FBS1001', name: 'Test User' }] },
+  })
 })
