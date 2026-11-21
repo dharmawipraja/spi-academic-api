@@ -111,3 +111,13 @@ test('Ubah tanggal is refused on a closed term and for dates in the wrong order'
   expect((await call(app, 'PATCH', '/api/terms/00000000-0000-4000-8000-000000000000', { cookie, json: dates })).status).toBe(404)
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.dates_changed'))).toHaveLength(0)
 })
+
+test('a semester lasts at most a year, so a mistyped year can\'t make thousands of meetings', async () => {
+  const cookie = await cookieFor(app)
+  const long = await call(app, 'POST', '/api/terms', { cookie, json: { academicYear: 2026, kind: 'ganjil', startsOn: '2026-08-01', endsOn: '2100-01-31' } })
+  expect([long.status, (await long.json()).error]).toEqual([400, { code: 'TERM_DATES', message: 'Satu semester paling lama satu tahun. Periksa tahun tanggal selesai.' }])
+  const open = await makeTerm({ academicYear: 2028 })
+  const patch = await call(app, 'PATCH', `/api/terms/${open.id}`, { cookie, json: { startsOn: '2028-08-01', endsOn: '2029-08-03' } })
+  expect((await patch.json()).error.code).toBe('TERM_DATES')
+  expect((await call(app, 'PATCH', `/api/terms/${open.id}`, { cookie, json: { startsOn: '2028-08-01', endsOn: '2029-08-02' } })).status).toBe(200)
+})

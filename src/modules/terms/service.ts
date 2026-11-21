@@ -72,8 +72,15 @@ export async function listTerms(q: { page: number; pageSize: number }) {
   return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
 
+// At most a year (366 days on), so a mistyped year can't turn every weekly jadwal into thousands of meetings
+const MAX_TERM_DAYS = 366
+function assertTermDates(d: { startsOn: string; endsOn: string }): void {
+  if (d.endsOn <= d.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
+  if (Date.parse(d.endsOn) - Date.parse(d.startsOn) > MAX_TERM_DAYS * 24 * 60 * 60 * 1000) throw new AppError(400, 'TERM_DATES', 'Satu semester paling lama satu tahun. Periksa tahun tanggal selesai.')
+}
+
 export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap'; startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
-  if (input.endsOn <= input.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
+  assertTermDates(input)
   try {
     return await db.transaction(async (tx) => {
       const [row] = await tx.insert(terms).values(input).returning()
@@ -90,7 +97,7 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
     const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
     if (!row) throw notFound()
     await assertTermOpen(tx, id)
-    if (input.endsOn <= input.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
+    assertTermDates(input)
     const [updated] = await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.dates_changed', entityType: 'term', entityId: id, before: { startsOn: row.startsOn, endsOn: row.endsOn }, after: input, ip: actor.ip }, tx)
     // Every live mata kuliah's meetings follow the new dates; locked in id order, as the class writes lock one row each
