@@ -16,7 +16,8 @@ test('a room name is unique whatever its case, a rename reaches every jadwal, an
   expect(await code(await call(app, 'POST', '/api/rooms', { cookie, json: { name: 'lab bar' } }))).toEqual([409, 'ROOM_NAME_TAKEN'])
   expect((await call(app, 'POST', '/api/rooms', { cookie, json: { name: '' } })).status).toBe(422)
 
-  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  // A semester still to come: its meetings are all future, so clearing the jadwal frees the room (past meetings keep theirs)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
   const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: (await makeCohort({})).id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
   const slot = { day: 1, startsAt: '08:00', endsAt: '10:00' }
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [{ ...slot, roomId: lab.id }] } })).status).toBe(200)

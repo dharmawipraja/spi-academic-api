@@ -8,7 +8,7 @@ import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
 import { magang } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
-import { enrollments, offeringLecturers } from '../modules/offerings/schema.ts'
+import { enrollments, meetingLecturers, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../modules/students/schema.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
@@ -99,7 +99,10 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
     }
     if (!userIds.length) return { removed: 0 }
     // A demo dosen someone put on a class would otherwise block the delete
-    if (lecturerIds.length) await tx.delete(offeringLecturers).where(inArray(offeringLecturers.userId, lecturerIds))
+    if (lecturerIds.length) {
+      await tx.delete(offeringLecturers).where(inArray(offeringLecturers.userId, lecturerIds))
+      await tx.delete(meetingLecturers).where(inArray(meetingLecturers.userId, lecturerIds))
+    }
     await tx.delete(auditLogs).where(and(eq(auditLogs.entityType, 'user'), inArray(auditLogs.entityId, userIds)))
     await tx.delete(users).where(inArray(users.id, userIds)) // sessions and roles cascade; a real magang under a demo dosen stops the reset
     return { removed: new Set(demo.map((d) => d.studentId)).size } // students, not program entries
