@@ -24,7 +24,7 @@ import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView 
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { heldRow } from '../students/classes.ts'
-import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
 
@@ -188,6 +188,14 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
           .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId), isNull(classOfferings.cancelledAt))).limit(1)
         if (live.length) {
           skip(`Mata kuliah kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua mata kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
+          continue
+        }
+        // Their meetings' absensi is a record of classes that happened: those mata kuliah stay, so this kelas is skipped
+        const filled = await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance)
+          .innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId))).limit(1)
+        if (filled.length) {
+          skip(`Mata kuliah kelas ini yang dibatalkan sudah ada absensinya, jadi tidak bisa diganti ke semester ke-${semester}.`)
           continue
         }
         await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))
@@ -446,10 +454,14 @@ export async function removeEnrollment(offeringId: string, enrollmentId: string,
   })
 }
 
-// The meetings (pertemuan) of one mata kuliah, cancelled or not, so its page can show them
-export async function offeringMeetings(id: string): Promise<Meeting[]> {
+// The meetings (pertemuan) of one mata kuliah, cancelled or not, so its page can show them; a dosen only of their own
+export async function offeringMeetings(id: string, viewer: SessionUser): Promise<Meeting[]> {
   const [o] = await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id))
   if (!o) throw offeringNotFound()
+  if (!viewer.roles.includes('staf_akademik')) {
+    const mine = await db.select({ id: offeringLecturers.userId }).from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, id), eq(offeringLecturers.userId, viewer.id)))
+    if (!mine.length) throw offeringNotFound()
+  }
   return listMeetings(db, id)
 }
 

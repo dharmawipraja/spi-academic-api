@@ -9,8 +9,8 @@ import {
   RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
-import { AttendanceStatusSchema, AttendanceView, getAttendance, saveAttendance } from './attendance.ts'
-import { HHMM, Meeting, WeekMeeting, cancelMeeting, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
+import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
+import { HHMM, Meeting, WeekMeeting, cancelMeeting, penggantiMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
@@ -92,10 +92,20 @@ const slotsRoute = createRoute({
 
 const meetingsRoute = createRoute({
   ...common,
+  // A dosen sees the meetings of a mata kuliah they teach (404 otherwise), to open their absensi
+  middleware: allow('staf_akademik', 'dosen'),
   method: 'get',
   path: '/{id}/meetings',
   request: { params: IdParam },
   responses: { 200: { content: json(z.object({ items: z.array(Meeting) })), description: 'Pertemuan mata kuliah ini, yang perlu dicek lebih dulu, lalu urut tanggal' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+const summaryRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/{id}/attendance-summary',
+  request: { params: IdParam },
+  responses: { 200: { content: json(z.object({ items: z.array(AttendanceSummaryRow) })), description: 'Rekap absensi per mahasiswa atas pertemuan yang sudah berlangsung' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const cancelRoute = createRoute({
@@ -148,6 +158,13 @@ const teachingRoute = createRoute({
   responses: { 200: { content: json(MyTeaching), description: 'Kelas semester aktif yang diampu dosen' }, ...authErrors },
 })
 
+const myMeetingsRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'get',
+  path: '/meetings',
+  responses: { 200: { content: json(z.object({ items: z.array(WeekMeeting) })), description: 'Pertemuan semester aktif tempat dosen ini menjadi dosen pengganti' }, ...authErrors },
+})
+
 const lecturerListRoute = createRoute({
   tags: ['class-offerings'],
   security,
@@ -174,13 +191,15 @@ export const offeringRoutes = createRouter()
     await removeEnrollment(id, enrollmentId, actorOf(c))
     return c.body(null, 204)
   })
-  .openapi(meetingsRoute, async (c) => c.json({ items: await offeringMeetings(c.req.valid('param').id) }, 200))
+  .openapi(meetingsRoute, async (c) => c.json({ items: await offeringMeetings(c.req.valid('param').id, c.get('user')) }, 200))
+  .openapi(summaryRoute, async (c) => c.json({ items: await attendanceSummary(c.req.valid('param').id) }, 200))
   .openapi(cancelRoute, async (c) => c.json(await cancelOffering(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(restoreRoute, async (c) => c.json(await restoreOffering(c.req.valid('param').id, actorOf(c)), 200))
 
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
 
 export const meRoutes = createRouter()
+  .openapi(myMeetingsRoute, async (c) => c.json({ items: await penggantiMeetings(db, c.get('user').id) }, 200))
   .openapi(krsRoute, async (c) => c.json(await myKrs(c.get('user').id), 200))
   .openapi(teachingRoute, async (c) => c.json(await myTeaching(c.get('user').id), 200))
 

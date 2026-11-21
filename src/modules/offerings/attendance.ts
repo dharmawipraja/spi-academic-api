@@ -10,7 +10,7 @@ import { users } from '../auth/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
-import { WeekMeeting, classCancelled, meetingWithOffering } from './meetings.ts'
+import { WeekMeeting, classCancelled, listedOn, meetingWithOffering } from './meetings.ts'
 import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers } from './schema.ts'
 import type { AttendanceStatus } from './schema.ts'
 
@@ -59,10 +59,9 @@ function readOnlyReason(f: MeetingFacts, today: string): string | null {
 }
 
 /**
- * Who is on a meeting's list: the mata kuliah's students on that date, plus anyone already given a status there. A row
- * made by Buat kelas kuliah counts from the semester's start (those students were in from the start, even when the rows
- * were made later); a row added later counts from its WITA day. Leaving counts from left_at's day. A rejoin reuses the
- * row, so the meetings between leaving and coming back list the student too (the spec accepts that).
+ * Who is on a meeting's list: the mata kuliah's students on that date (listedOn), plus anyone already given a status
+ * there. A rejoin reuses the class row, so the meetings between leaving and coming back list the student too (the spec
+ * accepts that).
  */
 export async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeringId' | 'date' | 'termStartsOn'>) {
   const [rows, marks] = await Promise.all([
@@ -72,9 +71,8 @@ export async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 
     tx.select({ studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status }).from(meetingAttendance).where(eq(meetingAttendance.meetingId, f.id)),
   ])
   const statusOf = new Map(marks.map((m) => [m.studentProfileId, m.status]))
-  const joined = (r: (typeof rows)[number]) => (r.source === 'generated' && f.termStartsOn ? f.termStartsOn : witaDate(r.createdAt))
   return rows
-    .filter((r) => statusOf.has(r.studentProfileId) || (joined(r) <= f.date && (!r.leftAt || witaDate(r.leftAt) > f.date)))
+    .filter((r) => statusOf.has(r.studentProfileId) || listedOn(r, f.date, f.termStartsOn))
     .map((r) => ({ studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, status: statusOf.get(r.studentProfileId) ?? null }))
 }
 
@@ -138,5 +136,34 @@ export async function saveAttendance(meetingId: string, input: AttendanceInput, 
       }, tx)
     }
     return viewOf(tx, meetingId, today)
+  })
+}
+
+export const AttendanceSummaryRow = z.object({
+  studentProfileId: z.string(), nim: z.string(), name: z.string(),
+  hadir: z.number().int(), izin: z.number().int(), sakit: z.number().int(), alpa: z.number().int(),
+  // Held meetings the student is listed on with no status yet
+  empty: z.number().int(),
+}).openapi('AttendanceSummaryRow')
+export type AttendanceSummaryRow = z.infer<typeof AttendanceSummaryRow>
+
+/** Rekap absensi: each student's statuses over the mata kuliah's held, not cancelled meetings so far. */
+export async function attendanceSummary(offeringId: string): Promise<AttendanceSummaryRow[]> {
+  const [o] = await db.select({ termStartsOn: terms.startsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
+  if (!o) throw new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
+  const today = witaDate(new Date())
+  const held = (await db.select({ id: classMeetings.id, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(eq(classMeetings.offeringId, offeringId)))
+    .filter((m) => m.date <= today && m.cancelledReason === null)
+  const rows = await db.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, nim: students.nim, name: users.name })
+    .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+    .where(eq(enrollments.offeringId, offeringId)).orderBy(asc(users.name), asc(students.nim))
+  const marks = await db.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status })
+    .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(eq(classMeetings.offeringId, offeringId))
+  const heldIds = new Set(held.map((m) => m.id))
+  return rows.map((r) => {
+    const mine = marks.filter((k) => k.studentProfileId === r.studentProfileId && heldIds.has(k.meetingId))
+    const count = (s: AttendanceStatus) => mine.filter((k) => k.status === s).length
+    const empty = held.filter((m) => listedOn(r, m.date, o.termStartsOn) && !mine.some((k) => k.meetingId === m.id)).length
+    return { studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, hadir: count('hadir'), izin: count('izin'), sakit: count('sakit'), alpa: count('alpa'), empty }
   })
 }

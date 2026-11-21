@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, exists, gt, inArray, isNull, lt, ne } from 'drizzle-orm'
+import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -14,7 +14,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
-import { classMeetings, classOfferings, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
 
 // Pertemuan (spec 2026-11-21-pertemuan-design.md): every weekly jadwal row becomes one meeting per week of the semester.
 // A meeting's original date and time (where the weekly jadwal put it) are its identity; Staf Akademik's edits never move them.
@@ -23,6 +23,17 @@ export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 export const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 export const classCancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Mata kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
+const hasAttendanceError = () => new AppError(409, 'MEETING_HAS_ATTENDANCE', 'Pertemuan ini sudah ada absensinya. Kosongkan absensinya dulu.')
+const hasAttendance = async (tx: DbOrTx, meetingId: string) =>
+  (await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.meetingId, meetingId)).limit(1)).length > 0
+
+/**
+ * Whether a mata kuliah's student is on a meeting's list (absensi): a row made by Buat kelas kuliah counts from the
+ * semester's start (those students were in from the start, even when the rows were made later); a row added later from
+ * its WITA day; leaving from left_at's day. A student already given a status is listed whatever this says.
+ */
+export const listedOn = (r: { source: string; createdAt: Date; leftAt: Date | null }, date: string, termStartsOn: string | null) =>
+  (r.source === 'generated' && termStartsOn ? termStartsOn : witaDate(r.createdAt)) <= date && (!r.leftAt || witaDate(r.leftAt) > date)
 
 /** Every id is an active dosen; share-locked so switching one off waits for this write (and then sees it). */
 export async function assertActiveLecturers(tx: DbOrTx, userIds: string[]): Promise<void> {
@@ -171,6 +182,8 @@ export const Meeting = z.object({
   // A make-up of a cancelled date: why that date was cancelled
   makeUpReason: z.string().nullable(),
   changes: z.array(z.enum(MEETING_CHANGES)),
+  // Absensi so far: students given a status of those on its list; null for a meeting not held yet or cancelled
+  attendance: z.object({ filled: z.number().int(), listed: z.number().int() }).nullable(),
 }).openapi('Meeting')
 export type Meeting = z.infer<typeof Meeting>
 
@@ -183,13 +196,19 @@ export type WeekMeeting = z.infer<typeof WeekMeeting>
 export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<Map<string, Meeting[]>> {
   const out = new Map<string, Meeting[]>(offeringIds.map((id) => [id, []]))
   if (!offeringIds.length) return out
-  const [offerings, slots, dosen, rows] = await Promise.all([
+  const [offerings, slots, dosen, rows, enrolled] = await Promise.all([
     tx.select({ id: classOfferings.id, startsOn: terms.startsOn, endsOn: terms.endsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(inArray(classOfferings.id, offeringIds)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, offeringIds)),
     tx.select().from(offeringLecturers).where(inArray(offeringLecturers.offeringId, offeringIds)),
     tx.select({ m: classMeetings, room: rooms.name }).from(classMeetings).leftJoin(rooms, eq(rooms.id, classMeetings.roomId))
       .where(inArray(classMeetings.offeringId, offeringIds)).orderBy(asc(classMeetings.date), asc(classMeetings.startsAt), asc(classMeetings.id)),
+    tx.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt })
+      .from(enrollments).where(inArray(enrollments.offeringId, offeringIds)),
   ])
+  const marks = rows.length ? await tx.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId }).from(meetingAttendance).where(inArray(meetingAttendance.meetingId, rows.map((r) => r.m.id))) : []
+  const marked = new Map<string, Set<string>>()
+  for (const k of marks) marked.set(k.meetingId, (marked.get(k.meetingId) ?? new Set()).add(k.studentProfileId))
+  const today = witaDate(new Date())
   const taught = rows.length
     ? await tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name }).from(meetingLecturers).innerJoin(users, eq(users.id, meetingLecturers.userId))
       .where(inArray(meetingLecturers.meetingId, rows.map((r) => r.m.id))).orderBy(asc(users.name), asc(users.id))
@@ -216,6 +235,11 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
         room: m.roomId && room ? { id: m.roomId, name: room } : null, lecturers,
         edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck, makeUpReason: m.makeUpReason,
         changes: MEETING_CHANGES.filter((c) => differs[c]),
+        attendance: m.date > today || m.cancelledReason !== null ? null : (() => {
+          const done = marked.get(m.id) ?? new Set<string>()
+          const listed = new Set([...done, ...enrolled.filter((r) => r.offeringId === o.id && listedOn(r, m.date, o.startsOn)).map((r) => r.studentProfileId)])
+          return { filled: done.size, listed: listed.size }
+        })(),
       }
     }))
   }
@@ -294,6 +318,7 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
     }
     // Only dosen newly put on it: a past meeting keeps the one who taught it, even if switched off since
     await assertActiveLecturers(tx, input.lecturerIds.filter((u) => !before.lecturerIds.includes(u)))
+    if (input.date > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
     const overlap = await tx.select({ id: classMeetings.id }).from(classMeetings).where(and(
       eq(classMeetings.offeringId, m.offeringId), eq(classMeetings.date, input.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
       lt(classMeetings.startsAt, input.endsAt), gt(classMeetings.endsAt, input.startsAt),
@@ -316,6 +341,8 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
 export async function cancelMeeting(id: string, reason: string, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
     const { m, before } = await lockMeeting(tx, id)
+    // A meeting that was held, with its absensi, isn't cancelled after the fact
+    if (await hasAttendance(tx, id)) throw hasAttendanceError()
     await tx.update(classMeetings).set({ cancelledReason: reason, edited: true, updatedAt: new Date() }).where(eq(classMeetings.id, id))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.cancelled', entityType: 'class_meeting', entityId: id, before, after: { cancelledReason: reason }, ip: actor.ip }, tx)
     return viewOf(tx, m)
@@ -342,6 +369,7 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
     const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId))
     const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
     if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau hapus pertemuan ini.')
+    if (e.originalDate > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
     await tx.update(classMeetings).set({ originalStartsAt: e.originalStartsAt, date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId, edited: false, cancelledReason: null, needsCheck: false, keptExtra: false, makeUpReason: null, updatedAt: new Date() }).where(eq(classMeetings.id, id))
     await setLecturersOf(tx, id, (await tx.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, m.offeringId))).map((l) => l.userId))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.reset', entityType: 'class_meeting', entityId: id, before, after: { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId }, ip: actor.ip }, tx)
@@ -354,6 +382,7 @@ export async function deleteMeeting(id: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
     const { m, before } = await lockMeeting(tx, id)
     if (!m.needsCheck) throw new AppError(409, 'MEETING_NOT_FLAGGED', 'Hanya pertemuan yang perlu dicek yang bisa dihapus')
+    if (await hasAttendance(tx, id)) throw hasAttendanceError()
     await tx.delete(classMeetings).where(eq(classMeetings.id, id))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.deleted', entityType: 'class_meeting', entityId: id, before: { ...before, offeringId: m.offeringId, originalDate: m.originalDate }, ip: actor.ip }, tx)
   })
@@ -369,4 +398,20 @@ export async function dropInactiveMeetingLecturers(tx: DbOrTx, offeringId: strin
   const gone = rows.filter((r) => !r.isActive || !dosen.has(r.id))
   for (const g of gone) await tx.delete(meetingLecturers).where(and(eq(meetingLecturers.meetingId, g.meetingId), eq(meetingLecturers.userId, g.id)))
   return [...new Set(gone.map((g) => g.name))]
+}
+
+/** A dosen's dosen pengganti meetings in the active semester: those they are a dosen of, on a mata kuliah they don't teach. */
+export async function penggantiMeetings(tx: DbOrTx, userId: string): Promise<WeekMeeting[]> {
+  const rows = await tx.selectDistinct({ id: classMeetings.id, offeringId: classMeetings.offeringId }).from(meetingLecturers)
+    .innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId))
+    .innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .where(and(eq(meetingLecturers.userId, userId), eq(terms.isActive, true), isNull(classOfferings.cancelledAt),
+      notExists(tx.select().from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, classMeetings.offeringId), eq(offeringLecturers.userId, userId))))))
+  if (!rows.length) return []
+  const offeringIds = [...new Set(rows.map((r) => r.offeringId))]
+  const [info, views] = await Promise.all([offeringInfo(tx, inArray(classOfferings.id, offeringIds)), meetingViews(tx, offeringIds)])
+  const ids = new Set(rows.map((r) => r.id))
+  return info.flatMap((o) => (views.get(o.id) ?? []).filter((m) => ids.has(m.id)).map((m) => withOffering(m, o)))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt))
 }

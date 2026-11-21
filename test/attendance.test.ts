@@ -158,3 +158,79 @@ test('Admin Sistem\'s audit view hides the per-student changes', async () => {
   const [entry] = (await (await call(app, 'GET', '/api/audit-logs?action=class_meeting.attendance_saved', { cookie: admin })).json()).items
   expect(entry.after).toEqual({ materi: { before: null, after: 'Mise en place' } })
 })
+
+// Task 3: filled absensi is protected; fill states, recap, the dosen's meetings
+async function filled() {
+  const s = await setup()
+  const ayu = await s.enrol('Ayu', '26FBS1001')
+  const budi = await s.enrol('Budi', '26FBS1002')
+  const m = await s.meetingOn(HELD)
+  expect((await save(s.staf, m.id, { materi: null, statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })).status).toBe(200)
+  return { ...s, ayu, budi, m }
+}
+
+test('a meeting with absensi can\'t be cancelled, deleted, or moved or reset to a date after today', async () => {
+  const { staf, m, sari } = await filled()
+  const body = (date: string) => ({ date, startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [sari.id] })
+  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie: staf, json: { reason: 'Nyepi' } }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  expect(await code(await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-11-26') }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  // To another past date or today is fine, and the absensi stays with it
+  expect((await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-10-08') })).status).toBe(200)
+  expect((await (await read(staf, m.id)).json()).students.find((r: Row) => r.name === 'Ayu').status).toBe('hadir')
+  await db.update(classMeetings).set({ needsCheck: true, originalDate: '2026-12-07' }).where(eq(classMeetings.id, m.id))
+  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  expect(await code(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+})
+
+test('Batalkan mata kuliah keeps its absensi and Pulihkan brings it back', async () => {
+  const { staf, o, m } = await filled()
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie: staf })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie: staf })).status).toBe(200)
+  expect((await (await read(staf, m.id)).json()).students.find((r: Row) => r.name === 'Ayu').status).toBe('hadir')
+})
+
+test('Buat kelas kuliah skips a kelas whose cancelled mata kuliah has absensi', async () => {
+  const { staf, o, term, kelas, mk } = await filled()
+  const { makePackage } = await import('./helpers.ts')
+  await makePackage({ jurusan: 'FBS', level: 'd2', semester: 2, courseIds: [mk.id] })
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie: staf })).status).toBe(200)
+  const res = await call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 2 }] } })
+  expect(res.status).toBe(200)
+  expect(JSON.stringify(await res.json())).toContain('sudah ada absensinya')
+  expect(await db.select().from(classOfferings).where(eq(classOfferings.id, o.id))).toHaveLength(1)
+})
+
+test('the Pertemuan list says how many are filled', async () => {
+  const { staf, o } = await filled()
+  const items = (await (await call(app, 'GET', `/api/class-offerings/${o.id}/meetings`, { cookie: staf })).json()).items
+  const on = (d: string) => items.find((x: { date: string }) => x.date === d)
+  expect(on(HELD).attendance).toEqual({ filled: 1, listed: 2 })
+  expect(on('2026-10-12').attendance).toEqual({ filled: 0, listed: 2 })
+  expect(on(FUTURE).attendance).toBeNull()
+})
+
+test('the recap counts each status and the empty held meetings per student', async () => {
+  const { staf, o, ayu, budi, meetingOn } = await filled()
+  const other = await meetingOn('2026-10-12')
+  await save(staf, other.id, { materi: null, statuses: [{ studentProfileId: ayu.profileId, status: 'sakit' }, { studentProfileId: budi.profileId, status: 'alpa' }] })
+  const items = (await (await call(app, 'GET', `/api/class-offerings/${o.id}/attendance-summary`, { cookie: staf })).json()).items
+  // Mondays held by 2026-11-16 from 2026-08-03: 16
+  expect(items).toEqual([
+    { studentProfileId: ayu.profileId, nim: '26FBS1001', name: 'Ayu', hadir: 1, izin: 0, sakit: 1, alpa: 0, empty: 14 },
+    { studentProfileId: budi.profileId, nim: '26FBS1002', name: 'Budi', hadir: 0, izin: 0, sakit: 0, alpa: 1, empty: 15 },
+  ])
+})
+
+test('a dosen sees the meetings of their mata kuliah and their pengganti meetings, nothing else', async () => {
+  const { o, sari, meetingOn } = await filled()
+  const sariCookie = await loginAs(app, sari)
+  expect((await call(app, 'GET', `/api/class-offerings/${o.id}/meetings`, { cookie: sariCookie })).status).toBe(200)
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const andiCookie = await loginAs(app, andi)
+  expect((await call(app, 'GET', `/api/class-offerings/${o.id}/meetings`, { cookie: andiCookie })).status).toBe(404)
+  const other = await meetingOn('2026-10-12')
+  await db.insert(meetingLecturers).values({ meetingId: other.id, userId: andi.id })
+  const mine = (await (await call(app, 'GET', '/api/me/meetings', { cookie: andiCookie })).json()).items
+  expect(mine.map((x: { id: string; offering: { course: { code: string } } }) => [x.id, x.offering.course.code])).toEqual([[other.id, 'MK101']])
+  expect((await (await call(app, 'GET', '/api/me/meetings', { cookie: sariCookie })).json()).items).toEqual([])
+})

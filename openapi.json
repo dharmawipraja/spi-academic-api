@@ -859,6 +859,24 @@
                 "dosen"
               ]
             }
+          },
+          "attendance": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "filled": {
+                "type": "integer"
+              },
+              "listed": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "filled",
+              "listed"
+            ]
           }
         },
         "required": [
@@ -876,7 +894,47 @@
           "cancelledReason",
           "needsCheck",
           "makeUpReason",
-          "changes"
+          "changes",
+          "attendance"
+        ]
+      },
+      "AttendanceSummaryRow": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hadir": {
+            "type": "integer"
+          },
+          "izin": {
+            "type": "integer"
+          },
+          "sakit": {
+            "type": "integer"
+          },
+          "alpa": {
+            "type": "integer"
+          },
+          "empty": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "studentProfileId",
+          "nim",
+          "name",
+          "hadir",
+          "izin",
+          "sakit",
+          "alpa",
+          "empty"
         ]
       },
       "RestoredOffering": {
@@ -6781,6 +6839,92 @@
                       "type": "array",
                       "items": {
                         "$ref": "#/components/schemas/Meeting"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mata kuliah tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-offerings/{id}/attendance-summary": {
+      "get": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rekap absensi per mahasiswa atas pertemuan yang sudah berlangsung",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AttendanceSummaryRow"
                       }
                     }
                   },
@@ -12814,6 +12958,61 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/meetings": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pertemuan semester aktif tempat dosen ini menjadi dosen pengganti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WeekMeeting"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
             "content": {
               "application/json": {
                 "schema": {
