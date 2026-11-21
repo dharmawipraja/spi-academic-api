@@ -42,7 +42,7 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
 })
 
-test('a class keeps the SKS it was made with; Semester Berjalan follows the classes and is locked once there are some', async () => {
+test('a class keeps the SKS it was made with; semester ke-N follows the classes and is locked once there are some', async () => {
   const { kelas, mk, cookie, gen } = await setup()
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
   expect((await gen()).status).toBe(200)
@@ -55,6 +55,16 @@ test('a class keeps the SKS it was made with; Semester Berjalan follows the clas
   expect(list.find((c: { id: string }) => c.id === kelas.id)).toMatchObject({ currentSemester: 1, hasClasses: true, studentCount: 1, inHouseCount: 1 })
   expect(await code(await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { currentSemester: 2 } }))).toEqual([409, 'COHORT_HAS_CLASSES'])
   expect((await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { label: 'C' } })).status).toBe(200)
+})
+
+test('the class list counts students who left mid-term apart from those still in it', async () => {
+  const { term, kelas, cookie, gen } = await setup()
+  await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
+  const leaving = await makeStudent({ cohortId: kelas.id, nim: '26FBS3002' })
+  expect((await gen()).status).toBe(200)
+  await setStatus(leaving.profileId, 'cuti', 'Sakit')
+  const list = (await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}`, { cookie })).json()).items
+  expect(list[0]).toMatchObject({ studentCount: 1, leftCount: 1 })
 })
 
 test('a status change audits the classes it marks or brings back, under who made it', async () => {

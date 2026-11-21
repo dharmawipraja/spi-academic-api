@@ -157,7 +157,7 @@ export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D2' },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
   { key: 'label', header: 'Kelas', example: 'A', text: true },
-  { key: 'currentSemester', header: 'Semester Berjalan', example: '1' },
+  { key: 'currentSemester', header: 'Semester sekarang', example: '1' },
 ]
 
 const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'

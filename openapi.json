@@ -589,6 +589,9 @@
           "studentCount": {
             "type": "integer"
           },
+          "leftCount": {
+            "type": "integer"
+          },
           "cancelled": {
             "type": "boolean"
           },
@@ -605,6 +608,7 @@
           "lecturers",
           "slots",
           "studentCount",
+          "leftCount",
           "cancelled",
           "termClosed"
         ]

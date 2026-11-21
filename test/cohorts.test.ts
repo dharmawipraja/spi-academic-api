@@ -40,13 +40,13 @@ test('a jurusan that still has cohorts cannot be deleted', async () => {
 test('the cohort import validates every row first', async () => {
   const cookie = await cookieFor(app)
   await makeCohort({ label: 'A' })
-  const head = ['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester Berjalan']
+  const head = ['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang']
   const bad = await sheetFile([head, ['FBS', 'D2', 2026, 'B', 1], ['FBS', 'D2', 2026, 'b', 1], ['FBS', 'D2', 2026, 'A', 1], ['FBS', 'D2', 'dua ribu', 'C', 1], ['FBS', 'D1', 2026, 'C', 3]])
   expect((await (await upload(app, '/api/cohorts/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Kelas', message: 'Kelas FBS D2 2026 B muncul lebih dari sekali' },
     { row: 4, column: 'Kelas', message: 'Kelas ini sudah ada' },
     { row: 5, column: 'Tahun masuk', message: 'Tahun tidak valid' },
-    { row: 6, column: 'Semester Berjalan', message: 'Semester melebihi jumlah semester program' },
+    { row: 6, column: 'Semester sekarang', message: 'Semester melebihi jumlah semester program' },
   ])
   expect(await db.select().from(cohorts)).toHaveLength(1)
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await sheetFile([head, ['FBS', 'D2', 2026, 'B', 1]]) })).json()).toEqual({ imported: 1 })
@@ -69,7 +69,7 @@ test('a kelas everyone has left can be deleted; one that still has a member cann
 
 test('a dry run of the kelas import writes nothing', async () => {
   const cookie = await cookieFor(app)
-  const file = () => sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester Berjalan'], ['FBS', 'D2', 2026, 'A', 1]])
+  const file = () => sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang'], ['FBS', 'D2', 2026, 'A', 1]])
   expect(await (await upload(app, '/api/cohorts/import?dryRun=1', { cookie, file: await file() })).json()).toEqual({ imported: 1 })
   expect(await db.select().from(cohorts)).toEqual([])
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await file() })).json()).toEqual({ imported: 1 })

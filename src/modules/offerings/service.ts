@@ -280,6 +280,8 @@ export const ClassOffering = z.object({
   slots: z.array(ScheduleSlot),
   // Students still in the class; one who left In house this term stays on its list, marked, but isn't counted
   studentCount: z.number().int(),
+  // Those who left In house this term (magang, Cuti, Keluar): still on the list, marked, apart from studentCount
+  leftCount: z.number().int(),
   cancelled: z.boolean(),
   // The term is over: nothing about the class can change
   termClosed: z.boolean(),
@@ -326,12 +328,14 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
   const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
-  const [lecturers, slots, counts] = await Promise.all([
+  const [lecturers, slots, counts, left] = await Promise.all([
     tx.select({ offeringId: offeringLecturers.offeringId, id: users.id, name: users.name }).from(offeringLecturers).innerJoin(users, eq(users.id, offeringLecturers.userId)).where(inArray(offeringLecturers.offeringId, ids)).orderBy(asc(users.name), asc(users.id)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, ids)).orderBy(asc(offeringSlots.day), asc(offeringSlots.startsAt), asc(offeringSlots.id)),
     // Rows still in the class: the count stays right for a past term after its students moved on
     tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments)
       .where(and(inArray(enrollments.offeringId, ids), isNull(enrollments.leftAt))).groupBy(enrollments.offeringId),
+    tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments)
+      .where(and(inArray(enrollments.offeringId, ids), eq(enrollments.leftReason, 'status'))).groupBy(enrollments.offeringId),
   ])
   return rows.map((r) => ({
     id: r.id,
@@ -342,6 +346,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     lecturers: lecturers.filter((l) => l.offeringId === r.id).map((l) => ({ id: l.id, name: l.name })),
     slots: slots.filter((x) => x.offeringId === r.id).map((x) => ({ day: x.day, startsAt: hhmm(x.startsAt), endsAt: hhmm(x.endsAt), room: x.room, roomId: x.roomId })),
     studentCount: counts.find((c) => c.offeringId === r.id)?.n ?? 0,
+    leftCount: left.find((c) => c.offeringId === r.id)?.n ?? 0,
     cancelled: r.cancelledAt !== null,
     termClosed: r.term.closedAt !== null,
   }))
