@@ -64,9 +64,15 @@ export function pairMeetings<M extends Pick<MeetingRow, 'originalDate' | 'origin
   const dates = [...new Set([...expected.map((e) => e.originalDate), ...existing.map((m) => m.originalDate)])].sort()
   const pairs: { e?: ExpectedMeeting; m?: M }[] = []
   for (const d of dates) {
+    // Same time first (two rows on one day each keep their own meetings), then what's left in time order
     const es = expected.filter((e) => e.originalDate === d)
     const ms = existing.filter((m) => m.originalDate === d).sort((a, b) => a.originalStartsAt.localeCompare(b.originalStartsAt))
-    for (let i = 0; i < Math.max(es.length, ms.length); i++) pairs.push({ e: es[i], m: ms[i] })
+    const exact = es.map((e) => ms.find((m) => hhmm(m.originalStartsAt) === e.originalStartsAt))
+    for (let i = 0; i < es.length; i++) if (exact[i] && exact.indexOf(exact[i]) !== i) exact[i] = undefined
+    const restE = es.filter((_, i) => !exact[i])
+    const restM = ms.filter((m) => !exact.includes(m))
+    es.forEach((e, i) => exact[i] && pairs.push({ e, m: exact[i] }))
+    for (let i = 0; i < Math.max(restE.length, restM.length); i++) pairs.push({ e: restE[i], m: restM[i] })
   }
   return pairs
 }
@@ -92,12 +98,15 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
   const existing = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, offeringId)).orderBy(asc(classMeetings.originalDate), asc(classMeetings.originalStartsAt), asc(classMeetings.id))
   const taught = existing.length ? await tx.select().from(meetingLecturers).where(inArray(meetingLecturers.meetingId, existing.map((m) => m.id))) : []
   const dosenOf = (id: string) => taught.filter((t) => t.meetingId === id).map((t) => t.userId)
-  const hadPast = existing.some((m) => m.date <= today)
   const own = (m: MeetingRow) => m.edited || m.cancelledReason !== null
 
   const toCreate: ExpectedMeeting[] = []
   const toRemove: string[] = []
-  for (const { e, m } of pairMeetings(expected, existing)) {
+  const pairs = pairMeetings(expected, existing)
+  // Past weeks are created for a row the jadwal gained (a jadwal set late, or Siapkan semester's one block per save), not
+  // for a row it moved: a move leaves the old day's past meetings unpaired, and those weeks already happened
+  const movedAway = pairs.some((p) => p.m && !p.e && p.m.originalDate <= today)
+  for (const { e, m } of pairs) {
     if (m && e) {
       if (m.date <= today || own(m)) {
         if (m.needsCheck) {
@@ -119,12 +128,12 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
       result.updated++
     } else if (m) {
       if (own(m)) {
-        if (!m.needsCheck) {
+        if (!m.needsCheck && !m.keptExtra) {
           await tx.update(classMeetings).set({ needsCheck: true, updatedAt: new Date() }).where(eq(classMeetings.id, m.id))
           result.flagged++
         }
       } else if (m.date > today) toRemove.push(m.id)
-    } else if (e && (e.originalDate > today || !hadPast)) toCreate.push(e)
+    } else if (e && (e.originalDate > today || !movedAway)) toCreate.push(e)
   }
   if (toRemove.length) {
     await tx.delete(classMeetings).where(inArray(classMeetings.id, toRemove))
@@ -159,6 +168,8 @@ export const Meeting = z.object({
   edited: z.boolean(),
   cancelledReason: z.string().nullable(),
   needsCheck: z.boolean(),
+  // A make-up of a cancelled date: why that date was cancelled
+  makeUpReason: z.string().nullable(),
   changes: z.array(z.enum(MEETING_CHANGES)),
 }).openapi('Meeting')
 export type Meeting = z.infer<typeof Meeting>
@@ -192,17 +203,18 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
     out.set(o.id, mine.map(({ m, room }) => {
       const e = row.get(m.id)
       const lecturers = taught.filter((t) => t.meetingId === m.id).map((t) => ({ id: t.id, name: t.name }))
+      // An unedited meeting is the jadwal as it stood: a later change of the weekly row or the dosen isn't a change of it
       const differs = {
         tanggal: m.date !== m.originalDate,
-        jam: !!e && (hhmm(m.startsAt) !== e.startsAt || hhmm(m.endsAt) !== e.endsAt),
-        ruang: !!e && m.roomId !== e.roomId,
-        dosen: !sameSet(lecturers.map((l) => l.id), usual),
+        jam: m.edited && !!e && (hhmm(m.startsAt) !== e.startsAt || hhmm(m.endsAt) !== e.endsAt),
+        ruang: m.edited && !!e && m.roomId !== e.roomId,
+        dosen: m.edited && !sameSet(lecturers.map((l) => l.id), usual),
       }
       return {
         id: m.id, offeringId: m.offeringId, number: m.cancelledReason === null ? ++n : null,
         originalDate: m.originalDate, originalStartsAt: hhmm(m.originalStartsAt), date: m.date, startsAt: hhmm(m.startsAt), endsAt: hhmm(m.endsAt),
         room: m.roomId && room ? { id: m.roomId, name: room } : null, lecturers,
-        edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck,
+        edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck, makeUpReason: m.makeUpReason,
         changes: MEETING_CHANGES.filter((c) => differs[c]),
       }
     }))
@@ -265,13 +277,21 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
     if (input.roomId && !(await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')).length) {
       throw new AppError(400, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
     }
-    await assertActiveLecturers(tx, input.lecturerIds)
+    // Only dosen newly put on it: a past meeting keeps the one who taught it, even if switched off since
+    await assertActiveLecturers(tx, input.lecturerIds.filter((u) => !before.lecturerIds.includes(u)))
     const overlap = await tx.select({ id: classMeetings.id }).from(classMeetings).where(and(
       eq(classMeetings.offeringId, m.offeringId), eq(classMeetings.date, input.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
       lt(classMeetings.startsAt, input.endsAt), gt(classMeetings.endsAt, input.startsAt),
     ))
     if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain mata kuliah ini pada tanggal itu')
-    await tx.update(classMeetings).set({ date: input.date, startsAt: input.startsAt, endsAt: input.endsAt, roomId: input.roomId, edited: true, needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, id))
+    // A cancelled meeting moved to another date is its make-up: on again, remembering why the first date was cancelled
+    const makeUp = m.cancelledReason !== null && input.date !== m.date
+    await tx.update(classMeetings).set({
+      date: input.date, startsAt: input.startsAt, endsAt: input.endsAt, roomId: input.roomId, edited: true, needsCheck: false,
+      keptExtra: m.keptExtra || m.needsCheck,
+      ...(makeUp ? { cancelledReason: null, makeUpReason: m.cancelledReason } : {}),
+      updatedAt: new Date(),
+    }).where(eq(classMeetings.id, id))
     await setLecturersOf(tx, id, input.lecturerIds)
     await recordAudit({ actorId: actor.id, action: 'class_meeting.changed', entityType: 'class_meeting', entityId: id, before, after: { ...input, lecturerIds: [...new Set(input.lecturerIds)].sort() }, ip: actor.ip }, tx)
     return viewOf(tx, m)
@@ -307,7 +327,7 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
     const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId))
     const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
     if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau hapus pertemuan ini.')
-    await tx.update(classMeetings).set({ originalStartsAt: e.originalStartsAt, date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId, edited: false, cancelledReason: null, needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, id))
+    await tx.update(classMeetings).set({ originalStartsAt: e.originalStartsAt, date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId, edited: false, cancelledReason: null, needsCheck: false, keptExtra: false, makeUpReason: null, updatedAt: new Date() }).where(eq(classMeetings.id, id))
     await setLecturersOf(tx, id, (await tx.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, m.offeringId))).map((l) => l.userId))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.reset', entityType: 'class_meeting', entityId: id, before, after: { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId }, ip: actor.ip }, tx)
     return viewOf(tx, m)

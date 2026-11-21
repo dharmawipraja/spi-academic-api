@@ -43,6 +43,13 @@
       "when": 1795262718740,
       "tag": "0005_mushy_slayback",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795266228483,
+      "tag": "0006_cloudy_the_santerians",
+      "breakpoints": true
     }
   ]
 }

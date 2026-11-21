@@ -842,6 +842,12 @@
           "needsCheck": {
             "type": "boolean"
           },
+          "makeUpReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -869,6 +875,7 @@
           "edited",
           "cancelledReason",
           "needsCheck",
+          "makeUpReason",
           "changes"
         ]
       },

@@ -92,6 +92,10 @@ export const classMeetings = pgTable('class_meetings', {
   cancelledReason: text(),
   // Its weekday left the weekly jadwal, or its date the semester, after it was edited: Staf Akademik checks it
   needsCheck: boolean().notNull().default(false),
+  // Saved with Ubah after it was flagged: Staf Akademik keeps it as an extra meeting, so a rebuild doesn't flag it again
+  keptExtra: boolean().notNull().default(false),
+  // A make-up (kuliah pengganti) of a date that was cancelled: why that date was cancelled, for "Pengganti dari ... (Nyepi)"
+  makeUpReason: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

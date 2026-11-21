@@ -304,3 +304,60 @@ test('a room used by a meeting can\'t be deleted', async () => {
   await patch({ roomId: lab.id })
   expect(await code(await call(app, 'DELETE', `/api/rooms/${lab.id}`, { cookie }))).toEqual([409, 'ROOM_IN_USE'])
 })
+
+// Final review fixes
+test('two weekly rows on one day pair by their own time: removing one keeps the other\'s meetings', async () => {
+  const { id, actor } = await scheduled([SENIN, { ...SENIN, startsAt: '13:00', endsAt: '15:00' }])
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  await db.update(classMeetings).set({ edited: true, roomId: lab.id }).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-01'), eq(classMeetings.originalStartsAt, '08:00')))
+  await db.delete(offeringSlots).where(and(eq(offeringSlots.offeringId, id), eq(offeringSlots.startsAt, '08:00')))
+  await syncMeetings(db, id, actor, MID)
+  const day = (await meetings(id)).filter((m) => m.date === '2027-11-01')
+  expect(day.map((m) => [m.originalStartsAt, m.edited, m.needsCheck]).sort()).toEqual([['08:00:00', true, true], ['13:00:00', false, false]])
+})
+
+test('a meeting saved with Ubah after it was flagged stays as an extra meeting: the next save doesn\'t flag it again', async () => {
+  const { id, cookie } = await scheduled()
+  const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-01')))
+  await db.update(classMeetings).set({ edited: true }).where(eq(classMeetings.id, m.id))
+  const rabu = { slots: [{ ...SENIN, day: 3 }] }
+  await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: rabu })
+  expect((await db.select().from(classMeetings).where(eq(classMeetings.id, m.id)))[0].needsCheck).toBe(true)
+  expect((await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie, json: { date: '2027-11-01', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [] } })).status).toBe(200)
+  await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: rabu })
+  expect((await db.select().from(classMeetings).where(eq(classMeetings.id, m.id)))[0].needsCheck).toBe(false)
+})
+
+test('a weekly row added mid-semester gets its past weeks, the way Siapkan semester saves one block at a time', async () => {
+  const o = await offering()
+  const actor = { id: null, ip: null }
+  await db.insert(offeringSlots).values({ offeringId: o.id, ...SENIN })
+  await syncMeetings(db, o.id, actor, MID)
+  await db.insert(offeringSlots).values({ offeringId: o.id, ...SENIN, day: 3 })
+  await syncMeetings(db, o.id, actor, MID)
+  expect(await meetings(o.id)).toHaveLength(27 + 26)
+})
+
+test('moving a cancelled meeting to another date makes it up: it is on again, numbered, and remembers why the first date was cancelled', async () => {
+  const { m, patch, cookie } = await firstMeeting()
+  await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
+  const res = await patch({ date: '2027-08-12' })
+  expect(await res.json()).toMatchObject({ date: '2027-08-12', cancelledReason: null, makeUpReason: 'Nyepi', number: 2, changes: ['tanggal'] })
+})
+
+test('a past meeting keeps the dosen who taught it when corrected, even after that dosen was switched off', async () => {
+  const { m, patch, sari } = await firstMeeting()
+  await ownerDb.execute(sql`update users set is_active = false where id = ${sari.id}`)
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  expect((await patch({ roomId: lab.id })).status).toBe(200)
+  expect(await lecturersOf(m.id)).toEqual([sari.id])
+})
+
+test('a past unedited meeting keeps no labels after the weekly jadwal or the dosen changes mid-semester', async () => {
+  const { id, actor, cookie } = await scheduled()
+  await db.update(offeringSlots).set({ startsAt: '09:00', endsAt: '11:00' }).where(eq(offeringSlots.offeringId, id))
+  await db.update(offeringLecturers).set({ userId: (await makeDosen({ name: 'Pak Andi' })).id }).where(eq(offeringLecturers.offeringId, id))
+  await syncMeetings(db, id, actor, MID)
+  const items = await listOf(id, cookie)
+  expect(items.find((m) => m.date === '2027-08-02')!.changes).toEqual([])
+})
