@@ -25,6 +25,7 @@ import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { heldRow } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
+import { syncMeetings } from './meetings.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
 export const STUDYING_STATUSES: StudentStatus[] = ['in_house']
@@ -463,6 +464,7 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
     await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))
     if (userIds.length) await tx.insert(offeringLecturers).values(userIds.map((userId) => ({ offeringId: id, userId })))
     await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_changed', entityType: 'class_offering', entityId: id, before: { userIds: before.map((b) => b.userId) }, after: { userIds: [...userIds].sort() }, ip: actor.ip }, tx)
+    await syncMeetings(tx, id, actor)
     return (await loadOffering(tx, id))!
   })
 }
@@ -528,6 +530,7 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
     if (rows.length) {
       await tx.insert(offeringLecturers).values(rows)
       await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_filled', entityType: 'term', entityId: termId, after: { termId, filled }, ip: actor.ip }, tx)
+      for (const f of filled) await syncMeetings(tx, f.offeringId, actor)
     }
     return { filled: filled.length, notFound: empty.length - filled.length - several, several }
   })
@@ -546,6 +549,7 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Pr
     await tx.delete(offeringSlots).where(eq(offeringSlots.offeringId, id))
     if (slots.length) await tx.insert(offeringSlots).values(slots.map((s) => ({ offeringId: id, ...s, room: s.roomId ? names.get(s.roomId)! : null })))
     await recordAudit({ actorId: actor.id, action: 'class_offering.schedule_changed', entityType: 'class_offering', entityId: id, before: { slots: before }, after: { slots }, ip: actor.ip }, tx)
+    await syncMeetings(tx, id, actor)
     return (await loadOffering(tx, id))!
   })
 }
@@ -593,6 +597,7 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     const back = await tx.update(enrollments).set({ leftAt: null, leftReason: null })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere))).returning({ id: enrollments.id })
     await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
+    await syncMeetings(tx, id, actor)
     return { ...(await loadOffering(tx, id))!, droppedLecturers: gone.map((u) => u.name) }
   })
 }

@@ -9,6 +9,8 @@ import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
 import { syncActiveTerm } from '../students/classes.ts'
 import { terms } from './schema.ts'
+import { classOfferings } from '../offerings/schema.ts'
+import { syncMeetings } from '../offerings/meetings.ts'
 
 // Which semesters are over is read from the active one, so what depends on it waits while none is active
 export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TERM', message)
@@ -91,6 +93,9 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
     if (input.endsOn <= input.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
     const [updated] = await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.dates_changed', entityType: 'term', entityId: id, before: { startsOn: row.startsOn, endsOn: row.endsOn }, after: input, ip: actor.ip }, tx)
+    // Every live mata kuliah's meetings follow the new dates; locked in id order, as the class writes lock one row each
+    const live = await tx.select({ id: classOfferings.id }).from(classOfferings).where(and(eq(classOfferings.termId, id), isNull(classOfferings.cancelledAt))).orderBy(classOfferings.id).for('update')
+    for (const o of live) await syncMeetings(tx, o.id, actor)
     return termView(updated)
   })
 }

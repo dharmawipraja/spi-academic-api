@@ -17,6 +17,7 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
+import { syncMeetings } from '../modules/offerings/meetings.ts'
 import { applyAction } from '../modules/graduation/actions.ts'
 import { closeRound } from '../modules/graduation/attendance.ts'
 import { createRound } from '../modules/graduation/rounds.ts'
@@ -211,6 +212,8 @@ async function seedScenario(db: Db) {
     await db.insert(employeeCourses).values({ userId: dosen[d], courseId: mk[c].id }).onConflictDoNothing()
     await db.insert(offeringSlots).values({ offeringId: o.id, day, startsAt, endsAt, room: name, roomId: room[name] })
   }
+  // Every class with a jadwal gets its meetings (pertemuan), as saving a jadwal in the app does
+  for (const o of await db.select({ id: classOfferings.id }).from(classOfferings)) await syncMeetings(db, o.id, actor)
   // Tugas 13 prepares Genap: semester 2 has a paket for F&B Service and F&B Product, none for Housekeeping, so HK A is skipped with its reason
   const mk2 = await db.insert(courses).values([
     { code: 'MK201', name: 'Bahasa Inggris Hotel II', sks: 2 },
@@ -330,6 +333,7 @@ async function selfCheck(db: Db) {
     ['Rooms to pick in a jadwal (Tugas 14)', sql`select count(*) as n from rooms`, 5],
     ['FBS B\'s MK103 with no dosen and no jadwal (Tugas 14)', sql`select count(*) as n from class_offerings o join courses c on c.id = o.course_id where c.code = 'MK103' and not exists (select 1 from offering_lecturers l where l.offering_id = o.id) and not exists (select 1 from offering_slots s where s.offering_id = o.id)`, 1],
     ['Classes with a jadwal for the Kalender (Tugas 16)', sql`select count(*) as n from offering_slots`, 11],
+    ['Meetings for the Kalender (pertemuan)', sql`select count(distinct offering_id) as n from class_meetings`, 11],
     ['A paket for D1 semester 2 in two jurusan, none in HK (Tugas 13)', sql`select count(distinct jurusan_id) as n from curriculum_packages where level = 'd1' and semester = 2`, 2],
     ['No later semester yet: Tugas 13 adds Genap 2026/2027', sql`select (not exists (select 1 from terms where academic_year = 2026 and kind = 'genap'))::int as n`, 1],
     ['A semester 2 course already taught by a dosen who has it on their list (Isi dosen otomatis, Tugas 13)', sql`select count(distinct pc.course_id) as n from curriculum_package_courses pc join curriculum_packages p on p.id = pc.package_id join class_offerings o on o.course_id = pc.course_id join offering_lecturers l on l.offering_id = o.id join employee_courses ec on ec.user_id = l.user_id and ec.course_id = pc.course_id where p.semester = 2`, 1],
