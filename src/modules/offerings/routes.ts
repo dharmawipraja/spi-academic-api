@@ -6,9 +6,11 @@ import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
   ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, FillLecturersResult, GenerateClassesResult, LecturerOption,
-  RestoredOffering, cancelOffering, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
+  RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
+import { Meeting, WeekMeeting, meetingsBetween } from './meetings.ts'
+import { db } from '../../db/client.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
@@ -87,6 +89,14 @@ const slotsRoute = createRoute({
   responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closed, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
+const meetingsRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/{id}/meetings',
+  request: { params: IdParam },
+  responses: { 200: { content: json(z.object({ items: z.array(Meeting) })), description: 'Pertemuan mata kuliah ini, yang perlu dicek lebih dulu, lalu urut tanggal' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
 const cancelRoute = createRoute({
   ...common,
   method: 'post',
@@ -163,6 +173,7 @@ export const offeringRoutes = createRouter()
     await removeEnrollment(id, enrollmentId, actorOf(c))
     return c.body(null, 204)
   })
+  .openapi(meetingsRoute, async (c) => c.json({ items: await offeringMeetings(c.req.valid('param').id) }, 200))
   .openapi(cancelRoute, async (c) => c.json(await cancelOffering(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(restoreRoute, async (c) => c.json(await restoreOffering(c.req.valid('param').id, actorOf(c)), 200))
 
@@ -171,3 +182,23 @@ export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c
 export const meRoutes = createRouter()
   .openapi(krsRoute, async (c) => c.json(await myKrs(c.get('user').id), 200))
   .openapi(teachingRoute, async (c) => c.json(await myTeaching(c.get('user').id), 200))
+
+// The Kalender: a range of at most six weeks (from and to inclusive), so one request stays small
+const DAY_MS = 24 * 60 * 60 * 1000
+const MeetingRange = z.object({ termId: z.uuid(), from: z.iso.date(), to: z.iso.date() })
+  .refine((q) => q.to >= q.from && Date.parse(q.to) - Date.parse(q.from) <= 41 * DAY_MS, { message: 'Rentang tanggal paling lama enam minggu', path: ['to'] })
+const meetingWeekRoute = createRoute({
+  tags: ['class-meetings'],
+  security,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/',
+  request: { query: MeetingRange },
+  responses: { 200: { content: json(z.object({ items: z.array(WeekMeeting) })), description: 'Pertemuan semua mata kuliah semester ini pada rentang tanggal; yang dipindah muncul di tanggal asal dan tanggal barunya' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+export const meetingRoutes = createRouter()
+  .openapi(meetingWeekRoute, async (c) => {
+    const { termId, from, to } = c.req.valid('query')
+    return c.json({ items: await meetingsBetween(db, termId, from, to) }, 200)
+  })

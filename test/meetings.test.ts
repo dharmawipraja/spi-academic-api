@@ -1,4 +1,4 @@
-import { asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -152,4 +152,56 @@ test('a cancelled mata kuliah keeps its meetings; Pulihkan brings them back and 
   const rows = await meetings(id)
   expect(rows).toHaveLength(27)
   expect(rows.every((m) => m.startsAt === '09:00:00')).toBe(true)
+})
+
+// Reading meetings (Task 3)
+const listOf = async (id: string, cookie: string) => (await (await call(app, 'GET', `/api/class-offerings/${id}/meetings`, { cookie })).json()).items as { id: string; date: string; number: number | null; changes: string[]; needsCheck: boolean; room: { name: string } | null; lecturers: { name: string }[] }[]
+
+test('the meetings of a mata kuliah are numbered, skipping cancelled ones', async () => {
+  const { id, cookie } = await scheduled()
+  await db.update(classMeetings).set({ edited: true, cancelledReason: 'Nyepi' }).where(eq(classMeetings.date, '2027-08-09'))
+  const items = await listOf(id, cookie)
+  expect(items).toHaveLength(27)
+  expect(items.slice(0, 3).map((m) => [m.date, m.number])).toEqual([['2027-08-02', 1], ['2027-08-09', null], ['2027-08-16', 2]])
+  expect(items[0]).toMatchObject({ startsAt: '08:00', endsAt: '10:00', originalStartsAt: '08:00', lecturers: [{ name: 'Bu Sari' }], changes: [] })
+  expect((await call(app, 'GET', `/api/class-offerings/${crypto.randomUUID()}/meetings`, { cookie })).status).toBe(404)
+})
+
+test('changes says what differs from the weekly jadwal, and perlu dicek ones come first', async () => {
+  const { id, cookie } = await scheduled()
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  await db.update(classMeetings).set({ edited: true, roomId: lab.id }).where(eq(classMeetings.date, '2027-08-02'))
+  await db.update(classMeetings).set({ edited: true, date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' }).where(eq(classMeetings.date, '2027-08-09'))
+  const [m16] = await db.select().from(classMeetings).where(eq(classMeetings.date, '2027-08-16'))
+  await db.update(classMeetings).set({ edited: true }).where(eq(classMeetings.id, m16.id))
+  await db.delete(meetingLecturers).where(eq(meetingLecturers.meetingId, m16.id))
+  await db.insert(meetingLecturers).values({ meetingId: m16.id, userId: (await makeDosen({ name: 'Pak Andi' })).id })
+  await db.update(classMeetings).set({ edited: true, needsCheck: true }).where(eq(classMeetings.date, '2028-01-31'))
+  const items = await listOf(id, cookie)
+  expect(items[0]).toMatchObject({ date: '2028-01-31', needsCheck: true })
+  const byDate = (d: string) => items.find((m) => m.date === d)!
+  expect(byDate('2027-08-02')).toMatchObject({ changes: ['ruang'], room: { name: 'Lab Kitchen' } })
+  expect(byDate('2027-08-12').changes).toEqual(['tanggal', 'jam'])
+  expect(byDate('2027-08-16')).toMatchObject({ changes: ['dosen'], lecturers: [{ name: 'Pak Andi' }] })
+  expect(byDate('2027-08-23').changes).toEqual([])
+})
+
+test('the Kalender range lists every live mata kuliah meeting in the week, a moved one at both its dates', async () => {
+  const a = await scheduled()
+  const [b] = await db.insert(classOfferings).values({ termId: a.term.id, cohortId: (await makeCohort({ intakeYear: 2027, label: 'B' })).id, courseId: (await makeCourse('MK102', 3)).id, semester: 1 }).returning()
+  expect((await call(app, 'PUT', `/api/class-offerings/${b.id}/slots`, { cookie: a.cookie, json: { slots: [{ ...SENIN, startsAt: '10:00', endsAt: '12:00' }] } })).status).toBe(200)
+  await db.update(classMeetings).set({ edited: true, date: '2027-08-12' }).where(and(eq(classMeetings.offeringId, a.id), eq(classMeetings.date, '2027-08-02')))
+  const week = async (from: string, to: string) => (await (await call(app, 'GET', `/api/class-meetings?termId=${a.term.id}&from=${from}&to=${to}`, { cookie: a.cookie })).json()).items as { date: string; originalDate: string; offering: { id: string; course: { code: string }; cohort: { name: string } } }[]
+  const second = await week('2027-08-09', '2027-08-15')
+  expect(second.map((m) => [m.offering.course.code, m.date]).sort()).toEqual([['MK101', '2027-08-09'], ['MK101', '2027-08-12'], ['MK102', '2027-08-09']])
+  const first = await week('2027-08-02', '2027-08-08')
+  expect(first.map((m) => [m.offering.course.code, m.date, m.originalDate]).sort()).toEqual([['MK101', '2027-08-12', '2027-08-02'], ['MK102', '2027-08-02', '2027-08-02']])
+  expect(first[0].offering.cohort.name).toMatch(/2027/)
+})
+
+test('a range longer than six weeks, or backwards, is refused', async () => {
+  const { term, cookie } = await scheduled()
+  expect((await call(app, 'GET', `/api/class-meetings?termId=${term.id}&from=2027-08-01&to=2027-09-12`, { cookie })).status).toBe(422)
+  expect((await call(app, 'GET', `/api/class-meetings?termId=${term.id}&from=2027-08-09&to=2027-08-02`, { cookie })).status).toBe(422)
+  expect((await call(app, 'GET', `/api/class-meetings?termId=${term.id}&from=2027-08-01&to=2027-09-11`, { cookie })).status).toBe(200)
 })

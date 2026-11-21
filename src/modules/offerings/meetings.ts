@@ -1,8 +1,15 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { users } from '../auth/schema.ts'
+import { cohortName } from '../cohorts/service.ts'
+import { cohorts } from '../cohorts/schema.ts'
+import { courses } from '../courses/schema.ts'
+import { jurusan } from '../jurusan/schema.ts'
+import { rooms } from '../rooms/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { classMeetings, classOfferings, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
 
@@ -115,4 +122,96 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
     await recordAudit({ actorId: actor.id, action: 'class_offering.meetings_synced', entityType: 'class_offering', entityId: offeringId, after: result, ip: actor.ip }, tx)
   }
   return result
+}
+
+// What differs from the weekly jadwal: tanggal (moved), jam, ruang (against the weekly row it pairs with, if any), dosen
+// (against the mata kuliah's dosen)
+export const MEETING_CHANGES = ['tanggal', 'jam', 'ruang', 'dosen'] as const
+export const Meeting = z.object({
+  id: z.string(),
+  offeringId: z.string(),
+  // Pertemuan ke-N among the mata kuliah's meetings that aren't cancelled, in date order; null when cancelled
+  number: z.number().int().nullable(),
+  originalDate: z.string(),
+  originalStartsAt: z.string(),
+  date: z.string(),
+  startsAt: z.string(),
+  endsAt: z.string(),
+  room: z.object({ id: z.string(), name: z.string() }).nullable(),
+  lecturers: z.array(z.object({ id: z.string(), name: z.string() })),
+  edited: z.boolean(),
+  cancelledReason: z.string().nullable(),
+  needsCheck: z.boolean(),
+  changes: z.array(z.enum(MEETING_CHANGES)),
+}).openapi('Meeting')
+export type Meeting = z.infer<typeof Meeting>
+
+export const WeekMeeting = Meeting.extend({
+  offering: z.object({ id: z.string(), course: z.object({ code: z.string(), name: z.string() }), cohort: z.object({ id: z.string(), name: z.string() }) }),
+}).openapi('WeekMeeting')
+export type WeekMeeting = z.infer<typeof WeekMeeting>
+
+/** Every meeting of these mata kuliah as staff read it, per mata kuliah, ordered by date and time. */
+export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<Map<string, Meeting[]>> {
+  const out = new Map<string, Meeting[]>(offeringIds.map((id) => [id, []]))
+  if (!offeringIds.length) return out
+  const [offerings, slots, dosen, rows] = await Promise.all([
+    tx.select({ id: classOfferings.id, startsOn: terms.startsOn, endsOn: terms.endsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(inArray(classOfferings.id, offeringIds)),
+    tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, offeringIds)),
+    tx.select().from(offeringLecturers).where(inArray(offeringLecturers.offeringId, offeringIds)),
+    tx.select({ m: classMeetings, room: rooms.name }).from(classMeetings).leftJoin(rooms, eq(rooms.id, classMeetings.roomId))
+      .where(inArray(classMeetings.offeringId, offeringIds)).orderBy(asc(classMeetings.date), asc(classMeetings.startsAt), asc(classMeetings.id)),
+  ])
+  const taught = rows.length
+    ? await tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name }).from(meetingLecturers).innerJoin(users, eq(users.id, meetingLecturers.userId))
+      .where(inArray(meetingLecturers.meetingId, rows.map((r) => r.m.id))).orderBy(asc(users.name), asc(users.id))
+    : []
+  for (const o of offerings) {
+    const mine = rows.filter((r) => r.m.offeringId === o.id)
+    const expected = o.startsOn && o.endsOn ? expectedMeetings(slots.filter((s) => s.offeringId === o.id), o.startsOn, o.endsOn) : []
+    const row = new Map(pairMeetings(expected, mine.map((r) => r.m)).filter((p) => p.m && p.e).map((p) => [p.m!.id, p.e!]))
+    const usual = dosen.filter((d) => d.offeringId === o.id).map((d) => d.userId)
+    let n = 0
+    out.set(o.id, mine.map(({ m, room }) => {
+      const e = row.get(m.id)
+      const lecturers = taught.filter((t) => t.meetingId === m.id).map((t) => ({ id: t.id, name: t.name }))
+      const differs = {
+        tanggal: m.date !== m.originalDate,
+        jam: !!e && (hhmm(m.startsAt) !== e.startsAt || hhmm(m.endsAt) !== e.endsAt),
+        ruang: !!e && m.roomId !== e.roomId,
+        dosen: !sameSet(lecturers.map((l) => l.id), usual),
+      }
+      return {
+        id: m.id, offeringId: m.offeringId, number: m.cancelledReason === null ? ++n : null,
+        originalDate: m.originalDate, originalStartsAt: hhmm(m.originalStartsAt), date: m.date, startsAt: hhmm(m.startsAt), endsAt: hhmm(m.endsAt),
+        room: m.roomId && room ? { id: m.roomId, name: room } : null, lecturers,
+        edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck,
+        changes: MEETING_CHANGES.filter((c) => differs[c]),
+      }
+    }))
+  }
+  return out
+}
+
+/** A mata kuliah's meetings, those to check first. The caller has checked it exists. */
+export async function listMeetings(tx: DbOrTx, offeringId: string): Promise<Meeting[]> {
+  const all = (await meetingViews(tx, [offeringId])).get(offeringId) ?? []
+  return [...all.filter((m) => m.needsCheck), ...all.filter((m) => !m.needsCheck)]
+}
+
+/**
+ * The Kalender's weeks: every meeting of the term's live mata kuliah whose date, or original date, is between from and
+ * to (inclusive), so a moved meeting shows at both. shortcut: views every meeting of the term and filters; a term holds a
+ * few thousand, fine for SPI, query by date range if that grows.
+ */
+export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, to: string): Promise<WeekMeeting[]> {
+  const live = await tx.select({ id: classOfferings.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    .from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
+    .where(and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
+  const views = await meetingViews(tx, live.map((o) => o.id))
+  const inRange = (d: string) => d >= from && d <= to
+  return live.flatMap((o) => (views.get(o.id) ?? [])
+    .filter((m) => inRange(m.date) || inRange(m.originalDate))
+    .map((m) => ({ ...m, offering: { id: o.id, course: { code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt))
 }

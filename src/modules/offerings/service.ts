@@ -25,7 +25,8 @@ import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { heldRow } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
-import { syncMeetings } from './meetings.ts'
+import { listMeetings, syncMeetings } from './meetings.ts'
+import type { Meeting } from './meetings.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
 export const STUDYING_STATUSES: StudentStatus[] = ['in_house']
@@ -445,6 +446,13 @@ export async function removeEnrollment(offeringId: string, enrollmentId: string,
     if (!row) throw new AppError(404, 'ENROLLMENT_NOT_FOUND', 'Data KRS tidak ditemukan')
     await recordAudit({ actorId: actor.id, action: 'enrollment.deleted', entityType: 'enrollment', entityId: enrollmentId, before: { offeringId, studentProfileId: row.studentProfileId }, ip: actor.ip }, tx)
   })
+}
+
+// The meetings (pertemuan) of one mata kuliah, cancelled or not, so its page can show them
+export async function offeringMeetings(id: string): Promise<Meeting[]> {
+  const [o] = await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id))
+  if (!o) throw offeringNotFound()
+  return listMeetings(db, id)
 }
 
 export async function setLecturers(id: string, userIds: string[], actor: Actor): Promise<ClassOffering> {
