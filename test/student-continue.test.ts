@@ -45,7 +45,7 @@ test('before Lulus: D1 closes as Naik program and D2 starts In house', async () 
   expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
   expect([log.entityId, log.before]).toEqual([d2.id, { profileId: s.profileId, level: 'd1', jurusanId: fbs, status: 'in_house', statusSince: '2025-08-01', statusReason: null, cohortId: kelasA.id }])
-  expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, angkatan: 27, cohortId: null })
+  expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, intakeWave: 'reguler', angkatan: 27, cohortId: null })
 })
 
 test('Lanjut program needs the new program\'s Angkatan', async () => {
@@ -411,4 +411,11 @@ test('cancel leaves the payment account alone', async () => {
   const res = await cancel(d2.id)
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ totalFee: 3000, paidAmount: 600 })
+})
+
+test('Lanjut program keeps the gelombang unless another is picked', async () => {
+  const kept = await d1({ intakeWave: 'non_reguler' })
+  expect((await (await lanjut(kept.profileId)).json()).intakeWave).toBe('non_reguler')
+  const picked = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd1', intakeYear: 2025, intakeWave: 'non_reguler' })
+  expect((await (await lanjut(picked.profileId, { intakeWave: 'reguler' })).json()).intakeWave).toBe('reguler')
 })

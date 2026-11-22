@@ -6,7 +6,7 @@ import { FacetCount } from '../../lib/pagination.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { witaDate } from '../../lib/time.ts'
-import { LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
@@ -23,11 +23,11 @@ import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
 
-export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt', 'magangStartedOn', 'magangEndedOn'])
+export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'intakeWave', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt', 'magangStartedOn', 'magangEndedOn'])
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['intakeYear', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'magang', 'partner', 'kelas', 'angkatan'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'intakeWave', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'magang', 'partner', 'kelas', 'angkatan'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -45,6 +45,7 @@ const SORT_COLUMNS = {
   name: [users.name],
   gender: [students.gender],
   intakeYear: [studentProfiles.intakeYear],
+  intakeWave: [studentProfiles.intakeWave],
   angkatan: [studentProfiles.angkatan],
   level: [studentProfiles.level],
   jurusan: [jurusan.code],
@@ -107,8 +108,9 @@ async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: Retu
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [intakeYear, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, magang, partner, kelas, angkatan, allJurusan] = await Promise.all([
+  const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, magang, partner, kelas, angkatan, allJurusan] = await Promise.all([
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
+    facetCounts(f, 'intakeWave', sql<string>`${studentProfiles.intakeWave}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
     facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
     facetCounts(f, 'status', sql<string>`${currentPeriods.status}::text`),
@@ -130,6 +132,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
   return {
     // Newest first
     intakeYear: withZeros([...intakeYear.keys()].sort().reverse(), intakeYear),
+    intakeWave: withZeros(INTAKE_WAVES, intakeWave),
     level: withZeros(LEVELS, level),
     jurusan: withZeros(allJurusan.map((j) => j.code), byJurusan),
     status: withZeros(studentStatusEnum.enumValues, status),
@@ -193,6 +196,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'name', header: 'Nama', example: '' },
   { key: 'gender', header: 'Gender', example: '' },
   { key: 'intakeYear', header: 'Tahun masuk', example: '' },
+  { key: 'intakeWave', header: 'Gelombang masuk', example: '' },
   { key: 'angkatan', header: 'Angkatan', example: '' },
   { key: 'level', header: 'Program', example: '' },
   { key: 'origin', header: 'Asal', example: '' },
@@ -276,6 +280,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     name: s.name,
     gender: GENDER_LABELS[s.gender],
     intakeYear: s.intakeYear,
+    intakeWave: INTAKE_WAVE_LABELS[s.intakeWave],
     angkatan: s.angkatan ?? '',
     level: s.level.toUpperCase(),
     origin: originText(s.origin),

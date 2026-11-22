@@ -4,7 +4,7 @@ import { z } from '@hono/zod-openapi'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db/client.ts'
 import { many } from '../../lib/fields.ts'
-import { LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_WORDS, wisudaStatus } from '../graduation/words.ts'
@@ -28,6 +28,7 @@ const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
 export const StudentFilter = z.object({
   search: z.string().max(200).optional(),
   intakeYear: z.array(IntakeYear).optional(),
+  intakeWave: z.array(z.enum(INTAKE_WAVES)).optional(),
   level: z.array(Level).optional(),
   jurusan: z.array(z.string().max(20)).optional(),
   status: z.array(Status).optional(),
@@ -53,6 +54,7 @@ export type StudentFilter = z.infer<typeof StudentFilter>
 export const StudentFilterQuery = z.object({
   search: z.string().max(200).optional(),
   intakeYear: many(IntakeYear),
+  intakeWave: many(z.enum(INTAKE_WAVES)),
   level: many(Level),
   jurusan: many(z.string().max(20)),
   status: many(Status),
@@ -70,7 +72,7 @@ export const StudentFilterQuery = z.object({
   lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 })
 
-export type FacetKey = 'intakeYear' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'partner' | 'kelas' | 'angkatan'
+export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'partner' | 'kelas' | 'angkatan'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
 // jurusan, currentPeriods (the status), and left-joins wisudaStatus (the wisuda word) and latestMagang (each on its
@@ -97,6 +99,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const term = f.search?.trim() ? `%${f.search.trim().replace(/[\\%_]/g, '\\$&')}%` : undefined
   const pick = <K extends FacetKey>(key: K) => (key === except || !f[key]?.length ? undefined : f[key])
   const intakeYear = pick('intakeYear')
+  const intakeWave = pick('intakeWave')
   const level = pick('level')
   const jur = pick('jurusan')
   const status = pick('status')
@@ -118,6 +121,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     f.lama6 ? and(running, or(isNull(latestMagang.startedOn), sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`)) : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
+    intakeWave ? inArray(studentProfiles.intakeWave, intakeWave) : undefined,
     level ? inArray(studentProfiles.level, level) : undefined,
     jur ? inArray(jurusan.code, jur) : undefined,
     status ? inArray(currentPeriods.status, status) : undefined,

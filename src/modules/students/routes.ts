@@ -6,7 +6,7 @@ import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../
 import { PaginationQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
-import { LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
@@ -102,6 +102,8 @@ const Fields = {
   name: Name,
   gender: z.enum(genderEnum.enumValues),
   intakeYear: z.number().int().min(2000).max(2100),
+  // Gelombang masuk: Reguler or Non-reguler; a kelas member shares the kelas's
+  intakeWave: z.enum(INTAKE_WAVES),
   // Angkatan and No HP are required and never emptied (the owner, 2026-11-15), as in the form and the database
   angkatan: Angkatan,
   // Asal: the lower program a student entered at a higher program came from; null for a new student
@@ -134,13 +136,15 @@ const createStudentRoute = createRoute({
         statusReason: Fields.statusReason.optional(),
         email: Fields.email.optional(),
         cohortId: Fields.cohortId.optional(),
+        // Reguler when left out (the forms always send it)
+        intakeWave: Fields.intakeWave.optional(),
       }).strict()),
       required: true,
     },
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Mahasiswa dibuat' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
+    400: errors('Kelas harus sesuai jurusan, program, tahun masuk dan gelombang masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training (USE_MULAI_MAGANG: Training dimulai dengan Mulai magang), atau Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER)'),
     ...authErrors,
     404: errors('Jurusan atau kelas tidak ditemukan'),
     409: errors('NIM, NIK (milik mahasiswa lain; pesannya menyebut namanya dan menunjuk Lanjut program) atau email sudah digunakan'),
@@ -185,7 +189,7 @@ const updateRoute = createRoute({
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
-    400: errors('Kelas harus sesuai jurusan, program dan tahun masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_KEMBALI_MAGANG), tanggal Cuti atau Keluar sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
+    400: errors('Kelas harus sesuai jurusan, program, tahun masuk dan gelombang masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Training dipilih (USE_MULAI_MAGANG), Training diubah ke In house (USE_KEMBALI_MAGANG), tanggal Cuti atau Keluar sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
     409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), atau kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM)'),
@@ -223,13 +227,15 @@ const continueRoute = createRoute({
     body: {
       content: json(z.object({
         level: Fields.level, jurusanId: Fields.jurusanId, intakeYear: Fields.intakeYear, angkatan: Fields.angkatan, cohortId: Fields.cohortId.optional(),
+        // The previous entry's when left out
+        intakeWave: Fields.intakeWave.optional(),
       }).strict().openapi('ContinueStudentBody')),
       required: true,
     },
   },
   responses: {
     201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan mata kuliahnya mulai semester yang berjalan); yang sudah Lulus tidak berubah.' },
-    400: errors('Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), atau kelas tidak sesuai jurusan, program dan tahun masuk'),
+    400: errors('Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), atau kelas tidak sesuai jurusan, program, tahun masuk dan gelombang masuk'),
     ...authErrors,
     404: errors('Mahasiswa atau kelas tidak ditemukan'),
     409: errors('Mahasiswa sedang Training (TRAINING_IN_PROGRESS), Keluar atau sudah Naik program (NOT_CONTINUABLE), sudah lanjut dari data ini (NOT_NEWEST_PROGRAM), sudah punya data lain yang berstatus In house, Training atau Cuti, atau punya mata kuliah saat belum ada semester yang berjalan (NO_ACTIVE_TERM)'),

@@ -12,7 +12,7 @@ const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
 // Sudah dibayar are extra columns, which the import ignores (as any column it doesn't know).
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Kembali dari tempat magang']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Kembali dari tempat magang', 'Gelombang masuk']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
 // Angkatan and No HP are required: a row that leaves one blank gets a valid value here, so each test spells out only the
@@ -111,7 +111,7 @@ test('a kelas label places the student in the matching kelas', async () => {
 
 test('the template has no payment columns', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang'])
 })
 
 test('extra columns, such as Total bayar and Sudah dibayar, are ignored', async () => {
@@ -442,4 +442,15 @@ test('the import\'s Mitra error says to add it on the Mitra page', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   const res = await run([inHouseRow('26FBS1001', { 'Status perkuliahan': 'Training', 'Tempat magang': 'Hotel Baru', 'Dosen pembimbing': 'I Made Sudarma' })])
   expect(await errorsOf(res)).toEqual([{ row: 2, column: 'Tempat magang', message: 'Mitra Hotel Baru belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.' }])
+})
+
+test('Gelombang masuk picks the kelas of that gelombang', async () => {
+  await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  const nr = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A', intakeWave: 'non_reguler' })
+  const row = (nim: string, wave: string): Row => { const r: Row = [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'A']; r[at('Gelombang masuk')] = wave; return r }
+  expect((await errorsOf(await run([row('26FBS1001', 'Malam')])))[0]).toMatchObject({ row: 2, column: 'Gelombang masuk' })
+  expect(await (await run([row('26FBS1001', 'Non-reguler'), row('26FBS1002', '')])).json()).toMatchObject({ imported: 2 })
+  const items = (await (await call(app, 'GET', '/api/students?sort=nim', { cookie: await cookieFor(app) })).json()).items
+  expect(items.map((s: { intakeWave: string; cohort: { name: string } }) => [s.intakeWave, s.cohort.name])).toEqual([['non_reguler', 'FBS D1 2026 NR-A'], ['reguler', 'FBS D1 2026 A']])
+  expect(nr.id).toBeTruthy()
 })

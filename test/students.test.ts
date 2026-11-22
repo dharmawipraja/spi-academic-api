@@ -610,3 +610,23 @@ test('the database takes a paid amount above the total, and a paid amount withou
   await expect(set({ totalFee: -1, paidAmount: 0 })).rejects.toMatchObject({ cause: { constraint_name: 'students_total_min' } })
   await expect(set({ totalFee: 1000, paidAmount: null })).rejects.toMatchObject({ cause: { constraint_name: 'students_total_needs_paid' } })
 })
+
+// Gelombang masuk (spec 2026-11-22-gelombang-masuk-design.md)
+test('a student only joins a kelas of the same gelombang', async () => {
+  const cookie = await cookieFor(app)
+  const reg = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A' })
+  const nr = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A', intakeWave: 'non_reguler' })
+  const wrong = await post(cookie, { level: 'd2', intakeWave: 'non_reguler', cohortId: reg.id })
+  expect([wrong.status, (await wrong.json()).error.code]).toEqual([400, 'COHORT_MISMATCH'])
+  const ok = await post(cookie, { level: 'd2', intakeWave: 'non_reguler', cohortId: nr.id })
+  expect(ok.status).toBe(201)
+  const s = await ok.json()
+  expect(s).toMatchObject({ intakeWave: 'non_reguler', cohort: { name: 'FBS D2 2026 NR-A' } })
+  const stuck = await patch(cookie, s.id, { intakeWave: 'reguler' })
+  expect([stuck.status, (await stuck.json()).error.code]).toEqual([400, 'COHORT_MISMATCH'])
+  const moved = await patch(cookie, s.id, { intakeWave: 'reguler', cohortId: reg.id })
+  expect(moved.status).toBe(200)
+  expect(await moved.json()).toMatchObject({ intakeWave: 'reguler', cohort: { id: reg.id } })
+  const log = (await (await call(app, 'GET', `/api/audit-logs?action=student.updated&entityId=${s.id}`, { cookie: await cookieFor(app, 'admin_sistem') })).json()).items[0]
+  expect(log).toMatchObject({ before: { intakeWave: 'non_reguler' }, after: { intakeWave: 'reguler' } })
+})

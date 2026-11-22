@@ -135,11 +135,11 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima'])
-  expect(rows.slice(1).map((r) => [...r.slice(0, 10), ...r.slice(16, 20)])).toEqual([
-    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
-    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
-    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', '26', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima'])
+  expect(rows.slice(1).map((r) => [...r.slice(0, 11), ...r.slice(17, 21)])).toEqual([
+    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', 'Reguler', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
+    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
   ])
 })
 
@@ -192,7 +192,7 @@ test('sorting by Tempat magang or Dosen pembimbing keeps students without one la
   // The list and the download name the partner
   expect((await list('?sort=ojtPartner')).items[0].ojtPartner).toEqual({ id: kuta.id, name: 'Kuta Harbour Hotel' })
   const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?sort=ojtPartner', { cookie }))
-  expect(sheet[1].slice(23, 25)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
+  expect(sheet[1].slice(24, 26)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
 })
 
 test('the Wisuda and Alumni filters combine, each with its counts', async () => {
@@ -396,4 +396,15 @@ test('the Belum magang and Menunggu lunas exports have their own columns', async
     ['26FBS1001', 'Ayu Lestari', 'D1', 'FBS', '', '26', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', 'sisa Rp 4.500.000'],
     ['26HK1002', 'Eka Sari', 'D1', 'HK', '', '26', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', 'Total bayar belum diisi'],
   ])
+})
+
+test('filters, sorts and downloads by gelombang masuk', async () => {
+  await db.update(studentProfiles).set({ intakeWave: 'non_reguler' }).where(byNim('26HK1002'))
+  const nr = await list('?intakeWave=non_reguler')
+  expect(nr.items.map((i: { nim: string }) => i.nim)).toEqual(['26HK1002'])
+  expect(counts((await list()).facets.intakeWave)).toEqual({ reguler: 5, non_reguler: 1 })
+  expect((await list('?sort=intakeWave&dir=desc')).items[0].nim).toBe('26HK1002')
+  const [head, ...rows] = await readXlsx(await call(app, 'GET', '/api/students/export?search=26HK1002', { cookie }))
+  expect(head.indexOf('Gelombang masuk')).toBe(head.indexOf('Tahun masuk') + 1)
+  expect(rows[0][head.indexOf('Gelombang masuk')]).toBe('Non-reguler')
 })

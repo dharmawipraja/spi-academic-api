@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -26,6 +26,7 @@ export const StudentHistory = z.object({
     level: Level,
     jurusan: z.object({ code: z.string(), name: z.string() }),
     intakeYear: z.number().int(),
+    intakeWave: z.enum(INTAKE_WAVES),
     status: z.enum(studentStatusEnum.enumValues),
     statusSince: z.string().nullable(),
     // Only on the first entry: the program the student did before the system (Asal "Lanjut dari D1 (sebelum sistem)").
@@ -74,7 +75,7 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   if (!asked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 
   const entries = await db
-    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, status: currentPeriods.status, statusSince: currentPeriods.since, cameFromLevel: studentProfiles.cameFromLevel })
+    .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, intakeWave: studentProfiles.intakeWave, status: currentPeriods.status, statusSince: currentPeriods.since, cameFromLevel: studentProfiles.cameFromLevel })
     .from(studentProfiles)
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
