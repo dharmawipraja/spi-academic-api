@@ -335,6 +335,11 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${hk.id})`)
   }],
+  ['in a kelas of the other gelombang', 'a student in two kelas at once, or in a kelas of another program', async () => {
+    const nr = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A', intakeWave: 'non_reguler' })
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${nr.id})`)
+  }],
   ['an entry changed with no audit row', 'a student changed without an audit row', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     await ownerDb.execute(sql`update student_profiles set updated_at = created_at + interval '1 hour' where id = ${s.profileId}`)

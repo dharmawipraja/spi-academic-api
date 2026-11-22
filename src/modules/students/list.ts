@@ -122,7 +122,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'magang', magangStateSql as SQL<string>),
     // Tempat magang: the latest magang's current place, as the filter reads it
     namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids))),
-    namedFacet(f, 'kelas', openKelas, async (ids) => (await db.select({ id: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    namedFacet(f, 'kelas', openKelas, async (ids) => (await db.select({ id: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
       .from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.id, ids))).map((c) => ({ id: c.id, name: cohortName(c) }))),
     facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),

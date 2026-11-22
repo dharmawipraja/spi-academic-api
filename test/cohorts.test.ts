@@ -40,8 +40,8 @@ test('a jurusan that still has cohorts cannot be deleted', async () => {
 test('the cohort import validates every row first', async () => {
   const cookie = await cookieFor(app)
   await makeCohort({ label: 'A' })
-  const head = ['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang']
-  const bad = await sheetFile([head, ['FBS', 'D2', 2026, 'B', 1], ['FBS', 'D2', 2026, 'b', 1], ['FBS', 'D2', 2026, 'A', 1], ['FBS', 'D2', 'dua ribu', 'C', 1], ['FBS', 'D1', 2026, 'C', 3]])
+  const head = ['Jurusan', 'Program', 'Tahun masuk', 'Gelombang masuk', 'Kelas', 'Semester sekarang']
+  const bad = await sheetFile([head, ['FBS', 'D2', 2026, '', 'B', 1], ['FBS', 'D2', 2026, '', 'b', 1], ['FBS', 'D2', 2026, '', 'A', 1], ['FBS', 'D2', 'dua ribu', '', 'C', 1], ['FBS', 'D1', 2026, '', 'C', 3]])
   expect((await (await upload(app, '/api/cohorts/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Kelas', message: 'Kelas FBS D2 2026 B muncul lebih dari sekali' },
     { row: 4, column: 'Kelas', message: 'Kelas ini sudah ada' },
@@ -49,7 +49,7 @@ test('the cohort import validates every row first', async () => {
     { row: 6, column: 'Semester sekarang', message: 'Semester melebihi jumlah semester program' },
   ])
   expect(await db.select().from(cohorts)).toHaveLength(1)
-  expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await sheetFile([head, ['FBS', 'D2', 2026, 'B', 1]]) })).json()).toEqual({ imported: 1 })
+  expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await sheetFile([head, ['FBS', 'D2', 2026, '', 'B', 1]]) })).json()).toEqual({ imported: 1 })
 })
 
 test('a kelas everyone has left can be deleted; one that still has a member cannot', async () => {
@@ -69,7 +69,7 @@ test('a kelas everyone has left can be deleted; one that still has a member cann
 
 test('a dry run of the kelas import writes nothing', async () => {
   const cookie = await cookieFor(app)
-  const file = () => sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang'], ['FBS', 'D2', 2026, 'A', 1]])
+  const file = () => sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Gelombang masuk', 'Kelas', 'Semester sekarang'], ['FBS', 'D2', 2026, '', 'A', 1]])
   expect(await (await upload(app, '/api/cohorts/import?dryRun=1', { cookie, file: await file() })).json()).toEqual({ imported: 1 })
   expect(await db.select().from(cohorts)).toEqual([])
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file: await file() })).json()).toEqual({ imported: 1 })
@@ -83,4 +83,44 @@ test('a year or page number out of range is a 422, not a database error', async 
   }
   expect((await call(app, 'GET', '/api/students?page=100000000000000000000', { cookie })).status).toBe(422)
   expect((await call(app, 'GET', '/api/cohorts?intakeYear=2026', { cookie })).status).toBe(200)
+})
+
+// Gelombang masuk (spec 2026-11-22-gelombang-masuk-design.md)
+test('a Non-reguler kelas is named NR- and shares its letter with a Reguler one', async () => {
+  const cookie = await cookieFor(app)
+  await makeCohort({ label: 'A' })
+  const json = { jurusanId: await jurusanId('FBS'), level: 'd2', intakeYear: 2026, label: 'A', currentSemester: 1, intakeWave: 'non_reguler' }
+  const res = await call(app, 'POST', '/api/cohorts', { cookie, json })
+  expect(res.status).toBe(201)
+  expect(await res.json()).toMatchObject({ name: 'FBS D2 2026 NR-A', intakeWave: 'non_reguler' })
+  expect((await (await call(app, 'POST', '/api/cohorts', { cookie, json })).json()).error.code).toBe('COHORT_EXISTS')
+})
+
+test('the gelombang of a kelas changes only while it has no students', async () => {
+  const cookie = await cookieFor(app)
+  const { id } = await makeCohort()
+  const res = await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { intakeWave: 'non_reguler' } })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ intakeWave: 'non_reguler', name: 'FBS D2 2026 NR-A' })
+  const log = (await (await call(app, 'GET', `/api/audit-logs?action=cohort.updated&entityId=${id}`, { cookie: await cookieFor(app, 'admin_sistem') })).json()).items[0]
+  expect(log).toMatchObject({ before: { intakeWave: 'reguler' }, after: { intakeWave: 'non_reguler' } })
+  await makeStudent({ cohortId: id, nim: '26FBS2001' })
+  expect((await (await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { intakeWave: 'reguler' } })).json()).error.code).toBe('COHORT_HAS_STUDENTS')
+})
+
+test('the kelas list filters by gelombang', async () => {
+  const cookie = await cookieFor(app)
+  await makeCohort({ label: 'A' })
+  const nr = await makeCohort({ label: 'A', intakeWave: 'non_reguler' })
+  expect((await (await call(app, 'GET', '/api/cohorts?intakeWave=non_reguler', { cookie })).json()).items.map((c: { id: string }) => c.id)).toEqual([nr.id])
+})
+
+test('the kelas import reads Gelombang masuk', async () => {
+  const cookie = await cookieFor(app)
+  const head = ['Jurusan', 'Program', 'Tahun masuk', 'Gelombang masuk', 'Kelas', 'Semester sekarang']
+  const bad = await sheetFile([head, ['FBS', 'D2', 2026, 'Malam', 'A', 1]])
+  expect((await (await upload(app, '/api/cohorts/import', { cookie, file: bad })).json()).error.details.errors[0]).toMatchObject({ row: 2, column: 'Gelombang masuk' })
+  const ok = await sheetFile([head, ['FBS', 'D2', 2026, 'Non-reguler', 'A', 1], ['FBS', 'D2', 2026, '', 'A', 1]])
+  expect(await (await upload(app, '/api/cohorts/import', { cookie, file: ok })).json()).toEqual({ imported: 2 })
+  expect((await db.select().from(cohorts)).map((c) => c.intakeWave).sort()).toEqual(['non_reguler', 'reguler'])
 })

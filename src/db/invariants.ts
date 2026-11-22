@@ -164,7 +164,7 @@ export const RULES: Rule[] = [
   { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
     select s.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
     where m.ended_at is null
-    and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year
+    and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year or c.intake_wave <> p.intake_wave
       or exists (select 1 from cohort_memberships o where o.student_profile_id = m.student_profile_id and o.ended_at is null and o.id <> m.id))` },
   { name: 'a student changed without an audit row', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id where p.updated_at > p.created_at

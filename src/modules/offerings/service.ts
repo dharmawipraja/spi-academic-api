@@ -103,7 +103,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   const ids = [...new Set([...students.keys(), ...here.keys(), ...training.keys()])]
   if (!ids.length) return { term: termView(term), items: [] }
   const rows = await db
-    .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, currentSemester: cohorts.currentSemester })
+    .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, currentSemester: cohorts.currentSemester })
     .from(cohorts)
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(inArray(cohorts.id, ids))
@@ -154,7 +154,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
-      .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, currentSemester: cohorts.currentSemester })
+      .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, currentSemester: cohorts.currentSemester })
       .from(cohorts)
       .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
       .where(inArray(cohorts.id, ids))
@@ -324,7 +324,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
   const query = tx
     .select({
       id: classOfferings.id, semester: classOfferings.semester, term: terms, cancelledAt: classOfferings.cancelledAt,
-      cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label,
+      cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label,
       // The SKS the class was made with (filled by a trigger), so a later edit of the course leaves it
       courseId: courses.id, code: courses.code, courseName: courses.name, sks: sql<number>`coalesce(${classOfferings.sks}, ${courses.sks})`.mapWith(Number),
     })
@@ -375,7 +375,7 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   const offering = await loadOffering(tx, id)
   if (!offering) return undefined
   const enrolled = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label })
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
@@ -390,7 +390,7 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
     ...offering,
     students: enrolled.map((s) => ({
       enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status, left: s.left === 'status',
-      cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, label: s.label }),
+      cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, intakeWave: s.intakeWave!, label: s.label }),
     })),
   }
 }

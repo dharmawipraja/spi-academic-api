@@ -4,7 +4,7 @@ import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
-import { LEVELS, STAFF_ROLES } from '../../types.ts'
+import { INTAKE_WAVES, LEVELS, STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { COHORT_COLUMNS, Cohort, createCohort, deleteCohort, importCohorts, listCohorts, updateCohort } from './service.ts'
 
@@ -18,7 +18,7 @@ const listRoute = createRoute({
   method: 'get',
   path: '/',
   request: {
-    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), level: z.enum(LEVELS).optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional() }),
+    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), level: z.enum(LEVELS).optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional(), intakeWave: z.enum(INTAKE_WAVES).optional() }),
   },
   responses: { 200: { content: json(pageSchema(Cohort).openapi('CohortPage')), description: 'Daftar kelas' }, ...authErrors, 422: errors('Data tidak valid') },
 })
@@ -30,7 +30,7 @@ const createCohortRoute = createRoute({
   path: '/',
   request: {
     body: {
-      content: json(z.object({ jurusanId: z.uuid(), level: z.enum(LEVELS), intakeYear: z.number().int().min(2000).max(2100), label: Label, currentSemester: Semester })),
+      content: json(z.object({ jurusanId: z.uuid(), level: z.enum(LEVELS), intakeYear: z.number().int().min(2000).max(2100), intakeWave: z.enum(INTAKE_WAVES).optional(), label: Label, currentSemester: Semester })),
       required: true,
     },
   },
@@ -49,13 +49,13 @@ const updateRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'patch',
   path: '/{id}',
-  request: { params: IdParam, body: { content: json(z.object({ label: Label.optional(), currentSemester: Semester.optional() })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ label: Label.optional(), currentSemester: Semester.optional(), intakeWave: z.enum(INTAKE_WAVES).optional() })), required: true } },
   responses: {
     200: { content: json(Cohort), description: 'Kelas diperbarui' },
     ...authErrors,
     400: errors('Semester melebihi jumlah semester program'),
     404: errors('Kelas tidak ditemukan'),
-    409: errors('Kelas ini sudah ada'),
+    409: errors('Kelas ini sudah ada (COHORT_EXISTS), sudah punya mata kuliah (COHORT_HAS_CLASSES) atau sudah punya mahasiswa saat mengubah gelombang masuk (COHORT_HAS_STUDENTS)'),
     422: errors('Data tidak valid'),
   },
 })

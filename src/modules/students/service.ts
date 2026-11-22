@@ -234,7 +234,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       balanceUpdatedAt: students.balanceUpdatedAt,
       email: users.email,
       phone: users.phone,
-      cohort: { id: cohorts.id, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label },
+      cohort: { id: cohorts.id, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label },
       ojtPartner: { id: partners.id, name: partners.name },
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
@@ -334,7 +334,7 @@ type StudentFields = {
   cohortId: string | null
 }
 
-const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear, label: cohorts.label, jurusanCode: jurusan.code }
+const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, jurusanCode: jurusan.code }
 
 const matchesCohort = (c: { jurusanId: string; level: Level; intakeYear: number }, s: { jurusanId: string; level: Level; intakeYear: number }) =>
   c.jurusanId === s.jurusanId && c.level === s.level && c.intakeYear === s.intakeYear
@@ -858,7 +858,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     }
     let cohortId: string | null = null
     if (data.label) {
-      const name = cohortName({ jurusanCode: data.jurusan, level: data.level, intakeYear: data.intakeYear, label: data.label })
+      const name = cohortName({ jurusanCode: data.jurusan, level: data.level, intakeYear: data.intakeYear, intakeWave: 'reguler', label: data.label })
       cohortId = cohortByName.get(name) ?? null
       if (!cohortId) {
         extra.push({ row, column: header('label'), message: `Kelas ${name} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` })

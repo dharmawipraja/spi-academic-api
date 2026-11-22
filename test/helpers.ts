@@ -17,7 +17,7 @@ import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/student
 import { hashPassword } from '../src/lib/passwords.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
-import type { AppEnv, Level, Role } from '../src/types.ts'
+import type { AppEnv, IntakeWave, Level, Role } from '../src/types.ts'
 
 export { ownerDb } from './owner-db.ts'
 
@@ -101,10 +101,10 @@ export async function makeCourse(code: string, sks = 3): Promise<{ id: string }>
   return row
 }
 
-export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; label?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
+export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; intakeWave?: IntakeWave; label?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
   const [row] = await db
     .insert(cohorts)
-    .values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, label: opts.label ?? 'A', currentSemester: opts.currentSemester ?? 1 })
+    .values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, intakeWave: opts.intakeWave ?? 'reguler', label: opts.label ?? 'A', currentSemester: opts.currentSemester ?? 1 })
     .returning({ id: cohorts.id })
   return row
 }
@@ -149,7 +149,7 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // Keluar one gets a reason.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
-  gender?: Gender; intakeYear?: number; outstandingBalance?: number; totalFee?: number | null
+  gender?: Gender; intakeYear?: number; intakeWave?: IntakeWave; outstandingBalance?: number; totalFee?: number | null
   ojtPartnerId?: string; supervisorId?: string
   statusSince?: string; alumniStatus?: AlumniStatus; alumniSince?: string; workplace?: string
 }): Promise<{ userId: string; studentId: string; profileId: string; email: string; password: string }> {
@@ -171,6 +171,8 @@ export async function makeStudent(opts: {
       jurusanId: cohort?.jurusanId ?? (await jurusanId(opts.jurusan!)),
       level: cohort?.level ?? opts.level!,
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
+      // A kelas member shares its gelombang (the nightly check's rule)
+      intakeWave: opts.intakeWave ?? cohort?.intakeWave ?? 'reguler',
       angkatan: (opts.intakeYear ?? cohort?.intakeYear ?? 2026) % 100,
       // No statusSince is an unknown Sejak, which only an entry the import made may have
       fromImport: opts.statusSince === undefined,

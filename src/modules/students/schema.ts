@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, date, foreignKey, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
-import { cohorts } from '../cohorts/schema.ts'
+import { cohorts, intakeWaveEnum } from '../cohorts/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
 import { magang } from '../magang/schema.ts'
 
@@ -71,6 +71,7 @@ export const studentProfiles = pgTable('student_profiles', {
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
   level: levelEnum().notNull(),
   intakeYear: integer().notNull(),
+  intakeWave: intakeWaveEnum().notNull().default('reguler'),
   // SPI's own angkatan number (24, 25), typed in by Staf Akademik; not worked out from the tahun masuk. Required since
   // 2026-11-15, like the No HP (users_phone_format and the students_phone_required trigger, migration 0031).
   angkatan: integer().notNull(),

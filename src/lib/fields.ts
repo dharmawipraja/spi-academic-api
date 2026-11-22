@@ -1,7 +1,7 @@
 import { z } from '@hono/zod-openapi'
-import { LEVELS } from '../types.ts'
+import { INTAKE_WAVES, LEVELS } from '../types.ts'
 import { witaDate } from './time.ts'
-import type { Level } from '../types.ts'
+import type { IntakeWave, Level } from '../types.ts'
 import { MANUAL_STATUSES, STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
@@ -46,6 +46,14 @@ export const Angkatan = z.number(ANGKATAN).int(ANGKATAN).min(1, ANGKATAN).max(99
 export const AngkatanCell = z.coerce.number(ANGKATAN).pipe(Angkatan)
 
 export const YearCell = z.coerce.number('Tahun tidak valid').int('Tahun tidak valid').min(2000, 'Tahun tidak valid').max(2100, 'Tahun tidak valid')
+
+// A blank cell is Reguler (the usual intake); otherwise the label, any case
+export const WaveCell = z
+  .string()
+  .optional()
+  .transform((v) => (v ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_') || 'reguler')
+  .pipe(z.enum(INTAKE_WAVES, 'Gelombang masuk harus Reguler atau Non-reguler'))
+  .transform((v): IntakeWave => v)
 
 export const ProgramCell = z
   .string()
