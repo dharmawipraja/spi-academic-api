@@ -227,6 +227,13 @@
           "intakeYear": {
             "type": "integer"
           },
+          "intakeWave": {
+            "type": "string",
+            "enum": [
+              "reguler",
+              "non_reguler"
+            ]
+          },
           "label": {
             "type": "string"
           },
@@ -251,6 +258,7 @@
           "jurusan",
           "level",
           "intakeYear",
+          "intakeWave",
           "label",
           "currentSemester",
           "hasClasses",
@@ -5362,6 +5370,18 @@
             "required": false,
             "name": "intakeYear",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reguler",
+                "non_reguler"
+              ]
+            },
+            "required": false,
+            "name": "intakeWave",
+            "in": "query"
           }
         ],
         "responses": {
@@ -5439,6 +5459,13 @@
                     "type": "integer",
                     "minimum": 2000,
                     "maximum": 2100
+                  },
+                  "intakeWave": {
+                    "type": "string",
+                    "enum": [
+                      "reguler",
+                      "non_reguler"
+                    ]
                   },
                   "label": {
                     "type": "string",
@@ -5569,6 +5596,13 @@
                   "currentSemester": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "intakeWave": {
+                    "type": "string",
+                    "enum": [
+                      "reguler",
+                      "non_reguler"
+                    ]
                   }
                 }
               }
@@ -5627,7 +5661,7 @@
             }
           },
           "409": {
-            "description": "Kelas ini sudah ada",
+            "description": "Kelas ini sudah ada (COHORT_EXISTS), sudah punya mata kuliah (COHORT_HAS_CLASSES) atau sudah punya mahasiswa saat mengubah gelombang masuk (COHORT_HAS_STUDENTS)",
             "content": {
               "application/json": {
                 "schema": {
