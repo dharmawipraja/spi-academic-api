@@ -147,7 +147,7 @@ async function seedScenario(db: Db) {
   // Dates are counted back from today, so the scenario reads the same whenever the copy is reset
   const ago = (days: number) => witaDate(new Date(Date.now() - days * 86_400_000))
   const actor = { id: null, ip: null }
-  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; since?: string }
+  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; kelasId?: string; wave?: 'non_reguler'; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; since?: string }
   // Their first status begins with their intake (September), never after today: every row the app makes has a day
   const intakeDay = (year: number) => { const d = `${year}-09-01`; return d > ago(0) ? ago(0) : d }
   // Every student starts In house (or Cuti); magang and graduation go through the services below
@@ -157,14 +157,14 @@ async function seedScenario(db: Db) {
     await db.insert(userRoles).values({ userId: u.id, role: 'mahasiswa' })
     const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
-      studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, angkatan: s.year - 2000, fromImport: !!imported,
+      studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, intakeWave: s.wave ?? 'reguler', angkatan: s.year - 2000, fromImport: !!imported,
     }).returning({ id: studentProfiles.id })
     // The one entry the Excel import made mid-magang: Training from its first status, with a first place and no Mulai known
     if (imported) {
       const magangId = await insertMagang(db, { profileId: p.id, supervisorId: dosen[imported.dosen], partnerId: mitra[imported.place].id, startedOn: null, fromImport: true })
       await firstPeriod(db, p.id, st.id, { status: 'training', startedOn: null, magangId })
     } else await firstPeriod(db, p.id, st.id, { status: s.status ?? 'in_house', startedOn: s.since ?? intakeDay(s.year), reason: s.reason ?? null })
-    await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year) })
+    await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelasId ?? (s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year)) })
     return p.id
   }
   // One student at a time, through the service the screens use; one it skips stops the seed
@@ -186,6 +186,12 @@ async function seedScenario(db: Db) {
   ] as const
   const inHouseIds: [string, string][] = []
   for (const [nim, name, gender, k] of inHouse) inHouseIds.push([await student({ nim, name, gender, code: nim.slice(2, -4), year: 2026, kelas: k, paid: nim.endsWith('5') ? 12_000_000 : 20_000_000 }), k])
+  // Gelombang masuk: last year's Non-reguler intake (joined in Genap 2025/2026), now in its semester 2 with no classes here.
+  // HK has no semester 2 kurikulum, so Siapkan Genap gives it none and Tugas 13's counts stay as written
+  const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, level: 'd1', intakeYear: 2025, intakeWave: 'non_reguler', label: 'A', currentSemester: 2 }).returning({ id: cohorts.id })
+  for (const [nim, name, gender] of [['25HK1101', 'Ni Kadek Ayu Lestari', 'p'], ['25HK1102', 'I Gede Arya Wiguna', 'l'], ['25HK1103', 'Putu Eka Pradnyani', 'p']] as const) {
+    await student({ nim, name, gender, code: 'HK', year: 2025, kelasId: nrKelas.id, wave: 'non_reguler', since: '2026-03-02' })
+  }
   await student({ nim: '26HK1004', name: 'Bagus Wicaksono', gender: 'l', code: 'HK', year: 2026, kelas: 'HKA', status: 'cuti', reason: 'Sakit, istirahat satu semester', since: '2026-10-01' })
 
   // Their classes this semester, so a kelas move has classes to move
@@ -324,6 +330,7 @@ async function selfCheck(db: Db) {
   if (broken.length) throw new Error(`Latihan data breaks: ${broken.map((r) => r.name).join('; ')}`)
   const count = async (q: ReturnType<typeof sql>) => Number(([...(await db.execute(q))][0] as { n: unknown }).n)
   const needs: [string, ReturnType<typeof sql>, number][] = [
+    ['Non-reguler kelas with its students (NR- name, Gelombang masuk filter)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null join cohorts c on c.id = m.cohort_id where p.intake_wave = 'non_reguler' and c.intake_wave = 'non_reguler'`, 3],
     ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where cp.status = 'in_house' and not exists (select 1 from magang g where g.student_profile_id = p.id)`, 8],
     ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount = s.total_fee`, 2],
     ['Training, belum lunas', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount < s.total_fee`, 1],
