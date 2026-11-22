@@ -6,7 +6,8 @@ import type { z } from '@hono/zod-openapi'
 import { AppError } from './errors.ts'
 import { XLSX_MIME } from './openapi.ts'
 
-export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string }
+// optional: a file without the column still imports, every cell read as blank (a column added after files were made)
+export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string; optional?: boolean }
 export type SheetRow = { row: number; values: Record<string, string> }
 // Row 0 means the whole file, row 1 is the header row
 export type ImportError = { row: number; column?: string; message: string }
@@ -143,7 +144,7 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
     if (headerCells.has(key)) twice.add(key)
     else headerCells.set(key, col)
   })
-  const missing = columns.filter((c) => !headerCells.has(norm(c.header)))
+  const missing = columns.filter((c) => !c.optional && !headerCells.has(norm(c.header)))
   if (missing.length) throw importFailed(missing.map((c) => ({ row: 1, message: `Kolom "${c.header}" tidak ada. Unduh template terbaru dari halaman impor ini (Unduh template), lalu salin datanya ke sana.` })))
   // Two columns with one header: which one staff meant can't be known
   const repeated = columns.filter((c) => twice.has(norm(c.header)))
@@ -157,7 +158,9 @@ export async function readSheet(file: File, columns: readonly Column[]): Promise
     if (r === 1) return
     if (++seen > MAX_SHEET_ROWS) throw tooManyRows()
     const values = Object.fromEntries(columns.map((c) => {
-      const read = cellText(row.getCell(headerCells.get(norm(c.header))!), c)
+      const col = headerCells.get(norm(c.header))
+      if (col === undefined) return [c.key, '']
+      const read = cellText(row.getCell(col), c)
       if (typeof read === 'string') return [c.key, read]
       unreadable.push({ row: r, column: c.header, message: read.error })
       return [c.key, '']

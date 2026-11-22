@@ -764,7 +764,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'name', header: 'Nama', example: 'Ayu Lestari' },
   { key: 'gender', header: 'Gender', example: 'Perempuan', options: Object.values(GENDER_LABELS) },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
-  { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler). Harus sama dengan gelombang masuk kelasnya.' },
+  { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler). Harus sama dengan gelombang masuk kelasnya.', optional: true },
   { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Wajib. Nomor angkatan, contoh 26.' },
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', note: 'Kode jurusan seperti di halaman Jurusan, contoh FBS.' },
@@ -963,6 +963,9 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     await db.transaction(async (tx) => {
       // The dosen were looked up before this transaction: one switched off since then must not get a student
       for (const id of [...new Set(targets.flatMap((t) => (t.placement ? [t.placement.supervisorId] : [])))].sort()) await assertLecturer(tx, id)
+      // The kelas were matched by name before this transaction; one whose gelombang changed since (it was empty) no longer fits
+      const kelas = await lockKelas(tx, targets.map((t) => t.cohortId))
+      for (const t of targets) if (t.cohortId && !(kelas.get(t.cohortId) && matchesCohort(kelas.get(t.cohortId)!, t))) throw cohortMismatch()
       // Mulai is the row's Mulai magang, or Sejak for Training; unknown when the sheet has neither
       for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH, fromImport: true }, actor)
       await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)

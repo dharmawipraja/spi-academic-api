@@ -167,7 +167,7 @@ export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
   { key: 'level', header: 'Program', example: 'D2' },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
-  { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler).' },
+  { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler).', optional: true },
   { key: 'label', header: 'Kelas', example: 'A', text: true },
   { key: 'currentSemester', header: 'Semester sekarang', example: '1' },
 ]

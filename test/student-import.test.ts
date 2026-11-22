@@ -4,8 +4,9 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { latestMagang } from '../src/modules/magang/schema.ts'
 import { currentPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf, readXlsx, sheetFile, upload } from './helpers.ts'
-import { fakeKasir } from './fake-kasir.ts'
+import { fakeKasir, fakeKasirClient } from './fake-kasir.ts'
 import { checkData } from '../src/db/invariants.ts'
 
 const app = createApp()
@@ -453,4 +454,34 @@ test('Gelombang masuk picks the kelas of that gelombang', async () => {
   const items = (await (await call(app, 'GET', '/api/students?sort=nim', { cookie: await cookieFor(app) })).json()).items
   expect(items.map((s: { intakeWave: string; cohort: { name: string } }) => [s.intakeWave, s.cohort.name])).toEqual([['non_reguler', 'FBS D1 2026 NR-A'], ['reguler', 'FBS D1 2026 A']])
   expect(nr.id).toBeTruthy()
+})
+
+// Final review I1: files made from the template before Gelombang masuk existed (the usability kit's) still import
+test('a file without the Gelombang masuk column imports as Reguler', async () => {
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  const old = header.filter((h) => h !== 'Gelombang masuk')
+  const row = filled([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'A']])[0]
+  const res = await upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([old, row]) })
+  expect(await res.json()).toMatchObject({ imported: 1 })
+  expect((await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()).items[0]).toMatchObject({ intakeWave: 'reguler', cohort: { id: kelas.id } })
+})
+
+// Final review I2: the kelas is read before the transaction (kasir is asked in between); a gelombang change meanwhile
+// must not let a Reguler student into what is now NR-A
+test('a kelas switched to Non-reguler during the import is checked again', async () => {
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('99XX0001', 1000, 1000)]
+  const all = fakeKasirClient.all
+  fakeKasirClient.all = async () => {
+    await db.update(cohorts).set({ intakeWave: 'non_reguler' }).where(eq(cohorts.id, kelas.id))
+    return all.call(fakeKasirClient)
+  }
+  try {
+    const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'A']])
+    expect(res.status).not.toBe(200)
+  } finally {
+    fakeKasirClient.all = all
+  }
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })

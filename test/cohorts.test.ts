@@ -124,3 +124,10 @@ test('the kelas import reads Gelombang masuk', async () => {
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file: ok })).json()).toEqual({ imported: 2 })
   expect((await db.select().from(cohorts)).map((c) => c.intakeWave).sort()).toEqual(['non_reguler', 'reguler'])
 })
+
+test('a kelas file without the Gelombang masuk column imports as Reguler', async () => {
+  const cookie = await cookieFor(app)
+  const file = await sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang'], ['FBS', 'D2', 2026, 'A', 1]])
+  expect(await (await upload(app, '/api/cohorts/import', { cookie, file })).json()).toEqual({ imported: 1 })
+  expect((await db.select().from(cohorts))[0].intakeWave).toBe('reguler')
+})
