@@ -372,7 +372,8 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
     const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
     const slots = await tx.select().from(offeringSlots).where(eq(offeringSlots.offeringId, m.offeringId))
     const expected = t.startsOn && t.endsOn ? expectedMeetings(slots, t.startsOn, t.endsOn) : []
-    const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId))
+    // The order syncMeetings pairs in, so both agree on which meeting a week belongs to when two share an original date
+    const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId)).orderBy(asc(classMeetings.originalDate), asc(classMeetings.originalStartsAt), asc(classMeetings.id))
     const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
     if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau hapus pertemuan ini.')
     if (e.originalDate > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()

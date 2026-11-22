@@ -170,13 +170,15 @@ async function filled() {
 }
 
 test('a meeting with absensi can\'t be cancelled, deleted, or moved or reset to a date after today', async () => {
-  const { staf, m, sari } = await filled()
+  const { staf, o, m, sari } = await filled()
   const body = (date: string) => ({ date, startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [sari.id] })
   expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie: staf, json: { reason: 'Nyepi' } }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
   expect(await code(await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-11-26') }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
   // To another past date or today is fine, and the absensi stays with it
   expect((await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-10-08') })).status).toBe(200)
   expect((await (await read(staf, m.id)).json()).students.find((r: Row) => r.name === 'Ayu').status).toBe('hadir')
+  // Its week is 2026-12-07 now: that week's own meeting goes, so the reset pairs this one (not a coin toss between twins)
+  await db.delete(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.originalDate, '2026-12-07')))
   await db.update(classMeetings).set({ needsCheck: true, originalDate: '2026-12-07' }).where(eq(classMeetings.id, m.id))
   expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
   expect(await code(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
