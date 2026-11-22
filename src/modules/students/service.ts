@@ -429,7 +429,8 @@ export async function createStudent(rest: StudentInput, actor: Actor): Promise<S
     ...rest,
     nim: rest.nim.trim().toUpperCase(),
     nik: rest.nik ?? null,
-    intakeWave: rest.intakeWave ?? 'reguler',
+    // Left out, it is the kelas's own gelombang, so a caller that only picks the kelas can't mismatch it
+    intakeWave: rest.intakeWave ?? (rest.cohortId ? (await db.select({ w: cohorts.intakeWave }).from(cohorts).where(eq(cohorts.id, rest.cohortId)))[0]?.w : undefined) ?? 'reguler',
     cameFromLevel: rest.cameFromLevel ?? null,
     status,
     statusSince: rest.statusSince ?? witaDate(new Date()),

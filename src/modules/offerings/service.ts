@@ -107,7 +107,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     .from(cohorts)
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(inArray(cohorts.id, ids))
-    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.level), asc(cohorts.label))
+    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.level), asc(cohorts.intakeWave), asc(cohorts.label))
   const pkgRows = await db
     .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, courseId: curriculumPackageCourses.courseId })
     .from(curriculumPackages)
@@ -334,7 +334,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .where(where)
-    .orderBy(asc(jurusan.code), asc(cohorts.level), desc(cohorts.intakeYear), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
+    .orderBy(asc(jurusan.code), asc(cohorts.level), desc(cohorts.intakeYear), asc(cohorts.intakeWave), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
   const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)

@@ -111,11 +111,11 @@ export async function makeCohort(opts: { jurusan?: string; level?: Level; intake
 
 // The kelas of that jurusan, program and tahun masuk with this label, made when missing: a student needs one to be added.
 // An unknown jurusan gets a made-up id, so the API's own 404 for the jurusan still answers first.
-export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear: number }, label = 'A'): Promise<string> {
+export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear: number; intakeWave?: IntakeWave }, label = 'A'): Promise<string> {
   if (!(await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, s.jurusanId))).length) return randomUUID()
-  const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.level, s.level), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.label, label))
+  const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.level, s.level), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.intakeWave, s.intakeWave ?? 'reguler'), eq(cohorts.label, label))
   const [found] = await db.select({ id: cohorts.id }).from(cohorts).where(where)
-  return found?.id ?? (await db.insert(cohorts).values({ ...s, label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id
+  return found?.id ?? (await db.insert(cohorts).values({ jurusanId: s.jurusanId, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id
 }
 
 // A Lanjut program body, with the new program's Angkatan, which the API requires

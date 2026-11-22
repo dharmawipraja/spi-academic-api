@@ -350,3 +350,16 @@ test('the plan counts kurikulum courses a generated kelas still lacks, by course
   await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: k999.id, semester: 1 })
   expect((await plan()).missingCourses).toBe(1)
 })
+
+test('Reguler kelas come before Non-reguler ones of the same year, in the plan and on the class list', async () => {
+  const { cohort, term, cookie } = await setup()
+  const nr = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, intakeWave: 'non_reguler', label: 'A', currentSemester: 1 })
+  const b = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'B', currentSemester: 1 })
+  await makeStudent({ cohortId: nr.id, nim: '26FBS2101', intakeWave: 'non_reguler' })
+  await makeStudent({ cohortId: b.id, nim: '26FBS2102' })
+  const plan = await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()
+  expect(plan.items.map((i: { cohort: { name: string } }) => i.cohort.name)).toEqual(['FBS D2 2026 A', 'FBS D2 2026 B', 'FBS D2 2026 NR-A'])
+  await gen(cookie, term.id, [cohort, b, nr].map((c) => ({ cohortId: c.id, semester: 1 })))
+  const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&pageSize=100`, { cookie })).json()
+  expect([...new Set(list.items.map((o: { cohort: { name: string } }) => o.cohort.name))]).toEqual(['FBS D2 2026 A', 'FBS D2 2026 B', 'FBS D2 2026 NR-A'])
+})

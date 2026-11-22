@@ -131,3 +131,11 @@ test('a kelas file without the Gelombang masuk column imports as Reguler', async
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file })).json()).toEqual({ imported: 1 })
   expect((await db.select().from(cohorts))[0].intakeWave).toBe('reguler')
 })
+
+test('an empty kelas cannot become Non-reguler when that NR kelas already exists', async () => {
+  const cookie = await cookieFor(app)
+  const { id } = await makeCohort({ label: 'A' })
+  await makeCohort({ label: 'A', intakeWave: 'non_reguler' })
+  const res = await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { intakeWave: 'non_reguler' } })
+  expect([res.status, (await res.json()).error.code]).toEqual([409, 'COHORT_EXISTS'])
+})

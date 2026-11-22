@@ -630,3 +630,19 @@ test('a student only joins a kelas of the same gelombang', async () => {
   const log = (await (await call(app, 'GET', `/api/audit-logs?action=student.updated&entityId=${s.id}`, { cookie: await cookieFor(app, 'admin_sistem') })).json()).items[0]
   expect(log).toMatchObject({ before: { intakeWave: 'non_reguler' }, after: { intakeWave: 'reguler' } })
 })
+
+test('a new student sent without a gelombang takes the one of their kelas', async () => {
+  const cookie = await cookieFor(app)
+  const nr = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A', intakeWave: 'non_reguler' })
+  const res = await post(cookie, { level: 'd2', cohortId: nr.id })
+  expect(res.status).toBe(201)
+  expect(await res.json()).toMatchObject({ intakeWave: 'non_reguler', cohort: { id: nr.id } })
+})
+
+test('the test helper finds or makes the kelas of the asked gelombang', async () => {
+  const s = { jurusanId: await jurusanId('FBS'), level: 'd2' as const, intakeYear: 2026 }
+  const reg = await kelasFor(s)
+  const nr = await kelasFor({ ...s, intakeWave: 'non_reguler' })
+  expect(nr).not.toBe(reg)
+  expect(await kelasFor({ ...s, intakeWave: 'non_reguler' })).toBe(nr)
+})
