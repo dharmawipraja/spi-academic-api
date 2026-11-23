@@ -18,6 +18,9 @@ export default async function setup(project: TestProject) {
     const owner = drizzle(sql)
     await migrate(owner, { migrationsFolder: './drizzle' })
     await setupAppRole(owner, appUrl)
+    // JIT compiling the big list queries can take seconds each once autoanalyze has seen earlier files' rows,
+    // which timed out test/student-list.test.ts in CI. Tables here hold a handful of rows, so it never pays.
+    await sql`alter database ${sql(new URL(ownerUrl).pathname.slice(1))} set jit = off`
   } finally {
     await sql.end()
   }
