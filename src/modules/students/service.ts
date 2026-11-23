@@ -968,8 +968,13 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       const kelas = await lockKelas(tx, targets.map((t) => t.cohortId))
       for (const t of targets) if (t.cohortId && !(kelas.get(t.cohortId) && matchesCohort(kelas.get(t.cohortId)!, t))) throw cohortMismatch()
       // Mulai is the row's Mulai magang, or Sejak for Training; unknown when the sheet has neither
-      for (const t of targets) await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH, fromImport: true }, actor)
-      await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', after: { count: targets.length }, ip: actor.ip }, tx)
+      // One row per student, so each one's Riwayat perubahan names who imported it; kasir's figures are left out, as on create
+      for (const t of targets) {
+        const { id, classesJoined } = await insertStudent(tx, { ...t, passwordHash: UNUSABLE_PASSWORD_HASH, fromImport: true }, actor)
+        // The row already names the Tempat magang and Dosen pembimbing as the sheet typed them
+        const { totalFee: _, paidAmount: __, placement: ___, ...fields } = t
+        await recordAudit({ actorId: actor.id, action: 'student.imported', entityType: 'student', entityId: id, after: { ...fields, ...(classesJoined && { classesJoined }) }, ip: actor.ip }, tx)
+      }
     })
   } catch (err) {
     throw mapPgError(err)

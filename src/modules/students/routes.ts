@@ -13,6 +13,7 @@ import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusRes
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
+import { StudentChangePage, studentChanges } from './changes.ts'
 import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { fixStudentPeriod } from './periods.ts'
@@ -165,6 +166,21 @@ const historyRoute = createRoute({
   },
 })
 
+// Riwayat perubahan: who changed what on the student, newest first (the box asks for the last 3)
+const changesRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/{id}/changes',
+  request: { params: IdParam, query: PaginationQuery },
+  responses: {
+    200: { content: json(StudentChangePage), description: 'Perubahan pada semua program mahasiswa dan wisudanya, terbaru lebih dulu, dan siapa yang menambahkannya' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const getRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -282,6 +298,7 @@ export const studentRoutes = createRouter()
   }))
   // After the fixed paths (export, import-template) so {id} never swallows them
   .openapi(historyRoute, async (c) => c.json(await studentHistory(c.req.valid('param').id), 200))
+  .openapi(changesRoute, async (c) => c.json(await studentChanges(c.req.valid('param').id, c.req.valid('query')), 200))
   .openapi(getRoute, async (c) => c.json(await getStudent(c.req.valid('param').id), 200))
 
 export const studentMeRoutes = createRouter()
