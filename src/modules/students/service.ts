@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gt, inArray, isNull, max, ne, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { hasLaterEntry } from './filter.ts'
 import { z } from '@hono/zod-openapi'
@@ -12,9 +12,10 @@ import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
-import { formatTanggal, witaDate } from '../../lib/time.ts'
+import { formatTanggal, formatWaktu, witaDate } from '../../lib/time.ts'
 import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS } from '../../types.ts'
 import type { Actor, IntakeWave, Level } from '../../types.ts'
+import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
@@ -64,6 +65,9 @@ export const StudentSummary = z.object({
   // Sisa bayar: totalFee - paidAmount, computed by the database
   outstandingBalance: z.number().int().nullable(),
   balanceUpdatedAt: z.string().nullable(),
+  // The newest change to any of the student's programs, on one student's own answers (not the list). An edit form keeps
+  // the one it opened with and sends it back, so a save over someone else's newer change is refused (STUDENT_CHANGED).
+  version: z.string().optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
   kasirSyncedAt: z.string().nullable(),
   email: z.string().nullable(),
@@ -315,8 +319,14 @@ export async function getStudent(id: string): Promise<StudentSummary> {
 
 async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
-  return row && view(row)
+  if (!row) return undefined
+  const [{ newest }] = await tx.select({ newest: max(auditLogs.id) }).from(auditLogs).where(and(eq(auditLogs.entityType, 'student'), sameStudent(id)))
+  return { ...view(row), version: String(newest ?? 0) }
 }
+
+// Audit rows about any program entry of the student that `profileId` belongs to
+const sameStudent = (profileId: string) =>
+  sql`${auditLogs.entityId} in (select p.id::text from student_profiles p where p.student_id = (select q.student_id from student_profiles q where q.id = ${profileId}))`
 
 type StudentFields = {
   nim: string
@@ -606,7 +616,39 @@ const STUDENT_KEYS = ['nim', 'nik', 'gender'] as const
 // Kept on the status periods
 const PERIOD_KEYS = ['status', 'statusSince', 'statusReason'] as const
 
-export async function updateStudent(id: string, patch: Partial<StudentFields>, actor: Actor): Promise<StudentSummary> {
+// Data diri is the student's on every program; any other field is the entry's own
+const SHARED_KEYS: readonly string[] = [...USER_KEYS, ...STUDENT_KEYS]
+
+/**
+ * Refuses a save over a newer change someone else made to a field it changes: the cards send only what staff changed
+ * from what they saw, so a colleague's change to another field is safe, and only the same field would be lost. Runs
+ * under the update's row locks, which the other student writes take too, so no such change can commit after it.
+ */
+async function assertNotChanged(tx: DbOrTx, id: string, keys: readonly string[], version: string, actor: Actor) {
+  const touches = (fields: readonly string[]) => sql`${auditLogs.after} ?| array[${sql.join(fields.map((f) => sql`${f}`), sql`, `)}]::text[]`
+  const shared = keys.filter((k) => SHARED_KEYS.includes(k))
+  // Perbaiki riwayat status (and a Perbaiki of the first magang place, which moves the Training day) writes the period's
+  // own names: its day as startedOn, a Cuti or Keluar reason as reason
+  const own = keys.filter((k) => !SHARED_KEYS.includes(k)).flatMap((k) => (k === 'statusSince' ? [k, 'startedOn'] : k === 'statusReason' ? [k, 'reason'] : [k]))
+  const [newer] = await tx
+    .select({ at: auditLogs.createdAt, by: users.name })
+    .from(auditLogs)
+    .leftJoin(users, eq(users.id, auditLogs.actorId))
+    .where(and(
+      eq(auditLogs.entityType, 'student'),
+      gt(auditLogs.id, Number(version)),
+      // My own changes since don't count; a step no one did by hand (no actor) is someone else's
+      actor.id ? or(isNull(auditLogs.actorId), ne(auditLogs.actorId, actor.id)) : undefined,
+      or(own.length ? and(eq(auditLogs.entityId, id), touches(own)) : undefined, shared.length ? and(sameStudent(id), touches(shared)) : undefined),
+    ))
+    .orderBy(desc(auditLogs.id))
+    .limit(1)
+  if (newer) {
+    throw new AppError(409, 'STUDENT_CHANGED', `${newer.by ?? 'Orang lain'} sudah mengubah data ini (${formatWaktu(newer.at)}) setelah Anda mulai mengubahnya. Batalkan, lalu ulangi perubahan Anda pada data terbaru.`)
+  }
+}
+
+export async function updateStudent(id: string, { version, ...patch }: Partial<StudentFields> & { version?: string }, actor: Actor): Promise<StudentSummary> {
   const wanted: Partial<StudentFields> = {
     ...patch,
     nim: patch.nim?.trim().toUpperCase(),
@@ -657,6 +699,7 @@ export async function updateStudent(id: string, patch: Partial<StudentFields>, a
       if (status !== current.status) wanted.statusSince ??= witaDate(new Date())
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
+      if (version !== undefined) await assertNotChanged(tx, id, keys, version, actor)
       // Again under the row lock: a sync may have matched the student since the check above, and none can until this commits.
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
       if (keys.includes('nim')) assertNimMovable(student.paidAmount)

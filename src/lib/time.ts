@@ -17,3 +17,8 @@ const TANGGAL = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeri
 
 /** A `YYYY-MM-DD` day as staff read it in a message: "3 Mar 2026". */
 export const formatTanggal = (date: string): string => TANGGAL.format(new Date(`${date}T00:00:00Z`))
+
+const WAKTU = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+/** An instant as staff read it in a message, in WITA: "23 Nov 2026, 14.05". */
+export const formatWaktu = (d: Date): string => WAKTU.format(d)
