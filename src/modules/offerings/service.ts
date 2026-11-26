@@ -10,7 +10,6 @@ import { LEVEL_SEMESTERS } from '../../types.ts'
 import type { Actor, Level, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
@@ -122,7 +121,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
       const proposedSemester = stored ?? (before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester)
       const pkg = pkgCourseIds.get(pkgKey(r.jurusanId, r.level, proposedSemester)) ?? []
       return {
-        cohort: { id: r.id, name: cohortName({ ...r, jurusanCode: r.jurusanCode }) },
+        cohort: { id: r.id, name: r.label },
         level: r.level,
         activeStudents: students.get(r.id) ?? 0,
         trainingStudents: training.get(r.id) ?? 0,
@@ -166,7 +165,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     const items: GenerateClassesResult['items'] = []
     for (const { cohortId, semester } of input.cohorts) {
       const c = byId.get(cohortId)!
-      const result = { cohort: { id: c.id, name: cohortName(c) }, semester, offeringsCreated: 0, enrollmentsCreated: 0 }
+      const result = { cohort: { id: c.id, name: c.label }, semester, offeringsCreated: 0, enrollmentsCreated: 0 }
       const skip = (skipped: string) => items.push({ ...result, skipped })
 
       if (semester > LEVEL_SEMESTERS[c.level as Level]) { skip('Semester melebihi jumlah semester program'); continue }
@@ -351,7 +350,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     id: r.id,
     term: { id: r.term.id, name: termView(r.term).name },
     semester: r.semester,
-    cohort: { id: r.cohortId, name: cohortName(r) },
+    cohort: { id: r.cohortId, name: r.label },
     course: { id: r.courseId, code: r.code, name: r.courseName, sks: r.sks },
     lecturers: lecturers.filter((l) => l.offeringId === r.id).map((l) => ({ id: l.id, name: l.name })),
     slots: slots.filter((x) => x.offeringId === r.id).map((x) => ({ day: x.day, startsAt: hhmm(x.startsAt), endsAt: hhmm(x.endsAt), room: x.room, roomId: x.roomId })),
@@ -375,7 +374,7 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   const offering = await loadOffering(tx, id)
   if (!offering) return undefined
   const enrolled = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
@@ -383,14 +382,13 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
     .innerJoin(users, eq(users.id, students.userId))
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
-    .leftJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(and(eq(enrollments.offeringId, id), heldRow))
     .orderBy(asc(students.nim))
   return {
     ...offering,
     students: enrolled.map((s) => ({
       enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status, left: s.left === 'status',
-      cohortName: s.label === null ? null : cohortName({ jurusanCode: s.jurusanCode!, level: s.level!, intakeYear: s.intakeYear!, intakeWave: s.intakeWave!, label: s.label }),
+      cohortName: s.label,
     })),
   }
 }

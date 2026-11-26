@@ -11,7 +11,6 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_WORDS, WISUDA_WORD_LABELS, rupiah, tuitionLunas, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
@@ -124,8 +123,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'magang', magangStateSql as SQL<string>),
     // Tempat magang: the latest magang's current place, as the filter reads it
     namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids))),
-    namedFacet(f, 'kelas', openKelas, async (ids) => (await db.select({ id: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
-      .from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.id, ids))).map((c) => ({ id: c.id, name: cohortName(c) }))),
+    namedFacet(f, 'kelas', openKelas, (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids))),
     facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])

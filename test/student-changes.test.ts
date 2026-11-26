@@ -29,7 +29,7 @@ test('edits by two staff come back newest first, with who, the program and the f
   expect(page.items.map((i: { action: string; by: string; level: string }) => [i.action, i.by, i.level])).toEqual([['student.updated', 'Andi', 'd1'], ['student.updated', 'Rina', 'd1']])
   // A kelas is named, not given as its id
   expect(page.items[0].changes).toEqual(expect.arrayContaining([
-    { field: 'cohortId', from: 'FBS D1 2026 A', to: 'FBS D1 2026 B' },
+    { field: 'cohortId', from: 'FBS1-26A', to: 'FBS1-26B' },
     { field: 'name', from: 'Ayu', to: 'Ayu Lestari' },
   ]))
   expect(page.items[1].changes).toEqual([{ field: 'phone', from: '081234567890', to: '081111111111' }])

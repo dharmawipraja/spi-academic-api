@@ -44,7 +44,7 @@ test('staff can add a retake student from another kelas, once', async () => {
   const { m1, sB, cookie } = await setup()
   const res = await enroll(cookie, m1, sB.profileId)
   expect(res.status).toBe(201)
-  expect((await res.json()).students).toContainEqual(expect.objectContaining({ nim: '25FBS2001', cohortName: 'FBS D2 2025 A' }))
+  expect((await res.json()).students).toContainEqual(expect.objectContaining({ nim: '25FBS2001', cohortName: 'FBS2-25A' }))
   const again = await enroll(cookie, m1, sB.profileId)
   expect(again.status).toBe(409)
   expect((await again.json()).error).toEqual({ code: 'ALREADY_ENROLLED', message: 'Mahasiswa sudah terdaftar di mata kuliah ini' })
@@ -101,8 +101,8 @@ test('a student sees their own KRS for the active term only', async () => {
   expect(await res.json()).toEqual({
     term: { id: term.id, name: 'Ganjil 2027/2028' },
     items: [
-      { offeringId: expect.any(String), course: { code: 'MK101', name: 'Mata Kuliah MK101', sks: 3 }, cohortName: 'FBS D2 2026 A', lecturers: ['Bu Sari'], slots: [{ ...slot, room: null }] },
-      { offeringId: expect.any(String), course: { code: 'MK102', name: 'Mata Kuliah MK102', sks: 2 }, cohortName: 'FBS D2 2026 A', lecturers: [], slots: [] },
+      { offeringId: expect.any(String), course: { code: 'MK101', name: 'Mata Kuliah MK101', sks: 3 }, cohortName: 'FBS2-26A', lecturers: ['Bu Sari'], slots: [{ ...slot, room: null }] },
+      { offeringId: expect.any(String), course: { code: 'MK102', name: 'Mata Kuliah MK102', sks: 2 }, cohortName: 'FBS2-26A', lecturers: [], slots: [] },
     ],
     totalSks: 5,
   })
@@ -160,7 +160,7 @@ test('someone in a second program sees only that program in the KRS', async () =
   await makeStudent({ cohortId: hk.id, nim: '26FBS2001', userId: sA.userId })
   await gen(cookie, term.id, hk.id)
   const krs = await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, sA) })).json()
-  expect(krs.items.map((i: { cohortName: string }) => i.cohortName)).toEqual(['HK D2 2025 A', 'HK D2 2025 A'])
+  expect(krs.items.map((i: { cohortName: string }) => i.cohortName)).toEqual(['HK2-25A', 'HK2-25A'])
   expect(krs.totalSks).toBe(5)
 })
 

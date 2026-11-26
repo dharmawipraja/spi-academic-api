@@ -34,8 +34,8 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
   const body = (await off.json()).error
   expect(body).toMatchObject({
     code: 'STILL_TEACHING',
-    message: 'Minta Staf Akademik mengganti dosen pengampu 1 mata kuliah ini dulu: MK101 Mata Kuliah MK101 (FBS D2 2026 A).',
-    details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2026 A)'] },
+    message: 'Minta Staf Akademik mengganti dosen pengampu 1 mata kuliah ini dulu: MK101 Mata Kuliah MK101 (FBS2-26A).',
+    details: { classes: ['MK101 Mata Kuliah MK101 (FBS2-26A)'] },
   })
   expect(await code(await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }))).toEqual([409, 'STILL_TEACHING'])
   // Replaced on the class: now it goes through
@@ -53,8 +53,8 @@ test('Staf Akademik switching off a dosen who still teaches is told to replace t
   expect(off.status).toBe(409)
   expect((await off.json()).error).toMatchObject({
     code: 'STILL_TEACHING',
-    message: 'Ganti dulu dosen pengampu 1 mata kuliah ini: MK101 Mata Kuliah MK101 (FBS D2 2026 A).',
-    details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2026 A)'] },
+    message: 'Ganti dulu dosen pengampu 1 mata kuliah ini: MK101 Mata Kuliah MK101 (FBS2-26A).',
+    details: { classes: ['MK101 Mata Kuliah MK101 (FBS2-26A)'] },
   })
   const admin = await cookieFor(app, 'admin_sistem')
   expect((await (await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie: admin, json: { isActive: false } })).json()).error.message).toMatch(/^Minta Staf Akademik/)

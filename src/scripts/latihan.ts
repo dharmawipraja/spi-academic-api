@@ -17,6 +17,7 @@ import { env } from '../env.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../lib/passwords.ts'
 import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
+import { kelasCode } from '../modules/cohorts/service.ts'
 import { syncMeetings } from '../modules/offerings/meetings.ts'
 import { applyAction } from '../modules/graduation/actions.ts'
 import { closeRound } from '../modules/graduation/attendance.ts'
@@ -131,14 +132,14 @@ async function seedScenario(db: Db) {
     await db.insert(curriculumPackageCourses).values(mk.map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
   const kelas = Object.fromEntries(await Promise.all(([['FBS', 'A'], ['FBS', 'B'], ['FBP', 'A'], ['HK', 'A']] as const).map(async ([code, label]) =>
-    [`${code}${label}`, (await db.insert(cohorts).values({ jurusanId: j[code], level: 'd1', intakeYear: 2026, label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id])))
+    [`${code}${label}`, (await db.insert(cohorts).values({ jurusanId: j[code], level: 'd1', intakeYear: 2026, label: kelasCode({ jurusanCode: code, level: 'd1', intakeYear: 2026, intakeWave: 'reguler', letter: label }), currentSemester: 1 }).returning({ id: cohorts.id }))[0].id])))
 
   // Every student sits in a kelas: those of other years in kelas A of their year, which has no classes this semester.
   // Tugas 12 needs a D2 kelas for Gede's Lanjut program.
   const lama = new Map<string, string>()
   const kelasLama = async (code: string, year: number, level: 'd1' | 'd2' = 'd1') => {
     const key = `${code} ${level} ${year}`
-    if (!lama.has(key)) lama.set(key, (await db.insert(cohorts).values({ jurusanId: j[code], level, intakeYear: year, label: 'A', currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id }))[0].id)
+    if (!lama.has(key)) lama.set(key, (await db.insert(cohorts).values({ jurusanId: j[code], level, intakeYear: year, label: kelasCode({ jurusanCode: code, level, intakeYear: year, intakeWave: 'reguler', letter: 'A' }), currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id }))[0].id)
     return lama.get(key)!
   }
   await kelasLama('FBS', 2026, 'd2')
@@ -188,7 +189,7 @@ async function seedScenario(db: Db) {
   for (const [nim, name, gender, k] of inHouse) inHouseIds.push([await student({ nim, name, gender, code: nim.slice(2, -4), year: 2026, kelas: k, paid: nim.endsWith('5') ? 12_000_000 : 20_000_000 }), k])
   // Gelombang masuk: last year's Non-reguler intake (joined in Genap 2025/2026), now in its semester 2 with no classes here.
   // HK has no semester 2 kurikulum, so Siapkan Genap gives it none and Tugas 13's counts stay as written
-  const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, level: 'd1', intakeYear: 2025, intakeWave: 'non_reguler', label: 'A', currentSemester: 2 }).returning({ id: cohorts.id })
+  const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, level: 'd1', intakeYear: 2025, intakeWave: 'non_reguler', label: 'HK1-25NA', currentSemester: 2 }).returning({ id: cohorts.id })
   for (const [nim, name, gender] of [['25HK1101', 'Ni Kadek Ayu Lestari', 'p'], ['25HK1102', 'I Gede Arya Wiguna', 'l'], ['25HK1103', 'Putu Eka Pradnyani', 'p']] as const) {
     await student({ nim, name, gender, code: 'HK', year: 2025, kelasId: nrKelas.id, wave: 'non_reguler', since: '2026-03-02' })
   }
@@ -330,7 +331,7 @@ async function selfCheck(db: Db) {
   if (broken.length) throw new Error(`Latihan data breaks: ${broken.map((r) => r.name).join('; ')}`)
   const count = async (q: ReturnType<typeof sql>) => Number(([...(await db.execute(q))][0] as { n: unknown }).n)
   const needs: [string, ReturnType<typeof sql>, number][] = [
-    ['Non-reguler kelas with its students (NR- name, Gelombang masuk filter)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null join cohorts c on c.id = m.cohort_id where p.intake_wave = 'non_reguler' and c.intake_wave = 'non_reguler'`, 3],
+    ['Non-reguler kelas with its students (Gelombang masuk filter)', sql`select count(*) as n from student_profiles p join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null join cohorts c on c.id = m.cohort_id where p.intake_wave = 'non_reguler' and c.intake_wave = 'non_reguler'`, 3],
     ['In house in a kelas, no placement (mulai magang, Cuti/Keluar, pindah kelas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join cohort_memberships m on m.student_profile_id = p.id and m.ended_at is null where cp.status = 'in_house' and not exists (select 1 from magang g where g.student_profile_id = p.id)`, 8],
     ['Training, biaya kuliah lunas (unggah laporan)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount = s.total_fee`, 2],
     ['Training, belum lunas', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'training' and s.paid_amount < s.total_fee`, 1],

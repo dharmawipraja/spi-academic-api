@@ -3,6 +3,7 @@ import type { DbOrTx } from '../db/client.ts'
 import { newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
 import { cohorts } from '../modules/cohorts/schema.ts'
+import { kelasCode } from '../modules/cohorts/service.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
@@ -114,16 +115,18 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
 const KELAS_LABELS = ['A', 'B', 'C']
 const DEMO_YEARS = [2022, 2023, 2024, 2025, 2026]
 
-// Kelas A, B and C of one jurusan, program and tahun masuk, oldest label first. Made only when missing, so a re-seed (or a
+// Kelas A, B and C (as codes such as FBS2-26A) of one jurusan, program and tahun masuk, oldest label first. Made only when missing, so a re-seed (or a
 // real kelas of the same name) keeps them. The reset leaves them too, like the jurusan: they carry no demo mark, and
 // staff may have put classes in them.
 async function demoKelas(tx: DbOrTx, jurusanId: string, level: Level, intakeYear: number, now: number): Promise<string[]> {
   // The semester the kelas is in now, counted from September of its tahun masuk, within the program's length
   const monthsIn = Math.floor((now - Date.UTC(intakeYear, 8, 1)) / (30.44 * 86_400_000))
   const currentSemester = Math.min(Math.max(Math.floor(monthsIn / 6) + 1, 1), PROGRAM_MONTHS[level] / 6)
-  await tx.insert(cohorts).values(KELAS_LABELS.map((label) => ({ jurusanId, level, intakeYear, label, currentSemester }))).onConflictDoNothing()
+  const [{ code }] = await tx.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, jurusanId))
+  const labels = KELAS_LABELS.map((letter) => kelasCode({ jurusanCode: code, level, intakeYear, intakeWave: 'reguler', letter }))
+  await tx.insert(cohorts).values(labels.map((label) => ({ jurusanId, level, intakeYear, label, currentSemester }))).onConflictDoNothing()
   const rows = await tx.select({ id: cohorts.id }).from(cohorts)
-    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.level, level), eq(cohorts.intakeYear, intakeYear), inArray(cohorts.label, KELAS_LABELS))).orderBy(cohorts.label)
+    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.level, level), eq(cohorts.intakeYear, intakeYear), inArray(cohorts.label, labels))).orderBy(cohorts.label)
   return rows.map((r) => r.id)
 }
 

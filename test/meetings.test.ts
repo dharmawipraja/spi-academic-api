@@ -196,7 +196,7 @@ test('the Kalender range lists every live mata kuliah meeting in the week, a mov
   expect(second.map((m) => [m.offering.course.code, m.date]).sort()).toEqual([['MK101', '2027-08-09'], ['MK101', '2027-08-12'], ['MK102', '2027-08-09']])
   const first = await week('2027-08-02', '2027-08-08')
   expect(first.map((m) => [m.offering.course.code, m.date, m.originalDate]).sort()).toEqual([['MK101', '2027-08-12', '2027-08-02'], ['MK102', '2027-08-02', '2027-08-02']])
-  expect(first[0].offering.cohort.name).toMatch(/2027/)
+  expect(first[0].offering.cohort.name).toMatch(/-27/)
   expect(first[0].offering.course).toHaveProperty('id')
 })
 
@@ -289,7 +289,7 @@ test('a dosen pengganti on a meeting to come can\'t be switched off until replac
   await patch({ lecturerIds: [andi.id] })
   const admin = await cookieFor(app, 'admin_sistem')
   const off = await call(app, 'PATCH', `/api/users/${andi.id}`, { cookie: admin, json: { isActive: false } })
-  expect((await off.json()).error).toMatchObject({ code: 'STILL_TEACHING', details: { classes: ['MK101 Mata Kuliah MK101 (FBS D2 2027 A)'] } })
+  expect((await off.json()).error).toMatchObject({ code: 'STILL_TEACHING', details: { classes: ['MK101 Mata Kuliah MK101 (FBS2-27A)'] } })
   // While the mata kuliah is cancelled the rule doesn't hold it; Pulihkan then takes him off the meeting
   expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
   expect((await call(app, 'PATCH', `/api/users/${andi.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)

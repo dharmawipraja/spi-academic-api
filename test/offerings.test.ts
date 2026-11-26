@@ -34,7 +34,7 @@ test('the plan proposes the current semester before a cohort has any classes', a
   const { cohort, term, cookie } = await setup()
   const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
   expect((await res.json()).items).toEqual([{
-    cohort: { id: cohort.id, name: 'FBS D2 2026 A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, level: 'd2', activeStudents: 1, trainingStudents: 0,
+    cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, level: 'd2', activeStudents: 1, trainingStudents: 0,
     currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
   }])
 })
@@ -45,7 +45,7 @@ test('generating creates an offering per package course and enrolls only studyin
   const moved = await makeStudent({ cohortId: cohort.id, nim: '26FBS2003' })
   await db.update(cohortMemberships).set({ endedAt: new Date() }).where(eq(cohortMemberships.studentProfileId, moved.profileId))
   const res = await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
-  expect(await res.json()).toEqual({ items: [{ cohort: { id: cohort.id, name: 'FBS D2 2026 A' }, semester: 1, offeringsCreated: 2, enrollmentsCreated: 2, skipped: null }] })
+  expect(await res.json()).toEqual({ items: [{ cohort: { id: cohort.id, name: 'FBS2-26A' }, semester: 1, offeringsCreated: 2, enrollmentsCreated: 2, skipped: null }] })
   const rows = await db.select().from(enrollments)
   expect(rows.map((r) => r.studentProfileId)).toEqual([s1.profileId, s1.profileId])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.generated'))).toHaveLength(1)
@@ -205,7 +205,7 @@ test('lecturers and slots are replaced as a whole and show on the list', async (
   const list = async () => (await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}`, { cookie })).json()).items
   const item = (await list()).find((i: { course: { code: string } }) => i.course.code === 'MK101')
   expect(item).toMatchObject({
-    course: { code: 'MK101' }, cohort: { name: 'FBS D2 2026 A' }, semester: 1, studentCount: 1,
+    course: { code: 'MK101' }, cohort: { name: 'FBS2-26A' }, semester: 1, studentCount: 1,
     term: { name: 'Ganjil 2027/2028' },
     lecturers: [{ name: 'Bu Sari' }, { name: 'Pak Andi' }],
     slots: [{ day: 1, startsAt: '07:30', endsAt: '09:00', room: 'Lab Bar', roomId: lab.id }, { day: 3, startsAt: '13:00', endsAt: '15:00', room: null, roomId: null }],
@@ -250,7 +250,7 @@ test('a lecturer sees only the classes they teach, and never student contact det
   const res = await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: cookieA })
   expect(res.status).toBe(200)
   const body = await res.json()
-  expect(body.students).toEqual([expect.objectContaining({ nim: '26FBS2001', cohortName: 'FBS D2 2026 A', status: 'in_house' })])
+  expect(body.students).toEqual([expect.objectContaining({ nim: '26FBS2001', cohortName: 'FBS2-26A', status: 'in_house' })])
   expect(Object.keys(body.students[0]).sort()).toEqual(['cohortName', 'enrollmentId', 'left', 'name', 'nim', 'status', 'studentProfileId'])
   const asB = await call(app, 'GET', `/api/class-offerings/${o1}`, { cookie: await loginAs(app, b) })
   expect(asB.status).toBe(404)
@@ -358,8 +358,8 @@ test('Reguler kelas come before Non-reguler ones of the same year, in the plan a
   await makeStudent({ cohortId: nr.id, nim: '26FBS2101', intakeWave: 'non_reguler' })
   await makeStudent({ cohortId: b.id, nim: '26FBS2102' })
   const plan = await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()
-  expect(plan.items.map((i: { cohort: { name: string } }) => i.cohort.name)).toEqual(['FBS D2 2026 A', 'FBS D2 2026 B', 'FBS D2 2026 NR-A'])
+  expect(plan.items.map((i: { cohort: { name: string } }) => i.cohort.name)).toEqual(['FBS2-26A', 'FBS2-26B', 'FBS2-26NA'])
   await gen(cookie, term.id, [cohort, b, nr].map((c) => ({ cohortId: c.id, semester: 1 })))
   const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&pageSize=100`, { cookie })).json()
-  expect([...new Set(list.items.map((o: { cohort: { name: string } }) => o.cohort.name))]).toEqual(['FBS D2 2026 A', 'FBS D2 2026 B', 'FBS D2 2026 NR-A'])
+  expect([...new Set(list.items.map((o: { cohort: { name: string } }) => o.cohort.name))]).toEqual(['FBS2-26A', 'FBS2-26B', 'FBS2-26NA'])
 })

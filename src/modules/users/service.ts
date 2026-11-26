@@ -14,7 +14,6 @@ import { revokeUserSessions } from '../auth/sessions.ts'
 import { magang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses } from '../employees/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -156,7 +155,7 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
     .where(and(eq(meetingLecturers.userId, id), gt(classMeetings.date, witaDate(new Date())), isNull(terms.closedAt), isNull(classOfferings.cancelledAt)))
   for (const s of subbing) if (!teaching.some((t) => t.code === s.code && t.label === s.label && t.intakeYear === s.intakeYear && t.intakeWave === s.intakeWave && t.jurusanCode === s.jurusanCode && t.level === s.level)) teaching.push(s)
   if (teaching.length) {
-    const classes = teaching.map((t) => `${t.code} ${t.name} (${cohortName({ jurusanCode: t.jurusanCode, level: t.level, intakeYear: t.intakeYear, intakeWave: t.intakeWave, label: t.label })})`)
+    const classes = teaching.map((t) => `${t.code} ${t.name} (${t.label})`)
     throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} mata kuliah ini dulu: ${classes.join(', ')}.`, { classes })
   }
 }

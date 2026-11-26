@@ -5643,8 +5643,7 @@
                     ]
                   },
                   "label": {
-                    "type": "string",
-                    "pattern": "^[A-Z0-9]{1,3}$"
+                    "type": "string"
                   },
                   "currentSemester": {
                     "type": "integer",
@@ -5714,7 +5713,7 @@
             }
           },
           "409": {
-            "description": "Kelas ini sudah ada",
+            "description": "Kode kelas sudah dipakai kelas lain (COHORT_EXISTS)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5765,8 +5764,7 @@
                 "type": "object",
                 "properties": {
                   "label": {
-                    "type": "string",
-                    "pattern": "^[A-Z0-9]{1,3}$"
+                    "type": "string"
                   },
                   "currentSemester": {
                     "type": "integer",
@@ -5836,7 +5834,7 @@
             }
           },
           "409": {
-            "description": "Kelas ini sudah ada (COHORT_EXISTS), sudah punya mata kuliah (COHORT_HAS_CLASSES) atau sudah punya mahasiswa saat mengubah gelombang masuk (COHORT_HAS_STUDENTS)",
+            "description": "Kode kelas sudah dipakai kelas lain (COHORT_EXISTS), sudah punya mata kuliah (COHORT_HAS_CLASSES) atau sudah punya mahasiswa saat mengubah gelombang masuk (COHORT_HAS_STUDENTS)",
             "content": {
               "application/json": {
                 "schema": {

@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { ProgramCell, WaveCell, YearCell } from '../../lib/fields.ts'
+import { KelasCode, ProgramCell, WaveCell, YearCell } from '../../lib/fields.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
@@ -36,14 +36,17 @@ export const Cohort = z.object({
 export type Cohort = z.infer<typeof Cohort>
 
 const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
-const exists = () => new AppError(409, 'COHORT_EXISTS', 'Kelas ini sudah ada')
+// Codes are unique across every jurusan and year, so the clash may be a kelas outside staff's filtered list
+const TAKEN = 'Kode kelas ini sudah dipakai kelas lain. Cari kodenya di halaman Kelas tanpa filter.'
+const exists = () => new AppError(409, 'COHORT_EXISTS', TAKEN)
 const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau mata kuliah')
 const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
-// A Non-reguler kelas carries NR- before its letter; a Reguler one keeps the plain name (owner, 2026-11-22)
-export const cohortName = (c: { jurusanCode: string; level: Level; intakeYear: number; intakeWave: IntakeWave; label: string }) =>
-  `${c.jurusanCode} ${c.level.toUpperCase()} ${c.intakeYear} ${c.intakeWave === 'non_reguler' ? 'NR-' : ''}${c.label}`
+// The code migration 0009 gave each kelas made before codes were system-wide (FBS D2 2026 NR-A became FBS2-26NA);
+// the demo seed and the tests build theirs the same way. A kelas is named by its code alone (owner, 2026-11-26).
+export const kelasCode = (g: { jurusanCode: string; level: Level; intakeYear: number; intakeWave: IntakeWave; letter: string }) =>
+  `${g.jurusanCode}${g.level.slice(1)}-${String(g.intakeYear).slice(2)}${g.intakeWave === 'non_reguler' ? 'N' : ''}${g.letter}`
 
 const columns = {
   id: cohorts.id,
@@ -63,7 +66,7 @@ const columns = {
 }
 type Row = { id: string; level: Level; intakeYear: number; intakeWave: IntakeWave; label: string; currentSemester: number; hasClasses: boolean; studentCount: number; inHouseCount: number; jurusan: { id: string; code: string; name: string } }
 
-const view = (r: Row): Cohort => ({ ...r, name: cohortName({ jurusanCode: r.jurusan.code, ...r }) })
+const view = (r: Row): Cohort => ({ ...r, name: r.label })
 
 // Races past the pre-checks land on the unique index; only a delete can trip the foreign key (members and class offerings)
 const mapPgError = (err: unknown, fkMeansInUse = false): unknown => {
@@ -101,7 +104,7 @@ export async function createCohort(input: { jurusanId: string; level: Level; int
     return await db.transaction(async (tx) => {
       const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId)).for('share')
       if (!j) throw new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
-      const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(and(eq(cohorts.jurusanId, input.jurusanId), eq(cohorts.level, input.level), eq(cohorts.intakeYear, input.intakeYear), eq(cohorts.intakeWave, input.intakeWave ?? 'reguler'), eq(cohorts.label, input.label)))
+      const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.label, input.label))
       if (taken) throw exists()
       const [row] = await tx.insert(cohorts).values(input).returning({ id: cohorts.id })
       const created = (await load(row.id, tx))!
@@ -128,10 +131,8 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
         && (await tx.select({ id: cohortMemberships.id }).from(cohortMemberships).where(and(eq(cohortMemberships.cohortId, id), isNull(cohortMemberships.endedAt))).limit(1)).length) {
         throw new AppError(409, 'COHORT_HAS_STUDENTS', 'Kelas ini sudah punya mahasiswa. Pindahkan mahasiswanya dulu sebelum mengubah gelombang masuknya.')
       }
-      const label = patch.label ?? current.label
-      const intakeWave = patch.intakeWave ?? current.intakeWave
-      if (label !== current.label || intakeWave !== current.intakeWave) {
-        const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(and(eq(cohorts.jurusanId, current.jurusanId), eq(cohorts.level, current.level), eq(cohorts.intakeYear, current.intakeYear), eq(cohorts.intakeWave, intakeWave), eq(cohorts.label, label)))
+      if (patch.label !== undefined && patch.label !== current.label) {
+        const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.label, patch.label))
         if (taken) throw exists()
       }
       const keys = (['label', 'currentSemester', 'intakeWave'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
@@ -168,7 +169,7 @@ export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D2' },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
   { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler).', optional: true },
-  { key: 'label', header: 'Kelas', example: 'A', text: true },
+  { key: 'label', header: 'Kelas', example: 'FBS-D2 26A', text: true, note: 'Kode kelas, 1-12 huruf, angka, spasi atau tanda hubung; tidak boleh sama dengan kelas lain.' },
   { key: 'currentSemester', header: 'Semester sekarang', example: '1' },
 ]
 
@@ -178,7 +179,7 @@ const RowSchema = z.object({
   level: ProgramCell,
   intakeYear: YearCell,
   intakeWave: WaveCell,
-  label: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,3}$/, 'Kelas harus 1 sampai 3 huruf atau angka'),
+  label: KelasCode,
   currentSemester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
 })
 
@@ -189,9 +190,8 @@ export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = fal
 
   const jurusanRows = valid.length ? await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, valid.map((v) => v.data.jurusan))) : []
   const jurusanByCode = new Map(jurusanRows.map((j) => [j.code, j.id]))
-  const existing = jurusanRows.length ? await db.select().from(cohorts).where(inArray(cohorts.jurusanId, jurusanRows.map((j) => j.id))) : []
-  const key = (j: string, level: string, year: number, wave: string | undefined, label: string) => `${j}|${level}|${year}|${wave ?? 'reguler'}|${label}`
-  const taken = new Set(existing.map((e) => key(e.jurusanId, e.level, e.intakeYear, e.intakeWave, e.label)))
+  const labels = valid.map((v) => v.data.label)
+  const taken = new Set(labels.length ? (await db.select({ label: cohorts.label }).from(cohorts).where(inArray(cohorts.label, labels))).map((c) => c.label) : [])
 
   const targets: (typeof cohorts.$inferInsert)[] = []
   for (const { row, data: d } of valid) {
@@ -200,11 +200,10 @@ export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = fal
     if (!jurusanId) extra.push({ row, column: header('jurusan'), message: `Jurusan ${d.jurusan} tidak ditemukan` })
     if (d.currentSemester > LEVEL_SEMESTERS[d.level]) extra.push({ row, column: header('currentSemester'), message: OUT_OF_RANGE })
     if (!jurusanId) continue
-    const k = key(jurusanId, d.level, d.intakeYear, d.intakeWave, d.label)
-    if (targets.some((t) => key(t.jurusanId, t.level, t.intakeYear, t.intakeWave, t.label) === k)) {
-      extra.push({ row, column: header('label'), message: `Kelas ${cohortName({ jurusanCode: d.jurusan, ...d })} muncul lebih dari sekali` })
-    } else if (taken.has(k)) {
-      extra.push({ row, column: header('label'), message: 'Kelas ini sudah ada' })
+    if (targets.some((t) => t.label === d.label)) {
+      extra.push({ row, column: header('label'), message: `Kelas ${d.label} muncul lebih dari sekali` })
+    } else if (taken.has(d.label)) {
+      extra.push({ row, column: header('label'), message: TAKEN })
     } else if (extra.length === before) {
       targets.push({ jurusanId, level: d.level, intakeYear: d.intakeYear, intakeWave: d.intakeWave, label: d.label, currentSemester: d.currentSemester })
     }

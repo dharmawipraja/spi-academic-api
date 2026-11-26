@@ -7,7 +7,6 @@ import { LEVELS } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { graduationRounds, wisudaRecords } from '../graduation/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
@@ -69,12 +68,7 @@ async function namesFor(ids: Record<Named, Set<string>>): Promise<Record<Named, 
     supervisorId: await get(ids.supervisorId, (v) => db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, v))),
     jurusanId: await get(ids.jurusanId, (v) => db.select({ id: jurusan.id, name: jurusan.name }).from(jurusan).where(inArray(jurusan.id, v))),
     roundId: await get(ids.roundId, (v) => db.select({ id: graduationRounds.id, name: graduationRounds.name }).from(graduationRounds).where(inArray(graduationRounds.id, v))),
-    cohortId: await get(ids.cohortId, async (v) =>
-      (await db
-        .select({ id: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
-        .from(cohorts)
-        .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
-        .where(inArray(cohorts.id, v))).map((c) => ({ id: c.id, name: cohortName(c) }))),
+    cohortId: await get(ids.cohortId, (v) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, v))),
   }
 }
 

@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
+import { kelasCode } from '../src/modules/cohorts/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
@@ -101,18 +102,22 @@ export async function makeCourse(code: string, sks = 3): Promise<{ id: string }>
   return row
 }
 
-export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; intakeWave?: IntakeWave; label?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
+// `label` is the kelas letter within its group, turned into a system-wide code (FBS2-26A); `code` is used as typed
+export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; intakeWave?: IntakeWave; label?: string; code?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
+  const g = { jurusanCode: opts.jurusan ?? 'FBS', level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, intakeWave: opts.intakeWave ?? 'reguler' } as const
   const [row] = await db
     .insert(cohorts)
-    .values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, intakeWave: opts.intakeWave ?? 'reguler', label: opts.label ?? 'A', currentSemester: opts.currentSemester ?? 1 })
+    .values({ jurusanId: await jurusanId(g.jurusanCode), level: g.level, intakeYear: g.intakeYear, intakeWave: g.intakeWave, label: opts.code ?? kelasCode({ ...g, letter: opts.label ?? 'A' }), currentSemester: opts.currentSemester ?? 1 })
     .returning({ id: cohorts.id })
   return row
 }
 
-// The kelas of that jurusan, program and tahun masuk with this label, made when missing: a student needs one to be added.
+// The kelas of that jurusan, program and tahun masuk with this letter, made when missing: a student needs one to be added.
 // An unknown jurusan gets a made-up id, so the API's own 404 for the jurusan still answers first.
-export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear: number; intakeWave?: IntakeWave }, label = 'A'): Promise<string> {
-  if (!(await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, s.jurusanId))).length) return randomUUID()
+export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear: number; intakeWave?: IntakeWave }, letter = 'A'): Promise<string> {
+  const [j] = await db.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, s.jurusanId))
+  if (!j) return randomUUID()
+  const label = kelasCode({ jurusanCode: j.code, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', letter })
   const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.level, s.level), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.intakeWave, s.intakeWave ?? 'reguler'), eq(cohorts.label, label))
   const [found] = await db.select({ id: cohorts.id }).from(cohorts).where(where)
   return found?.id ?? (await db.insert(cohorts).values({ jurusanId: s.jurusanId, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id

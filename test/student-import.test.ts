@@ -98,16 +98,20 @@ test('an existing NIM, a NIM twice in the file, or an unknown kelas is a row err
     { row: 2, column: 'NIM', message: 'NIM ini sudah dipakai Test User. Untuk program berikutnya, gunakan Lanjut program.' },
     { row: 4, column: 'NIM', message: 'NIM 26FBS1002 muncul lebih dari sekali' },
     { row: 5, column: 'Email', message: 'Email sudah digunakan' },
-    { row: 6, column: 'Kelas', message: 'Kelas FBS D1 2026 Z tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom Kelas, lalu impor lagi.' },
+    { row: 6, column: 'Kelas', message: 'Kelas Z tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom Kelas, lalu impor lagi.' },
   ])
 })
 
-test('a kelas label places the student in the matching kelas', async () => {
+test('a kelas code places the student in that kelas, when it is a kelas of the row\'s program', async () => {
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
-  const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'a']])
+  await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, code: 'FBS D2 26' })
+  expect(await errorsOf(await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', ' fbs d2 26 ']]))).toEqual([
+    { row: 2, column: 'Kelas', message: 'Kelas FBS D2 26 adalah kelas FBS D2 2026 Reguler, tidak cocok dengan Jurusan, Program, Tahun masuk atau Gelombang masuk di baris ini.' },
+  ])
+  const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'fbs1-26a']])
   expect(await res.json()).toMatchObject({ imported: 1 })
   const list = await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })
-  expect((await list.json()).items[0].cohort).toEqual({ id: kelas.id, name: 'FBS D1 2026 A' })
+  expect((await list.json()).items[0].cohort).toEqual({ id: kelas.id, name: 'FBS1-26A' })
 })
 
 test('the template has no payment columns', async () => {
@@ -445,14 +449,15 @@ test('the import\'s Mitra error says to add it on the Mitra page', async () => {
   expect(await errorsOf(res)).toEqual([{ row: 2, column: 'Tempat magang', message: 'Mitra Hotel Baru belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.' }])
 })
 
-test('Gelombang masuk picks the kelas of that gelombang', async () => {
+test('a kelas code must be a kelas of the row\'s Gelombang masuk', async () => {
   await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   const nr = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A', intakeWave: 'non_reguler' })
-  const row = (nim: string, wave: string): Row => { const r: Row = [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'A']; r[at('Gelombang masuk')] = wave; return r }
-  expect((await errorsOf(await run([row('26FBS1001', 'Malam')])))[0]).toMatchObject({ row: 2, column: 'Gelombang masuk' })
-  expect(await (await run([row('26FBS1001', 'Non-reguler'), row('26FBS1002', '')])).json()).toMatchObject({ imported: 2 })
+  const row = (nim: string, wave: string, kelas: string): Row => { const r: Row = [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', kelas]; r[at('Gelombang masuk')] = wave; return r }
+  expect((await errorsOf(await run([row('26FBS1001', 'Malam', 'FBS1-26NA')])))[0]).toMatchObject({ row: 2, column: 'Gelombang masuk' })
+  expect((await errorsOf(await run([row('26FBS1001', 'Non-reguler', 'FBS1-26A')])))[0]).toMatchObject({ row: 2, column: 'Kelas' })
+  expect(await (await run([row('26FBS1001', 'Non-reguler', 'FBS1-26NA'), row('26FBS1002', '', 'FBS1-26A')])).json()).toMatchObject({ imported: 2 })
   const items = (await (await call(app, 'GET', '/api/students?sort=nim', { cookie: await cookieFor(app) })).json()).items
-  expect(items.map((s: { intakeWave: string; cohort: { name: string } }) => [s.intakeWave, s.cohort.name])).toEqual([['non_reguler', 'FBS D1 2026 NR-A'], ['reguler', 'FBS D1 2026 A']])
+  expect(items.map((s: { intakeWave: string; cohort: { name: string } }) => [s.intakeWave, s.cohort.name])).toEqual([['non_reguler', 'FBS1-26NA'], ['reguler', 'FBS1-26A']])
   expect(nr.id).toBeTruthy()
 })
 
@@ -460,7 +465,7 @@ test('Gelombang masuk picks the kelas of that gelombang', async () => {
 test('a file without the Gelombang masuk column imports as Reguler', async () => {
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   const old = header.filter((h) => h !== 'Gelombang masuk')
-  const row = filled([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'A']])[0]
+  const row = filled([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'FBS1-26A']])[0]
   const res = await upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([old, row]) })
   expect(await res.json()).toMatchObject({ imported: 1 })
   expect((await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()).items[0]).toMatchObject({ intakeWave: 'reguler', cohort: { id: kelas.id } })

@@ -21,7 +21,6 @@ import { normalizeEmail } from '../auth/identifier.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/schema.ts'
 import { WaitingBecause, WisudaWord, lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -305,7 +304,7 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null,
-  cohort: cohort?.id ? { id: cohort.id, name: cohortName({ jurusanCode: r.jurusan.code, ...cohort }) } : null,
+  cohort: cohort?.id ? { id: cohort.id, name: cohort.label } : null,
 })
 
 /** The rows as StudentSummary */
@@ -818,7 +817,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01; tidak boleh melewati hari ini.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Wajib' },
-  { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Huruf kelas, contoh A; kelasnya harus sudah ada.' },
+  { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Kode kelas seperti di halaman Kelas, contoh FBS-D2 26A; kelasnya harus sudah ada dan cocok dengan Jurusan, Program, Tahun masuk dan Gelombang masuk.' },
   { key: 'ojtPartner', header: 'Tempat magang', example: '', note: 'Untuk Training, atau In house yang sudah kembali. Nama Mitra persis seperti di halaman Mitra.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Bersama Tempat magang. Nama dosen aktif persis seperti di halaman Pegawai.' },
   { key: 'magangStart', header: 'Mulai magang', example: '', text: true, note: 'Boleh kosong. Hari pertama di Tempat magang, ditulis TTTT-BB-HH, contoh 2026-08-01. Untuk Training menjadi Sejak-nya.' },
@@ -841,7 +840,7 @@ const RowSchema = z.object({
   statusSince: StatusSince.optional(),
   email: Email.transform(normalizeEmail).optional(),
   phone: Phone,
-  label: z.string().trim().toUpperCase().min(1).optional(),
+  label: z.string().transform((v) => v.trim().replace(/\s+/g, ' ').toUpperCase()).pipe(z.string().min(1)).optional(),
   ojtPartner: Name.optional(),
   supervisor: Name.optional(),
   magangStart: StatusSince.optional(),
@@ -891,9 +890,8 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   }
 
   const jurusanByCode = new Map((await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan)).map((j) => [j.code, j.id]))
-  const years = [...new Set(valid.filter((v) => v.data.label).map((v) => v.data.intakeYear))]
-  const cohortRows = years.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.intakeYear, years)) : []
-  const cohortByName = new Map(cohortRows.map((c) => [cohortName(c), c.id]))
+  const labels = [...new Set(valid.flatMap((v) => v.data.label ?? []))]
+  const cohortByLabel = new Map((labels.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.label, labels)) : []).map((c) => [c.label, c]))
   // Every dosen, switched off too, so a name that only matches one switched off is told apart from a typo
   const dosen = valid.some((v) => v.data.supervisor) ? await db.select({ id: users.id, name: users.name, isActive: users.isActive }).from(users).where(hasDosenRole) : []
   const dosenIdsByName = idsByName(dosen.filter((d) => d.isActive))
@@ -914,12 +912,16 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     }
     let cohortId: string | null = null
     if (data.label) {
-      const name = cohortName({ jurusanCode: data.jurusan, level: data.level, intakeYear: data.intakeYear, intakeWave: data.intakeWave, label: data.label })
-      cohortId = cohortByName.get(name) ?? null
-      if (!cohortId) {
-        extra.push({ row, column: header('label'), message: `Kelas ${name} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` })
+      const c = cohortByLabel.get(data.label)
+      if (!c) {
+        extra.push({ row, column: header('label'), message: `Kelas ${data.label} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` })
         continue
       }
+      if (c.jurusanId !== jurusanId || c.level !== data.level || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
+        extra.push({ row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.level.toUpperCase()} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Program, Tahun masuk atau Gelombang masuk di baris ini.` })
+        continue
+      }
+      cohortId = c.id
     }
     // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up (S-1)
     if (isAway(data.status) && (data.ojtPartner || data.supervisor)) {

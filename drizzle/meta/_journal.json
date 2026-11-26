@@ -64,6 +64,13 @@
       "when": 1795341966670,
       "tag": "0008_demonic_jack_power",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795703946799,
+      "tag": "0009_overrated_talisman",
+      "breakpoints": true
     }
   ]
 }

@@ -72,7 +72,7 @@ test('every demo student has a Kelas of their program, an Angkatan and a No HP, 
   }
   expect(rows.filter((r) => r.p.status === 'naik_program').every((r) => r.kelas === null)).toBe(true)
   expect(rows.every((r) => r.p.angkatan === r.p.intakeYear - 2000 && /^0812\d{8}$/.test(r.phone ?? ''))).toBe(true)
-  expect(new Set(rows.map((r) => r.kelas?.label).filter(Boolean))).toEqual(new Set(['A', 'B', 'C']))
+  expect(new Set(rows.map((r) => r.kelas?.label.slice(-1)).filter(Boolean))).toEqual(new Set(['A', 'B', 'C']))
   const all = await db.select().from(cohorts)
   expect(all).toHaveLength(3 * 3 * 5 * 3) // jurusan × program × tahun masuk 2022-2026 × A, B, C
   expect(all.find((k) => k.intakeYear === 2026 && k.level === 'd3')!.currentSemester).toBe(1)

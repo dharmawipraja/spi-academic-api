@@ -7,7 +7,6 @@ import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { cohortName } from '../cohorts/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -269,7 +268,7 @@ const offeringInfo = (tx: DbOrTx, where: ReturnType<typeof and>) =>
     .from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(where)
 const withOffering = (m: Meeting, o: Awaited<ReturnType<typeof offeringInfo>>[number]): WeekMeeting =>
-  ({ ...m, offering: { id: o.id, course: { id: o.courseId, code: o.code, name: o.name }, cohort: { id: o.cohortId, name: cohortName(o) } } })
+  ({ ...m, offering: { id: o.id, course: { id: o.courseId, code: o.code, name: o.name }, cohort: { id: o.cohortId, name: o.label } } })
 
 export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, to: string): Promise<WeekMeeting[]> {
   const live = await offeringInfo(tx, and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))

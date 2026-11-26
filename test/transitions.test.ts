@@ -241,8 +241,9 @@ async function run(a: Action, c: Ctx): Promise<Response> {
 async function snap(c: Ctx): Promise<Snap> {
   const [p] = await q(sql`select cp.status as study_status, cp.reason as status_reason, p.alumni_status, m.name as ojt, w.word as wisuda, w.fee_paid_at, w.round_id,
     (select count(*)::int from student_profiles o where o.student_id = p.student_id) as profiles,
-    (select k.label from cohort_memberships m join cohorts k on k.id = m.cohort_id where m.student_profile_id = p.id and m.ended_at is null) as kelas,
-    (select coalesce(string_agg(distinct k.label, ',' order by k.label), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id and e.left_at is null) as classes,
+    -- The kelas letter the rule table names: makeCohort's codes end with it (FBS1-26A)
+    (select right(k.label, 1) from cohort_memberships m join cohorts k on k.id = m.cohort_id where m.student_profile_id = p.id and m.ended_at is null) as kelas,
+    (select coalesce(string_agg(distinct right(k.label, 1), ',' order by right(k.label, 1)), '') from enrollments e join class_offerings o on o.id = e.offering_id join cohorts k on k.id = o.cohort_id where e.student_profile_id = p.id and e.left_at is null) as classes,
     (select coalesce(g.ended_as::text, 'ongoing') || ':' || (select t.name from magang_places pl join partners t on t.id = pl.partner_id where pl.magang_id = g.id order by pl.started_on desc nulls last limit 1)
       from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1) as magang,
     (select u.name from users u where u.id = lm.supervisor_id) as dosen,
