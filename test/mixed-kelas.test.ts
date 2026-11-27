@@ -231,3 +231,11 @@ test('the student list filters on no kelas (none), alone or with kelas ids', asy
   expect(await nims(`kelas=none&kelas=${kelas.id}`)).toEqual(['26FBS1001', '26FBS2001', '26FBS3001'])
   expect(await nims(`kelas=${kelas.id}`)).toEqual(['26FBS1001', '26FBS3001'])
 })
+
+test('the Kelas facet offers Tanpa kelas with its count', async () => {
+  const { cookie } = await mixed()
+  await makeStudent({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, nim: '26FBS2001' })
+  const kelas = (await (await call(app, 'GET', '/api/students', { cookie })).json()).facets.kelas as { value: string; label: string; count: number }[]
+  expect(kelas.map((k) => [k.label, k.count])).toEqual([['FBS-26A', 2], ['Tanpa kelas', 1]])
+  expect(kelas.at(-1)!.value).toBe('none')
+})

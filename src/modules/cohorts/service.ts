@@ -43,7 +43,7 @@ const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemu
 // Codes are unique across every jurusan and year, so the clash may be a kelas outside staff's filtered list
 const TAKEN = 'Kode kelas ini sudah dipakai kelas lain. Cari kodenya di halaman Kelas tanpa filter.'
 const exists = () => new AppError(409, 'COHORT_EXISTS', TAKEN)
-const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau mata kuliah')
+const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa, lulusan atau kelas kuliah')
 const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 // Any program may join a kelas, so its semester goes as far as the longest program's
 const LAST_SEMESTER = Math.max(...Object.values(LEVEL_SEMESTERS))
@@ -146,7 +146,7 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
       }
       if (patch.currentSemester !== undefined && patch.currentSemester !== current.currentSemester
         && (await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, id)).limit(1)).length) {
-        throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya mata kuliah, jadi semester ke-nya mengikuti mata kuliah itu dan tidak bisa diubah di sini.')
+        throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya kelas kuliah, jadi semester ke-nya mengikuti kelas kuliah itu dan tidak bisa diubah di sini.')
       }
       // Its students must match its gelombang, so it changes only before anyone has joined
       if (patch.intakeWave !== undefined && patch.intakeWave !== current.intakeWave

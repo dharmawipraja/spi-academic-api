@@ -124,7 +124,7 @@ async function candidatesOf(round: Awaited<ReturnType<typeof roundOf>>): Promise
 
 export const listCandidates = async (roundId: string): Promise<Candidate[]> => candidatesOf(await roundOf(roundId))
 
-/** Menunggu gelombang berikutnya, by NIM */
+/** Menunggu gelombang wisuda berikutnya, by NIM */
 export const listWaiting = (): Promise<Candidate[]> => candidatesWhere(eq(wisudaStatus.word, 'menunggu'))
 
 /** Batal wisuda, by NIM */
@@ -179,10 +179,10 @@ function waitingText(c: Candidate): string {
   if (because === 'tidak_ikut') return `Tidak ikut ${c.lastRoundName}${c.tidakIkutReason ? ` (${c.tidakIkutReason})` : ''}`
   if (because === 'tidak_hadir') return `Tidak hadir di ${c.lastRoundName}`
   if (because === 'lulus_setelah_tutup') return 'Lulus setelah Pendaftaran tutup'
-  return 'Belum ada gelombang'
+  return 'Belum ada gelombang wisuda'
 }
 
-/** Menunggu gelombang berikutnya as an Excel file (G-24), with why each waits and whether the fee is already ticked */
+/** Menunggu gelombang wisuda berikutnya as an Excel file (G-24), with why each waits and whether the fee is already ticked */
 export async function exportWaiting(actor: Actor): Promise<Uint8Array> {
   const rows = await listWaiting()
   await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', after: { count: rows.length, list: 'menunggu' }, ip: actor.ip })

@@ -149,7 +149,7 @@ test('not in the open gelombang is menunggu, with why', async () => {
   expect((await statusOf(early.profileId)).feePaidAt).toEqual(expect.any(Date))
   const late = await lulus({ name: 'Citra' })
   expect((await ok(await act({ action: 'tandai_bayar', ids: [late.id] }))).skipped).toEqual([
-    { id: late.id, nim: late.nim, name: 'Citra', reason: 'MENUNGGU_GELOMBANG', message: 'Menunggu gelombang berikutnya. Tandai sudah bayar setelah ia masuk gelombang yang dibuka.' },
+    { id: late.id, nim: late.nim, name: 'Citra', reason: 'MENUNGGU_GELOMBANG', message: 'Menunggu gelombang wisuda berikutnya. Tandai sudah bayar setelah ia masuk gelombang yang dibuka.' },
   ])
   expect((await ok(await act({ action: 'hapus_tanda_bayar', ids: [early.id] }))).changed).toBe(1)
 

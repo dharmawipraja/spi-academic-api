@@ -19,8 +19,8 @@ import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingL
 // A meeting's original date and time (where the weekly jadwal put it) are its identity; Staf Akademik's edits never move them.
 
 export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
-export const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
-export const classCancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Mata kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
+export const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
+export const classCancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Kelas kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
 const hasAttendanceError = () => new AppError(409, 'MEETING_HAS_ATTENDANCE', 'Pertemuan ini sudah ada absensinya. Kosongkan absensinya dulu.')
 const hasAttendance = async (tx: DbOrTx, meetingId: string) =>
@@ -328,7 +328,7 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
       eq(classMeetings.offeringId, m.offeringId), eq(classMeetings.date, input.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
       lt(classMeetings.startsAt, input.endsAt), gt(classMeetings.endsAt, input.startsAt),
     ))
-    if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain mata kuliah ini pada tanggal itu')
+    if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain kelas kuliah ini pada tanggal itu')
     // A cancelled meeting moved to another date is its make-up: on again, remembering why the first date was cancelled
     const makeUp = m.cancelledReason !== null && input.date !== m.date
     await tx.update(classMeetings).set({

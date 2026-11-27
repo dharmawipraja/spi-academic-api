@@ -63,7 +63,7 @@ const nameOf = (r: { academicYear: number; kind: string }) => termView({ ...r, k
 /** Refuses a change to the classes of a closed semester (the owner, 2026-11-20: no corrections to past rosters for now) */
 export async function assertTermOpen(tx: DbOrTx, termId: string): Promise<void> {
   const [t] = await tx.select({ academicYear: terms.academicYear, kind: terms.kind, closedAt: terms.closedAt }).from(terms).where(eq(terms.id, termId))
-  if (t?.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${nameOf(t)} sudah lewat, jadi mata kuliah dan mahasiswanya tidak bisa diubah lagi.`)
+  if (t?.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${nameOf(t)} sudah lewat, jadi kelas kuliah dan mahasiswanya tidak bisa diubah lagi.`)
 }
 
 // Year descending, then genap before ganjil (enum order is ganjil, genap)
@@ -162,6 +162,6 @@ export async function deleteTerm(id: string, actor: Actor): Promise<void> {
       await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: termView(row), ip: actor.ip }, tx)
     })
   } catch (err) {
-    throw pgError(err).code === '23503' ? new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki mata kuliah') : err
+    throw pgError(err).code === '23503' ? new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki kelas kuliah') : err
   }
 }

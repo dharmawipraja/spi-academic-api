@@ -17,7 +17,7 @@ import { latestMagang } from '../magang/schema.ts'
 import { MAGANG_STATES, magangStateSql } from '../magang/state.ts'
 import type { MagangState } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
-import { NO_SUPERVISOR, PAYMENTS, openKelas, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
+import { NO_KELAS, NO_SUPERVISOR, PAYMENTS, openKelas, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
@@ -98,12 +98,16 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets'][
   return [...none, ...dosen.map((d) => ({ value: d.id, label: d.name, count: found.get(d.id) ?? 0 }))]
 }
 
-// Every option that exists (its null group, no magang or no kelas, left out), by name, with the label the screen shows
-async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: ReturnType<typeof sql<string>>, names: (ids: string[]) => Promise<{ id: string; name: string }[]>) {
+// Every option that exists, by name, with the label the screen shows. The null group (no magang, no kelas) is left out,
+// unless `none` names it: the Kelas facet offers Tanpa kelas, which its filter takes as 'none' (NO_KELAS)
+async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: ReturnType<typeof sql<string>>, names: (ids: string[]) => Promise<{ id: string; name: string }[]>, none?: { value: string; label: string }) {
   const found = await facetCounts(f, key, expr)
-  const ids = [...found.keys()].filter((k) => k !== null)
-  if (!ids.length) return []
-  return (await names(ids)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => ({ value: o.id, label: o.name, count: found.get(o.id) ?? 0 }))
+  const ids = [...found.keys()].filter((k): k is string => k !== null)
+  const named = ids.length ? (await names(ids)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => ({ value: o.id, label: o.name, count: found.get(o.id) ?? 0 })) : []
+  // The SQL group of entries with no kelas has a null value; the map's type doesn't say so
+  const noneCount = [...found.entries()].find(([k]) => k === null)?.[1]
+  const empty = none && noneCount ? [{ ...none, count: noneCount }] : []
+  return [...named, ...empty]
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
@@ -123,7 +127,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'magang', magangStateSql as SQL<string>),
     // Tempat magang: the latest magang's current place, as the filter reads it
     namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids))),
-    namedFacet(f, 'kelas', openKelas, (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids))),
+    namedFacet(f, 'kelas', openKelas, (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids)), { value: NO_KELAS, label: 'Tanpa kelas' }),
     facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`),
     db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
   ])

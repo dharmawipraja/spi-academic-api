@@ -105,7 +105,7 @@ const laporanRoute = createRoute({
   path: '/laporan',
   request: { body: { content: { 'multipart/form-data': { schema: LaporanForm } }, required: true } },
   responses: {
-    200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Training sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
+    200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang wisuda berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Training sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
     ...authErrors,
     400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START), atau diisi untuk mahasiswa yang bukan Training (TANGGAL_KEMBALI_BUKAN_TRAINING)'),
     404: errors('Mahasiswa tidak ditemukan'),

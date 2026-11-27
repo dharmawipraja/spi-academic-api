@@ -17,7 +17,7 @@ const listRoundsRoute = createRoute({
   ...common,
   method: 'get',
   path: '/',
-  responses: { 200: { content: json(RoundList), description: 'Gelombang wisuda, yang terbuka dulu, dan jumlah mahasiswa yang menunggu gelombang berikutnya' }, ...authErrors },
+  responses: { 200: { content: json(RoundList), description: 'Gelombang wisuda, yang terbuka dulu, dan jumlah mahasiswa yang menunggu gelombang wisuda berikutnya' }, ...authErrors },
 })
 
 const createRoundRoute = createRoute({
@@ -89,7 +89,7 @@ const closeRoundRoute = createRoute({
   path: '/{id}/close',
   request: { params: IdParam, body: { content: json(CloseBody), required: true } },
   responses: {
-    200: { content: json(CloseResult), description: 'Gelombang ditutup: yang hadir Sudah diwisuda, yang lain menunggu gelombang berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni' },
+    200: { content: json(CloseResult), description: 'Gelombang ditutup: yang hadir Sudah diwisuda, yang lain menunggu gelombang wisuda berikutnya, dan mahasiswa yang belum punya Status alumni menjadi Alumni' },
     ...authErrors,
     400: errors('Ada mahasiswa yang tidak bisa ditandai hadir (HADIR_NOT_ALLOWED; details.ids)'),
     404: errors('Gelombang tidak ditemukan'),
@@ -125,14 +125,14 @@ const waitingExportRoute = createRoute({
   ...common,
   method: 'get',
   path: '/waiting/export',
-  responses: { 200: { content: xlsxContent, description: 'Excel mahasiswa yang menunggu gelombang berikutnya, dengan alasannya' }, ...authErrors },
+  responses: { 200: { content: xlsxContent, description: 'Excel mahasiswa yang menunggu gelombang wisuda berikutnya, dengan alasannya' }, ...authErrors },
 })
 
 const waitingRoute = createRoute({
   ...common,
   method: 'get',
   path: '/waiting',
-  responses: { 200: { content: json(z.array(Candidate)), description: 'Mahasiswa yang menunggu gelombang berikutnya, urut NIM' }, ...authErrors },
+  responses: { 200: { content: json(z.array(Candidate)), description: 'Mahasiswa yang menunggu gelombang wisuda berikutnya, urut NIM' }, ...authErrors },
 })
 
 const batalRoute = createRoute({

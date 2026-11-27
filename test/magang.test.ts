@@ -1260,7 +1260,7 @@ test('the partner, kelas, angkatan and lama6 filters narrow the list', async () 
   expect(sedang.partner).toEqual([{ value: a.id, label: 'Hotel A', count: 1 }, { value: b.id, label: 'Hotel B', count: 0 }])
   expect(sedang.angkatan).toEqual([{ value: '26', count: 0 }, { value: '25', count: 0 }])
   expect((await facets('magang=sedang')).angkatan).toEqual([{ value: '26', count: 2 }, { value: '25', count: 1 }])
-  expect((await facets('magang=sedang')).kelas).toEqual([{ value: kelas.id, label: 'FBS1-26A', count: 1 }])
+  expect((await facets('magang=sedang')).kelas).toEqual([{ value: kelas.id, label: 'FBS1-26A', count: 1 }, { value: 'none', label: 'Tanpa kelas', count: 2 }])
   expect((await facets(`magang=sedang&kelas=${kelas.id}`)).partner).toEqual([{ value: a.id, label: 'Hotel A', count: 1 }, { value: b.id, label: 'Hotel B', count: 0 }])
   // A bulk action's filter takes the same keys
   expect((await (await post('/api/magang/move', { target: { filter: { kelas: [kelas.id], lama6: true } }, ojtPartnerId: b.id }, cookie)).json()).changedIds).toEqual([long.profileId])

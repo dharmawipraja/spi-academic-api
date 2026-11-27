@@ -29,7 +29,7 @@ test('the semester must fit the level, and a course in a package cannot be delet
   expect((await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/3`, { cookie, json: { courseIds: [a.id] } })).json()).error.code).toBe('SEMESTER_OUT_OF_RANGE')
   expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d3/6`, { cookie, json: { courseIds: [a.id] } })).status).toBe(200)
   const inUse = (await (await call(app, 'DELETE', `/api/courses/${a.id}`, { cookie })).json()).error
-  expect(inUse).toEqual({ code: 'COURSE_IN_USE', message: 'Mata kuliah ini masih dipakai di kurikulum atau di jadwal semester, jadi tidak bisa dihapus.' })
+  expect(inUse).toEqual({ code: 'COURSE_IN_USE', message: 'Mata kuliah ini masih dipakai di kurikulum atau di kelas kuliah, jadi tidak bisa dihapus.' })
 })
 
 test('the curriculum import adds courses to packages, all or nothing', async () => {  // spec §9

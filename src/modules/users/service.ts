@@ -161,7 +161,7 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
   for (const s of subbing) if (!teaching.some((t) => t.code === s.code && t.label === s.label && t.intakeYear === s.intakeYear && t.intakeWave === s.intakeWave && t.jurusanCode === s.jurusanCode)) teaching.push(s)
   if (teaching.length) {
     const classes = teaching.map((t) => `${t.code} ${t.name} (${t.label})`)
-    throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} mata kuliah ini dulu: ${classes.join(', ')}.`, { classes })
+    throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} kelas kuliah ini dulu: ${classes.join(', ')}.`, { classes })
   }
 }
 

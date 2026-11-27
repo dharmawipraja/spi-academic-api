@@ -52,7 +52,7 @@ async function assertCanSee(tx: DbOrTx, meetingId: string, viewer: SessionUser):
 // Why a meeting can't be filled now, in the order the checks run; null when it can
 function readOnlyReason(f: MeetingFacts, today: string): string | null {
   if (f.termClosed) return 'Semester ini sudah lewat, jadi absensinya tidak bisa diubah lagi.'
-  if (f.offeringCancelled) return 'Mata kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi absensinya.'
+  if (f.offeringCancelled) return 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi absensinya.'
   if (f.cancelledReason !== null) return 'Pertemuan ini dibatalkan, jadi tidak ada absensinya.'
   if (f.date > today) return 'Absensi diisi mulai tanggal pertemuannya.'
   return null
@@ -156,7 +156,7 @@ export type AttendanceSummaryRow = z.infer<typeof AttendanceSummaryRow>
 /** Rekap absensi: each student's statuses over the mata kuliah's held, not cancelled meetings so far. */
 export async function attendanceSummary(offeringId: string): Promise<AttendanceSummaryRow[]> {
   const [o] = await db.select({ termStartsOn: terms.startsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
-  if (!o) throw new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Mata kuliah tidak ditemukan')
+  if (!o) throw new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
   const today = witaDate(new Date())
   const held = (await db.select({ id: classMeetings.id, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(eq(classMeetings.offeringId, offeringId)))
     .filter((m) => m.date <= today && m.cancelledReason === null)

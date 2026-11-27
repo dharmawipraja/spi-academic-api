@@ -186,7 +186,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     // reaches; the share lock holds it until this run ends.
     await assertTermOpen(tx, input.termId)
     const active = await lockActiveTerm(tx)
-    if (!active) throw noActiveTerm('Belum ada semester yang berjalan. Mulai semester dulu, lalu buat mata kuliahnya.')
+    if (!active) throw noActiveTerm('Belum ada semester yang berjalan. Mulai semester dulu, lalu buat kelas kuliahnya.')
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
@@ -226,7 +226,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         const live = await tx.select({ id: classOfferings.id }).from(classOfferings)
           .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId), isNull(classOfferings.cancelledAt))).limit(1)
         if (live.length) {
-          skip(`Mata kuliah kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua mata kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
+          skip(`Kelas kuliah di kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
           continue
         }
         // Their meetings' absensi is a record of classes that happened: those mata kuliah stay, so this kelas is skipped
@@ -234,7 +234,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
           .innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
           .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId))).limit(1)
         if (filled.length) {
-          skip(`Mata kuliah kelas ini yang dibatalkan sudah ada absensinya, jadi tidak bisa diganti ke semester ke-${semester}.`)
+          skip(`Kelas kuliah di kelas ini yang dibatalkan sudah ada absensinya, jadi tidak bisa diganti ke semester ke-${semester}.`)
           continue
         }
         await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))
@@ -317,7 +317,7 @@ export type SlotInput = z.infer<typeof SlotInput>
 export const ClassWeek = z.array(SlotInput).max(14)
   .refine((rows) => rows.every((r) => r.startsAt >= '06:00' && r.endsAt <= '22:00'), { message: 'Jadwal harus di antara jam 06.00 dan 22.00' })
   // Pairwise, so only on a list within the cap (zod runs refinements even after .max fails)
-  .refine((rows) => rows.length > 14 || !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal mata kuliah ini bertumpuk pada hari yang sama' })
+  .refine((rows) => rows.length > 14 || !rows.some((a, i) => rows.some((b, j) => j > i && a.day === b.day && a.startsAt < b.endsAt && b.startsAt < a.endsAt)), { message: 'Dua jadwal kelas kuliah ini bertumpuk pada hari yang sama' })
 export type ScheduleSlot = z.infer<typeof ScheduleSlot>
 
 export const ClassOffering = z.object({
@@ -450,7 +450,7 @@ export async function getOffering(id: string, viewer: SessionUser): Promise<Clas
   return detail
 }
 
-const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa sudah terdaftar di mata kuliah ini')
+const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa sudah terdaftar di kelas kuliah ini')
 
 export async function enrollStudent(offeringId: string, studentProfileId: string, actor: Actor): Promise<ClassOfferingDetail> {
   try {

@@ -122,7 +122,7 @@ test('switching an already generated cohort to another semester in the same term
   await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
   await makePackage({ semester: 2, courseIds: [(await makeCourse('MK201')).id] })
   const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 2 }])).json()).items
-  expect(items[0].skipped).toBe('Mata kuliah kelas ini sudah dibuat untuk semester ke-1. Batalkan semua mata kuliahnya dulu untuk menggantinya ke semester ke-2.')
+  expect(items[0].skipped).toBe('Kelas kuliah di kelas ini sudah dibuat untuk semester ke-1. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-2.')
   expect(await db.select().from(classOfferings)).toHaveLength(2)
   // With every class of that run cancelled, the run is replaced, its rows with it
   for (const o of await db.select().from(classOfferings)) expect((await cancel(cookie, o.id)).status).toBe(200)
@@ -172,7 +172,7 @@ test('a closed term is history: no run, roster or schedule change there, and it 
   const code = async (res: Response) => [res.status, (await res.json()).error?.code]
   expect(await code(await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }]))).toEqual([409, 'TERM_CLOSED'])
   expect(await code(await cancel(cookie, o.id))).toEqual([409, 'TERM_CLOSED'])
-  expect((await (await cancel(cookie, o.id)).json()).error.message).toMatch(/^Semester .+ sudah lewat, jadi mata kuliah dan mahasiswanya tidak bisa diubah lagi\.$/)
+  expect((await (await cancel(cookie, o.id)).json()).error.message).toMatch(/^Semester .+ sudah lewat, jadi kelas kuliah dan mahasiswanya tidak bisa diubah lagi\.$/)
   expect(await code(await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [] } }))).toEqual([409, 'TERM_CLOSED'])
   expect(await code(await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [] } }))).toEqual([409, 'TERM_CLOSED'])
   const [row] = await db.select().from(enrollments)
@@ -272,7 +272,7 @@ test('cancelling a class keeps it, takes it off every list, and a run never make
   expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
   const addBack = await call(app, 'POST', `/api/class-offerings/${o1}/enrollments`, { cookie, json: { studentProfileId: (await db.select().from(enrollments))[0].studentProfileId } })
   expect(addBack.status).toBe(409)
-  expect((await addBack.json()).error).toEqual({ code: 'CLASS_CANCELLED', message: 'Mata kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.' })
+  expect((await addBack.json()).error).toEqual({ code: 'CLASS_CANCELLED', message: 'Kelas kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.' })
   const back = await call(app, 'POST', `/api/class-offerings/${o1}/restore`, { cookie })
   expect(await back.json()).toMatchObject({ cancelled: false, studentCount: 1 })
   expect((await db.select().from(enrollments).where(eq(enrollments.offeringId, o2))).map((e) => e.leftReason)).toEqual([null])
@@ -315,7 +315,7 @@ test('Buat kelas kuliah waits for an active semester, so a run never guesses whi
   await db.update(terms).set({ isActive: false })
   const res = await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
   expect(res.status).toBe(409)
-  expect((await res.json()).error).toEqual({ code: 'NO_ACTIVE_TERM', message: 'Belum ada semester yang berjalan. Mulai semester dulu, lalu buat mata kuliahnya.' })
+  expect((await res.json()).error).toEqual({ code: 'NO_ACTIVE_TERM', message: 'Belum ada semester yang berjalan. Mulai semester dulu, lalu buat kelas kuliahnya.' })
   expect(await db.select().from(classOfferings)).toHaveLength(0)
 })
 

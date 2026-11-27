@@ -15,7 +15,7 @@ export const WISUDA_WORD_LABELS: Record<WisudaWord, string> = {
   belum_lunas: 'Biaya kuliah belum lunas',
   terdaftar: 'Terdaftar',
   tidak_ikut: 'Tidak ikut',
-  menunggu: 'Menunggu gelombang berikutnya',
+  menunggu: 'Menunggu gelombang wisuda berikutnya',
   sudah_diwisuda: 'Sudah diwisuda',
   batal: 'Batal wisuda',
 }

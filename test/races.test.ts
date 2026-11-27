@@ -111,7 +111,7 @@ test(`Tandai sudah bayar and Catat kehadiran dan tutup on the same students neve
   expect(await count(sql`select 1 from wisuda_entries e join student_profiles p on p.id = e.student_profile_id where p.alumni_status is null`)).toBe(0)
 }, TIMEOUT)
 
-test(`Koreksi kehadiran to Tidak hadir and Buka gelombang baru at once put the student in the new gelombang once (x${N})`, async () => {
+test(`Koreksi kehadiran to Tidak hadir and Buka gelombang wisuda baru at once put the student in the new gelombang once (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   for (let i = 0; i < N; i++) {

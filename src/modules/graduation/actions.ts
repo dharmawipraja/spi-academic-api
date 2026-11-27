@@ -101,9 +101,9 @@ async function write(tx: DbOrTx, r: Row, from: State, to: State) {
 }
 
 const WAITING: Record<'tandai_bayar' | 'tidak_ikut' | 'ikutkan_gelombang', string> = {
-  tandai_bayar: 'Menunggu gelombang berikutnya. Tandai sudah bayar setelah ia masuk gelombang yang dibuka.',
-  tidak_ikut: 'Menunggu gelombang berikutnya. Catat Tidak ikut setelah ia masuk gelombang yang dibuka.',
-  ikutkan_gelombang: 'Menunggu gelombang berikutnya. Ia ikut otomatis saat gelombang baru dibuka.',
+  tandai_bayar: 'Menunggu gelombang wisuda berikutnya. Tandai sudah bayar setelah ia masuk gelombang yang dibuka.',
+  tidak_ikut: 'Menunggu gelombang wisuda berikutnya. Catat Tidak ikut setelah ia masuk gelombang yang dibuka.',
+  ikutkan_gelombang: 'Menunggu gelombang wisuda berikutnya. Ia ikut otomatis saat gelombang baru dibuka.',
 }
 
 /**
