@@ -16,7 +16,7 @@ import { undoStepOf } from '../src/modules/magang/service.ts'
 import { addStep } from '../src/modules/students/periods.ts'
 import { statusPeriods, students } from '../src/modules/students/schema.ts'
 import { seedGraduate } from '../src/scripts/seed-graduate.ts'
-import { call, cookieFor, createUser, lanjutBody, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
+import { call, cookieFor, createUser, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { closeAllHadir, makeRound } from './graduation-helpers.ts'
@@ -49,7 +49,7 @@ const synced = <T extends object>(o: T) => ({ ...o, kasirSyncedAt: kasirSyncedAt
 const staffActor = async () => ({ id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
 const placement = async () => ({ ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
 
-type Who = { nim: string; name?: string; totalFee?: number | null; outstandingBalance?: number }
+type Who = { nim: string; name?: string; totalFee?: number | null; outstandingBalance?: number; cohortId?: string }
 // In house from 1 Aug 2026, then Mulai magang at Hotel A on 1 Sep 2026, as staff record it
 async function training(o: Who) {
   const s = await makeStudent({ jurusan: 'FBS', level: 'd1', statusSince: '2026-08-01', ...o })
@@ -768,4 +768,37 @@ test('a Tanggal kembali sent for a Lulus student is refused naming the Kembali a
   expect(res.status).toBe(400)
   expect((await res.json()).error).toEqual({ code: 'TANGGAL_KEMBALI_BUKAN_TRAINING', message: 'Kembali dari tempat magangnya sudah tercatat 20 Okt 2026. Kosongkan Tanggal kembali, lalu unggah lagi.' })
   expect(fakeDrive.uploads).toHaveLength(1)
+})
+
+// Lulus ends the kelas membership (the owner, 2026-11-27); each Urungkan opens it again while the kelas still fits
+test('Lulus, by the upload or by Luluskan, leaves the kelas; each Urungkan puts the student back in it', async () => {
+  await makeRound(OPEN)
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, code: 'FBS-26A' })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const a = await returned({ nim: '26FBS1001', cohortId: kelas.id })
+  const b = await returned({ nim: '26FBS1002', cohortId: kelas.id, totalFee: 20_000_000, outstandingBalance: 1_000 })
+  const c = await returned({ nim: '26FBS1003', cohortId: kelas.id })
+  expect((await post('/api/class-offerings/generate', { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] })).status).toBe(200)
+  const kelasOf = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()) as { cohort: { id: string } | null; leftCohort?: { id: string } | null }
+  const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
+
+  expect((await send(a.profileId)).status).toBe(200)
+  expect((await send(b.profileId)).status).toBe(200)
+  await db.update(students).set({ paidAmount: 20_000_000 }).where(eq(students.id, b.studentId))
+  expect(await (await luluskanIds([b.profileId])).json()).toMatchObject({ changed: 1 })
+  expect((await send(c.profileId)).status).toBe(200)
+  for (const s of [a, b, c]) expect(await kelasOf(s.profileId)).toMatchObject({ cohort: null, leftCohort: { id: kelas.id } })
+  expect(await broken()).toEqual([])
+
+  expect((await undoUpload(a.profileId)).status).toBe(204)
+  expect((await undoLulus(b.profileId)).status).toBe(200)
+  for (const s of [a, b]) expect((await kelasOf(s.profileId)).cohort?.id).toBe(kelas.id)
+  expect(await broken()).toEqual([])
+
+  // Tahun masuk corrected after Lulus: the kelas no longer fits, so the Urungkan leaves them without one, and out of its class
+  expect((await call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: await cookieFor(app), json: { intakeYear: 2025, angkatan: 25 } })).status).toBe(200)
+  expect((await undoUpload(c.profileId)).status).toBe(204)
+  expect((await kelasOf(c.profileId)).cohort).toBeNull()
+  expect(await broken()).toEqual([])
 })

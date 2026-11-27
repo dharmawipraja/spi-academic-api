@@ -107,9 +107,10 @@ export function statusRefusal(e: { status: StudentStatus; statusSince: string | 
 export async function removeLatestPeriod(tx: DbOrTx, profileId: string, actor?: Actor): Promise<{ removed: Period; current: Period }> {
   const [removed, current] = await periodsOf(tx, profileId)
   if (!current) throw new Error(`entry ${profileId} has only one status period`)
-  await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id))
+  // When a Lulus was made: the kelas membership it ended is the one ended since (followStatus)
+  const [{ createdAt }] = await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id)).returning({ createdAt: statusPeriods.createdAt })
   await tx.update(statusPeriods).set({ current: true }).where(eq(statusPeriods.id, current.id))
-  await followStatus(tx, profileId, removed.status, current.status, actor)
+  await followStatus(tx, profileId, removed.status, current.status, actor, createdAt)
   return { removed, current }
 }
 

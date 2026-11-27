@@ -7,7 +7,8 @@ import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { removeLatestPeriod } from '../src/modules/students/periods.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
 const app = createApp()
 const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
@@ -93,7 +94,7 @@ test('after D1\'s two semesters only the longer programs get classes', async () 
   await makeStudent({ cohortId: onlyD1.id, level: 'd1', nim: '26FBS1002' })
   expect((await (await gen(cookie, term.id, onlyD1.id, 3)).json()).items[0].skipped).toBe('Semester melebihi jumlah semester program')
   const empty = await makeCohort({ code: 'FBS-26C', intakeYear: 2026 })
-  expect((await (await gen(cookie, term.id, empty.id, 1)).json()).items[0].skipped).toBe('Kelas ini belum punya mahasiswa')
+  expect((await (await gen(cookie, term.id, empty.id, 1)).json()).items[0].skipped).toBe('Kelas ini belum punya mahasiswa In house atau Training')
 })
 
 test('the plan names a program whose kurikulum is empty, though another program\'s is filled', async () => {
@@ -133,4 +134,85 @@ test('staying in the kelas, the D2 entry takes the class D1 and D2 share, and th
   // As before mixed kelas: once the new program has classes, Urungkan lanjut program is refused
   const undo = await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })
   expect([undo.status, (await undo.json()).error.code]).toEqual([409, 'CONTINUE_IN_USE'])
+})
+
+const studentOf = async (cookie: string, id: string) => (await call(app, 'GET', `/api/students/${id}`, { cookie })).json()
+const kelasOf = async (cookie: string) => (await (await call(app, 'GET', '/api/cohorts?pageSize=100', { cookie })).json()).items[0]
+
+test('Lulus takes the student out of the kelas, and undoing it puts them back', async () => {
+  // Lulus set straight as a step, without the laporan and wisuda records the real flow makes: only the kelas rules are asked
+  const kelasBroken = async () => (await broken()).filter((n) => n.includes('kelas'))
+  const { kelas, d1, cookie } = await mixed()
+  await setStatus(d1.profileId, 'lulus')
+  expect((await studentOf(cookie, d1.profileId)).cohort).toBeNull()
+  expect(await kelasOf(cookie)).toMatchObject({ programs: ['d3'], studentCount: 1 })
+  expect(await kelasBroken()).toEqual([])
+  // A graduate can't be put back into a kelas by hand
+  const moved = await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { cohortId: kelas.id } })
+  expect([moved.status, (await moved.json()).error.code]).toEqual([409, 'PROGRAM_LOCKED'])
+
+  await db.transaction((tx) => removeLatestPeriod(tx, d1.profileId))
+  expect((await studentOf(cookie, d1.profileId)).cohort.id).toBe(kelas.id)
+  expect(await kelasOf(cookie)).toMatchObject({ programs: ['d1', 'd3'], studentCount: 2 })
+  expect(await kelasBroken()).toEqual([])
+})
+
+test('a program whose only members are on Cuti gets no classes; back In house, the student page says the kelas needs another run', async () => {
+  const { kelas, term, d1, d3, cookie } = await mixed()
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  await makePackage({ level: 'd3', semester: 1, courseIds: [(await makeCourse('MK102')).id] })
+  await setStatus(d1.profileId, 'cuti')
+  expect(await planOf(cookie, term.id)).toMatchObject({ programs: ['d3'], cutiPrograms: ['d1'], packageCourses: 1 })
+  expect((await (await gen(cookie, term.id, kelas.id, 1)).json()).items[0]).toMatchObject({ offeringsCreated: 1, skipped: null })
+  expect(await codesOf(d3.profileId)).toEqual(['MK102'])
+  // Not while on Cuti: the run would make classes nobody sits in
+  expect((await studentOf(cookie, d1.profileId)).missingClasses).toBe(0)
+
+  expect((await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { status: 'in_house' } })).status).toBe(200)
+  expect(await studentOf(cookie, d1.profileId)).toMatchObject({ missingClasses: 1 })
+  expect(await planOf(cookie, term.id)).toMatchObject({ programs: ['d1', 'd3'], cutiPrograms: [], missingCourses: 1 })
+  expect((await (await gen(cookie, term.id, kelas.id, 1)).json()).items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 1 })
+  expect(await codesOf(d1.profileId)).toEqual(['MK101'])
+  expect((await studentOf(cookie, d1.profileId)).missingClasses).toBe(0)
+  expect(await broken()).toEqual([])
+})
+
+test('a D2 entry continued into a kelas whose classes were made without D2 is told the kelas needs another run', async () => {
+  const { kelas, term, d1, cookie } = await mixed()
+  const shared = await makeCourse('MK101')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [shared.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [shared.id, (await makeCourse('MK201')).id] })
+  await gen(cookie, term.id, kelas.id, 1)
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect(d2.missingClasses).toBe(1)
+  expect(await codesOf(d2.id)).toEqual(['MK101'])
+  await gen(cookie, term.id, kelas.id, 1)
+  expect(await codesOf(d2.id)).toEqual(['MK101', 'MK201'])
+  expect((await studentOf(cookie, d2.id)).missingClasses).toBe(0)
+})
+
+test('a kelas\'s semester stops at the longest program among its students', async () => {
+  const cookie = await cookieFor(app)
+  const onlyD1 = await makeCohort({ code: 'FBS-26A', intakeYear: 2026 })
+  await makeStudent({ cohortId: onlyD1.id, level: 'd1', nim: '26FBS1001' })
+  const tooFar = await call(app, 'PATCH', `/api/cohorts/${onlyD1.id}`, { cookie, json: { currentSemester: 3 } })
+  expect([tooFar.status, (await tooFar.json()).error.code]).toEqual([400, 'SEMESTER_OUT_OF_RANGE'])
+  expect((await call(app, 'PATCH', `/api/cohorts/${onlyD1.id}`, { cookie, json: { currentSemester: 2 } })).status).toBe(200)
+  // With no students yet any program may join, so up to D3's last
+  const empty = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  expect((await call(app, 'PATCH', `/api/cohorts/${empty.id}`, { cookie, json: { currentSemester: 6 } })).status).toBe(200)
+})
+
+test('Riwayat kelas lists every kelas of the student\'s programs, newest first, with what ended each', async () => {
+  const { kelas, d1, cookie } = await mixed()
+  const other = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  const historyOf = async (id: string) => ((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).kelas as { cohort: { name: string }; level: string; endedAt: string | null; endedBy: string | null }[])
+    .map((k) => [k.cohort.name, k.level, k.endedBy, k.endedAt === null])
+  expect((await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { cohortId: other.id } })).status).toBe(200)
+  expect(await historyOf(d1.profileId)).toEqual([['FBS-26B', 'd1', null, true], ['FBS-26A', 'd1', 'moved', false]])
+  // Lanjut program back into kelas A: the D1 entry's kelas ends as Naik program, and the D2 view shows both programs'
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect(await historyOf(d2.id)).toEqual([['FBS-26A', 'd2', null, true], ['FBS-26B', 'd1', 'naik_program', false], ['FBS-26A', 'd1', 'moved', false]])
+  await setStatus(d2.id, 'lulus')
+  expect((await historyOf(d2.id))[0]).toEqual(['FBS-26A', 'd2', 'lulus', false])
 })

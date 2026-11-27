@@ -9,13 +9,14 @@ import { jurusan } from '../jurusan/schema.ts'
 import { magang, magangEndEnum, magangPlaces } from '../magang/schema.ts'
 import { undoStepOf } from '../magang/service.ts'
 import { MagangUndoStep } from '../magang/state.ts'
+import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { ClassOffering, offeringViews } from '../offerings/service.ts'
 import { partners } from '../partners/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
-import { currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
+import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
 
 const Level = z.enum(LEVELS)
 
@@ -42,6 +43,17 @@ export const StudentHistory = z.object({
     course: z.object({ code: z.string(), name: z.string() }),
     lecturers: ClassOffering.shape.lecturers,
     slots: ClassOffering.shape.slots,
+  })),
+  // Riwayat kelas: every kelas this entry and the ones before it in the chain were in, newest first. endedAt null: in it now.
+  // endedBy: moved (into another kelas at the same moment), lulus or naik_program (the step that ended it), or removed
+  // (Kelas emptied, or Urungkan lanjut program found the kelas no longer fit)
+  kelas: z.array(z.object({
+    profileId: z.string(),
+    level: Level,
+    cohort: z.object({ id: z.string(), name: z.string() }),
+    startedAt: z.string(),
+    endedAt: z.string().nullable(),
+    endedBy: z.enum(['moved', 'lulus', 'naik_program', 'removed']).nullable(),
   })),
   // This entry's magang, newest first; Mulai is the first place's day. Each place oldest first, from the day it began
   // (null only on an imported magang's first place) to the next place's day or the magang's end (Kembali or Berhenti)
@@ -104,6 +116,23 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .map(({ offeringId, ...r }) => ({ ...r, level: levelOf.get(r.profileId)!, lecturers: views.get(offeringId)!.lecturers, slots: views.get(offeringId)!.slots }))
     .sort((a, b) => b.term.academicYear - a.term.academicYear || (a.term.kind === b.term.kind ? 0 : a.term.kind === 'genap' ? -1 : 1))
 
+  // A move ends one membership and starts the next in one transaction (same now()); Lulus and Naik program end it with the
+  // period they add (same now() again), and the Lulus backfill (migration 0012) after it, so the latest period by then names it
+  const memberships = await db
+    .select({
+      profileId: cohortMemberships.studentProfileId, cohort: { id: cohorts.id, name: cohorts.label }, startedAt: cohortMemberships.startedAt, endedAt: cohortMemberships.endedAt,
+      endedBy: sql<'moved' | 'lulus' | 'naik_program' | 'removed' | null>`case when ${cohortMemberships.endedAt} is null then null
+        when exists (select 1 from cohort_memberships n where n.student_profile_id = ${cohortMemberships.studentProfileId} and n.started_at = ${cohortMemberships.endedAt}) then 'moved'
+        else coalesce((select sp.status::text from status_periods sp where sp.student_profile_id = ${cohortMemberships.studentProfileId} and sp.created_at <= ${cohortMemberships.endedAt}
+          and sp.status in ('lulus', 'naik_program') and not exists (select 1 from status_periods l where l.student_profile_id = sp.student_profile_id and l.created_at <= ${cohortMemberships.endedAt} and l.seq > sp.seq)
+          limit 1), 'removed') end`,
+    })
+    .from(cohortMemberships)
+    .innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+    .where(inArray(cohortMemberships.studentProfileId, upToViewed.map((e) => e.id)))
+    .orderBy(desc(cohortMemberships.startedAt))
+  const kelas = memberships.map((m) => ({ ...m, level: levelOf.get(m.profileId)!, startedAt: m.startedAt.toISOString(), endedAt: m.endedAt?.toISOString() ?? null }))
+
   const records = await db
     .select({ id: magang.id, endedAs: magang.endedAs, endedOn: magang.endedOn, supervisor: { id: users.id, name: users.name } })
     .from(magang)
@@ -138,6 +167,7 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   return {
     programs: chain.map(({ previousProfileId: _, ...p }) => p),
     classes,
+    kelas,
     magang: withPlaces,
     magangUndo: await undoStepOf(db, id),
     periods: periods.map(({ seq: _, magangId: __, ...p }, i) => ({ ...p, editable: !fixRefusal(periods[i], periods[i + 1], periods[0]) })),

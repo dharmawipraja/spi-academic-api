@@ -34,12 +34,14 @@ const CohortRef = z.object({ id: z.string(), name: z.string() })
 
 export const ClassPlanRow = z.object({
   cohort: CohortRef,
-  // The programs of the kelas's members who haven't finished (In house, magang, Cuti), in order; its classes are the courses of
-  // all their kurikulum
+  // The programs of the kelas's members In house or on magang, in order; its classes are the courses of all their kurikulum
   programs: z.array(z.enum(LEVELS)),
   // Programs of the kelas whose kurikulum has no course for proposedSemester (one past its last semester isn't counted):
   // their students would sit in no class, so Siapkan semester says so even when another program's kurikulum is filled
   emptyPrograms: z.array(z.enum(LEVELS)),
+  // Programs whose only members in the kelas are on Cuti: they get no classes (the owner, 2026-11-27), so Siapkan semester says so.
+  // Run Buat kelas kuliah again once one comes back In house.
+  cutiPrograms: z.array(z.enum(LEVELS)),
   activeStudents: z.number().int(),
   // Members away at a tempat magang: a kelas whose members are all on magang gets no classes this term
   trainingStudents: z.number().int(),
@@ -72,18 +74,19 @@ const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak 
 const pkgKey = (jurusanId: string, level: string, semester: number) => `${jurusanId}|${level}|${semester}`
 
 /**
- * The programs each kelas teaches: those of its members who haven't finished, In house, on magang or on Cuti, as they come
- * back to its classes (SPI, 2026-11-27: a kelas mixes programs). Lulus and Keluar members don't count, so once the D1
+ * The programs each kelas teaches: those of its members In house or on magang, who come back to its classes (SPI,
+ * 2026-11-27: a kelas mixes programs). A program with members only on Cuti gets no classes (the owner, 2026-11-27): Siapkan
+ * semester names it, and a run after one comes back adds them. Lulus and Keluar members don't count, so once the D1
  * students are gone a kelas goes on with the longer programs only.
  */
-const UNFINISHED: StudentStatus[] = ['in_house', 'training', 'cuti']
-async function kelasPrograms(tx: Pick<typeof db, 'selectDistinct'>, ids: string[]): Promise<Map<string, Level[]>> {
+const TAUGHT: StudentStatus[] = ['in_house', 'training']
+async function kelasPrograms(tx: Pick<typeof db, 'selectDistinct'>, ids: string[], statuses = TAUGHT): Promise<Map<string, Level[]>> {
   const rows = ids.length
     ? await tx.selectDistinct({ cohortId: cohortMemberships.cohortId, level: studentProfiles.level })
       .from(cohortMemberships)
       .innerJoin(studentProfiles, eq(studentProfiles.id, cohortMemberships.studentProfileId))
       .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
-      .where(and(inArray(cohortMemberships.cohortId, ids), isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, UNFINISHED)))
+      .where(and(inArray(cohortMemberships.cohortId, ids), isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, statuses)))
     : []
   const out = new Map<string, Level[]>()
   for (const r of rows) out.set(r.cohortId, [...(out.get(r.cohortId) ?? []), r.level].sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b)))
@@ -135,6 +138,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     .where(inArray(cohorts.id, ids))
     .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.intakeWave), asc(cohorts.label))
   const programs = await kelasPrograms(db, ids)
+  const onCuti = await kelasPrograms(db, ids, ['cuti'])
   const pkgRows = await db
     .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, courseId: curriculumPackageCourses.courseId })
     .from(curriculumPackages)
@@ -152,6 +156,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
       return {
         cohort: { id: r.id, name: r.label },
         programs: own,
+        cutiPrograms: (onCuti.get(r.id) ?? []).filter((l) => !own.includes(l)),
         emptyPrograms: own.filter((l) => proposedSemester <= LEVEL_SEMESTERS[l] && !pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester))?.length),
         activeStudents: students.get(r.id) ?? 0,
         trainingStudents: training.get(r.id) ?? 0,
@@ -199,7 +204,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const skip = (skipped: string) => items.push({ ...result, skipped })
 
       const programs = programsOf.get(cohortId) ?? []
-      if (!programs.length) { skip('Kelas ini belum punya mahasiswa'); continue }
+      if (!programs.length) { skip('Kelas ini belum punya mahasiswa In house atau Training'); continue }
       if (semester > lastSemester(programs)) { skip('Semester melebihi jumlah semester program'); continue }
       // The courses of every program's kurikulum, once each; a student then joins only their own program's (inOwnKurikulum)
       const pkgCourses = await tx

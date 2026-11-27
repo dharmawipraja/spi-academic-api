@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNull, max, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, max, ne, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { hasLaterEntry } from './filter.ts'
 import { z } from '@hono/zod-openapi'
@@ -36,7 +36,7 @@ import { MagangState, magangStateSql } from '../magang/state.ts'
 import { addStep, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
 import { statusRefusalOf } from './bulk.ts'
-import { leaveClasses, moveClasses } from './classes.ts'
+import { leaveClasses, missingOwnClasses, moveClasses } from './classes.ts'
 import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -67,6 +67,12 @@ export const StudentSummary = z.object({
   // The newest change to any of the student's programs, on one student's own answers (not the list). An edit form keeps
   // the one it opened with and sends it back, so a save over someone else's newer change is refused (STUDENT_CHANGED).
   version: z.string().optional(),
+  // On one student's own answers: how many courses of their own program's kurikulum their kelas has no class for this term
+  // (students/classes.ts missingOwnClasses). Above 0, Buat kelas kuliah needs running again for their kelas.
+  missingClasses: z.number().int().optional(),
+  // On one Lulus student's own answers: the kelas they graduated from, as Lulus ends the membership (the owner, 2026-11-27).
+  // Lanjut program offers it first, so a D1 graduate going on to D2 stays with their classmates.
+  leftCohort: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
   kasirSyncedAt: z.string().nullable(),
   email: z.string().nullable(),
@@ -163,7 +169,7 @@ const statusRefused: Record<StatusRefusal, (r: Target) => AppError> = {
 const sameProgram = () => new AppError(400, 'SAME_PROGRAM', 'Mahasiswa ini sudah punya data lain untuk program dan jurusan yang sama. Satu orang hanya punya satu data per program.')
 const programLocked = (status: StudentStatus) => new AppError(409, 'PROGRAM_LOCKED', status === 'naik_program'
   ? 'Program, jurusan dan kelas data yang sudah Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya.'
-  : 'Program dan jurusan mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
+  : 'Program, jurusan dan kelas mahasiswa yang sudah Lulus tidak bisa diubah. Untuk program berikutnya, gunakan Lanjut program.')
 const trainingInProgress = () => new AppError(409, 'TRAINING_IN_PROGRESS', 'Catat Kembali dari tempat magang dulu, lalu lanjutkan program.')
 const notContinuable = () => new AppError(409, 'NOT_CONTINUABLE', 'Lanjut program hanya untuk mahasiswa In house, Cuti atau Lulus, bukan yang Keluar atau sudah Naik program')
 const notNewestProgram = () => new AppError(409, 'NOT_NEWEST_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya. Lanjut program hanya dari data programnya yang terbaru.')
@@ -320,7 +326,11 @@ async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undef
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
   if (!row) return undefined
   const [{ newest }] = await tx.select({ newest: max(auditLogs.id) }).from(auditLogs).where(and(eq(auditLogs.entityType, 'student'), sameStudent(id)))
-  return { ...view(row), version: String(newest ?? 0) }
+  const [left] = row.status === 'lulus' && !row.cohort?.id
+    ? await tx.select({ id: cohorts.id, name: cohorts.label }).from(cohortMemberships).innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+      .where(and(eq(cohortMemberships.studentProfileId, id), isNotNull(cohortMemberships.endedAt))).orderBy(desc(cohortMemberships.endedAt)).limit(1)
+    : []
+  return { ...view(row), version: String(newest ?? 0), missingClasses: await missingOwnClasses(tx, id), ...(row.status === 'lulus' && { leftCohort: left ?? null }) }
 }
 
 // Audit rows about any program entry of the student that `profileId` belongs to
@@ -712,8 +722,8 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       // Training is entered with Mulai magang; Kembali dari tempat magang, Cuti and Keluar leave it (the magang ends below)
       if (keys.includes('status') && status === 'training') throw useMulaiMagang()
       // What a graduate finished stays as it was: changing it would rewrite the laporan, wisuda and alumni records that hang
-      // on it. A Naik program entry is history the next program grew from, and it never sits in a kelas.
-      const lockedKeys: (keyof StudentFields)[] = cur.status === 'naik_program' ? ['level', 'jurusanId', 'cohortId'] : cur.status === 'lulus' ? ['level', 'jurusanId'] : []
+      // on it. A Naik program or Lulus entry is history the next program grew from, and it never sits in a kelas.
+      const lockedKeys: (keyof StudentFields)[] = isFinal(cur.status) ? ['level', 'jurusanId', 'cohortId'] : []
       if (keys.some((k) => lockedKeys.includes(k))) throw programLocked(cur.status)
       const next = { ...current, ...Object.fromEntries(keys.map((k) => [k, wanted[k]])) } as StudentFields
       // The current and the new kelas, locked together (lockKelas) before any check that reads them: Buat kelas kuliah then

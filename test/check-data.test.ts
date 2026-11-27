@@ -361,6 +361,11 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', cohortId: k.id })
     await setStatus(s.profileId, 'naik_program')
   }],
+  ['Lulus, still in a kelas', 'a Lulus entry still in a kelas', async () => {
+    const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+    const s = await makeStudent({ nim: '26FBS1001', cohortId: k.id, status: 'lulus' })
+    await ownerDb.execute(sql`update cohort_memberships set ended_at = null where student_profile_id = ${s.profileId}`)
+  }],
 ]
 // [what breaks, the rule, the constraint that refuses it, the statement]
 const HELD: [string, string, string, () => Promise<unknown>][] = [

@@ -400,6 +400,17 @@
               ]
             }
           },
+          "cutiPrograms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "d1",
+                "d2",
+                "d3"
+              ]
+            }
+          },
           "activeStudents": {
             "type": "integer"
           },
@@ -435,6 +446,7 @@
           "cohort",
           "programs",
           "emptyPrograms",
+          "cutiPrograms",
           "activeStudents",
           "trainingStudents",
           "currentSemester",
@@ -3848,6 +3860,27 @@
           "version": {
             "type": "string"
           },
+          "missingClasses": {
+            "type": "integer"
+          },
+          "leftCohort": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
           "kasirSyncedAt": {
             "type": [
               "string",
@@ -4710,6 +4743,70 @@
               ]
             }
           },
+          "kelas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "profileId": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "d1",
+                    "d2",
+                    "d3"
+                  ]
+                },
+                "cohort": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "endedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "moved",
+                    "lulus",
+                    "naik_program",
+                    "removed",
+                    null
+                  ]
+                }
+              },
+              "required": [
+                "profileId",
+                "level",
+                "cohort",
+                "startedAt",
+                "endedAt",
+                "endedBy"
+              ]
+            }
+          },
           "magang": {
             "type": "array",
             "items": {
@@ -4894,6 +4991,7 @@
         "required": [
           "programs",
           "classes",
+          "kelas",
           "magang",
           "magangUndo",
           "periods"

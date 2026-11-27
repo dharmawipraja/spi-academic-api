@@ -191,6 +191,11 @@ export const RULES: Rule[] = [
     select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
     join cohort_memberships m on m.student_profile_id = p.id
     where cp.status = 'naik_program' and m.ended_at is null` },
+  // Lulus ends the membership (students/classes.ts followStatus)
+  { name: 'a Lulus entry still in a kelas', broken: sql`
+    select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
+    join cohort_memberships m on m.student_profile_id = p.id
+    where cp.status = 'lulus' and m.ended_at is null` },
 ]
 
 export type RuleResult = { name: string; status: 'pass' | 'broken' | 'skipped'; count: number; sample: Record<string, unknown>[] }

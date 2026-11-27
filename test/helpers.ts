@@ -185,8 +185,9 @@ export async function makeStudent(opts: {
       fromImport: opts.statusSince === undefined,
     })
     .returning({ id: studentProfiles.id })
-  if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId })
   const status = opts.status ?? 'in_house'
+  // Lulus ends the kelas membership (students/classes.ts followStatus): a Lulus entry made here was in the kelas, and left it
+  if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId, ...(status === 'lulus' && { endedAt: new Date() }) })
   const magangId = status === 'training' && opts.ojtPartnerId && opts.supervisorId
     ? await insertMagang(db, { profileId: profile.id, supervisorId: opts.supervisorId, partnerId: opts.ojtPartnerId, startedOn: opts.statusSince ?? null, fromImport: true })
     : null

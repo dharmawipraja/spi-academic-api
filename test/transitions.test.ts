@@ -7,7 +7,7 @@ import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
@@ -61,8 +61,9 @@ async function build(state: State): Promise<Ctx> {
     b: await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'B' }),
   } : undefined
   if (kelas) await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id] })
-  // A classmate on Cuti gives kelas B its program, so Buat kelas kuliah has a kurikulum for it, and sits in no class
-  if (kelas) await makeStudent({ cohortId: kelas.b.id, nim: '26FBS1999', status: 'cuti' })
+  // A classmate on magang gives kelas B its program, so Buat kelas kuliah has a kurikulum for it, and sits in no class
+  // (a Cuti one doesn't, SPI 2026-11-27)
+  if (kelas) await setStatus((await makeStudent({ cohortId: kelas.b.id, nim: '26FBS1999' })).profileId, 'training')
   const s = await makeStudent({
     ...base,
     ...(kelas ? { cohortId: kelas.a.id } : {}),

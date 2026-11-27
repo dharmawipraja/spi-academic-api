@@ -53,7 +53,8 @@ export const kelasCode = (g: { jurusanCode: string; level: Level; intakeYear: nu
 
 const columns = {
   id: cohorts.id,
-  // As Buat kelas kuliah counts them (offerings/service.ts kelasPrograms): members In house, on magang or on Cuti
+  // The programs of its members who haven't finished: In house, on magang or on Cuti. Buat kelas kuliah leaves out the Cuti
+  // ones (offerings/service.ts kelasPrograms)
   programs: sql<Level[]>`(select coalesce(json_agg(distinct p.level order by p.level), '[]') from ${cohortMemberships} m
     join ${studentProfiles} p on p.id = m.student_profile_id join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id
     where m.cohort_id = ${cohorts.id} and m.ended_at is null and cp.status in ('in_house', 'training', 'cuti'))`,
@@ -126,7 +127,13 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
     return await db.transaction(async (tx) => {
       const [current] = await tx.select().from(cohorts).where(eq(cohorts.id, id)).for('update')
       if (!current) throw notFound()
-      if ((patch.currentSemester ?? current.currentSemester) > LAST_SEMESTER) throw outOfRange()
+      // Up to the longest program among its students; an empty kelas, to the longest of all. Asked only of a new
+      // semester, so a kelas whose students changed since can still be renamed
+      if (patch.currentSemester !== undefined) {
+        const programs = (await load(id, tx))!.programs
+        const last = programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LAST_SEMESTER
+        if (patch.currentSemester > last) throw outOfRange()
+      }
       if (patch.currentSemester !== undefined && patch.currentSemester !== current.currentSemester
         && (await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, id)).limit(1)).length) {
         throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya mata kuliah, jadi semester ke-nya mengikuti mata kuliah itu dan tidak bisa diubah di sini.')

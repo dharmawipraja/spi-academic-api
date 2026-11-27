@@ -34,7 +34,7 @@ test('the plan proposes the current semester before a cohort has any classes', a
   const { cohort, term, cookie } = await setup()
   const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
   expect((await res.json()).items).toEqual([{
-    cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, programs: ['d2'], emptyPrograms: [], activeStudents: 1, trainingStudents: 0,
+    cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, programs: ['d2'], emptyPrograms: [], cutiPrograms: [], activeStudents: 1, trainingStudents: 0,
     currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
   }])
 })

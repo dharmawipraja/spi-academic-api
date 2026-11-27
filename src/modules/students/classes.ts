@@ -5,6 +5,7 @@ import { classRowsShared } from '../../db/locks.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
+import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from './schema.ts'
@@ -27,6 +28,25 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
   join ${curriculumPackages} p on p.jurusan_id = sp.jurusan_id and p.level = sp.level
   join ${curriculumPackageCourses} pc on pc.package_id = p.id
   where sp.id = ${profileId} and p.semester = ${classOfferings.semester} and pc.course_id = ${classOfferings.courseId})`
+
+/**
+ * How many courses of an In house student's own kurikulum their kelas has no class for this term, once Buat kelas kuliah
+ * has made its classes. A kelas mixes programs, so a student whose program joined it after the run (Lanjut program, a
+ * program fix, back from Cuti, a new student) needs it run again. 0 with no active term, kelas or classes yet. A
+ * cancelled class counts as made: a run never makes it again.
+ */
+export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<number> {
+  const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n from ${cohortMemberships} m
+    join ${studentProfiles} sp on sp.id = m.student_profile_id
+    join ${currentPeriods} cp on cp.student_profile_id = sp.id and cp.status = 'in_house'
+    join ${terms} t on t.is_active
+    join (select distinct o.cohort_id, o.term_id, o.semester from ${classOfferings} o) k on k.cohort_id = m.cohort_id and k.term_id = t.id
+    join ${curriculumPackages} p on p.jurusan_id = sp.jurusan_id and p.level = sp.level and p.semester = k.semester
+    join ${curriculumPackageCourses} pc on pc.package_id = p.id
+    where m.student_profile_id = ${profileId} and m.ended_at is null
+    and not exists (select 1 from ${classOfferings} o where o.cohort_id = m.cohort_id and o.term_id = t.id and o.course_id = pc.course_id)`)
+  return row?.n ?? 0
+}
 
 // As terms/service.ts termRank (not imported: that module calls back into this one)
 const termRank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
@@ -105,8 +125,18 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
  * Called by every status step and undo (addStep, removeLatestPeriod); what moved is audited as student.classes_followed,
  * naming the classes, next to the status change's own row.
  */
-export async function followStatus(tx: DbOrTx, profileId: string, from: StudentStatus, to: StudentStatus, actor?: Actor): Promise<void> {
+export async function followStatus(tx: DbOrTx, profileId: string, from: StudentStatus, to: StudentStatus, actor?: Actor, lulusAt?: Date): Promise<void> {
   if (from === to) return
+  // Lulus ends the kelas membership (the owner, 2026-11-27): a graduate no longer counts in the kelas. Its Urungkan (`lulusAt`:
+  // when the Lulus period was made) opens the membership Lulus ended again, while the kelas still fits (Tahun masuk and
+  // Gelombang masuk stay editable on a Lulus entry); first, so the classes below follow it
+  if (to === 'lulus') await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
+  if (from === 'lulus' && lulusAt) await tx.execute(sql`update ${cohortMemberships} set ended_at = null where id = (
+    select m.id from ${cohortMemberships} m join ${cohorts} c on c.id = m.cohort_id join ${studentProfiles} p on p.id = m.student_profile_id
+    where m.student_profile_id = ${profileId} and m.ended_at >= ${lulusAt.toISOString()}::timestamptz
+    and c.jurusan_id = p.jurusan_id and c.intake_year = p.intake_year and c.intake_wave = p.intake_wave
+    and not exists (select 1 from ${cohortMemberships} o where o.student_profile_id = ${profileId} and o.ended_at is null)
+    order by m.ended_at desc limit 1)`)
   let left: string[] = []
   let joined: string[] = []
   if (from === 'in_house') left = await leaveClasses(tx, profileId, 'status')
@@ -114,7 +144,8 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
     // A retake by hand in another kelas's class comes back too; it was left only because of the status
     const t = await openTerms(tx)
-    if (t) joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null })
+    // Back from Lulus into no kelas (it no longer fits): its classes stay left, or they would sit in a kelas it is not in
+    if (t && (open || from !== 'lulus')) joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null })
       .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
     if (open) joined = [...new Set([...joined, ...(await joinClasses(tx, profileId, open.cohortId))])]
   }

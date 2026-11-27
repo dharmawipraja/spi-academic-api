@@ -125,6 +125,8 @@ test('activating a term brings the class lists in step with changes made while n
 test('two staff at once: Buat kelas kuliah while a Cuti student comes back, and a dosen switched off while being put on a class', async () => {
   const { kelas, cookie, gen } = await setup()
   const back = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001', status: 'cuti' })
+  // On magang: gives the kelas its classes (Cuti members don't, SPI 2026-11-27)
+  await setStatus((await makeStudent({ cohortId: kelas.id, nim: '26FBS3002' })).profileId, 'training')
   const [run, ret] = await Promise.all([gen(), call(app, 'PATCH', `/api/students/${back.profileId}`, { cookie: await cookieFor(app), json: { status: 'in_house' } })])
   expect([run.status, ret.status]).toEqual([200, 200])
   expect(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, back.profileId), sql`${enrollments.leftAt} is null`))).toHaveLength(1)

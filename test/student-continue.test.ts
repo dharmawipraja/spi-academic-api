@@ -130,8 +130,8 @@ test('upgrade leaves the D1 kelas and its classes from the active term on', asyn
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk1.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk2.id] })
   const s = await d1({ cohortId: kelasA.id })
-  // A D2 member on Cuti gives kelasD2 its kurikulum before the upgrade (a kelas with no students gets no classes)
-  await makeStudent({ cohortId: kelasD2.id, level: 'd2', nim: '27FBS2099', status: 'cuti' })
+  // A D2 member on magang gives kelasD2 its kurikulum before the upgrade (a kelas with no In house or Training students gets no classes)
+  await setStatus((await makeStudent({ cohortId: kelasD2.id, level: 'd2', nim: '27FBS2099' })).profileId, 'training')
   const gen = await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }, { cohortId: kelasD2.id, semester: 1 }] } })
   expect(gen.status).toBe(200)
   // A class added by hand from another kelas this term, and one from a term that is over
@@ -335,6 +335,8 @@ test('cancel after an upgrade from Cuti in a kelas gives the kelas back, without
   await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
   const s = await d1({ cohortId: kelasA.id, status: 'cuti', statusSince: '2026-02-01' })
   await sakit(s.profileId)
+  // A D1 member on magang gives kelas A its classes (Cuti members don't, SPI 2026-11-27)
+  await setStatus((await makeStudent({ cohortId: kelasA.id, level: 'd1', nim: '25FBS1099' })).profileId, 'training')
   // Kelas A has classes this semester; only an In house student is put in them
   expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }] } })).status).toBe(200)
   expect(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelasA.id))).toHaveLength(1)

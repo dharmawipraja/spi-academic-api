@@ -66,11 +66,11 @@ test('every demo student has a Kelas of their program, an Angkatan and a No HP, 
     .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
-  // A Naik program entry has left its kelas for the next program's
-  for (const r of rows.filter((r) => r.p.status !== 'naik_program')) {
+  // A Naik program entry has left its kelas for the next program's, and a Lulus one has left it (SPI, 2026-11-27)
+  for (const r of rows.filter((r) => r.p.status !== 'naik_program' && r.p.status !== 'lulus')) {
     expect(r.kelas, r.p.id).toMatchObject({ jurusanId: r.p.jurusanId, level: r.p.level, intakeYear: r.p.intakeYear })
   }
-  expect(rows.filter((r) => r.p.status === 'naik_program').every((r) => r.kelas === null)).toBe(true)
+  expect(rows.filter((r) => r.p.status === 'naik_program' || r.p.status === 'lulus').every((r) => r.kelas === null)).toBe(true)
   expect(rows.every((r) => r.p.angkatan === r.p.intakeYear - 2000 && /^0812\d{8}$/.test(r.phone ?? ''))).toBe(true)
   expect(new Set(rows.map((r) => r.kelas?.label.slice(-1)).filter(Boolean))).toEqual(new Set(['A', 'B', 'C']))
   const all = await db.select().from(cohorts)

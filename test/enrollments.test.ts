@@ -197,7 +197,9 @@ const move = (cookie: string, studentProfileId: string, cohortId: string | null)
 test('a student who changes kelas leaves the old kelas classes and joins the new ones, in this term and in one made ahead', async () => {
   const { term, a, sA, cookie } = await setup()
   const c = await makeCohort({ intakeYear: 2026, label: 'B' })
-  await makeStudent({ cohortId: c.id, nim: '26FBS2099', status: 'cuti' })
+  const holder = await makeStudent({ cohortId: c.id, nim: '26FBS2099' })
+  // On magang: gives kelas B its program's classes (Cuti members don't, SPI 2026-11-27) and sits in none of them
+  await setStatus(holder.profileId, 'training')
   const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
   const past = await makeTerm({ academicYear: 2026, kind: 'genap' })
   await gen(cookie, term.id, c.id)
@@ -243,7 +245,9 @@ test('a new In house student joins their kelas classes when saved; one saved on 
 test('a kelas change keeps a class the student already retakes with the new kelas, and puts nobody on Cuti into classes', async () => {
   const { term, a, sA, cookie, m1, offeringOf } = await setup()
   const c = await makeCohort({ intakeYear: 2026, label: 'B' })
-  await makeStudent({ cohortId: c.id, nim: '26FBS2099', status: 'cuti' })
+  const holder = await makeStudent({ cohortId: c.id, nim: '26FBS2099' })
+  // On magang: gives kelas B its program's classes (Cuti members don't, SPI 2026-11-27) and sits in none of them
+  await setStatus(holder.profileId, 'training')
   await gen(cookie, term.id, c.id)
   // MK101 by hand with kelas B: out of A's class, into B's
   const [own] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m1), eq(enrollments.studentProfileId, sA.profileId)))
@@ -270,7 +274,9 @@ test('a kelas change keeps a class the student already retakes with the new kela
 test('with no active semester, a student who holds classes keeps their kelas until one is active', async () => {
   const { term, a, sA, cookie } = await setup()
   const c = await makeCohort({ intakeYear: 2026, label: 'B' })
-  await makeStudent({ cohortId: c.id, nim: '26FBS2099', status: 'cuti' })
+  const holder = await makeStudent({ cohortId: c.id, nim: '26FBS2099' })
+  // On magang: gives kelas B its program's classes (Cuti members don't, SPI 2026-11-27) and sits in none of them
+  await setStatus(holder.profileId, 'training')
   await gen(cookie, term.id, c.id)
   const fresh = await makeStudent({ cohortId: a.id, nim: '26FBS2007' })
   expect((await call(app, 'POST', `/api/terms/${term.id}/deactivate`, { cookie })).status).toBe(200)
