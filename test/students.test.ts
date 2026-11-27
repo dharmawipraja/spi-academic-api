@@ -231,13 +231,15 @@ test('an unknown jurusan or kelas answers 404', async () => {
   expect((await patch(cookie, none, { name: 'X' })).status).toBe(404)
 })
 
-test('a kelas must match jurusan, program and tahun masuk', async () => {
+// A kelas mixes programs (SPI, 2026-11-27): only the jurusan and the intake must match
+test('a kelas must match jurusan and tahun masuk, whatever the program', async () => {
   const cookie = await cookieFor(app)
   const d2 = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A' })
-  const wrong = await post(cookie, { level: 'd1', cohortId: d2.id })
+  const hk = await makeCohort({ jurusan: 'HK', intakeYear: 2026, label: 'A' })
+  const wrong = await post(cookie, { level: 'd1', cohortId: hk.id })
   expect(wrong.status).toBe(400)
   expect((await wrong.json()).error.code).toBe('COHORT_MISMATCH')
-  const ok = await post(cookie, { level: 'd2', cohortId: d2.id })
+  const ok = await post(cookie, { level: 'd1', cohortId: d2.id })
   expect(ok.status).toBe(201)
   const s = await ok.json()
   expect(s.cohort.name).toBe('FBS2-26A')

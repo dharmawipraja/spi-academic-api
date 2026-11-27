@@ -144,7 +144,8 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 }
 
 // A mahasiswa user with a known password, unless userId is given (then email and password are empty).
-// With a cohortId the student joins that kelas and takes its jurusan, level and intake year; without one, jurusan and level are required.
+// With a cohortId the student joins that kelas and takes its jurusan and intake year, and its stored level unless one is
+// given; without one, jurusan and level are required.
 // With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
 // payment stay as they are), and made from these options the first time.
 // A Training student given both ojtPartnerId and supervisorId gets a running magang from statusSince, made as the import
@@ -174,7 +175,8 @@ export async function makeStudent(opts: {
     .values({
       studentId,
       jurusanId: cohort?.jurusanId ?? (await jurusanId(opts.jurusan!)),
-      level: cohort?.level ?? opts.level!,
+      // A kelas mixes programs: a level passed in wins over the one the kelas was made with
+      level: opts.level ?? cohort?.level!,
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       // A kelas member shares its gelombang (the nightly check's rule)
       intakeWave: opts.intakeWave ?? cohort?.intakeWave ?? 'reguler',

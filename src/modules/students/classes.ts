@@ -1,11 +1,13 @@
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import type { SQLWrapper } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { terms } from '../terms/schema.ts'
-import { cohortMemberships, currentPeriods } from './schema.ts'
+import { cohortMemberships, currentPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 
 // How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
@@ -15,6 +17,16 @@ import type { StudentStatus } from './schema.ts'
 
 /** A row the student still counts in: in the class, or left In house mid-term and kept on its list, marked */
 export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
+
+/**
+ * The class (`class_offerings` in the outer query) is in the kurikulum of the student's own program for the class's semester.
+ * A kelas mixes programs (SPI, 2026-11-27), so its classes are the courses of all of them and each student sits only in
+ * their own. The inner profile is aliased, so a `student_profiles` column passed in still names the outer row.
+ */
+export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (select 1 from ${studentProfiles} sp
+  join ${curriculumPackages} p on p.jurusan_id = sp.jurusan_id and p.level = sp.level
+  join ${curriculumPackageCourses} pc on pc.package_id = p.id
+  where sp.id = ${profileId} and p.semester = ${classOfferings.semester} and pc.course_id = ${classOfferings.courseId})`
 
 // As terms/service.ts termRank (not imported: that module calls back into this one)
 const termRank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
@@ -45,7 +57,7 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
 }
 
 /**
- * The student joins their kelas's classes in this term and later ones. A row that left with the kelas or with a status
+ * The student joins their kelas's classes in this term and later ones, those of their own program's kurikulum. A row that left with the kelas or with a status
  * comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term is skipped.
  * Returns how many classes they are in again or anew.
  */
@@ -54,7 +66,7 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
   if (!t) return []
   const termIds = [t.active, ...t.later]
   const classes = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings)
-    .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt)))
+    .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId)))
   if (!classes.length) return []
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))

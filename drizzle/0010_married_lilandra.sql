@@ -1,0 +1,1 @@
+ALTER TABLE "cohorts" ALTER COLUMN "level" SET DEFAULT 'd3';

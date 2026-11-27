@@ -34,7 +34,7 @@ test('the plan proposes the current semester before a cohort has any classes', a
   const { cohort, term, cookie } = await setup()
   const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
   expect((await res.json()).items).toEqual([{
-    cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, level: 'd2', activeStudents: 1, trainingStudents: 0,
+    cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, programs: ['d2'], emptyPrograms: [], activeStudents: 1, trainingStudents: 0,
     currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
   }])
 })
@@ -70,7 +70,8 @@ test('re-running generation does not give a moved student a second offering of t
   await db.update(cohortMemberships).set({ endedAt: new Date() }).where(eq(cohortMemberships.studentProfileId, s1.profileId))
   await db.insert(cohortMemberships).values({ studentProfileId: s1.profileId, cohortId: b.id })
   const res = await gen(cookie, term.id, [{ cohortId: b.id, semester: 1 }])
-  expect((await res.json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
+  // B had no students, so no classes, until s1 came: its classes are made now, and s1 keeps the ones held with A
+  expect((await res.json()).items[0]).toMatchObject({ offeringsCreated: 2, enrollmentsCreated: 0 })
   expect((await db.select().from(enrollments).where(eq(enrollments.studentProfileId, s1.profileId)))).toHaveLength(2)
 })
 

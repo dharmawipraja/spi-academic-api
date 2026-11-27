@@ -6,7 +6,7 @@ import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { LEVEL_SEMESTERS } from '../../types.ts'
+import { LEVELS, LEVEL_SEMESTERS } from '../../types.ts'
 import type { Actor, Level, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
@@ -22,7 +22,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
-import { heldRow } from '../students/classes.ts'
+import { heldRow, inOwnKurikulum } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -34,7 +34,12 @@ const CohortRef = z.object({ id: z.string(), name: z.string() })
 
 export const ClassPlanRow = z.object({
   cohort: CohortRef,
-  level: z.enum(['d1', 'd2', 'd3']),
+  // The programs of the kelas's members who haven't finished (In house, magang, Cuti), in order; its classes are the courses of
+  // all their kurikulum
+  programs: z.array(z.enum(LEVELS)),
+  // Programs of the kelas whose kurikulum has no course for proposedSemester (one past its last semester isn't counted):
+  // their students would sit in no class, so Siapkan semester says so even when another program's kurikulum is filled
+  emptyPrograms: z.array(z.enum(LEVELS)),
   activeStudents: z.number().int(),
   // Members away at a tempat magang: a kelas whose members are all on magang gets no classes this term
   trainingStudents: z.number().int(),
@@ -65,6 +70,28 @@ const termNotFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak d
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 
 const pkgKey = (jurusanId: string, level: string, semester: number) => `${jurusanId}|${level}|${semester}`
+
+/**
+ * The programs each kelas teaches: those of its members who haven't finished, In house, on magang or on Cuti, as they come
+ * back to its classes (SPI, 2026-11-27: a kelas mixes programs). Lulus and Keluar members don't count, so once the D1
+ * students are gone a kelas goes on with the longer programs only.
+ */
+const UNFINISHED: StudentStatus[] = ['in_house', 'training', 'cuti']
+async function kelasPrograms(tx: Pick<typeof db, 'selectDistinct'>, ids: string[]): Promise<Map<string, Level[]>> {
+  const rows = ids.length
+    ? await tx.selectDistinct({ cohortId: cohortMemberships.cohortId, level: studentProfiles.level })
+      .from(cohortMemberships)
+      .innerJoin(studentProfiles, eq(studentProfiles.id, cohortMemberships.studentProfileId))
+      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
+      .where(and(inArray(cohortMemberships.cohortId, ids), isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, UNFINISHED)))
+    : []
+  const out = new Map<string, Level[]>()
+  for (const r of rows) out.set(r.cohortId, [...(out.get(r.cohortId) ?? []), r.level].sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b)))
+  return out
+}
+
+// The last semester any of the programs has; a kelas with none studying shows the longest program's
+const lastSemester = (programs: Level[]) => programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LEVEL_SEMESTERS.d3
 
 export async function planClasses(termId: string): Promise<ClassPlan> {
   const [term] = await db.select().from(terms).where(eq(terms.id, termId))
@@ -102,11 +129,12 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
   const ids = [...new Set([...students.keys(), ...here.keys(), ...training.keys()])]
   if (!ids.length) return { term: termView(term), items: [] }
   const rows = await db
-    .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, currentSemester: cohorts.currentSemester })
+    .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, currentSemester: cohorts.currentSemester })
     .from(cohorts)
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(inArray(cohorts.id, ids))
-    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.level), asc(cohorts.intakeWave), asc(cohorts.label))
+    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.intakeWave), asc(cohorts.label))
+  const programs = await kelasPrograms(db, ids)
   const pkgRows = await db
     .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, courseId: curriculumPackageCourses.courseId })
     .from(curriculumPackages)
@@ -119,16 +147,18 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     items: rows.map((r) => {
       const stored = here.get(r.id)
       const proposedSemester = stored ?? (before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester)
-      const pkg = pkgCourseIds.get(pkgKey(r.jurusanId, r.level, proposedSemester)) ?? []
+      const own = programs.get(r.id) ?? []
+      const pkg = [...new Set(own.flatMap((l) => pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester)) ?? []))]
       return {
         cohort: { id: r.id, name: r.label },
-        level: r.level,
+        programs: own,
+        emptyPrograms: own.filter((l) => proposedSemester <= LEVEL_SEMESTERS[l] && !pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester))?.length),
         activeStudents: students.get(r.id) ?? 0,
         trainingStudents: training.get(r.id) ?? 0,
         // As the Kelas page reads it: this term's classes once made, else the latest earlier ones, else the starting semester
         currentSemester: here.get(r.id) ?? before.get(r.id)?.semester ?? r.currentSemester,
         proposedSemester,
-        maxSemester: LEVEL_SEMESTERS[r.level],
+        maxSemester: lastSemester(own),
         generated: stored !== undefined,
         jurusanId: r.jurusanId,
         missingCourses: pkg.filter((c) => !hereCourses.get(r.id)?.has(c)).length,
@@ -153,14 +183,14 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
-      .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, currentSemester: cohorts.currentSemester })
+      .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, label: cohorts.label })
       .from(cohorts)
-      .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
       .where(inArray(cohorts.id, ids))
       .orderBy(asc(cohorts.id))
-      .for('update', { of: cohorts })
+      .for('update')
     const byId = new Map(locked.map((c) => [c.id, c]))
     if (byId.size !== new Set(ids).size) throw cohortNotFound()
+    const programsOf = await kelasPrograms(tx, ids)
 
     const items: GenerateClassesResult['items'] = []
     for (const { cohortId, semester } of input.cohorts) {
@@ -168,12 +198,15 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const result = { cohort: { id: c.id, name: c.label }, semester, offeringsCreated: 0, enrollmentsCreated: 0 }
       const skip = (skipped: string) => items.push({ ...result, skipped })
 
-      if (semester > LEVEL_SEMESTERS[c.level as Level]) { skip('Semester melebihi jumlah semester program'); continue }
+      const programs = programsOf.get(cohortId) ?? []
+      if (!programs.length) { skip('Kelas ini belum punya mahasiswa'); continue }
+      if (semester > lastSemester(programs)) { skip('Semester melebihi jumlah semester program'); continue }
+      // The courses of every program's kurikulum, once each; a student then joins only their own program's (inOwnKurikulum)
       const pkgCourses = await tx
-        .select({ courseId: curriculumPackageCourses.courseId })
+        .selectDistinct({ courseId: curriculumPackageCourses.courseId })
         .from(curriculumPackages)
         .innerJoin(curriculumPackageCourses, eq(curriculumPackageCourses.packageId, curriculumPackages.id))
-        .where(and(eq(curriculumPackages.jurusanId, c.jurusanId), eq(curriculumPackages.level, c.level), eq(curriculumPackages.semester, semester)))
+        .where(and(eq(curriculumPackages.jurusanId, c.jurusanId), inArray(curriculumPackages.level, programs), eq(curriculumPackages.semester, semester)))
       if (!pkgCourses.length) { skip(`Kurikulum semester ${semester} masih kosong`); continue }
       const history = await tx
         .selectDistinct({ semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
@@ -228,6 +261,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
             .innerJoin(classOfferings, and(eq(classOfferings.termId, input.termId), eq(classOfferings.cohortId, cohortId), isNull(classOfferings.cancelledAt)))
             .where(and(
               inArray(currentPeriods.status, STUDYING_STATUSES),
+              inOwnKurikulum(studentProfiles.id),
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
@@ -323,7 +357,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
   const query = tx
     .select({
       id: classOfferings.id, semester: classOfferings.semester, term: terms, cancelledAt: classOfferings.cancelledAt,
-      cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label,
+      cohortId: cohorts.id, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label,
       // The SKS the class was made with (filled by a trigger), so a later edit of the course leaves it
       courseId: courses.id, code: courses.code, courseName: courses.name, sks: sql<number>`coalesce(${classOfferings.sks}, ${courses.sks})`.mapWith(Number),
     })
@@ -333,7 +367,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .where(where)
-    .orderBy(asc(jurusan.code), asc(cohorts.level), desc(cohorts.intakeYear), asc(cohorts.intakeWave), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
+    .orderBy(asc(jurusan.code), desc(cohorts.intakeYear), asc(cohorts.intakeWave), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
   const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)

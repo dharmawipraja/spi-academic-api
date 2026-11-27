@@ -216,13 +216,16 @@
               "name"
             ]
           },
-          "level": {
-            "type": "string",
-            "enum": [
-              "d1",
-              "d2",
-              "d3"
-            ]
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "d1",
+                "d2",
+                "d3"
+              ]
+            }
           },
           "intakeYear": {
             "type": "integer"
@@ -256,7 +259,7 @@
         "required": [
           "id",
           "jurusan",
-          "level",
+          "programs",
           "intakeYear",
           "intakeWave",
           "label",
@@ -375,13 +378,27 @@
               "name"
             ]
           },
-          "level": {
-            "type": "string",
-            "enum": [
-              "d1",
-              "d2",
-              "d3"
-            ]
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "d1",
+                "d2",
+                "d3"
+              ]
+            }
+          },
+          "emptyPrograms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "d1",
+                "d2",
+                "d3"
+              ]
+            }
           },
           "activeStudents": {
             "type": "integer"
@@ -416,7 +433,8 @@
         },
         "required": [
           "cohort",
-          "level",
+          "programs",
+          "emptyPrograms",
           "activeStudents",
           "trainingStudents",
           "currentSemester",
@@ -5525,19 +5543,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "d1",
-                "d2",
-                "d3"
-              ]
-            },
-            "required": false,
-            "name": "level",
-            "in": "query"
-          },
-          {
-            "schema": {
               "type": "integer",
               "minimum": 2000,
               "maximum": 2100
@@ -5622,14 +5627,6 @@
                     "type": "string",
                     "format": "uuid"
                   },
-                  "level": {
-                    "type": "string",
-                    "enum": [
-                      "d1",
-                      "d2",
-                      "d3"
-                    ]
-                  },
                   "intakeYear": {
                     "type": "integer",
                     "minimum": 2000,
@@ -5652,7 +5649,6 @@
                 },
                 "required": [
                   "jurusanId",
-                  "level",
                   "intakeYear",
                   "label",
                   "currentSemester"

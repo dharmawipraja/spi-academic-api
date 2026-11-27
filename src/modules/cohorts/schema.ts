@@ -8,7 +8,9 @@ export const intakeWaveEnum = pgEnum('intake_wave', INTAKE_WAVES)
 export const cohorts = pgTable('cohorts', {
   id: uuid().primaryKey().defaultRandom(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
-  level: levelEnum().notNull(),
+  // shortcut: unused since a kelas mixes programs (SPI, 2026-11-27); kept with a default only so the previous release still
+  // reads a value after a rollback. Drop it, and the unique key below, in the release after this one.
+  level: levelEnum().notNull().default('d3'),
   intakeYear: integer().notNull(),
   intakeWave: intakeWaveEnum().notNull().default('reguler'),
   label: text().notNull(),

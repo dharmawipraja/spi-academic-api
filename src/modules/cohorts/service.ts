@@ -3,23 +3,24 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { KelasCode, ProgramCell, WaveCell, YearCell } from '../../lib/fields.ts'
+import { KelasCode, WaveCell, YearCell } from '../../lib/fields.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
-import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVEL_SEMESTERS } from '../../types.ts'
+import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, LEVEL_SEMESTERS } from '../../types.ts'
 import type { Actor, IntakeWave, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings } from '../offerings/schema.ts'
-import { cohortMemberships, currentPeriods } from '../students/schema.ts'
+import { cohortMemberships, currentPeriods, studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { cohorts } from './schema.ts'
 
 export const Cohort = z.object({
   id: z.string(),
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
-  level: z.enum(['d1', 'd2', 'd3']),
+  // A kelas is one jurusan and one intake and mixes programs (SPI, 2026-11-27): the programs of the students in it now
+  programs: z.array(z.enum(LEVELS)),
   intakeYear: z.number().int(),
   intakeWave: z.enum(INTAKE_WAVES),
   label: z.string(),
@@ -41,6 +42,8 @@ const TAKEN = 'Kode kelas ini sudah dipakai kelas lain. Cari kodenya di halaman 
 const exists = () => new AppError(409, 'COHORT_EXISTS', TAKEN)
 const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa atau mata kuliah')
 const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
+// Any program may join a kelas, so its semester goes as far as the longest program's
+const LAST_SEMESTER = Math.max(...Object.values(LEVEL_SEMESTERS))
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
 // The code migration 0009 gave each kelas made before codes were system-wide (FBS D2 2026 NR-A became FBS2-26NA);
@@ -50,7 +53,10 @@ export const kelasCode = (g: { jurusanCode: string; level: Level; intakeYear: nu
 
 const columns = {
   id: cohorts.id,
-  level: cohorts.level,
+  // As Buat kelas kuliah counts them (offerings/service.ts kelasPrograms): members In house, on magang or on Cuti
+  programs: sql<Level[]>`(select coalesce(json_agg(distinct p.level order by p.level), '[]') from ${cohortMemberships} m
+    join ${studentProfiles} p on p.id = m.student_profile_id join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id
+    where m.cohort_id = ${cohorts.id} and m.ended_at is null and cp.status in ('in_house', 'training', 'cuti'))`,
   intakeYear: cohorts.intakeYear,
   intakeWave: cohorts.intakeWave,
   label: cohorts.label,
@@ -64,7 +70,7 @@ const columns = {
     where m.cohort_id = ${cohorts.id} and m.ended_at is null and cp.status = 'in_house')`.mapWith(Number),
   jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
 }
-type Row = { id: string; level: Level; intakeYear: number; intakeWave: IntakeWave; label: string; currentSemester: number; hasClasses: boolean; studentCount: number; inHouseCount: number; jurusan: { id: string; code: string; name: string } }
+type Row = { id: string; programs: Level[]; intakeYear: number; intakeWave: IntakeWave; label: string; currentSemester: number; hasClasses: boolean; studentCount: number; inHouseCount: number; jurusan: { id: string; code: string; name: string } }
 
 const view = (r: Row): Cohort => ({ ...r, name: r.label })
 
@@ -79,10 +85,9 @@ async function load(id: string, tx: Pick<typeof db, 'select'> = db): Promise<Coh
   return row && view(row)
 }
 
-export async function listCohorts(q: { page: number; pageSize: number; jurusanId?: string; level?: Level; intakeYear?: number; intakeWave?: IntakeWave }) {
+export async function listCohorts(q: { page: number; pageSize: number; jurusanId?: string; intakeYear?: number; intakeWave?: IntakeWave }) {
   const where = and(
     q.jurusanId ? eq(cohorts.jurusanId, q.jurusanId) : undefined,
-    q.level ? eq(cohorts.level, q.level) : undefined,
     q.intakeYear ? eq(cohorts.intakeYear, q.intakeYear) : undefined,
     q.intakeWave ? eq(cohorts.intakeWave, q.intakeWave) : undefined,
   )
@@ -92,14 +97,14 @@ export async function listCohorts(q: { page: number; pageSize: number; jurusanId
     .from(cohorts)
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(where)
-    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.level), asc(cohorts.intakeWave), asc(cohorts.label))
+    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.intakeWave), asc(cohorts.label))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
 
-export async function createCohort(input: { jurusanId: string; level: Level; intakeYear: number; intakeWave?: IntakeWave; label: string; currentSemester: number }, actor: Actor): Promise<Cohort> {
-  if (input.currentSemester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
+export async function createCohort(input: { jurusanId: string; intakeYear: number; intakeWave?: IntakeWave; label: string; currentSemester: number }, actor: Actor): Promise<Cohort> {
+  if (input.currentSemester > LAST_SEMESTER) throw outOfRange()
   try {
     return await db.transaction(async (tx) => {
       const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId)).for('share')
@@ -121,7 +126,7 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
     return await db.transaction(async (tx) => {
       const [current] = await tx.select().from(cohorts).where(eq(cohorts.id, id)).for('update')
       if (!current) throw notFound()
-      if ((patch.currentSemester ?? current.currentSemester) > LEVEL_SEMESTERS[current.level]) throw outOfRange()
+      if ((patch.currentSemester ?? current.currentSemester) > LAST_SEMESTER) throw outOfRange()
       if (patch.currentSemester !== undefined && patch.currentSemester !== current.currentSemester
         && (await tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, id)).limit(1)).length) {
         throw new AppError(409, 'COHORT_HAS_CLASSES', 'Kelas ini sudah punya mata kuliah, jadi semester ke-nya mengikuti mata kuliah itu dan tidak bisa diubah di sini.')
@@ -166,7 +171,6 @@ export async function deleteCohort(id: string, actor: Actor): Promise<void> {
 
 export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
-  { key: 'level', header: 'Program', example: 'D2' },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
   { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler).', optional: true },
   { key: 'label', header: 'Kelas', example: 'FBS-D2 26A', text: true, note: 'Kode kelas, 1-12 huruf, angka, spasi atau tanda hubung; tidak boleh sama dengan kelas lain.' },
@@ -176,7 +180,6 @@ export const COHORT_COLUMNS: readonly Column[] = [
 const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
 const RowSchema = z.object({
   jurusan: z.string().trim().toUpperCase().min(1),
-  level: ProgramCell,
   intakeYear: YearCell,
   intakeWave: WaveCell,
   label: KelasCode,
@@ -198,14 +201,14 @@ export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = fal
     const jurusanId = jurusanByCode.get(d.jurusan)
     const before = extra.length
     if (!jurusanId) extra.push({ row, column: header('jurusan'), message: `Jurusan ${d.jurusan} tidak ditemukan` })
-    if (d.currentSemester > LEVEL_SEMESTERS[d.level]) extra.push({ row, column: header('currentSemester'), message: OUT_OF_RANGE })
+    if (d.currentSemester > LAST_SEMESTER) extra.push({ row, column: header('currentSemester'), message: OUT_OF_RANGE })
     if (!jurusanId) continue
     if (targets.some((t) => t.label === d.label)) {
       extra.push({ row, column: header('label'), message: `Kelas ${d.label} muncul lebih dari sekali` })
     } else if (taken.has(d.label)) {
       extra.push({ row, column: header('label'), message: TAKEN })
     } else if (extra.length === before) {
-      targets.push({ jurusanId, level: d.level, intakeYear: d.intakeYear, intakeWave: d.intakeWave, label: d.label, currentSemester: d.currentSemester })
+      targets.push({ jurusanId, intakeYear: d.intakeYear, intakeWave: d.intakeWave, label: d.label, currentSemester: d.currentSemester })
     }
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], COHORT_COLUMNS)

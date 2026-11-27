@@ -311,7 +311,10 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
     const k = await makeCohort({ intakeYear: 2026, label: 'A' })
     await makeStudent({ nim: '26FBS1001', cohortId: k.id })
-    await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1)`)
+    // A class of the member's own kurikulum (a kelas mixes programs, so only those count)
+    const mk = await makeCourse('MK101')
+    await makePackage({ semester: 1, courseIds: [mk.id] })
+    await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${mk.id}, 1)`)
   }],
   ['a switched-off dosen still teaching', 'a class of a term that is not over taught by someone who is not an active dosen', async () => {
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
@@ -330,12 +333,12 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     await ownerDb.execute(sql`insert into meeting_lecturers (meeting_id, user_id) values (${m.id}, ${d.id})`)
     await ownerDb.execute(sql`update users set is_active = false where id = ${d.id}`)
   }],
-  ['in a kelas of another program', 'a student in two kelas at once, or in a kelas of another program', async () => {
+  ['in a kelas of another jurusan', 'a student in two kelas at once, or in a kelas of another jurusan or intake', async () => {
     const hk = await makeCohort({ jurusan: 'HK', level: 'd1', intakeYear: 2026, label: 'A' })
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${hk.id})`)
   }],
-  ['in a kelas of the other gelombang', 'a student in two kelas at once, or in a kelas of another program', async () => {
+  ['in a kelas of the other gelombang', 'a student in two kelas at once, or in a kelas of another jurusan or intake', async () => {
     const nr = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A', intakeWave: 'non_reguler' })
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${nr.id})`)

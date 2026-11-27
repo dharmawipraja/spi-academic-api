@@ -35,13 +35,14 @@ test('only staf_akademik can create a cohort', async () => {
   expect((await call(app, 'POST', '/api/cohorts', { cookie, json })).status).toBe(403)
 })
 
-test('the current semester must fit the level', async () => {
+// A kelas mixes programs, so its semester goes as far as the longest one (D3, 6)
+test('the current semester must fit the longest program', async () => {
   const cookie = await cookieFor(app)
   const fbs = await jurusanId('FBS')
-  expect((await (await call(app, 'POST', '/api/cohorts', { cookie, json: { jurusanId: fbs, level: 'd1', intakeYear: 2026, label: 'A', currentSemester: 3 } })).json()).error.code).toBe('SEMESTER_OUT_OF_RANGE')
-  const { id } = await makeCohort({ level: 'd2' })
-  expect((await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { currentSemester: 5 } })).status).toBe(400)
-  expect((await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { currentSemester: 4 } })).status).toBe(200)
+  expect((await (await call(app, 'POST', '/api/cohorts', { cookie, json: { jurusanId: fbs, intakeYear: 2026, label: 'A', currentSemester: 7 } })).json()).error.code).toBe('SEMESTER_OUT_OF_RANGE')
+  const { id } = await makeCohort()
+  expect((await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { currentSemester: 7 } })).status).toBe(400)
+  expect((await call(app, 'PATCH', `/api/cohorts/${id}`, { cookie, json: { currentSemester: 6 } })).status).toBe(200)
 })
 
 test('a jurusan that still has cohorts cannot be deleted', async () => {
@@ -54,7 +55,7 @@ test('the cohort import validates every row first', async () => {
   const cookie = await cookieFor(app)
   await makeCohort({ jurusan: 'HK', label: 'A', code: 'A' })
   const head = ['Jurusan', 'Program', 'Tahun masuk', 'Gelombang masuk', 'Kelas', 'Semester sekarang']
-  const bad = await sheetFile([head, ['FBS', 'D2', 2026, '', 'B', 1], ['FBS', 'D2', 2026, '', 'b', 1], ['FBS', 'D2', 2026, '', 'A', 1], ['FBS', 'D2', 'dua ribu', '', 'C', 1], ['FBS', 'D1', 2026, '', 'C', 3]])
+  const bad = await sheetFile([head, ['FBS', 'D2', 2026, '', 'B', 1], ['FBS', 'D2', 2026, '', 'b', 1], ['FBS', 'D2', 2026, '', 'A', 1], ['FBS', 'D2', 'dua ribu', '', 'C', 1], ['FBS', 'D1', 2026, '', 'C', 7]])
   expect((await (await upload(app, '/api/cohorts/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Kelas', message: 'Kelas B muncul lebih dari sekali' },
     { row: 4, column: 'Kelas', message: 'Kode kelas ini sudah dipakai kelas lain. Cari kodenya di halaman Kelas tanpa filter.' },

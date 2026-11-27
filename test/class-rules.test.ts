@@ -23,7 +23,8 @@ async function setup() {
 const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 
 test('a dosen who teaches a class of a term that is not over can\'t be switched off or lose the role until replaced', async () => {
-  const { cookie, gen } = await setup()
+  const { cookie, gen, kelas } = await setup()
+  await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
   expect((await gen()).status).toBe(200)
   const [o] = await db.select().from(classOfferings)
   const dosen = await makeDosen({ name: 'Bu Sari' })
@@ -44,7 +45,8 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
 })
 
 test('Staf Akademik switching off a dosen who still teaches is told to replace them first', async () => {
-  const { cookie, gen } = await setup()
+  const { cookie, gen, kelas } = await setup()
+  await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
   await gen()
   const [o] = await db.select().from(classOfferings)
   const dosen = await makeDosen({ name: 'Bu Sari' })

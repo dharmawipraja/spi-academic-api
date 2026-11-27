@@ -130,6 +130,8 @@ test('upgrade leaves the D1 kelas and its classes from the active term on', asyn
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk1.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk2.id] })
   const s = await d1({ cohortId: kelasA.id })
+  // A D2 member on Cuti gives kelasD2 its kurikulum before the upgrade (a kelas with no students gets no classes)
+  await makeStudent({ cohortId: kelasD2.id, level: 'd2', nim: '27FBS2099', status: 'cuti' })
   const gen = await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }, { cohortId: kelasD2.id, semester: 1 }] } })
   expect(gen.status).toBe(200)
   // A class added by hand from another kelas this term, and one from a term that is over

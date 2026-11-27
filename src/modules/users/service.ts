@@ -134,7 +134,7 @@ async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
 // A dosen who still teaches a class of a term that isn't over can't be switched off or lose the role either: the class
 // would keep a dosen who can no longer act (the owner, 2026-11-20). Staf Akademik replaces them on each class first.
 async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
-  const teaching = await tx.select({ code: courses.code, name: courses.name, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
+  const teaching = await tx.select({ code: courses.code, name: courses.name, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
     .from(offeringLecturers)
     .innerJoin(classOfferings, eq(classOfferings.id, offeringLecturers.offeringId))
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
@@ -144,7 +144,7 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
     .where(and(eq(offeringLecturers.userId, id), isNull(terms.closedAt), isNull(classOfferings.cancelledAt)))
     .orderBy(asc(courses.code))
   // A dosen pengganti on a meeting still to come counts too (pertemuan)
-  const subbing = await tx.selectDistinct({ code: courses.code, name: courses.name, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
+  const subbing = await tx.selectDistinct({ code: courses.code, name: courses.name, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
     .from(meetingLecturers)
     .innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId))
     .innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
@@ -153,7 +153,7 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
     .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(and(eq(meetingLecturers.userId, id), gt(classMeetings.date, witaDate(new Date())), isNull(terms.closedAt), isNull(classOfferings.cancelledAt)))
-  for (const s of subbing) if (!teaching.some((t) => t.code === s.code && t.label === s.label && t.intakeYear === s.intakeYear && t.intakeWave === s.intakeWave && t.jurusanCode === s.jurusanCode && t.level === s.level)) teaching.push(s)
+  for (const s of subbing) if (!teaching.some((t) => t.code === s.code && t.label === s.label && t.intakeYear === s.intakeYear && t.intakeWave === s.intakeWave && t.jurusanCode === s.jurusanCode)) teaching.push(s)
   if (teaching.length) {
     const classes = teaching.map((t) => `${t.code} ${t.name} (${t.label})`)
     throw new AppError(409, 'STILL_TEACHING', `Minta Staf Akademik mengganti dosen pengampu ${teaching.length} mata kuliah ini dulu: ${classes.join(', ')}.`, { classes })

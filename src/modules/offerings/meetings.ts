@@ -264,7 +264,7 @@ export async function listMeetings(tx: DbOrTx, offeringId: string): Promise<Meet
  */
 // The mata kuliah facts a meeting is shown with (its course and kelas)
 const offeringInfo = (tx: DbOrTx, where: ReturnType<typeof and>) =>
-  tx.select({ id: classOfferings.id, courseId: courses.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
+  tx.select({ id: classOfferings.id, courseId: courses.id, code: courses.code, name: courses.name, cohortId: cohorts.id, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
     .from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(where)
 const withOffering = (m: Meeting, o: Awaited<ReturnType<typeof offeringInfo>>[number]): WeekMeeting =>

@@ -135,7 +135,7 @@ const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal ha
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
 export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
-const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, program, tahun masuk dan gelombang masuk mahasiswa')
+const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa')
 // Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
 const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
 const nimLocked = (kasirDown: boolean) => new AppError(400, 'NIM_LOCKED', kasirDown
@@ -239,7 +239,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       balanceUpdatedAt: students.balanceUpdatedAt,
       email: users.email,
       phone: users.phone,
-      cohort: { id: cohorts.id, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label },
+      cohort: { id: cohorts.id, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label },
       ojtPartner: { id: partners.id, name: partners.name },
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
@@ -346,11 +346,12 @@ type StudentFields = {
   cohortId: string | null
 }
 
-const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, jurusanCode: jurusan.code }
+const cohortColumns = { id: cohorts.id, jurusanId: cohorts.jurusanId, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, jurusanCode: jurusan.code }
 
 type ProgramKey = { jurusanId: string; level: Level; intakeYear: number; intakeWave: IntakeWave }
-const matchesCohort = (c: ProgramKey, s: ProgramKey) =>
-  c.jurusanId === s.jurusanId && c.level === s.level && c.intakeYear === s.intakeYear && c.intakeWave === s.intakeWave
+// A kelas is one jurusan and one intake; its students may be of any program (SPI, 2026-11-27)
+const matchesCohort = (c: Omit<ProgramKey, 'level'>, s: ProgramKey) =>
+  c.jurusanId === s.jurusanId && c.intakeYear === s.intakeYear && c.intakeWave === s.intakeWave
 
 // Every kelas a change needs, share-locked in one statement in id order, the order Buat kelas kuliah locks its kelas in
 // (for update), so the two never wait on each other in a cycle. A caller takes all its kelas here, before anything else
@@ -359,7 +360,7 @@ const matchesCohort = (c: ProgramKey, s: ProgramKey) =>
 async function lockKelas(tx: DbOrTx, ids: (string | null | undefined)[]) {
   const wanted = [...new Set(ids.filter((c): c is string => !!c))].sort()
   const rows = wanted.length
-    ? await tx.select({ id: cohorts.id, jurusanId: cohorts.jurusanId, level: cohorts.level, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave }).from(cohorts).where(inArray(cohorts.id, wanted)).orderBy(asc(cohorts.id)).for('share')
+    ? await tx.select({ id: cohorts.id, jurusanId: cohorts.jurusanId, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave }).from(cohorts).where(inArray(cohorts.id, wanted)).orderBy(asc(cohorts.id)).for('share')
     : []
   return new Map(rows.map((r) => [r.id, r]))
 }
@@ -749,7 +750,9 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         if (!j) throw jurusanNotFound()
       }
       const membershipChanged = keys.includes('cohortId')
-      if (membershipChanged) {
+      // A kelas mixes programs, so a new program can keep the kelas; the student then swaps to the new kurikulum's classes
+      const programInKelas = !membershipChanged && keys.includes('level') && !!next.cohortId
+      if (membershipChanged || programInKelas) {
         // Both kelas are locked above, so a Buat kelas kuliah run for the old kelas can't enrol the student into it while
         // they leave. Classes follow the kelas from the active term on; with none active nobody knows which are still to come
         const active = await lockActiveTerm(tx)
@@ -763,12 +766,15 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         if (!cohort) throw cohortNotFound()
         if (!matchesCohort(cohort, next)) throw cohortMismatch()
       }
+      // Written before classes follow, so joining a kelas's classes reads the new program's kurikulum (students/classes.ts)
+      const profileKeys = keys.filter((k) => !(PERIOD_KEYS as readonly string[]).includes(k) && k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
+      if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       let moved: { left: number; joined: number } | undefined
       if (membershipChanged) {
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         if (next.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: id, cohortId: next.cohortId })
-        moved = await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null)
       }
+      if (membershipChanged || programInKelas) moved = await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null)
 
       // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the new status's day
       const stopsMagang = keys.includes('status') && cur.status === 'training'
@@ -784,8 +790,6 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         const fromKasir = keys.includes('nim') ? { ...figures, ...(figures.paidAmount !== null && { balanceUpdatedAt: new Date() }) } : {}
         await tx.update(students).set({ ...Object.fromEntries(studentKeys.map((k) => [k, next[k]])), ...fromKasir, updatedAt: new Date() }).where(eq(students.id, student.id))
       }
-      const profileKeys = keys.filter((k) => !(PERIOD_KEYS as readonly string[]).includes(k) && k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
-      if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       // A student who has left can't sign in (auth/identifier.ts), so the sessions they still hold end here
       if (keys.includes('status') && next.status === 'keluar') await revokeUserSessions(student.userId, {}, tx)
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
@@ -917,8 +921,8 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
         extra.push({ row, column: header('label'), message: `Kelas ${data.label} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` })
         continue
       }
-      if (c.jurusanId !== jurusanId || c.level !== data.level || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
-        extra.push({ row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.level.toUpperCase()} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Program, Tahun masuk atau Gelombang masuk di baris ini.` })
+      if (c.jurusanId !== jurusanId || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
+        extra.push({ row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Tahun masuk atau Gelombang masuk di baris ini.` })
         continue
       }
       cohortId = c.id

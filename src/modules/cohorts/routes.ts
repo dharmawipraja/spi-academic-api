@@ -4,7 +4,7 @@ import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
-import { INTAKE_WAVES, LEVELS, STAFF_ROLES } from '../../types.ts'
+import { INTAKE_WAVES, STAFF_ROLES } from '../../types.ts'
 import { KelasCode } from '../../lib/fields.ts'
 import { allow } from '../auth/middleware.ts'
 import { COHORT_COLUMNS, Cohort, createCohort, deleteCohort, importCohorts, listCohorts, updateCohort } from './service.ts'
@@ -18,7 +18,7 @@ const listRoute = createRoute({
   method: 'get',
   path: '/',
   request: {
-    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), level: z.enum(LEVELS).optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional(), intakeWave: z.enum(INTAKE_WAVES).optional() }),
+    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional(), intakeWave: z.enum(INTAKE_WAVES).optional() }),
   },
   responses: { 200: { content: json(pageSchema(Cohort).openapi('CohortPage')), description: 'Daftar kelas' }, ...authErrors, 422: errors('Data tidak valid') },
 })
@@ -30,7 +30,7 @@ const createCohortRoute = createRoute({
   path: '/',
   request: {
     body: {
-      content: json(z.object({ jurusanId: z.uuid(), level: z.enum(LEVELS), intakeYear: z.number().int().min(2000).max(2100), intakeWave: z.enum(INTAKE_WAVES).optional(), label: KelasCode, currentSemester: Semester })),
+      content: json(z.object({ jurusanId: z.uuid(), intakeYear: z.number().int().min(2000).max(2100), intakeWave: z.enum(INTAKE_WAVES).optional(), label: KelasCode, currentSemester: Semester })),
       required: true,
     },
   },

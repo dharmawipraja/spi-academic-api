@@ -102,11 +102,12 @@ test('an existing NIM, a NIM twice in the file, or an unknown kelas is a row err
   ])
 })
 
-test('a kelas code places the student in that kelas, when it is a kelas of the row\'s program', async () => {
-  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
-  await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, code: 'FBS D2 26' })
-  expect(await errorsOf(await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', ' fbs d2 26 ']]))).toEqual([
-    { row: 2, column: 'Kelas', message: 'Kelas FBS D2 26 adalah kelas FBS D2 2026 Reguler, tidak cocok dengan Jurusan, Program, Tahun masuk atau Gelombang masuk di baris ini.' },
+test('a kelas code places the student in that kelas, when it is a kelas of the row\'s jurusan and intake', async () => {
+  // Made as a D2 kelas: a kelas mixes programs, so a D1 row still goes in
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, code: 'FBS1-26A' })
+  await makeCohort({ jurusan: 'FBS', intakeYear: 2025, code: 'FBS 25' })
+  expect(await errorsOf(await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', ' fbs 25 ']]))).toEqual([
+    { row: 2, column: 'Kelas', message: 'Kelas FBS 25 adalah kelas FBS 2025 Reguler, tidak cocok dengan Jurusan, Tahun masuk atau Gelombang masuk di baris ini.' },
   ])
   const res = await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'fbs1-26a']])
   expect(await res.json()).toMatchObject({ imported: 1 })

@@ -61,6 +61,8 @@ async function build(state: State): Promise<Ctx> {
     b: await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'B' }),
   } : undefined
   if (kelas) await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id] })
+  // A classmate on Cuti gives kelas B its program, so Buat kelas kuliah has a kurikulum for it, and sits in no class
+  if (kelas) await makeStudent({ cohortId: kelas.b.id, nim: '26FBS1999', status: 'cuti' })
   const s = await makeStudent({
     ...base,
     ...(kelas ? { cohortId: kelas.a.id } : {}),

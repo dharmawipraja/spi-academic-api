@@ -148,7 +148,11 @@ export const RULES: Rule[] = [
     select s.nim from cohort_memberships m join current_periods cp on cp.student_profile_id = m.student_profile_id and cp.status = 'in_house'
     join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
     where m.ended_at is null
-    and exists (select 1 from class_offerings o join terms t on t.id = o.term_id where o.cohort_id = m.cohort_id and t.is_active and o.cancelled_at is null)
+    -- A kelas mixes programs: only a class of the member's own program's kurikulum counts (students/classes.ts inOwnKurikulum)
+    and exists (select 1 from class_offerings o join terms t on t.id = o.term_id
+      join curriculum_packages pk on pk.jurusan_id = p.jurusan_id and pk.level = p.level and pk.semester = o.semester
+      join curriculum_package_courses pc on pc.package_id = pk.id and pc.course_id = o.course_id
+      where o.cohort_id = m.cohort_id and t.is_active and o.cancelled_at is null)
     and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
       where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)` },
   // A dosen is replaced on their classes before being switched off or losing the role (users/service.ts assertNotTeaching)
@@ -161,10 +165,10 @@ export const RULES: Rule[] = [
     select m.id from meeting_lecturers l join class_meetings m on m.id = l.meeting_id join class_offerings o on o.id = m.offering_id join terms t on t.id = o.term_id
     where t.closed_at is null and o.cancelled_at is null and m.date > (now() at time zone 'Asia/Makassar')::date
     and not exists (select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = l.user_id and u.is_active)` },
-  { name: 'a student in two kelas at once, or in a kelas of another program', broken: sql`
+  { name: 'a student in two kelas at once, or in a kelas of another jurusan or intake', broken: sql`
     select s.nim from cohort_memberships m join cohorts c on c.id = m.cohort_id join student_profiles p on p.id = m.student_profile_id join students s on s.id = p.student_id
     where m.ended_at is null
-    and (c.jurusan_id <> p.jurusan_id or c.level <> p.level or c.intake_year <> p.intake_year or c.intake_wave <> p.intake_wave
+    and (c.jurusan_id <> p.jurusan_id or c.intake_year <> p.intake_year or c.intake_wave <> p.intake_wave
       or exists (select 1 from cohort_memberships o where o.student_profile_id = m.student_profile_id and o.ended_at is null and o.id <> m.id))` },
   { name: 'a student changed without an audit row', broken: sql`
     select s.nim from student_profiles p join students s on s.id = p.student_id where p.updated_at > p.created_at
