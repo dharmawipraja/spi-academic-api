@@ -126,7 +126,7 @@ async function seedScenario(db: Db) {
     { code: 'MK101', name: 'Pengantar Hospitality', sks: 2 },
     { code: 'MK102', name: 'Bahasa Inggris Hotel', sks: 2 },
     { code: 'MK103', name: 'Dasar Food & Beverage', sks: 3 },
-  ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
+  ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
   for (const code of ['FBS', 'FBP', 'HK']) {
     const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd1', semester: 1 }).returning({ id: curriculumPackages.id })
     await db.insert(curriculumPackageCourses).values(mk.map((c) => ({ packageId: pkg.id, courseId: c.id })))
@@ -225,7 +225,7 @@ async function seedScenario(db: Db) {
   const mk2 = await db.insert(courses).values([
     { code: 'MK201', name: 'Bahasa Inggris Hotel II', sks: 2 },
     { code: 'MK202', name: 'Restaurant Service', sks: 3 },
-  ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
+  ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
   for (const code of ['FBS', 'FBP']) {
     const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd1', semester: 2 }).returning({ id: curriculumPackages.id })
     // MK103 (Dasar Food & Beverage) is in semester 2 too, already taught by a dosen who has it on their list: "Isi dosen otomatis" has something to fill

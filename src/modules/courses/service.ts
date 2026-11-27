@@ -15,9 +15,10 @@ const SUM_MESSAGE = 'Jumlah bobot harus 100'
 export const Weights = z.object({
   kehadiran: z.number().int().min(0).max(100),
   tugas: z.number().int().min(0).max(100),
+  sikap: z.number().int().min(0).max(100),
   praktik: z.number().int().min(0).max(100),
   ujian: z.number().int().min(0).max(100),
-}).refine((w) => w.kehadiran + w.tugas + w.praktik + w.ujian === 100, SUM_MESSAGE).openapi('CourseWeights')
+}).refine((w) => w.kehadiran + w.tugas + w.sikap + w.praktik + w.ujian === 100, SUM_MESSAGE).openapi('CourseWeights')
 type Weights = z.infer<typeof Weights>
 
 export const Course = z.object({ id: z.string(), code: z.string(), name: z.string(), sks: z.number().int(), weights: Weights }).openapi('Course')
@@ -32,10 +33,10 @@ const view = (r: typeof courses.$inferSelect): Course => ({
   code: r.code,
   name: r.name,
   sks: r.sks,
-  weights: { kehadiran: r.weightKehadiran, tugas: r.weightTugas, praktik: r.weightPraktik, ujian: r.weightUjian },
+  weights: { kehadiran: r.weightKehadiran, tugas: r.weightTugas, sikap: r.weightSikap, praktik: r.weightPraktik, ujian: r.weightUjian },
 })
 
-const weightColumns = (w: Weights) => ({ weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightPraktik: w.praktik, weightUjian: w.ujian })
+const weightColumns = (w: Weights) => ({ weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian })
 
 // Races past the pre-check land on the unique index; the foreign key guards deletes
 const mapPgError = (err: unknown): unknown => {
@@ -106,15 +107,18 @@ export const COURSE_COLUMNS: readonly Column[] = [
   { key: 'code', header: 'Kode', example: 'MK01', text: true },
   { key: 'name', header: 'Nama', example: 'Food Production 1' },
   { key: 'sks', header: 'SKS', example: '3' },
-  { key: 'weightKehadiran', header: 'Bobot Kehadiran', example: '10' },
-  { key: 'weightTugas', header: 'Bobot Tugas', example: '20' },
-  { key: 'weightPraktik', header: 'Bobot Praktik', example: '40' },
-  { key: 'weightUjian', header: 'Bobot Ujian', example: '30' },
+  { key: 'weightKehadiran', header: 'Bobot Kehadiran', example: '20' },
+  { key: 'weightTugas', header: 'Bobot Tugas', example: '10' },
+  // Optional so a template from before Bobot Sikap still imports; empty with the other weights filled means 0
+  { key: 'weightSikap', header: 'Bobot Sikap', example: '10', optional: true, note: 'Boleh kosong, artinya 0.' },
+  { key: 'weightPraktik', header: 'Bobot Praktik', example: '35' },
+  { key: 'weightUjian', header: 'Bobot Ujian', example: '25' },
 ]
 
 const SKS_MESSAGE = 'SKS harus angka 1 sampai 20'
 const WEIGHT_MESSAGE = 'Bobot harus angka 0 sampai 100'
 const WeightCell = z.coerce.number(WEIGHT_MESSAGE).int(WEIGHT_MESSAGE).min(0, WEIGHT_MESSAGE).max(100, WEIGHT_MESSAGE).optional()
+// Sikap is left out: it may stay empty (0) while the others are filled
 const WEIGHT_CELLS = ['weightKehadiran', 'weightTugas', 'weightPraktik', 'weightUjian'] as const
 
 const RowSchema = z.object({
@@ -123,14 +127,15 @@ const RowSchema = z.object({
   sks: z.coerce.number(SKS_MESSAGE).int(SKS_MESSAGE).min(1, SKS_MESSAGE).max(20, SKS_MESSAGE),
   weightKehadiran: WeightCell,
   weightTugas: WeightCell,
+  weightSikap: WeightCell,
   weightPraktik: WeightCell,
   weightUjian: WeightCell,
 }).superRefine((r, ctx) => {
   const given = WEIGHT_CELLS.filter((k) => r[k] !== undefined)
-  if (given.length === 0) return
+  if (given.length === 0 && r.weightSikap === undefined) return
   const blank = WEIGHT_CELLS.find((k) => r[k] === undefined)
-  if (blank) return ctx.addIssue({ code: 'custom', path: [blank], message: 'Isi keempat bobot atau kosongkan semuanya' })
-  if (WEIGHT_CELLS.reduce((s, k) => s + r[k]!, 0) !== 100) ctx.addIssue({ code: 'custom', path: ['weightUjian'], message: SUM_MESSAGE })
+  if (blank) return ctx.addIssue({ code: 'custom', path: [blank], message: 'Isi semua bobot atau kosongkan semuanya (Bobot Sikap boleh kosong, artinya 0)' })
+  if (WEIGHT_CELLS.reduce((s, k) => s + r[k]!, 0) + (r.weightSikap ?? 0) !== 100) ctx.addIssue({ code: 'custom', path: ['weightUjian'], message: SUM_MESSAGE })
 })
 
 export async function importCourses(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
@@ -161,7 +166,7 @@ export async function importCourses(rows: SheetRow[], actor: Actor, dryRun = fal
         sks: d.sks,
         ...weightColumns(d.weightKehadiran === undefined
           ? DEFAULT_COURSE_WEIGHTS
-          : { kehadiran: d.weightKehadiran, tugas: d.weightTugas!, praktik: d.weightPraktik!, ujian: d.weightUjian! }),
+          : { kehadiran: d.weightKehadiran, tugas: d.weightTugas!, sikap: d.weightSikap ?? 0, praktik: d.weightPraktik!, ujian: d.weightUjian! }),
       })))
       await recordAudit({ actorId: actor.id, action: 'course.imported', entityType: 'course', after: { count: valid.length }, ip: actor.ip }, tx)
     })

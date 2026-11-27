@@ -7,41 +7,57 @@ import { call, cookieFor, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
-const HEAD = ['Kode', 'Nama', 'SKS', 'Bobot Kehadiran', 'Bobot Tugas', 'Bobot Praktik', 'Bobot Ujian']
+const HEAD = ['Kode', 'Nama', 'SKS', 'Bobot Kehadiran', 'Bobot Tugas', 'Bobot Sikap', 'Bobot Praktik', 'Bobot Ujian']
+// A template downloaded before Bobot Sikap (2026-11-27): it still imports, with Sikap 0
+const OLD_HEAD = ['Kode', 'Nama', 'SKS', 'Bobot Kehadiran', 'Bobot Tugas', 'Bobot Praktik', 'Bobot Ujian']
 
 test('a new course gets the default weights, and weights must sum to 100 in the database too', async () => {
   const cookie = await cookieFor(app)
   const c = await (await call(app, 'POST', '/api/courses', { cookie, json: { code: ' mk01 ', name: 'Food Production 1', sks: 3 } })).json()
-  expect(c).toMatchObject({ code: 'MK01', weights: { kehadiran: 10, tugas: 20, praktik: 40, ujian: 30 } })
-  expect((await call(app, 'POST', '/api/courses', { cookie, json: { code: 'MK02', name: 'X', sks: 2, weights: { kehadiran: 10, tugas: 20, praktik: 40, ujian: 40 } } })).status).toBe(422)
+  // SPI's default split (2026-11-27)
+  expect(c).toMatchObject({ code: 'MK01', weights: { kehadiran: 20, tugas: 10, sikap: 10, praktik: 35, ujian: 25 } })
+  expect((await call(app, 'POST', '/api/courses', { cookie, json: { code: 'MK02', name: 'X', sks: 2, weights: { kehadiran: 10, tugas: 20, sikap: 10, praktik: 40, ujian: 30 } } })).status).toBe(422)
+  const own = await call(app, 'POST', '/api/courses', { cookie, json: { code: 'MK03', name: 'X', sks: 2, weights: { kehadiran: 10, tugas: 20, sikap: 5, praktik: 40, ujian: 25 } } })
+  expect((await own.json()).weights).toEqual({ kehadiran: 10, tugas: 20, sikap: 5, praktik: 40, ujian: 25 })
+  const edited = await call(app, 'PATCH', `/api/courses/${c.id}`, { cookie, json: { weights: { kehadiran: 20, tugas: 10, sikap: 0, praktik: 45, ujian: 25 } } })
+  expect((await edited.json()).weights.sikap).toBe(0)
   expect((await (await call(app, 'POST', '/api/courses', { cookie, json: { code: 'mk01', name: 'X', sks: 2 } })).json()).error.code).toBe('COURSE_CODE_TAKEN')
   await expect(db.update(courses).set({ weightUjian: 50 })).rejects.toMatchObject({ cause: { constraint_name: 'courses_weights_sum_100' } })
+  await expect(db.update(courses).set({ weightSikap: 30 })).rejects.toMatchObject({ cause: { constraint_name: 'courses_weights_sum_100' } })
 })
 
 test('a course import writes every row or none, and the same file twice changes nothing', async () => {  // spec §9, Review Focus 2
   const cookie = await cookieFor(app)
   const bad = await sheetFile([HEAD,
-    ['MK01', 'Food Production 1', 3, null, null, null, null],
-    ['MK02', 'Bar 1', 'dua', null, null, null, null],
-    ['mk01', 'Duplikat', 2, null, null, null, null],
-    ['MK03', 'Barista', 2, 10, 20, 40, null],
-    ['MK04', 'Teori', 2, 50, 50, 0, 10],
+    ['MK01', 'Food Production 1', 3, null, null, null, null, null],
+    ['MK02', 'Bar 1', 'dua', null, null, null, null, null],
+    ['mk01', 'Duplikat', 2, null, null, null, null, null],
+    ['MK03', 'Barista', 2, 10, 20, 10, 40, null],
+    ['MK04', 'Teori', 2, 50, 40, 10, 0, 10],
   ])
   const res = await upload(app, '/api/courses/import', { cookie, file: bad })
   expect(res.status).toBe(422)
   expect((await res.json()).error.details.errors).toEqual([
     { row: 3, column: 'SKS', message: 'SKS harus angka 1 sampai 20' },
     { row: 4, column: 'Kode', message: 'Kode MK01 muncul lebih dari sekali' },
-    { row: 5, column: 'Bobot Ujian', message: 'Isi keempat bobot atau kosongkan semuanya' },
+    { row: 5, column: 'Bobot Ujian', message: 'Isi semua bobot atau kosongkan semuanya (Bobot Sikap boleh kosong, artinya 0)' },
     { row: 6, column: 'Bobot Ujian', message: 'Jumlah bobot harus 100' },
   ])
   expect(await db.select().from(courses)).toEqual([])
 
-  const good = await sheetFile([HEAD, ['MK01', 'Food Production 1', 3, null, null, null, null], ['MK02', 'Teori', 2, 50, 20, 0, 30]])
-  expect(await (await upload(app, '/api/courses/import', { cookie, file: good })).json()).toEqual({ imported: 2 })
+  // Blank weights take the default; a blank Sikap with the others filled is 0
+  const good = await sheetFile([HEAD, ['MK01', 'Food Production 1', 3, null, null, null, null, null], ['MK02', 'Teori', 2, 50, 10, 10, 0, 30], ['MK05', 'Bar 2', 2, 50, 20, null, 0, 30]])
+  expect(await (await upload(app, '/api/courses/import', { cookie, file: good })).json()).toEqual({ imported: 3 })
+  const sikap = Object.fromEntries((await db.select().from(courses)).map((c) => [c.code, c.weightSikap]))
+  expect(sikap).toEqual({ MK01: 10, MK02: 10, MK05: 0 })
   const again = await (await upload(app, '/api/courses/import', { cookie, file: good })).json()
-  expect(again.error.details.errors.map((e: { message: string }) => e.message)).toEqual(['Kode mata kuliah sudah digunakan', 'Kode mata kuliah sudah digunakan'])
-  expect(await db.select().from(courses)).toHaveLength(2)
+  expect(again.error.details.errors.map((e: { message: string }) => e.message)).toEqual(['Kode mata kuliah sudah digunakan', 'Kode mata kuliah sudah digunakan', 'Kode mata kuliah sudah digunakan'])
+  expect(await db.select().from(courses)).toHaveLength(3)
+
+  // An old template, with no Bobot Sikap column, still imports
+  const old = await sheetFile([OLD_HEAD, ['MK06', 'Bar 3', 2, 10, 20, 40, 30]])
+  expect(await (await upload(app, '/api/courses/import', { cookie, file: old })).json()).toEqual({ imported: 1 })
+  expect((await db.select().from(courses)).find((c) => c.code === 'MK06')).toMatchObject({ weightSikap: 0, weightUjian: 30 })
 })
 
 test('the template downloads as an empty xlsx with the import columns', async () => {

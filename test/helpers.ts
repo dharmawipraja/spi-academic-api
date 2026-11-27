@@ -97,7 +97,7 @@ export async function makeCourse(code: string, sks = 3): Promise<{ id: string }>
   const w = DEFAULT_COURSE_WEIGHTS
   const [row] = await db
     .insert(courses)
-    .values({ code, name: `Mata Kuliah ${code}`, sks, weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightPraktik: w.praktik, weightUjian: w.ujian })
+    .values({ code, name: `Mata Kuliah ${code}`, sks, weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian })
     .returning({ id: courses.id })
   return row
 }
