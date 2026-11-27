@@ -1,4 +1,6 @@
 import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, notExists, or, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { employeeCourses } from '../employees/schema.ts'
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
@@ -358,7 +360,8 @@ const hhmm = (t: string) => t.slice(0, 5)
 type Db = Pick<typeof db, 'select'>
 
 // Views for the offerings matching `where`, in kelas name then course code order; lecturers, slots and counts are one query each
-export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { limit: number; offset: number }): Promise<ClassOffering[]> {
+// `first`: order terms that go before the usual order (a sorted column on the Kelas Kuliah list)
+export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?: { limit: number; offset: number }, first: SQL[] = []): Promise<ClassOffering[]> {
   const query = tx
     .select({
       id: classOfferings.id, semester: classOfferings.semester, term: terms, cancelledAt: classOfferings.cancelledAt,
@@ -372,7 +375,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .where(where)
-    .orderBy(asc(jurusan.code), desc(cohorts.intakeYear), asc(cohorts.intakeWave), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
+    .orderBy(...first, asc(jurusan.code), desc(cohorts.intakeYear), asc(cohorts.intakeWave), asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
   const rows = await (page ? query.limit(page.limit).offset(page.offset) : query)
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
@@ -402,10 +405,17 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
 
 export const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
 
-export async function listOfferings(q: { termId: string; cohortId?: string; page: number; pageSize: number }) {
+export const OFFERING_SORTS = ['course', 'kelas', 'studentCount'] as const
+const SORT_COLUMNS = {
+  course: [courses.code, courses.name], kelas: cohorts.label,
+  // As offeringViews counts studentCount: rows still in the class
+  studentCount: sql`(select count(*) from ${enrollments} e where e.offering_id = ${classOfferings.id} and e.left_at is null)`,
+}
+
+export async function listOfferings(q: { termId: string; cohortId?: string; page: number; pageSize: number; sort?: (typeof OFFERING_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const where = and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined)
   const [{ total }] = await db.select({ total: count() }).from(classOfferings).where(where)
-  const items = await offeringViews(db, where, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize })
+  const items = await offeringViews(db, where, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize }, sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir))
   return { items, page: q.page, pageSize: q.pageSize, total }
 }
 

@@ -1,4 +1,5 @@
-import { and, asc, count, eq, exists, gt, ilike, inArray, isNull, or } from 'drizzle-orm'
+import { and, asc, count, eq, exists, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -106,7 +107,11 @@ export async function createUserAccount(
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&')
 
-export async function listUsers(q: { search?: string; role?: Role; isActive?: boolean; page: number; pageSize: number }) {
+export const USER_SORTS = ['name', 'email', 'isActive'] as const
+// Status ascending is Aktif first, as the labels read
+const SORT_COLUMNS = { name: users.name, email: users.email, isActive: sql`not ${users.isActive}` }
+
+export async function listUsers(q: { search?: string; role?: Role; isActive?: boolean; page: number; pageSize: number; sort?: (typeof USER_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const term = q.search?.trim() ? `%${escapeLike(q.search.trim())}%` : undefined
   const where = and(
     term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
@@ -114,7 +119,7 @@ export async function listUsers(q: { search?: string; role?: Role; isActive?: bo
     q.isActive === undefined ? undefined : eq(users.isActive, q.isActive),
   )
   const [{ total }] = await db.select({ total: count() }).from(users).where(where)
-  const rows = await db.select().from(users).where(where).orderBy(asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const rows = await db.select().from(users).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total }
 }
 

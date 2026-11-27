@@ -3,11 +3,11 @@ import { createRouter } from '../../lib/errors.ts'
 import { Name } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { COURSE_COLUMNS, Course, Weights, createCourse, deleteCourse, importCourses, listCourses, updateCourse } from './service.ts'
+import { COURSE_COLUMNS, COURSE_SORTS, Course, Weights, createCourse, deleteCourse, importCourses, listCourses, updateCourse } from './service.ts'
 
 const common = { tags: ['courses'], security }
 const Code = z.string().trim().toUpperCase().min(1).max(20)
@@ -18,7 +18,7 @@ const listRoute = createRoute({
   middleware: allow(...STAFF_ROLES),
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery.extend({ search: z.string().trim().max(200).optional() }) },
+  request: { query: PaginationQuery.extend({ search: z.string().trim().max(200).optional(), ...sortQuery(COURSE_SORTS) }) },
   responses: { 200: { content: json(pageSchema(Course).openapi('CoursePage')), description: 'Daftar mata kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 

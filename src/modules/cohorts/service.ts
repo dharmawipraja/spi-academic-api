@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -91,7 +92,11 @@ async function load(id: string, tx: Pick<typeof db, 'select'> = db): Promise<Coh
   return row && view(row)
 }
 
-export async function listCohorts(q: { page: number; pageSize: number; jurusanId?: string; intakeYear?: number; intakeWave?: IntakeWave }) {
+// Angkatan sorts as its cell reads: jurusan, tahun masuk, gelombang
+export const COHORT_SORTS = ['label', 'angkatan', 'currentSemester', 'studentCount'] as const
+const SORT_COLUMNS = { label: cohorts.label, angkatan: [jurusan.code, cohorts.intakeYear, cohorts.intakeWave], currentSemester: cohorts.currentSemester, studentCount: columns.studentCount }
+
+export async function listCohorts(q: { page: number; pageSize: number; jurusanId?: string; intakeYear?: number; intakeWave?: IntakeWave; sort?: (typeof COHORT_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const where = and(
     q.jurusanId ? eq(cohorts.jurusanId, q.jurusanId) : undefined,
     q.intakeYear ? eq(cohorts.intakeYear, q.intakeYear) : undefined,
@@ -103,7 +108,7 @@ export async function listCohorts(q: { page: number; pageSize: number; jurusanId
     .from(cohorts)
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(where)
-    .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.intakeWave), asc(cohorts.label))
+    .orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.intakeWave), asc(cohorts.label))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }

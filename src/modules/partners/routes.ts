@@ -4,12 +4,12 @@ import { createRouter } from '../../lib/errors.ts'
 import { Name } from '../../lib/fields.ts'
 import { uploadLimit } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { partnerTypeEnum } from './schema.ts'
-import { Partner, PartnerListItem, PartnerOption, createPartner, listPartnerOptions, listPartners, updatePartner, uploadMou } from './service.ts'
+import { PARTNER_SORTS, Partner, PartnerListItem, PartnerOption, createPartner, listPartnerOptions, listPartners, updatePartner, uploadMou } from './service.ts'
 
 // The module is Staf Akademik's, apart from the names a dosen picks a Tempat magang from
 const common = { tags: ['partners'], security, middleware: allow('staf_akademik') }
@@ -21,7 +21,7 @@ const listRoute = createRoute({
   ...common,
   method: 'get',
   path: '/',
-  request: { query: Search },
+  request: { query: Search.extend(sortQuery(PARTNER_SORTS)) },
   responses: { 200: { content: json(pageSchema(PartnerListItem).openapi('PartnerPage')), description: 'Daftar mitra, urut nama, dengan jumlah magang yang berjalan; search mencari nama' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 

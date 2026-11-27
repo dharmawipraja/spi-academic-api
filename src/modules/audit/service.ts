@@ -1,4 +1,5 @@
 import { and, count, desc, eq, gte, lt } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -153,6 +154,10 @@ const HIDDEN: Record<string, readonly string[]> = {
 // (the `magang` filter stays visible: Menunggu lunas is a laporan fact, the laporan being in, not a kasir one)
 const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
 
+// Aksi is left out: its cell shows a label, so the stored action's order would read as random
+export const AUDIT_SORTS = ['createdAt', 'actor', 'entity'] as const
+const SORT_COLUMNS = { createdAt: auditLogs.createdAt, actor: users.name, entity: [auditLogs.entityType, auditLogs.entityId] }
+
 export async function listAuditLogs(q: {
   action?: string
   actorId?: string
@@ -162,6 +167,8 @@ export async function listAuditLogs(q: {
   to?: string
   page: number
   pageSize: number
+  sort?: (typeof AUDIT_SORTS)[number]
+  dir?: 'asc' | 'desc'
 }) {
   const where = and(
     q.action ? eq(auditLogs.action, q.action) : undefined,
@@ -177,7 +184,7 @@ export async function listAuditLogs(q: {
     .from(auditLogs)
     .leftJoin(users, eq(users.id, auditLogs.actorId))
     .where(where)
-    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+    .orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
   // The stored rows keep everything; the listing leaves out what HIDDEN names

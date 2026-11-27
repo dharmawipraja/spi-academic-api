@@ -1,4 +1,5 @@
 import { and, asc, count, eq, ilike, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -68,10 +69,18 @@ const view = (r: typeof partners.$inferSelect): Partner => ({
   mou: r.mouDriveId && r.mouName && r.mouUploadedAt ? { name: r.mouName, url: driveFileUrl(r.mouDriveId), uploadedAt: r.mouUploadedAt.toISOString() } : null,
 })
 
-export async function listPartners(q: { search?: string; page: number; pageSize: number }) {
+export const PARTNER_SORTS = ['name', 'type', 'startDate', 'endDate', 'activeMagang'] as const
+const SORT_COLUMNS = {
+  // Jenis as text, so Hotel comes before Restoran as the labels read (the enum's own order is restaurant first)
+  name: partners.name, type: sql`${partners.type}::text`, startDate: partners.startDate, endDate: partners.endDate,
+  // As the page's count below: running magang whose current place is here
+  activeMagang: sql`(select count(*) from ${latestMagang} lm where lm.partner_id = ${partners.id} and lm.ended_as is null)`,
+}
+
+export async function listPartners(q: { search?: string; page: number; pageSize: number; sort?: (typeof PARTNER_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const where = searchWhere(q.search)
   const [{ total }] = await db.select({ total: count() }).from(partners).where(where)
-  const rows = await db.select().from(partners).where(where).orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const rows = await db.select().from(partners).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   // Running magang at each Mitra of the page: the student's current place, on a magang not yet ended
   const running = rows.length
     ? await db.select({ partnerId: latestMagang.partnerId, n: count() }).from(latestMagang)

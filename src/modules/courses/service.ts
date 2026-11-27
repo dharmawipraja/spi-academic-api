@@ -1,4 +1,5 @@
 import { asc, count, eq, ilike, inArray, or } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -44,11 +45,14 @@ const mapPgError = (err: unknown): unknown => {
   return code === '23505' ? codeTaken() : code === '23503' ? inUse() : err
 }
 
-export async function listCourses(q: { page: number; pageSize: number; search?: string }) {
+export const COURSE_SORTS = ['code', 'name', 'sks'] as const
+const SORT_COLUMNS = { code: courses.code, name: courses.name, sks: courses.sks }
+
+export async function listCourses(q: { page: number; pageSize: number; search?: string; sort?: (typeof COURSE_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const like = q.search ? `%${q.search.replace(/[\\%_]/g, '\\$&')}%` : undefined
   const where = like ? or(ilike(courses.code, like), ilike(courses.name, like)) : undefined
   const [{ total }] = await db.select({ total: count() }).from(courses).where(where)
-  const rows = await db.select().from(courses).where(where).orderBy(asc(courses.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const rows = await db.select().from(courses).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(courses.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
 

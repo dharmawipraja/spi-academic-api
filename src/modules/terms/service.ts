@@ -1,4 +1,5 @@
 import { and, count, desc, eq, isNull } from 'drizzle-orm'
+import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -66,9 +67,13 @@ export async function assertTermOpen(tx: DbOrTx, termId: string): Promise<void> 
 }
 
 // Year descending, then genap before ganjil (enum order is ganjil, genap)
-export async function listTerms(q: { page: number; pageSize: number }) {
+// Nama sorts as Ganjil then Genap within a year, as it reads
+export const TERM_SORTS = ['name', 'startsOn'] as const
+const SORT_COLUMNS = { name: [terms.academicYear, terms.kind], startsOn: terms.startsOn }
+
+export async function listTerms(q: { page: number; pageSize: number; sort?: (typeof TERM_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const [{ total }] = await db.select({ total: count() }).from(terms)
-  const rows = await db.select().from(terms).orderBy(desc(terms.academicYear), desc(terms.kind)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const rows = await db.select().from(terms).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(terms.academicYear), desc(terms.kind)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
 

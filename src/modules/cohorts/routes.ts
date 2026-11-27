@@ -2,12 +2,12 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { INTAKE_WAVES, STAFF_ROLES } from '../../types.ts'
 import { KelasCode } from '../../lib/fields.ts'
 import { allow } from '../auth/middleware.ts'
-import { COHORT_COLUMNS, Cohort, createCohort, deleteCohort, importCohorts, listCohorts, updateCohort } from './service.ts'
+import { COHORT_COLUMNS, COHORT_SORTS, Cohort, createCohort, deleteCohort, importCohorts, listCohorts, updateCohort } from './service.ts'
 
 const common = { tags: ['cohorts'], security }
 const Semester = z.number().int().min(1)
@@ -18,7 +18,7 @@ const listRoute = createRoute({
   method: 'get',
   path: '/',
   request: {
-    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional(), intakeWave: z.enum(INTAKE_WAVES).optional() }),
+    query: PaginationQuery.extend({ jurusanId: z.uuid().optional(), intakeYear: z.coerce.number().int().min(2000).max(2100).optional(), intakeWave: z.enum(INTAKE_WAVES).optional(), ...sortQuery(COHORT_SORTS) }),
   },
   responses: { 200: { content: json(pageSchema(Cohort).openapi('CohortPage')), description: 'Daftar kelas' }, ...authErrors, 422: errors('Data tidak valid') },
 })

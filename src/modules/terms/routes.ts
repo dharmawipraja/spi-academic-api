@@ -1,11 +1,11 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { Term, activateTerm, createTerm, deactivateTerm, deleteTerm, listTerms, updateTermDates } from './service.ts'
+import { TERM_SORTS, Term, activateTerm, createTerm, deactivateTerm, deleteTerm, listTerms, updateTermDates } from './service.ts'
 
 const common = { tags: ['terms'], security }
 
@@ -14,7 +14,7 @@ const listRoute = createRoute({
   middleware: allow(...STAFF_ROLES),
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery },
+  request: { query: PaginationQuery.extend(sortQuery(TERM_SORTS)) },
   responses: { 200: { content: json(pageSchema(Term).openapi('TermPage')), description: 'Semester, terbaru lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 

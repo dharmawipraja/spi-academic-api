@@ -2,11 +2,11 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { Email, Name } from '../../lib/fields.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { UserSummary, createUserAccount, listUsers, resetUserPassword, setUserRoles, updateUser } from './service.ts'
+import { USER_SORTS, UserSummary, createUserAccount, listUsers, resetUserPassword, setUserRoles, updateUser } from './service.ts'
 
 const common = { tags: ['users'], security }
 const Role = z.enum(ROLES)
@@ -23,6 +23,7 @@ const listRoute = createRoute({
       search: z.string().max(200).optional(),
       role: Role.optional(),
       isActive: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+      ...sortQuery(USER_SORTS),
     }),
   },
   responses: { 200: { content: json(pageSchema(UserSummary).openapi('UserPage')), description: 'Daftar pengguna' }, ...authErrors, 422: errors('Data tidak valid') },

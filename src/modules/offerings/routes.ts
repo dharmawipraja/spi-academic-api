@@ -1,12 +1,12 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { createRouter } from '../../lib/errors.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
   ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, FillLecturersResult, GenerateClassesResult, LecturerOption,
-  RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots,
+  RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots, OFFERING_SORTS,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
@@ -45,7 +45,7 @@ const listRoute = createRoute({
   ...common,
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional() }) },
+  request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional(), ...sortQuery(OFFERING_SORTS) }) },
   responses: { 200: { content: json(pageSchema(ClassOffering).openapi('ClassOfferingPage')), description: 'Daftar mata kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
