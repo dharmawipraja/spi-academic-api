@@ -589,7 +589,7 @@ export const RestoredOffering = ClassOffering.extend({ droppedLecturers: z.array
 
 export async function restoreOffering(id: string, actor: Actor): Promise<z.infer<typeof RestoredOffering>> {
   return db.transaction(async (tx) => {
-    const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
     if (!locked.cancelledAt) return { ...(await loadOffering(tx, id))!, droppedLecturers: [] }
@@ -603,7 +603,13 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     if (gone.length) await tx.delete(offeringLecturers).where(and(eq(offeringLecturers.offeringId, id), inArray(offeringLecturers.userId, gone.map((u) => u.id))))
     const elsewhere = tx.select({ one: sql`1` }).from(sql`${enrollments} as other`)
       .where(sql`other.student_profile_id = ${enrollments.studentProfileId} and other.term_id = ${locked.termId} and other.course_id = ${locked.courseId} and other.offering_id <> ${id} and (other.left_reason is null or other.left_reason = 'status')`)
-    const back = await tx.update(enrollments).set({ leftAt: null, leftReason: null })
+    // What happened to a student while it was cancelled holds as if it had run: one who changed kelas is off the list (moved),
+    // unless added by hand (a retake), and one who left In house stays on it, marked (status), as students/classes.ts does
+    const inKelas = sql`exists (select 1 from ${cohortMemberships} m where m.student_profile_id = ${enrollments.studentProfileId} and m.cohort_id = ${locked.cohortId} and m.ended_at is null)`
+    const studying = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) = 'in_house'`
+    const reason = sql`case when ${enrollments.source} <> 'manual' and not ${inKelas} then 'moved'::enrollment_left when not ${studying} then 'status'::enrollment_left end`
+    const back = await tx.update(enrollments)
+      .set({ leftAt: sql`case when ${reason} is null then null else ${enrollments.leftAt} end`, leftReason: reason })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere))).returning({ id: enrollments.id })
     await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
     // A dosen pengganti on one of its meetings to come is held to the same rule
