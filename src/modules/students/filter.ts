@@ -1,4 +1,4 @@
-import { and, eq, exists, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, exists, ilike, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { alias } from 'drizzle-orm/pg-core'
@@ -24,6 +24,9 @@ const Origin = z.enum(['baru', 'lanjut'])
 // A dosen's id, or 'none' for students with no running magang
 export const NO_SUPERVISOR = 'none'
 const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
+// Kelas: a kelas id, or 'none' for an entry with no open kelas (Tambah mahasiswa on the kelas page lists those first)
+export const NO_KELAS = 'none'
+const KelasValue = z.union([z.uuid(), z.literal(NO_KELAS)])
 
 export const StudentFilter = z.object({
   search: z.string().max(200).optional(),
@@ -42,8 +45,8 @@ export const StudentFilter = z.object({
   magang: z.array(MagangState).optional(),
   // Tempat magang: the running magang's current place, or the latest magang's for a student back from it
   partner: z.array(z.uuid()).optional(),
-  // Kelas: the open kelas's id
-  kelas: z.array(z.uuid()).optional(),
+  // Kelas: the open kelas's id, or 'none' for no kelas
+  kelas: z.array(KelasValue).optional(),
   angkatan: z.array(z.number().int()).optional(),
   // A running magang whose Mulai is more than 6 months ago, or unknown: it may be as long, so staff check it (ruling R8)
   lama6: z.boolean().optional(),
@@ -66,7 +69,7 @@ export const StudentFilterQuery = z.object({
   origin: many(Origin),
   magang: many(MagangState),
   partner: many(z.uuid()),
-  kelas: many(z.uuid()),
+  kelas: many(KelasValue),
   // A string in the query like Tahun masuk (z.coerce.number() would show in the OpenAPI as integer or null)
   angkatan: many(z.string().regex(/^\d{1,3}$/).transform(Number)),
   lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
@@ -116,7 +119,10 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   return and(
     partner ? inArray(latestMagang.partnerId, partner) : undefined,
     // A subquery: not every query that filters joins the kelas memberships
-    kelas ? exists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt), inArray(kelasOf.cohortId, kelas)))) : undefined,
+    kelas ? or(
+      kelas.some((k) => k !== NO_KELAS) ? exists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt), inArray(kelasOf.cohortId, kelas.filter((k) => k !== NO_KELAS))))) : undefined,
+      kelas.includes(NO_KELAS) ? notExists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt)))) : undefined,
+    ) : undefined,
     angkatan ? inArray(studentProfiles.angkatan, angkatan) : undefined,
     f.lama6 ? and(running, or(isNull(latestMagang.startedOn), sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`)) : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,

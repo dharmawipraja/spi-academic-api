@@ -222,3 +222,12 @@ test('Riwayat kelas lists every kelas of the student\'s programs, newest first, 
   const del = await call(app, 'DELETE', `/api/cohorts/${kelas.id}`, { cookie })
   expect([del.status, (await del.json()).error.code]).toEqual([409, 'COHORT_IN_USE'])
 })
+
+test('the student list filters on no kelas (none), alone or with kelas ids', async () => {
+  const { kelas, cookie } = await mixed()
+  await makeStudent({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, nim: '26FBS2001' })
+  const nims = async (q: string) => ((await (await call(app, 'GET', `/api/students?${q}&sort=nim`, { cookie })).json()).items as { nim: string }[]).map((s) => s.nim)
+  expect(await nims('kelas=none')).toEqual(['26FBS2001'])
+  expect(await nims(`kelas=none&kelas=${kelas.id}`)).toEqual(['26FBS1001', '26FBS2001', '26FBS3001'])
+  expect(await nims(`kelas=${kelas.id}`)).toEqual(['26FBS1001', '26FBS3001'])
+})
