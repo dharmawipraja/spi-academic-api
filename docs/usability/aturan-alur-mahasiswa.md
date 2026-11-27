@@ -255,18 +255,24 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 |---|---|---|---|---|---|---|
 | 195 | Training di kelas A; mata kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke mata kuliah kelas A semester ini | | |
 
+## Lulus (syarat lulus: laporan akhir)
+
+| No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
+|---|---|---|---|---|---|---|
+| 196 | Training di kelas A, biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Lulus dan keluar dari kelas A; kelas A tetap tercatat di Riwayat kelas | | |
+
 ## Status perkuliahan
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 196 | In house di kelas A, sudah punya mata kuliah semester ini | Ubah status ke Cuti | Staf Akademik | Cuti; tetap tercatat di mata kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS | | |
-| 197 | Cuti di kelas A, mata kuliah kelas A semester ini sudah ada | Ubah status ke In house | Staf Akademik | In house dan langsung masuk lagi ke mata kuliah kelas A semester ini | | |
+| 197 | In house di kelas A, sudah punya mata kuliah semester ini | Ubah status ke Cuti | Staf Akademik | Cuti; tetap tercatat di mata kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS | | |
+| 198 | Cuti di kelas A, mata kuliah kelas A semester ini sudah ada | Ubah status ke In house | Staf Akademik | In house dan langsung masuk lagi ke mata kuliah kelas A semester ini | | |
 
 ## Kelas dan mata kuliah
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 198 | Cuti di kelas A, mata kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari mata kuliah kelas A; masuk ke mata kuliah kelas B begitu kembali In house | | |
+| 199 | Cuti di kelas A, mata kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari mata kuliah kelas A; masuk ke mata kuliah kelas B begitu kembali In house | | |
 
 ## Siapa boleh melakukan apa
 

@@ -770,7 +770,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
           throw noActiveTerm('Belum ada semester yang berjalan, jadi mata kuliah mahasiswa ini tidak bisa ikut pindah. Mulai semester dulu, lalu pindahkan kelasnya.')
         }
       }
-      // The open kelas must still fit after a jurusan, program, tahun masuk or gelombang change
+      // The open kelas must still fit after a jurusan, tahun masuk or gelombang change
       if (next.cohortId && (membershipChanged || keys.some((k) => k === 'jurusanId' || k === 'level' || k === 'intakeYear' || k === 'intakeWave'))) {
         const cohort = locked.get(next.cohortId)
         if (!cohort) throw cohortNotFound()
@@ -831,7 +831,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01; tidak boleh melewati hari ini.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Wajib' },
-  { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Kode kelas seperti di halaman Kelas, contoh FBS-D2 26A; kelasnya harus sudah ada dan cocok dengan Jurusan, Program, Tahun masuk dan Gelombang masuk.' },
+  { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Kode kelas seperti di halaman Kelas, contoh FBS-26A; kelasnya harus sudah ada dan cocok dengan Jurusan, Tahun masuk dan Gelombang masuk. Satu kelas boleh berisi mahasiswa D1, D2 dan D3.' },
   { key: 'ojtPartner', header: 'Tempat magang', example: '', note: 'Untuk Training, atau In house yang sudah kembali. Nama Mitra persis seperti di halaman Mitra.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Bersama Tempat magang. Nama dosen aktif persis seperti di halaman Pegawai.' },
   { key: 'magangStart', header: 'Mulai magang', example: '', text: true, note: 'Boleh kosong. Hari pertama di Tempat magang, ditulis TTTT-BB-HH, contoh 2026-08-01. Untuk Training menjadi Sejak-nya.' },

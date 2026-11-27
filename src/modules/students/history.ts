@@ -51,7 +51,9 @@ export const StudentHistory = z.object({
     profileId: z.string(),
     level: Level,
     cohort: z.object({ id: z.string(), name: z.string() }),
-    startedAt: z.string(),
+    // null: the kelas the program began in, written with the entry (made or imported); that row's own time is not the day
+    // the student joined, so it is left out
+    startedAt: z.string().nullable(),
     endedAt: z.string().nullable(),
     endedBy: z.enum(['moved', 'lulus', 'naik_program', 'removed']).nullable(),
   })),
@@ -120,7 +122,12 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   // period they add (same now() again), and the Lulus backfill (migration 0012) after it, so the latest period by then names it
   const memberships = await db
     .select({
-      profileId: cohortMemberships.studentProfileId, cohort: { id: cohorts.id, name: cohorts.label }, startedAt: cohortMemberships.startedAt, endedAt: cohortMemberships.endedAt,
+      profileId: cohortMemberships.studentProfileId, cohort: { id: cohorts.id, name: cohorts.label }, endedAt: cohortMemberships.endedAt,
+      // shortcut: "written with the entry" is the entry's first kelas, within a minute of it (the seeds write the two in
+      // separate statements); a kelas set later than that keeps its day. Upgrade to a column if staff need the real day a student joined.
+      startedAt: sql<Date | null>`case when ${cohortMemberships.startedAt} < (select p.created_at from student_profiles p where p.id = ${cohortMemberships.studentProfileId}) + interval '1 minute'
+        and not exists (select 1 from cohort_memberships e where e.student_profile_id = ${cohortMemberships.studentProfileId} and e.started_at < ${cohortMemberships.startedAt})
+        then null else ${cohortMemberships.startedAt} end`.mapWith((v: string | Date | null) => (v === null ? null : new Date(v))),
       endedBy: sql<'moved' | 'lulus' | 'naik_program' | 'removed' | null>`case when ${cohortMemberships.endedAt} is null then null
         when exists (select 1 from cohort_memberships n where n.student_profile_id = ${cohortMemberships.studentProfileId} and n.started_at = ${cohortMemberships.endedAt}) then 'moved'
         else coalesce((select sp.status::text from status_periods sp where sp.student_profile_id = ${cohortMemberships.studentProfileId} and sp.created_at <= ${cohortMemberships.endedAt}
@@ -131,7 +138,7 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .where(inArray(cohortMemberships.studentProfileId, upToViewed.map((e) => e.id)))
     .orderBy(desc(cohortMemberships.startedAt))
-  const kelas = memberships.map((m) => ({ ...m, level: levelOf.get(m.profileId)!, startedAt: m.startedAt.toISOString(), endedAt: m.endedAt?.toISOString() ?? null }))
+  const kelas = memberships.map((m) => ({ ...m, level: levelOf.get(m.profileId)!, startedAt: m.startedAt?.toISOString() ?? null, endedAt: m.endedAt?.toISOString() ?? null }))
 
   const records = await db
     .select({ id: magang.id, endedAs: magang.endedAs, endedOn: magang.endedOn, supervisor: { id: users.id, name: users.name } })

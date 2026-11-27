@@ -204,15 +204,21 @@ test('a kelas\'s semester stops at the longest program among its students', asyn
 })
 
 test('Riwayat kelas lists every kelas of the student\'s programs, newest first, with what ended each', async () => {
-  const { kelas, d1, cookie } = await mixed()
+  const { kelas, d1, d3, cookie } = await mixed()
   const other = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
-  const historyOf = async (id: string) => ((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).kelas as { cohort: { name: string }; level: string; endedAt: string | null; endedBy: string | null }[])
-    .map((k) => [k.cohort.name, k.level, k.endedBy, k.endedAt === null])
+  const historyOf = async (id: string) => ((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).kelas as { cohort: { name: string }; level: string; startedAt: string | null; endedAt: string | null; endedBy: string | null }[])
+    .map((k) => [k.cohort.name, k.level, k.endedBy, k.endedAt === null, k.startedAt === null])
   expect((await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { cohortId: other.id } })).status).toBe(200)
-  expect(await historyOf(d1.profileId)).toEqual([['FBS-26B', 'd1', null, true], ['FBS-26A', 'd1', 'moved', false]])
+  // The kelas written with the entry has no start day: its row's time is when it was entered, not when the student joined
+  expect(await historyOf(d1.profileId)).toEqual([['FBS-26B', 'd1', null, true, false], ['FBS-26A', 'd1', 'moved', false, true]])
   // Lanjut program back into kelas A: the D1 entry's kelas ends as Naik program, and the D2 view shows both programs'
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
-  expect(await historyOf(d2.id)).toEqual([['FBS-26A', 'd2', null, true], ['FBS-26B', 'd1', 'naik_program', false], ['FBS-26A', 'd1', 'moved', false]])
+  expect(await historyOf(d2.id)).toEqual([['FBS-26A', 'd2', null, true, true], ['FBS-26B', 'd1', 'naik_program', false, false], ['FBS-26A', 'd1', 'moved', false, true]])
   await setStatus(d2.id, 'lulus')
-  expect((await historyOf(d2.id))[0]).toEqual(['FBS-26A', 'd2', 'lulus', false])
+  expect((await historyOf(d2.id))[0]).toEqual(['FBS-26A', 'd2', 'lulus', false, true])
+  // A kelas whose last student graduated names its graduates, and can't be deleted: their Riwayat kelas names it
+  await setStatus(d3.profileId, 'lulus')
+  expect(await kelasOf(cookie)).toMatchObject({ programs: [], studentCount: 0, graduateCount: 2 })
+  const del = await call(app, 'DELETE', `/api/cohorts/${kelas.id}`, { cookie })
+  expect([del.status, (await del.json()).error.code]).toEqual([409, 'COHORT_IN_USE'])
 })

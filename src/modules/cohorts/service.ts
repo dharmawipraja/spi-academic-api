@@ -21,6 +21,8 @@ export const Cohort = z.object({
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   // A kelas is one jurusan and one intake and mixes programs (SPI, 2026-11-27): the programs of the students in it now
   programs: z.array(z.enum(LEVELS)),
+  // Graduates whose last kelas this was: Lulus ends the membership (the owner, 2026-11-27), so they are not in studentCount
+  graduateCount: z.number().int(),
   intakeYear: z.number().int(),
   intakeWave: z.enum(INTAKE_WAVES),
   label: z.string(),
@@ -66,12 +68,15 @@ const columns = {
       < coalesce((select a.academic_year * 2 + (a.kind = 'genap')::int from ${terms} a where a.is_active), 2147483647))
     order by t.academic_year desc, t.kind desc limit 1), ${cohorts.currentSemester})`.mapWith(Number),
   hasClasses: sql<boolean>`exists (select 1 from ${classOfferings} o where o.cohort_id = ${cohorts.id})`,
+  graduateCount: sql<number>`(select count(distinct m.student_profile_id) from ${cohortMemberships} m
+    join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id and cp.status = 'lulus'
+    where m.cohort_id = ${cohorts.id} and m.ended_at = (select max(x.ended_at) from ${cohortMemberships} x where x.student_profile_id = m.student_profile_id))`.mapWith(Number),
   studentCount: sql<number>`(select count(*) from ${cohortMemberships} m where m.cohort_id = ${cohorts.id} and m.ended_at is null)`.mapWith(Number),
   inHouseCount: sql<number>`(select count(*) from ${cohortMemberships} m join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id
     where m.cohort_id = ${cohorts.id} and m.ended_at is null and cp.status = 'in_house')`.mapWith(Number),
   jurusan: { id: jurusan.id, code: jurusan.code, name: jurusan.name },
 }
-type Row = { id: string; programs: Level[]; intakeYear: number; intakeWave: IntakeWave; label: string; currentSemester: number; hasClasses: boolean; studentCount: number; inHouseCount: number; jurusan: { id: string; code: string; name: string } }
+type Row = { id: string; programs: Level[]; graduateCount: number; intakeYear: number; intakeWave: IntakeWave; label: string; currentSemester: number; hasClasses: boolean; studentCount: number; inHouseCount: number; jurusan: { id: string; code: string; name: string } }
 
 const view = (r: Row): Cohort => ({ ...r, name: r.label })
 
@@ -166,6 +171,8 @@ export async function deleteCohort(id: string, actor: Actor): Promise<void> {
     await db.transaction(async (tx) => {
       const before = await load(id, tx)
       if (!before) throw notFound()
+      // Its graduates' Riwayat kelas still names it
+      if (before.graduateCount) throw inUse()
       // Memberships that have ended no longer hold the kelas: the audit log keeps who moved where. One still open does.
       await tx.delete(cohortMemberships).where(and(eq(cohortMemberships.cohortId, id), isNotNull(cohortMemberships.endedAt)))
       await tx.delete(cohorts).where(eq(cohorts.id, id))
@@ -180,7 +187,7 @@ export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', text: true },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
   { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler).', optional: true },
-  { key: 'label', header: 'Kelas', example: 'FBS-D2 26A', text: true, note: 'Kode kelas, 1-12 huruf, angka, spasi atau tanda hubung; tidak boleh sama dengan kelas lain.' },
+  { key: 'label', header: 'Kelas', example: 'FBS-26A', text: true, note: 'Kode kelas, 1-12 huruf, angka, spasi atau tanda hubung; tidak boleh sama dengan kelas lain.' },
   { key: 'currentSemester', header: 'Semester sekarang', example: '1' },
 ]
 
