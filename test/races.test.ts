@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
-import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
 const app = createApp()
@@ -24,9 +24,10 @@ const upload = (cookie: string, profileId: string) => {
 // The upload reads kasir and sends the file to Drive before its transaction, so the other request waits a little longer
 // each round (0 to 8 ms) to let either one lock the student first
 const after = <T>(i: number, run: () => Promise<T>) => new Promise<T>((done) => setTimeout(() => done(run()), (i % 5) * 2))
-// The student is Lulus and their one magang ended as Kembali
-const lulusAfterKembali = (profileId: string) => count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
-  where p.student_profile_id = ${profileId} and p.status = 'lulus' and m.ended_as = 'kembali' and (select count(*) from magang o where o.student_profile_id = p.student_profile_id) = 1`)
+// The student is In house and their one magang ended as Kembali with the laporan in (the upload never makes Lulus)
+const laporanAfterKembali = (profileId: string) => count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
+  where p.student_profile_id = ${profileId} and p.status = 'in_house' and m.ended_as = 'kembali' and m.laporan_drive_id is not null
+  and (select count(*) from magang o where o.student_profile_id = p.student_profile_id) = 1`)
 // The pembimbing is the ongoing magang's
 const underInactiveDosen = sql`select s.nim from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
   join magang m on m.student_profile_id = p.id and m.ended_as is null
@@ -188,12 +189,12 @@ test(`Kembali dari tempat magang and Unggah laporan akhir on one Training studen
     ])
     // Kembali first: the laporan takes the returned student; the laporan first: Kembali skips a student no longer Training
     expect([kembali.status, up.status], `${await kembali.clone().text()} ${await up.clone().text()}`).toEqual([200, 200])
-    expect(await lulusAfterKembali(s.profileId)).toBe(1)
+    expect(await laporanAfterKembali(s.profileId)).toBe(1)
     expect(await broken()).toEqual([])
   }
 }, TIMEOUT)
 
-test(`Urungkan kembali and Unggah laporan akhir on one returned student never leave Lulus with a running magang (x${N})`, async () => {
+test(`Urungkan kembali and Unggah laporan akhir on one returned student never leave a laporan on a running magang (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
@@ -206,38 +207,33 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
     ])
     // Urungkan first: Training again, and the laporan ends the reopened magang; the laporan first: the undo is a stale step
     expect([undo.status, up.status], `${await undo.clone().text()} ${await up.clone().text()}`).toEqual([200, 200])
-    expect(await lulusAfterKembali(s.profileId)).toBe(1)
+    expect(await laporanAfterKembali(s.profileId)).toBe(1)
     expect(await broken()).toEqual([])
   }
 }, TIMEOUT)
 
-test(`Luluskan and Urungkan unggah laporan on one student waiting for lunas: whichever goes first, the other refuses or skips (x${N})`, async () => {
+test(`Luluskan and Simpan nilai failing the tugas akhir on one student: never Lulus on a failed nilai (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
   for (let i = 0; i < N; i++) {
-    // Training, then a laporan before lunas, which recorded the Kembali; then kasir's copy shows lunas
-    const s = await makeStudent({ nim: `26FBS4${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', totalFee: 1000, outstandingBalance: 500, ...placed })
-    expect(await (await upload(one, s.profileId)).json()).toMatchObject({ outcome: 'belum_lunas' })
-    await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
+    // Training, then the laporan (which recorded the Kembali) and both nilai passed, lunas: ready for Luluskan
+    const s = await makeStudent({ nim: `26FBS4${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...placed })
+    expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
+    await passNilai(s.profileId)
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
-    const undoIt = () => call(app, 'POST', '/api/magang/laporan/undo', { cookie: two, json: { studentProfileId: s.profileId } })
-    // Odd rounds hold Luluskan back, even rounds the undo, so each gets to lock the student first
-    const [lulus, undo] = await Promise.all(i % 2 ? [after(i, press), undoIt()] : [press(), after(i, undoIt)])
-    const answers = `${await lulus.clone().text()} ${await undo.clone().text()}`
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, tugasAkhirScore: 40 } })
+    // Odd rounds hold Luluskan back, even rounds the nilai, so each gets to lock the student first
+    const [lulus, nilai] = await Promise.all(i % 2 ? [after(i, press), fail()] : [press(), after(i, fail)])
+    const answers = `${await lulus.clone().text()} ${await nilai.clone().text()}`
     expect(lulus.status, answers).toBe(200)
     const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
     if (changed === 1) {
-      // Luluskan first: Lulus is now the latest step, so the laporan's Urungkan refuses and names Urungkan lulus
-      expect([undo.status, (await undo.json()).error.code], answers).toEqual([409, 'USE_URUNGKAN_LULUS'])
-      expect(await count(sql`select 1 from current_periods p join latest_magang m on m.student_profile_id = p.student_profile_id
-        join wisuda_records c on c.student_profile_id = p.student_profile_id
-        where p.student_profile_id = ${s.profileId} and p.status = 'lulus' and m.laporan_drive_id is not null and c.lulus_via = 'luluskan'`), answers).toBe(1)
+      // Luluskan first: the nilai is locked once Lulus
+      expect([nilai.status, (await nilai.json()).error.code], answers).toEqual([409, 'NILAI_TERKUNCI'])
     } else {
-      // The undo first: Training again with the magang running and no laporan, so Luluskan skips them
-      expect([undo.status, skipped.map((x) => x.reason)], answers).toEqual([204, ['LAPORAN_BELUM_ADA']])
-      expect(await count(sql`select 1 from current_periods p join magang m on m.student_profile_id = p.student_profile_id
-        where p.student_profile_id = ${s.profileId} and p.status = 'training' and m.ended_as is null and m.laporan_drive_id is null`), answers).toBe(1)
+      // The nilai first: Luluskan names it
+      expect([nilai.status, skipped.map((x) => x.reason)], answers).toEqual([200, ['NILAI_TIDAK_LULUS']])
       expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
     }
     expect(await broken()).toEqual([])
@@ -267,7 +263,7 @@ test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to ano
 
 // The two magang pairs above made certain: the other request runs while the laporan is on its way to Drive, after the
 // upload's first look and before its transaction
-// The Lulus period and the one under it, which Urungkan unggah laporan returns to, newest first
+// The period the laporan's Kembali began and the one under it, newest first
 const periods = async (profileId: string) => [...(await ownerDb.execute(sql`select status, started_on, magang_id from status_periods where student_profile_id = ${profileId} order by seq desc limit 2`))]
 const magangId = async (profileId: string) => ([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${profileId}`))][0] as { id: string }).id
 
@@ -279,9 +275,10 @@ test('Kembali dari tempat magang that lands during the upload: the laporan takes
   }
   const up = await upload(staff, s.profileId)
   expect(up.status, await up.clone().text()).toBe(200)
-  expect(await lulusAfterKembali(s.profileId)).toBe(1)
-  // Urungkan unggah laporan will take them back to In house from the day they returned; the laporan ended no magang
-  expect(await periods(s.profileId)).toMatchObject([{ status: 'lulus', magang_id: null }, { status: 'in_house', started_on: '2026-10-20' }])
+  expect(await laporanAfterKembali(s.profileId)).toBe(1)
+  // In house from the day they returned, a period Kembali began; the laporan ended no magang, so its Urungkan keeps it
+  expect(await periods(s.profileId)).toMatchObject([{ status: 'in_house', started_on: '2026-10-20', magang_id: await magangId(s.profileId) }, { status: 'training' }])
+  expect([...(await ownerDb.execute(sql`select ended_by_laporan from magang where student_profile_id = ${s.profileId}`))]).toEqual([{ ended_by_laporan: false }])
   expect(await broken()).toEqual([])
 })
 
@@ -294,8 +291,9 @@ test('Urungkan kembali that lands during the upload: the laporan ends the reopen
   }
   const up = await upload(staff, s.profileId)
   expect(up.status, await up.clone().text()).toBe(200)
-  expect(await lulusAfterKembali(s.profileId)).toBe(1)
+  expect(await laporanAfterKembali(s.profileId)).toBe(1)
   // Urungkan unggah laporan will reopen that magang and take them back to Training from Mulai
-  expect(await periods(s.profileId)).toMatchObject([{ status: 'lulus', magang_id: await magangId(s.profileId) }, { status: 'training', started_on: '2026-02-01' }])
+  expect(await periods(s.profileId)).toMatchObject([{ status: 'in_house', magang_id: await magangId(s.profileId) }, { status: 'training', started_on: '2026-02-01' }])
+  expect([...(await ownerDb.execute(sql`select ended_by_laporan from magang where student_profile_id = ${s.profileId}`))]).toEqual([{ ended_by_laporan: true }])
   expect(await broken()).toEqual([])
 })

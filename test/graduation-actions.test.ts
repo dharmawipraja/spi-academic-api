@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
-import { call, cookieFor, makeDosen, makePartner, makeStudent, profileOf } from './helpers.ts'
+import { call, cookieFor, makeDosen, makePartner, makeStudent, profileOf, graduateWithNilai } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 // The words and each action's Urungkan are in wisuda-words.test.ts; these are the actions' other edges
@@ -59,6 +59,7 @@ test('Ikutkan wisuda lagi waits when the laporan came after the open gelombang\'
   body.set('studentProfileId', s.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
+  await graduateWithNilai(app, s.profileId)
   const [r] = await db.select().from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId))
   expect(await wordOf(r.id)).toBe('menunggu')
   await act({ action: 'batal', ids: [r.id], reason: 'Salah klik' })

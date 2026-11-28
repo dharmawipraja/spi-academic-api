@@ -35,9 +35,10 @@ const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'trainin
   : isAway(r.status) ? `Statusnya ${label(r.status)}. Ubah statusnya ke In house dulu, lalu mulai magang.`
     : r.status === 'lulus' ? 'Sudah Lulus, jadi tidak magang lagi di program ini. Untuk program berikutnya, pakai Lanjut program.'
       : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
-// Back from magang, Menunggu laporan or Menunggu lunas: no new magang (owner, 2026-11-19). The screens offer Mulai only for Belum magang.
+// Back from magang, Menunggu laporan or Laporan diterima: no new magang (owner, 2026-11-19), unless its nilai magang failed
+// (owner, 2026-11-28): then the student repeats it. The screens offer Mulai for Belum magang and for a failed nilai magang.
 const backFromMagang = (r: Row, laporanIn: boolean) => skipOf(r, 'SUDAH_KEMBALI', laporanIn
-  ? 'Laporan akhirnya sudah diterima: luluskan setelah biaya kuliah lunas.'
+  ? 'Laporan akhirnya sudah diterima: isi nilainya, lalu luluskan.'
   : 'Sudah kembali dari tempat magang dan menunggu laporan akhir: unggah laporannya. Bila ia pindah ke tempat lain, bukan kembali, pakai Urungkan kembali lalu Pindah tempat.')
 
 /**
@@ -109,7 +110,7 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
       const starting: typeof rows = []
       for (const r of rows) {
         if (r.status !== 'in_house') { skipped.push(notInHouse(r)); continue }
-        if (r.magangEndedAs === 'kembali') { skipped.push(backFromMagang(r, r.laporanIn)); continue }
+        if (r.magangEndedAs === 'kembali' && !r.magangFailed) { skipped.push(backFromMagang(r, r.laporanIn)); continue }
         // The later of the two: the period the latest magang's end began starts on that end, and later ones after it
         const bound = [r.magangEndedOn, r.statusSince].filter((d): d is string => !!d).sort().at(-1)
         if (bound && startedOn < bound) {
@@ -294,6 +295,8 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
           continue
         }
         const { p, m } = last
+        // A nilai magang was given for this Kembali: it is emptied first, by hand, so it isn't lost without a word
+        if (last.step === 'kembali' && m.magangScore !== null) { skipped.push(skipOf(r, 'NILAI_ADA', 'Nilai magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan kembali.')); continue }
         let replacement: string | undefined
         if (last.step === 'kembali' || last.step === 'berhenti') {
           // Training needs an active dosen pembimbing. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.

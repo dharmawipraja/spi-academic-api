@@ -160,7 +160,8 @@ test('Urungkan unggah laporan returns the student to the period before, with its
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', totalFee: 20_000_000, ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   const before = await periods(s.profileId)
   await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])], 'laporan.pdf') }, { id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null })
-  expect((await periods(s.profileId))[0]).toMatchObject({ status: 'lulus', startedOn: today })
+  // The upload records the Kembali today; Lulus waits for the nilai and Luluskan
+  expect((await periods(s.profileId))[0]).toMatchObject({ status: 'in_house', startedOn: today })
   expect((await call(app, 'POST', '/api/magang/laporan/undo', { cookie, json: { studentProfileId: s.profileId } })).status).toBeLessThan(300)
   expect(await periods(s.profileId)).toEqual(before)
   expect(await db.select({ endedAs: magang.endedAs }).from(magang).where(eq(magang.studentProfileId, s.profileId))).toEqual([{ endedAs: null }])

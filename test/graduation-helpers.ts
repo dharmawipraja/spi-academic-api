@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { OpenAPIHono } from '@hono/zod-openapi'
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import type { LulusVia } from '../src/modules/graduation/schema.ts'
@@ -32,8 +32,13 @@ export async function makeCandidate(opts: {
   profileId: string; roundId?: string | null; feePaid?: boolean; tidakIkut?: string; outcome?: 'hadir' | 'tidak_hadir' | 'tidak_ikut'; batal?: string; via?: LulusVia; laporanOn?: string
 }) {
   if (opts.laporanOn) {
-    const id = await insertMagang(db, { profileId: opts.profileId, supervisorId: (await makeDosen()).id, partnerId: (await makePartner(`Hotel ${randomUUID().slice(0, 8)}`)).id, startedOn: opts.laporanOn, endedOn: opts.laporanOn, endedAs: 'kembali' })
-    await db.update(magang).set({ laporanDriveId: `drive-${id}`, laporanName: 'laporan.pdf', laporanReceivedOn: opts.laporanOn, laporanReceivedAt: new Date(`${opts.laporanOn}T12:00:00+08:00`) }).where(eq(magang.id, id))
+    const dosen = (await makeDosen()).id
+    const id = await insertMagang(db, { profileId: opts.profileId, supervisorId: dosen, partnerId: (await makePartner(`Hotel ${randomUUID().slice(0, 8)}`)).id, startedOn: opts.laporanOn, endedOn: opts.laporanOn, endedAs: 'kembali' })
+    // Both nilai passed, as Luluskan needs (the dosen pembimbing as penguji)
+    await db.update(magang).set({
+      laporanDriveId: `drive-${id}`, laporanName: 'laporan.pdf', laporanReceivedOn: opts.laporanOn, laporanReceivedAt: new Date(`${opts.laporanOn}T12:00:00+08:00`),
+      magangScore: '80', examinerId: dosen, tugasAkhirScore: '80',
+    }).where(eq(magang.id, id))
   }
   if ((await profileOf(opts.profileId)).status !== 'lulus') await setStatus(opts.profileId, 'lulus')
   const now = new Date()
@@ -54,4 +59,10 @@ export async function closeAllHadir(app: OpenAPIHono<AppEnv>, cookie: string, ro
   if (sheet.status !== 200) return sheet
   const { rows } = (await sheet.json()) as { rows: { id: string; canAttend: boolean }[] }
   return call(app, 'POST', `/api/graduation-rounds/${roundId}/close`, { cookie, json: { hadir: rows.filter((r) => r.canAttend).map((r) => r.id) } })
+}
+
+/** Both nilai passed on the entry's latest magang, written straight to the database (its dosen pembimbing as penguji) */
+export async function passNilai(profileId: string): Promise<void> {
+  const [m] = await db.select({ id: magang.id, supervisorId: magang.supervisorId }).from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1)
+  await db.update(magang).set({ magangScore: '80', examinerId: m.supervisorId, tugasAkhirScore: '80' }).where(eq(magang.id, m.id))
 }

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import { NILAI_LULUS } from '../modules/magang/schema.ts'
 import type { DbOrTx } from './client.ts'
 
 // The mahasiswa flow's rules, each a query for the rows that break it: zero rows is a pass. The random walk test checks
@@ -33,6 +34,17 @@ export const RULES: Rule[] = [
   { name: 'Lulus whose latest magang has no laporan akhir', broken: sql`
     select cp.student_profile_id from current_periods cp left join latest_magang lm on lm.student_profile_id = cp.student_profile_id
     where cp.status = 'lulus' and lm.laporan_drive_id is null` },
+  // Lulus also needs both nilai passed (owner, 2026-11-28), checked by Luluskan. A Lulus the upload made before then
+  // (lulus_via 'unggah') had no nilai, so it is left out.
+  { name: 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai tugas akhir', broken: sql`
+    select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
+    left join latest_magang lm on lm.student_profile_id = cp.student_profile_id left join magang m on m.id = lm.magang_id
+    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and (m.magang_score is null or m.magang_score < ${NILAI_LULUS} or m.tugas_akhir_score is null or m.tugas_akhir_score < ${NILAI_LULUS})` },
+  // Nilai magang for a magang the student came back from; nilai tugas akhir for its laporan, examined by a dosen penguji
+  { name: 'a nilai magang on a magang that did not end Kembali', broken: sql`
+    select id from magang where magang_score is not null and ended_as is distinct from 'kembali'` },
+  { name: 'a nilai tugas akhir without its laporan akhir or a dosen penguji', broken: sql`
+    select id from magang where tugas_akhir_score is not null and (laporan_drive_id is null or examiner_id is null)` },
   // Also a table check (magang_laporan_kembali); kept here for the nightly run
   { name: 'a laporan akhir on a magang that did not end Kembali', broken: sql`
     select id from magang where laporan_drive_id is not null and ended_as is distinct from 'kembali'` },

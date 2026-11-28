@@ -1,5 +1,5 @@
 import { and, eq, getTableColumns, inArray, isNull, like } from 'drizzle-orm'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
@@ -16,6 +16,9 @@ import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { latestMagang, magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+
+// Each test seeds the whole demo set (about 4 s on a busy laptop, near vitest's 5 s default), so a slow CI runner gets room
+vi.setConfig({ testTimeout: 20_000 })
 import { makeRound } from './graduation-helpers.ts'
 
 // Pinned: some months have no cohort in Training

@@ -163,6 +163,10 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'laporan.pdf'))
         if (r() < 0.3) body.set('returnedOn', pick(['2026-02-01', '2026-03-01'])!)
         return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
+      // Simpan nilai: mostly both passed with a penguji, now and then a failing one (55 is the pass mark) or one emptied
+      [10, 'nilai', async () => { const all = await students(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house') : all); if (!s) return
+        const score = () => (r() < 0.85 ? 80 : r() < 0.5 ? 40 : null)
+        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, magangScore: score(), examinerId: pick([dosen1, dosen2])!.id, tugasAkhirScore: score() } }) }],
       [5, 'luluskan', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/luluskan', { target: { ids } }) }],
       // Mostly a Lulus or In house student, so every way back (Training with the magang reopened, In house, Menunggu lunas) is
@@ -265,6 +269,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     for (const s of await q(sql`select cp.status || coalesce('/' || w.word, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join wisuda_status w on w.student_profile_id = p.id`)) reached.add(s.k)
     if ((await q(sql`select 1 from student_profiles group by student_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
+    // A failed nilai magang, then Mulai magang again (the owner, 2026-11-28)
+    if ((await q(sql`select 1 from magang a join magang b on b.student_profile_id = a.student_profile_id and b.created_at > a.created_at where a.ended_as = 'kembali' and a.magang_score < 55 limit 1`)).length) reached.add('magang-repeated')
     // Koreksi kehadiran's two ways out of the open gelombang question: joined it (to Tidak hadir) or left it (to Hadir)
     for (const x of await q(sql`select distinct case when after ? 'joinedRoundId' then 'koreksi-joined' when after ? 'leftRoundId' then 'koreksi-left' else 'koreksi-' || (after->>'outcome') end as k
       from audit_logs where action = 'graduation.attendance_fixed'`)) reached.add(x.k)
@@ -288,5 +294,5 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   expect(tally.size).toBeGreaterThan(20)
   // A long walk reaches the paths that need a run of steps: Urungkan under a replacement dosen, Koreksi to Tidak hadir while a
   // gelombang is open (the student joins it), a row imported back from the tempat magang
-  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
+  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang', 'magang-repeated']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
 }, 1_800_000)

@@ -91,6 +91,10 @@ export const StudentSummary = z.object({
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
     placeSince: z.string().nullable(),
     laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+    // Nilai magang, the dosen penguji and nilai tugas akhir of the latest magang (magang/nilai.ts), each null until entered
+    magangScore: z.number().nullable(),
+    examiner: z.object({ id: z.string(), name: z.string() }).nullable(),
+    tugasAkhirScore: z.number().nullable(),
   }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
@@ -187,7 +191,7 @@ type Figures = ReturnType<typeof kasirFigures>
 const storable = (a: Parameters<typeof isUsableAccount>[0] | null | undefined): Figures => kasirFigures(a && isUsableAccount(a) ? a : null)
 
 // Same rule as a class offering's lecturers: an active user holding the dosen role
-const hasDosenRole = exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))
+export const hasDosenRole = exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))
 export const isDosen = and(eq(users.isActive, true), hasDosenRole)
 
 // The dosen's row is share-locked until the caller commits: deactivating the dosen (which locks the row, then counts the
@@ -219,6 +223,9 @@ export const mapPgError = (err: unknown): unknown => {
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
 export const supervisorUser = alias(users, 'supervisor')
 const previousProfile = alias(studentProfiles, 'previous')
+// The latest magang's own row, for its nilai (latest_magang names it but doesn't carry them), and its dosen penguji
+const latestMagangRow = alias(magang, 'latest_magang_row')
+const examinerUser = alias(users, 'examiner')
 // Lulus or Naik program: the entry this one continued from. A subquery: drizzle can't name the columns of an aliased view.
 const previousStatus = sql<StudentStatus | null>`(select ${statusPeriods.status} from ${statusPeriods} where ${statusPeriods.studentProfileId} = ${previousProfile.id} and ${statusPeriods.current})`
 
@@ -261,6 +268,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       magangEndedAs: latestMagang.endedAs,
       placeSince: latestMagang.placeSince,
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
+      magangScore: latestMagangRow.magangScore,
+      examiner: { id: examinerUser.id, name: examinerUser.name },
+      tugasAkhirScore: latestMagangRow.tugasAkhirScore,
       graduation: {
         word: wisudaStatus.word,
         roundName: graduationRounds.name,
@@ -284,6 +294,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
     .leftJoin(supervisorUser, eq(supervisorUser.id, latestMagang.supervisorId))
+    .leftJoin(latestMagangRow, eq(latestMagangRow.id, latestMagang.magangId))
+    .leftJoin(examinerUser, eq(examinerUser.id, latestMagangRow.examinerId))
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
     .leftJoin(graduationRounds, eq(graduationRounds.id, wisudaStatus.roundId))
@@ -291,11 +303,14 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, magangScore, examiner, tugasAkhirScore, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
+    magangScore: magangScore === null ? null : Number(magangScore),
+    examiner: examiner?.id ? { id: examiner.id, name: examiner.name } : null,
+    tugasAkhirScore: tugasAkhirScore === null ? null : Number(tugasAkhirScore),
   },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }

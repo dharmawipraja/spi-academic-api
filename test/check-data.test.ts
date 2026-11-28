@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
-import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, graduateWithNilai } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -155,8 +155,14 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     body.set('studentProfileId', s.profileId)
     body.set('file', new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf'))
     expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
+    await graduateWithNilai(app, s.profileId)
     // Opened past the API, which would have taken the waiting student in
     await makeRound({ registrationClosesOn: '2099-03-31' })
+  }],
+  ['Lulus through Luluskan with a failed nilai tugas akhir', 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai tugas akhir', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+    await ownerDb.execute(sql`update magang set tugas_akhir_score = 40 where student_profile_id = ${s.profileId}`)
   }],
   ['a wisuda record on a student who is not Lulus', 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -188,6 +194,8 @@ const LAPORAN_DAY = 'a laporan received on a day that is not the WITA day of the
 // The base: a Training student made as the import makes one (from_import), Mulai 1 Sep 2026. `otherId` is a second
 // student, In house with no magang, for the rules that reach across profiles.
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
+  ['a nilai magang on a running magang', 'a nilai magang on a magang that did not end Kembali', (m) => sql`update magang set magang_score = 80 where id = ${m.magangId}`],
+  ['a nilai tugas akhir with no laporan', 'a nilai tugas akhir without its laporan akhir or a dosen penguji', (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', examiner_id = supervisor_id, tugas_akhir_score = 80 where id = ${m.magangId}`],
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId}`],
   ['a running magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
   ['a magang with no place', 'a magang with no place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],

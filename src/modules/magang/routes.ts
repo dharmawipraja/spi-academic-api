@@ -2,13 +2,15 @@ import type { MiddlewareHandler } from 'hono'
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { StatusSince } from '../../lib/fields.ts'
-import { uploadLimit } from '../../lib/import-routes.ts'
+import { importRoutes, uploadLimit } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
+import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { BulkTarget } from '../students/bulk.ts'
 import { LaporanPreview, LaporanResult, LaporanUndoBody, LuluskanResult, LulusUndoBody, luluskan, previewLaporan, undoLaporan, undoLulus, uploadLaporan } from './laporan.ts'
+import { DosenNilaiBody, NILAI_COLUMNS, Nilai, NilaiBody, NilaiStudent, importNilai, nilaiStudentsOf, saveNilai } from './nilai.ts'
 import { MagangBulkResult, changeSupervisor, fixMagang, fixMagangPlace, moveMagang, returnMagang, startMagang, undoMagangStep } from './service.ts'
 import { MagangUndoStep } from './state.ts'
 
@@ -72,7 +74,7 @@ export const MagangFix = z.object({
   supervisorId: z.uuid().optional(),
 }).strict().openapi('MagangFix')
 
-// Luluskan: In house students whose laporan is in, once biaya kuliah is lunas (the Menunggu lunas list)
+// Luluskan: In house students whose laporan is in, once both nilai passed and biaya kuliah is lunas (the Laporan diterima list)
 export const MagangLuluskanBody = z.object({ target: BulkTarget }).strict().openapi('MagangLuluskanBody')
 
 const LaporanForm = z.object({
@@ -90,7 +92,7 @@ const laporanPreviewRoute = createRoute({
   path: '/laporan/preview',
   request: { query: z.object({ studentProfileId: z.uuid() }) },
   responses: {
-    200: { content: json(LaporanPreview), description: 'Apa yang terjadi bila laporan akhir mahasiswa ini diunggah sekarang, dibaca seperti unggahannya membacanya (kasir lebih dulu)' },
+    200: { content: json(LaporanPreview), description: 'Apa yang terjadi bila laporan akhir mahasiswa ini diunggah sekarang: diterima, atau filenya diganti' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
     409: errors('Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)'),
@@ -105,7 +107,7 @@ const laporanRoute = createRoute({
   path: '/laporan',
   request: { body: { content: { 'multipart/form-data': { schema: LaporanForm } }, required: true } },
   responses: {
-    200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang wisuda berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Magang sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
+    200: { content: json(LaporanResult), description: 'Laporan akhir diterima; mahasiswa tetap In house menunggu nilai dan Luluskan (unggahan tidak pernah meluluskan), dan mahasiswa Magang sekaligus kembali dari tempat magang. Laporan yang sudah ada atau milik mahasiswa Lulus: hanya filenya yang diganti' },
     ...authErrors,
     400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START), atau diisi untuk mahasiswa yang bukan Magang (TANGGAL_KEMBALI_BUKAN_TRAINING)'),
     404: errors('Mahasiswa tidak ditemukan'),
@@ -118,13 +120,28 @@ const laporanRoute = createRoute({
   },
 })
 
+const nilaiRoute = createRoute({
+  ...common,
+  method: 'patch',
+  path: '/nilai',
+  request: { body: { content: json(NilaiBody), required: true } },
+  responses: {
+    200: { content: json(Nilai), description: 'Nilai magang, dosen penguji dan nilai tugas akhir magang terakhirnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan' },
+    ...authErrors,
+    400: errors('Dosen penguji bukan dosen yang aktif (NOT_A_LECTURER)'),
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const luluskanRoute = createRoute({
   ...common,
   method: 'post',
   path: '/luluskan',
   request: { body: { content: json(MagangLuluskanBody), required: true } },
   responses: {
-    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
+    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai tugas akhirnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
     ...authErrors,
     422: errors('Data tidak valid'),
   },
@@ -151,7 +168,7 @@ const lulusUndoRoute = createRoute({
   path: '/lulus/undo',
   request: { body: { content: json(LulusUndoBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)' },
+    200: { content: json(MagangBulkResult), description: 'Urungkan lulus: Lulus dan data wisudanya dihapus; laporan dan nilainya tetap, jadi mahasiswa kembali ke daftar Laporan diterima. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)' },
     ...authErrors,
     422: errors('Data tidak valid'),
   },
@@ -163,7 +180,7 @@ const startRoute = createRoute({
   path: '/start',
   request: { body: { content: json(MagangStartBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang: Menunggu laporan atau Menunggu lunas, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)' },
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang, Menunggu laporan atau Laporan diterima, kecuali nilai magangnya di bawah 55, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)' },
     400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
     ...authErrors,
     404: errors('Mitra (tempat magang) tidak ditemukan'),
@@ -268,6 +285,7 @@ const supervisedMoveRoute = createRoute({
 export const magangRoutes = createRouter()
   .openapi(laporanPreviewRoute, async (c) => c.json(await previewLaporan(c.req.valid('query').studentProfileId), 200))
   .openapi(laporanRoute, async (c) => c.json(await uploadLaporan(c.req.valid('form'), actorOf(c)), 200))
+  .openapi(nilaiRoute, async (c) => c.json(await saveNilai(c.req.valid('json'), actorOf(c)), 200))
   .openapi(luluskanRoute, async (c) => c.json(await luluskan(c.req.valid('json').target, actorOf(c)), 200))
   .openapi(laporanUndoRoute, async (c) => {
     await undoLaporan(c.req.valid('json'), actorOf(c))
@@ -301,9 +319,41 @@ export const magangRoutes = createRouter()
     await fixMagang(c.req.valid('param').id, c.req.valid('json'), actorOf(c))
     return c.body(null, 204)
   })
+  .route('/nilai', importRoutes({
+    tag: 'magang',
+    middleware: allow('staf_akademik'),
+    columns: NILAI_COLUMNS,
+    templateFilename: 'template-nilai-magang.xlsx',
+    returns: 'summary',
+    run: importNilai,
+  }))
+
+const myNilaiStudentsRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'get',
+  path: '/nilai-students',
+  request: { query: PaginationQuery },
+  responses: { 200: { content: json(pageSchema(NilaiStudent).openapi('NilaiStudentPage')), description: 'Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai tugas akhir); yang belum dinilai lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+const myNilaiRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'patch',
+  path: '/nilai',
+  request: { body: { content: json(DosenNilaiBody), required: true } },
+  responses: {
+    200: { content: json(Nilai), description: 'Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai tugas akhir sebagai dosen penguji' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan, atau nilai itu bukan bagian dosen ini'),
+    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA)'),
+    422: errors('Data tidak valid'),
+  },
+})
 
 // Mounted under /me beside the student routes, so the dosen's own page keeps one prefix
 export const magangMeRoutes = createRouter()
+  .openapi(myNilaiStudentsRoute, async (c) => c.json(await nilaiStudentsOf(c.get('user').id, c.req.valid('query')), 200))
+  .openapi(myNilaiRoute, async (c) => c.json(await saveNilai(c.req.valid('json'), actorOf(c), c.get('user').id), 200))
   .openapi(supervisedMoveRoute, async (c) => {
     const { ids, ...input } = c.req.valid('json')
     return c.json(await moveMagang({ ids }, input, actorOf(c), c.get('user').id), 200)

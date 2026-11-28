@@ -84,6 +84,7 @@ export type AuditAction =
   | 'magang.fixed'
   | 'magang.laporan_uploaded'
   | 'magang.laporan_undone'
+  | 'magang.nilai_saved'
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'
@@ -151,7 +152,7 @@ const HIDDEN: Record<string, readonly string[]> = {
   class_meeting: ['students'], partner: [],
 }
 // Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
-// (the `magang` filter stays visible: Menunggu lunas is a laporan fact, the laporan being in, not a kasir one)
+// (the `magang` filter stays visible: Laporan diterima is a laporan fact, the laporan being in, not a kasir one)
 const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
 
 // Aksi is left out: its cell shows a label, so the stored action's order would read as random

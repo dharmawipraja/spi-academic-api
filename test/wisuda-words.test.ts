@@ -12,7 +12,7 @@ import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.t
 import { missingOf, tuitionLunas, wisudaStatus } from '../src/modules/graduation/words.ts'
 import { paymentOf } from '../src/modules/students/filter.ts'
 import { students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb, graduateWithNilai } from './helpers.ts'
 import { closeAllHadir, makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -24,7 +24,7 @@ const PAST = '2026-01-10T02:00:00.000Z'
 const BERUBAH = 'Data sudah berubah sejak itu; muat ulang lalu cek lagi.'
 let nim = 1000
 
-// Lulus the way staff make it: a lunas Training student's laporan, uploaded today (into the open gelombang, if any)
+// Lulus the way staff make it: a lunas Training student's laporan, uploaded today, both nilai passed, then Luluskan (into the open gelombang, if any)
 async function lulus(o: { name?: string } = {}) {
   const s = await makeStudent({
     nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name: o.name, email: `m${nim}@mail.test`, status: 'training', statusSince: '2026-02-01',
@@ -35,6 +35,7 @@ async function lulus(o: { name?: string } = {}) {
   body.set('file', new File([PDF], 'laporan.pdf'))
   const res = await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
   expect(res.status, await res.clone().text()).toBe(200)
+  await graduateWithNilai(app, s.profileId)
   const [r] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId))
   return { ...s, id: r.id, nim: `24FBS${nim}` }
 }
@@ -429,7 +430,7 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   // recordId is what the wisuda actions take (the Candidate id), so the student page can act on its own wisuda record
   const terdaftarId = inG2.find((c) => c.studentProfileId === terdaftar.profileId)?.id
   expect(terdaftarId).toBeTruthy()
-  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: true, lulusVia: 'unggah' })
+  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: true, lulusVia: 'luluskan' })
   expect((await get(`/api/students/${diwisuda.profileId}`)).graduation).toMatchObject({ word: 'sudah_diwisuda', roundName: 'Gelombang 1 · 2026' })
   expect((await get(`/api/students/${menunggu.profileId}`)).graduation).toMatchObject({ word: 'menunggu', roundName: null, waitingBecause: 'lulus_setelah_tutup' })
   // Eight uploads, seven student logins and some thirty staff requests, each signing a staff user in (argon2)
@@ -453,8 +454,8 @@ test('Urungkan of a step on a student whose Lulus was undone since skips it with
   const s = await lulus({ name: 'Hadi' })
   const paid = await ok(await act({ action: 'tandai_bayar', ids: [s.id] }))
   await ok(await act({ action: 'hapus_tanda_bayar', ids: [s.id] }))
-  // The upload's Urungkan takes the wisuda record with it
-  expect((await post('/api/magang/laporan/undo', { studentProfileId: s.profileId })).status).toBe(204)
+  // Urungkan lulus takes the wisuda record with it
+  expect((await ok(await post('/api/magang/lulus/undo', { ids: [s.profileId] }))).changed).toBe(1)
   const out = await ok(await undo(paid.undo))
   expect(out).toEqual({ changed: 0, changedIds: [], undo: [], skipped: [{ id: s.id, nim: '', name: '', reason: 'LANGKAH_BERUBAH',
     message: 'Data wisudanya sudah dihapus (Urungkan lulus atau Urungkan unggah laporan), jadi langkah ini tidak diurungkan. Tidak ada yang diubah.' }] })

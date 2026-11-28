@@ -15,7 +15,8 @@ import { magangStateSql } from '../src/modules/magang/state.ts'
 import { addStep } from '../src/modules/students/periods.ts'
 import { currentPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
-import { call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
+import { wisudaRecords } from '../src/modules/graduation/schema.ts'
+import { call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, upload, graduateWithNilai } from './helpers.ts'
 
 const app = createApp()
 const fbs = { jurusan: 'FBS', level: 'd1' as const }
@@ -226,7 +227,7 @@ test('magang facet ignores Lulus and Naik program entries', async () => {
   // Back from the tempat magang (kembali): waiting for the laporan
   expect(await ids('magang=menunggu_laporan')).toEqual([returned.profileId])
   expect((await list('')).facets.magang).toEqual([{ value: 'belum', count: 3 }, { value: 'sedang', count: 1 }, { value: 'menunggu_laporan', count: 1 }, { value: 'menunggu_lunas', count: 0 }])
-  expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'kembali', placeSince: '2026-09-01', laporan: null })
+  expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'kembali', placeSince: '2026-09-01', laporan: null, magangScore: null, examiner: null, tugasAkhirScore: null })
 
   // Mulai sorts the longest first; Kembali sorts with the unknown last, both ways
   const both = 'magang=sedang&magang=menunggu_laporan'
@@ -350,7 +351,7 @@ test('Mulai magang refuses a student back from magang, waiting for the laporan o
   expect([body.changed, body.skipped.length]).toEqual([0, 2])
   expect(body.skipped).toEqual(expect.arrayContaining([
     skip(s, '26FBS1001', 'SUDAH_KEMBALI', 'Sudah kembali dari tempat magang dan menunggu laporan akhir: unggah laporannya. Bila ia pindah ke tempat lain, bukan kembali, pakai Urungkan kembali lalu Pindah tempat.', 'Ayu'),
-    skip(t, '26FBS1002', 'SUDAH_KEMBALI', 'Laporan akhirnya sudah diterima: luluskan setelah biaya kuliah lunas.'),
+    skip(t, '26FBS1002', 'SUDAH_KEMBALI', 'Laporan akhirnya sudah diterima: isi nilainya, lalu luluskan.'),
   ]))
   expect(await magangIds(s.profileId)).toHaveLength(1)
   expect(await profile(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
@@ -1076,12 +1077,14 @@ test('Perbaiki is refused once the student is Lulus', async () => {
   for (const res of [await fix(first, { startedOn: '2026-07-02' }), await fixMagang(m, { endedOn: '2026-10-19' })]) expect([res.status, (await res.json()).error]).toEqual([409, locked])
   expect(await magangOf(lulus.profileId)).toMatchObject([{ started_on: '2026-07-01', ended_on: '2026-10-20' }])
   expect(await fixed()).toEqual([])
-  // A Lulus the upload made is undone with Urungkan unggah laporan, and the refusal names that one
+  // A Lulus the upload made before 2026-11-28 (lulus_via 'unggah') is undone with Urungkan unggah laporan, and the refusal names that one
   const uploaded = await makeStudent({ nim: '25FBS1002', ...fbs, status: 'training', statusSince: '2026-08-01', ojtPartnerId: hotel.id, supervisorId: dosen.id, totalFee: 20_000_000, outstandingBalance: 0 })
   const body = new FormData()
   body.set('studentProfileId', uploaded.profileId)
   body.set('file', new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
+  await graduateWithNilai(app, uploaded.profileId)
+  await db.update(wisudaRecords).set({ lulusVia: 'unggah' }).where(eq(wisudaRecords.studentProfileId, uploaded.profileId))
   const res = await fix((await placeIds(uploaded.profileId))[0], { startedOn: '2026-08-02' })
   expect([res.status, (await res.json()).error]).toEqual([409, { code: 'MAGANG_LOCKED', message: 'Mahasiswa ini sudah Lulus, jadi magangnya tidak diubah lagi. Urungkan unggah laporan dulu bila magangnya perlu diperbaiki.' }])
   // So does the status form's refusal

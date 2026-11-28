@@ -39,7 +39,7 @@ export type StudentChangePage = z.infer<typeof StudentChangePage>
 // Kasir's figures are its own writes, not staff edits; the Drive file id means nothing to a reader (laporanName is shown)
 const SKIP = new Set(['totalFee', 'paidAmount', 'outstandingBalance', 'balanceUpdatedAt', 'laporanDriveId'])
 // The ids a reader knows by name; any other `...Id` is internal and left out
-const NAMED = ['ojtPartnerId', 'partnerId', 'supervisorId', 'jurusanId', 'cohortId', 'roundId'] as const
+const NAMED = ['ojtPartnerId', 'partnerId', 'supervisorId', 'examinerId', 'jurusanId', 'cohortId', 'roundId'] as const
 type Named = (typeof NAMED)[number]
 const isNamed = (k: string): k is Named => (NAMED as readonly string[]).includes(k)
 
@@ -66,6 +66,7 @@ async function namesFor(ids: Record<Named, Set<string>>): Promise<Record<Named, 
     ojtPartnerId: await get(ids.ojtPartnerId, partner),
     partnerId: await get(ids.partnerId, partner),
     supervisorId: await get(ids.supervisorId, (v) => db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, v))),
+    examinerId: await get(ids.examinerId, (v) => db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, v))),
     jurusanId: await get(ids.jurusanId, (v) => db.select({ id: jurusan.id, name: jurusan.name }).from(jurusan).where(inArray(jurusan.id, v))),
     roundId: await get(ids.roundId, (v) => db.select({ id: graduationRounds.id, name: graduationRounds.name }).from(graduationRounds).where(inArray(graduationRounds.id, v))),
     cohortId: await get(ids.cohortId, (v) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, v))),

@@ -1,8 +1,12 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, date, index, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, date, index, numeric, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
+
+// shortcut: code constant, SPI hasn't said its pass mark (spec §7.5 assumes "lulus minimal C", C from 55); move it to a
+// settings table if SPI starts changing it. Here, not in nilai.ts, so the students module can read it without an import cycle
+export const NILAI_LULUS = 55
 
 // How a magang ended: Kembali (back from the tempat magang) or Berhenti (Cuti or Keluar during it). A move is a new place, not an end.
 export const magangEndEnum = pgEnum('magang_end', ['kembali', 'berhenti'])
@@ -26,6 +30,15 @@ export const magang = pgTable('magang', {
   laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
+  // The two nilai on the transkrip (owner, 2026-11-28): nilai magang for this magang, and nilai tugas akhir for its laporan,
+  // examined by the dosen penguji. A repeat is a new magang with its own. Staf Akademik enters both; rules in nilai.ts.
+  magangScore: numeric({ precision: 5, scale: 2 }),
+  magangScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  magangScoredAt: timestamp({ withTimezone: true }),
+  examinerId: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  tugasAkhirScore: numeric({ precision: 5, scale: 2 }),
+  tugasAkhirScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  tugasAkhirScoredAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -38,6 +51,9 @@ export const magang = pgTable('magang', {
   // IS NOT DISTINCT FROM: a running magang's null ended_as must fail the check, not pass it as unknown
   check('magang_laporan_kembali', sql`${t.laporanDriveId} is null or ${t.endedAs} is not distinct from 'kembali'`),
   check('magang_laporan_after_end', sql`${t.laporanReceivedOn} >= ${t.endedOn}`),
+  // Only the range here: the rules tying a nilai to the Kembali, the laporan and the penguji live in nilai.ts and
+  // src/db/invariants.ts, so a rollback to the release before nilai can still undo a laporan or a Kembali
+  check('magang_scores_range', sql`${t.magangScore} between 0 and 100 and ${t.tugasAkhirScore} between 0 and 100`),
   check('magang_ended_by_laporan', sql`not ${t.endedByLaporan} or ${t.laporanDriveId} is not null`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),

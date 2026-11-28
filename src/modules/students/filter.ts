@@ -9,7 +9,7 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_WORDS, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
-import { MagangState, magangStateSql } from '../magang/state.ts'
+import { MagangState, NilaiState, magangStateSql, nilaiStateSql } from '../magang/state.ts'
 import { alumniStatusEnum, cohortMemberships, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
@@ -43,6 +43,8 @@ export const StudentFilter = z.object({
   origin: z.array(Origin).optional(),
   // The Magang lists; Cuti, Keluar, Lulus and Naik program entries are in none
   magang: z.array(MagangState).optional(),
+  // The two nilai of a student back from magang: missing, one failed, or both passed
+  nilai: z.array(NilaiState).optional(),
   // Tempat magang: the running magang's current place, or the latest magang's for a student back from it
   partner: z.array(z.uuid()).optional(),
   // Kelas: the open kelas's id, or 'none' for no kelas
@@ -68,6 +70,7 @@ export const StudentFilterQuery = z.object({
   alumni: many(Alumni),
   origin: many(Origin),
   magang: many(MagangState),
+  nilai: many(NilaiState),
   partner: many(z.uuid()),
   kelas: many(KelasValue),
   // A string in the query like Tahun masuk (z.coerce.number() would show in the OpenAPI as integer or null)
@@ -75,7 +78,7 @@ export const StudentFilterQuery = z.object({
   lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 })
 
-export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'partner' | 'kelas' | 'angkatan'
+export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'nilai' | 'partner' | 'kelas' | 'angkatan'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
 // jurusan, currentPeriods (the status), and left-joins wisudaStatus (the wisuda word) and latestMagang (each on its
@@ -113,6 +116,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const alumni = pick('alumni')
   const origin = pick('origin')
   const magang = pick('magang')
+  const nilai = pick('nilai')
   const partner = pick('partner')
   const kelas = pick('kelas')
   const angkatan = pick('angkatan')
@@ -140,6 +144,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
     origin ? inArray(originOf, origin) : undefined,
     magang ? inArray(magangStateSql, magang) : undefined,
+    nilai ? inArray(nilaiStateSql, nilai) : undefined,
   )
 }
 

@@ -2495,9 +2495,7 @@
       "LaporanOutcome": {
         "type": "string",
         "enum": [
-          "lulus_gelombang",
-          "lulus_menunggu",
-          "belum_lunas",
+          "diterima",
           "ganti_file"
         ]
       },
@@ -2506,32 +2504,87 @@
         "properties": {
           "outcome": {
             "$ref": "#/components/schemas/LaporanOutcome"
-          },
-          "roundName": {
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "Nilai": {
+        "type": "object",
+        "properties": {
+          "magangScore": {
             "type": [
-              "string",
+              "number",
               "null"
             ]
           },
-          "sisa": {
+          "examiner": {
             "type": [
-              "integer",
+              "object",
               "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
             ]
           },
-          "kasirSyncedAt": {
+          "tugasAkhirScore": {
             "type": [
-              "string",
+              "number",
               "null"
             ]
           }
         },
         "required": [
-          "outcome",
-          "roundName",
-          "sisa",
-          "kasirSyncedAt"
+          "magangScore",
+          "examiner",
+          "tugasAkhirScore"
         ]
+      },
+      "NilaiBody": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "magangScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "examinerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "tugasAkhirScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "studentProfileId"
+        ],
+        "additionalProperties": false
       },
       "LuluskanResult": {
         "allOf": [
@@ -2758,6 +2811,12 @@
               "$ref": "#/components/schemas/MagangState"
             }
           },
+          "nilai": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NilaiState"
+            }
+          },
           "partner": {
             "type": "array",
             "items": {
@@ -2800,6 +2859,14 @@
           "sedang",
           "menunggu_laporan",
           "menunggu_lunas"
+        ]
+      },
+      "NilaiState": {
+        "type": "string",
+        "enum": [
+          "belum",
+          "gagal",
+          "lulus"
         ]
       },
       "LaporanUndoBody": {
@@ -3419,6 +3486,156 @@
           "items"
         ]
       },
+      "NilaiStudentPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NilaiStudent"
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ]
+      },
+      "NilaiStudent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "jurusan": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "name"
+            ]
+          },
+          "level": {
+            "type": "string"
+          },
+          "ojtPartner": {
+            "type": "string"
+          },
+          "returnedOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pembimbing": {
+            "type": "boolean"
+          },
+          "penguji": {
+            "type": "boolean"
+          },
+          "laporan": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "receivedOn": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "receivedOn"
+            ]
+          },
+          "magangScore": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "tugasAkhirScore": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nim",
+          "name",
+          "jurusan",
+          "level",
+          "ojtPartner",
+          "returnedOn",
+          "pembimbing",
+          "penguji",
+          "laporan",
+          "magangScore",
+          "tugasAkhirScore"
+        ]
+      },
+      "DosenNilaiBody": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "magangScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "tugasAkhirScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "studentProfileId"
+        ],
+        "additionalProperties": false
+      },
       "SupervisedMoveBody": {
         "type": "object",
         "properties": {
@@ -3716,6 +3933,12 @@
                   "$ref": "#/components/schemas/FacetCount"
                 }
               },
+              "nilai": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
               "partner": {
                 "type": "array",
                 "items": {
@@ -3748,6 +3971,7 @@
               "alumni",
               "origin",
               "magang",
+              "nilai",
               "partner",
               "kelas",
               "angkatan"
@@ -4040,6 +4264,36 @@
                   "url",
                   "receivedOn"
                 ]
+              },
+              "magangScore": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "examiner": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ]
+              },
+              "tugasAkhirScore": {
+                "type": [
+                  "number",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -4048,7 +4302,10 @@
               "endedOn",
               "endedAs",
               "placeSince",
-              "laporan"
+              "laporan",
+              "magangScore",
+              "examiner",
+              "tugasAkhirScore"
             ]
           },
           "isActive": {
@@ -12375,7 +12632,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Apa yang terjadi bila laporan akhir mahasiswa ini diunggah sekarang, dibaca seperti unggahannya membacanya (kasir lebih dulu)",
+            "description": "Apa yang terjadi bila laporan akhir mahasiswa ini diunggah sekarang: diterima, atau filenya diganti",
             "content": {
               "application/json": {
                 "schema": {
@@ -12478,7 +12735,7 @@
         },
         "responses": {
           "200": {
-            "description": "Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang wisuda berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Magang sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti",
+            "description": "Laporan akhir diterima; mahasiswa tetap In house menunggu nilai dan Luluskan (unggahan tidak pernah meluluskan), dan mahasiswa Magang sekaligus kembali dari tempat magang. Laporan yang sudah ada atau milik mahasiswa Lulus: hanya filenya yang diganti",
             "content": {
               "application/json": {
                 "schema": {
@@ -12590,6 +12847,100 @@
         }
       }
     },
+    "/api/magang/nilai": {
+      "patch": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NilaiBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nilai magang, dosen penguji dan nilai tugas akhir magang terakhirnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nilai"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dosen penguji bukan dosen yang aktif (NOT_A_LECTURER)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/magang/luluskan": {
       "post": {
         "tags": [
@@ -12612,7 +12963,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa yang laporannya sudah diterima dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
+            "description": "Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai tugas akhirnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
             "content": {
               "application/json": {
                 "schema": {
@@ -12773,7 +13124,7 @@
         },
         "responses": {
           "200": {
-            "description": "Urungkan lulus: Lulus dan data wisudanya dihapus; laporannya tetap, jadi mahasiswa kembali menunggu lunas. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)",
+            "description": "Urungkan lulus: Lulus dan data wisudanya dihapus; laporan dan nilainya tetap, jadi mahasiswa kembali ke daftar Laporan diterima. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; bukan Lulus (LANGKAH_BERUBAH); Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12847,7 +13198,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang: Menunggu laporan atau Menunggu lunas, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)",
+            "description": "Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang, Menunggu laporan atau Laporan diterima, kecuali nilai magangnya di bawah 55, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13411,6 +13762,177 @@
         }
       }
     },
+    "/api/magang/nilai/import-template": {
+      "get": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Templat impor (.xlsx)",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/nilai/import": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "dryRun",
+            "in": "query"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Data berubah saat impor berlangsung",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File terlalu besar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis file tidak diizinkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "File tidak valid; tidak ada baris yang diimpor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/meetings": {
       "get": {
         "tags": [
@@ -13631,6 +14153,178 @@
           },
           "403": {
             "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/nilai-students": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai tugas akhir); yang belum dinilai lebih dulu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NilaiStudentPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/nilai": {
+      "patch": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DosenNilaiBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai tugas akhir sebagai dosen penguji",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nilai"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan, atau nilai itu bukan bagian dosen ini",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -14521,6 +15215,17 @@
             "schema": {
               "type": "array",
               "items": {
+                "$ref": "#/components/schemas/NilaiState"
+              }
+            },
+            "required": false,
+            "name": "nilai",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
                 "type": "string",
                 "format": "uuid"
               }
@@ -15090,6 +15795,17 @@
             },
             "required": false,
             "name": "magang",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/NilaiState"
+              }
+            },
+            "required": false,
+            "name": "nilai",
             "in": "query"
           },
           {

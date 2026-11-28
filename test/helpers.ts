@@ -231,3 +231,17 @@ export async function setStatus(profileId: string, status: StudentStatus, reason
   const magang = status === 'training' ? { supervisorId: (await makeDosen()).id, partnerId: (await makePartner(`Hotel ${randomUUID().slice(0, 8)}`)).id } : undefined
   return db.transaction((tx) => addStep(tx, profileId, { status, startedOn: witaDate(new Date()), reason: reason ?? (status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null), magang }))
 }
+
+/**
+ * After the laporan is in: both nilai passed (the dosen penguji made here), then Luluskan, the one way to Lulus since
+ * 2026-11-28. Biaya kuliah must be lunas; the call fails the test when the student isn't made Lulus.
+ */
+export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: string, scores: { magang?: number; tugasAkhir?: number } = {}): Promise<void> {
+  const cookie = await cookieFor(app)
+  const examinerId = (await makeDosen({ name: 'Dosen Penguji' })).id
+  const nilai = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, magangScore: scores.magang ?? 80, examinerId, tugasAkhirScore: scores.tugasAkhir ?? 80 } })
+  if (nilai.status !== 200) throw new Error(`Simpan nilai: ${nilai.status} ${await nilai.text()}`)
+  const res = await call(app, 'POST', '/api/magang/luluskan', { cookie, json: { target: { ids: [profileId] } } })
+  const body = await res.json()
+  if (res.status !== 200 || body.changed !== 1) throw new Error(`Luluskan: ${res.status} ${JSON.stringify(body)}`)
+}

@@ -25,6 +25,7 @@ import { createRound } from '../modules/graduation/rounds.ts'
 import { WISUDA_WORDS } from '../modules/graduation/words.ts'
 import { insertMagang, moveMagang, returnMagang, startMagang } from '../modules/magang/service.ts'
 import type { MagangBulkResult } from '../modules/magang/service.ts'
+import { magang } from '../modules/magang/schema.ts'
 import { witaDate } from '../lib/time.ts'
 import { seedGraduate, seedLaporan } from './seed-graduate.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
@@ -249,10 +250,12 @@ async function seedScenario(db: Db) {
   await mulai(tari, 3, 110)
   await kembali(tari, 7)
 
-  // Laporan in, biaya kuliah not lunas (Menunggu lunas); and the one student the Excel import made mid-magang, no Mulai known
+  // Laporan in with both nilai passed, biaya kuliah not lunas (Laporan diterima); and the one student the Excel import made mid-magang, no Mulai known
   const wulan = await student({ nim: '25HK1004', name: 'Wulan Sari', gender: 'p', code: 'HK', year: 2025, paid: 15_000_000 })
   await mulai(wulan, 1, 120)
   await seedLaporan(db, { profileId: wulan, uploadedOn: ago(10), laporanName: '25HK1004 - Wulan Sari - D1 HK - Laporan akhir.pdf' })
+  // Ibu Made Sari, her dosen pembimbing, examined it; Luluskan then stops only at biaya kuliah
+  await db.update(magang).set({ magangScore: '82', examinerId: dosen[0], tugasAkhirScore: '78' }).where(eq(magang.studentProfileId, wulan))
   await student({ nim: '25FBS1005', name: 'Surya Dharma', gender: 'l', code: 'FBS', year: 2025 }, { place: 2, dosen: 1 })
 
   // Wisuda. A graduate: Training, then the laporan, the same placement an upload makes (the laporan ended their magang, so
@@ -347,7 +350,7 @@ async function selfCheck(db: Db) {
     ['Mitra to scroll in the Tempat magang picker', sql`select count(*) as n from partners`, 25],
     ['Students holding the mahasiswa role (all of them)', sql`select (not exists (select 1 from students s where not exists (select 1 from user_roles r where r.user_id = s.user_id and r.role = 'mahasiswa')))::int as n`, 1],
     ['Sedang magang with no Mulai known (an imported Training student)', sql`select count(*) as n from magang m join magang_places pl on pl.magang_id = m.id where m.from_import and m.ended_as is null and pl.started_on is null`, 1],
-    ['Menunggu lunas (laporan in, In house, biaya kuliah not lunas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join latest_magang lm on lm.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'in_house' and lm.ended_as = 'kembali' and lm.laporan_drive_id is not null and s.paid_amount < s.total_fee`, 1],
+    ['Laporan diterima (laporan in, In house, biaya kuliah not lunas)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join latest_magang lm on lm.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'in_house' and lm.ended_as = 'kembali' and lm.laporan_drive_id is not null and s.paid_amount < s.total_fee`, 1],
     ['A closed gelombang with one Tidak hadir (Koreksi kehadiran)', sql`select count(*) as n from wisuda_entries e join graduation_rounds g on g.id = e.round_id where g.closed_at is not null and e.outcome = 'tidak_hadir'`, 1],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],

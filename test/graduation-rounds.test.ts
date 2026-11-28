@@ -5,10 +5,10 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { wisudaEntries } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
-import { uploadLaporan } from '../src/modules/magang/laporan.ts'
+import { uploadLaporan, luluskan } from '../src/modules/magang/laporan.ts'
 import { updateRound } from '../src/modules/graduation/rounds.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent } from './helpers.ts'
-import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 
 const app = createApp()
 const body = { name: 'Gelombang 1 · 2027', registrationClosesOn: '2027-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali', ceremonyAt: null, location: null }
@@ -115,7 +115,9 @@ test('moving Pendaftaran tutup later brings in students whose laporan came after
   const staff = await createUser({ roles: ['staf_akademik'] })
   const actor = { id: staff.id, ip: null }
   const late = await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))
-  expect(late.outcome).toBe('lulus_menunggu')
+  expect(late.outcome).toBe('diterima')
+  await passNilai(s.profileId)
+  expect((await luluskan({ ids: [s.profileId] }, actor, new Date('2026-04-02T03:00:00Z'))).changed).toBe(1)
   // A new Pendaftaran tutup before the laporan day changes nothing
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
   expect((await db.select().from(wisudaStatus))[0].roundId).toBeNull()
@@ -130,7 +132,9 @@ test('a new Pendaftaran tutup that has passed still takes in those whose laporan
   const round = await makeRound({ registrationClosesOn: '2026-03-31' })
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   const actor = { id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null }
-  expect((await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))).outcome).toBe('lulus_menunggu')
+  expect((await uploadLaporan({ studentProfileId: s.profileId, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, actor, new Date('2026-04-02T02:00:00Z'))).outcome).toBe('diterima')
+  await passNilai(s.profileId)
+  expect((await luluskan({ ids: [s.profileId] }, actor, new Date('2026-04-02T03:00:00Z'))).changed).toBe(1)
   // On 20 Apr staff set Pendaftaran tutup to 5 Apr: the laporan of 2 Apr was on time after all
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-05' }, actor, new Date('2026-04-20T02:00:00Z'))).joined).toBe(1)
   expect((await db.select().from(wisudaStatus))[0]).toMatchObject({ roundId: round.id, word: 'belum_bayar' })

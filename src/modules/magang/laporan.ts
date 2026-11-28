@@ -12,7 +12,7 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
-import { becomeLulus, joinableRound, removeLulus } from '../graduation/join.ts'
+import { becomeLulus, removeLulus } from '../graduation/join.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { rupiah, tuitionLunas } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -27,18 +27,17 @@ import { STUDENT_STATUS_LABELS, statusPeriods, studentProfiles, students } from 
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../students/service.ts'
 import { magang, magangPlaces } from './schema.ts'
+import { NILAI_LULUS, passed } from './nilai.ts'
 import { MagangBulkResult } from './service.ts'
 
-// What the upload does (spec §6.8): Lulus into the open gelombang, Lulus and waiting for the next one, the laporan kept
-// until biaya kuliah is lunas, or a Lulus student's file replaced
-export const LaporanOutcome = z.enum(['lulus_gelombang', 'lulus_menunggu', 'belum_lunas', 'ganti_file']).openapi('LaporanOutcome')
-// roundName: the gelombang joined (lulus_gelombang only); sisa: what is left of biaya kuliah (belum_lunas only, null when
-// kasir has no Total bayar). kasirSyncedAt: when the figures the decision used last came from kasir (null until the first
-// sync since the API started); kasir down means the stored copy decided.
+// What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
+// makes Lulus, owner), or a laporan already in is replaced (a revised one, or a Lulus student's file)
+export const LaporanOutcome = z.enum(['diterima', 'ganti_file']).openapi('LaporanOutcome')
+// kasirSyncedAt: when the figures Luluskan used last came from kasir (null until the first sync since the API started);
+// kasir down means the stored copy decided.
 const KasirSyncedAt = z.string().nullable()
-export const LaporanResult = z.object({ outcome: LaporanOutcome, roundName: z.string().nullable(), sisa: z.number().int().nullable(), kasirSyncedAt: KasirSyncedAt }).openapi('LaporanResult')
+export const LaporanResult = z.object({ outcome: LaporanOutcome }).openapi('LaporanResult')
 export type LaporanResult = z.infer<typeof LaporanResult>
-type Outcome = Omit<LaporanResult, 'kasirSyncedAt'>
 // The dialog's line, read before the file is sent. needsReturnDate: a Training student, whose upload also records Kembali.
 export const LaporanPreview = LaporanResult.extend({ needsReturnDate: z.boolean() }).openapi('LaporanPreview')
 export type LaporanPreview = z.infer<typeof LaporanPreview>
@@ -83,7 +82,7 @@ async function lookAt(tx: DbOrTx, profileId: string) {
 }
 type Look = Awaited<ReturnType<typeof lookAt>>
 
-type Plan = { kind: 'ganti_file' } | { kind: 'laporan'; returnedOn: string | null; receivedOn: string; lunas: boolean; sisa: number | null }
+type Plan = { kind: 'ganti_file' } | { kind: 'laporan'; returnedOn: string | null; receivedOn: string }
 
 /**
  * What an upload on `today` does to this entry, or the refusal (every one comes before the file goes to Drive). A Lulus
@@ -107,32 +106,23 @@ function planOf(l: Look, today: string, returnedOn?: string): Plan {
   } else if (l.latest?.endedAs !== 'kembali') throw magangRequired()
   // Refused, not dropped: the day staff typed would otherwise be ignored without a word
   else if (returnedOn !== undefined) throw returnedOnRefused(l.latest.endedOn)
-  const lunas = tuitionLunas(l)
-  return { kind: 'laporan', returnedOn: on, receivedOn: l.latest?.laporanReceivedOn ?? today, lunas, sisa: lunas ? null : l.outstandingBalance }
+  return { kind: 'laporan', returnedOn: on, receivedOn: l.latest?.laporanReceivedOn ?? today }
 }
 
-// The answer for a plan, given the gelombang a Lulus joins (null: waits for the next one)
-function outcomeOf(plan: Plan, roundName: string | null): Outcome {
-  if (plan.kind === 'ganti_file') return { outcome: 'ganti_file', roundName: null, sisa: null }
-  if (!plan.lunas) return { outcome: 'belum_lunas', roundName: null, sisa: plan.sisa }
-  return roundName ? { outcome: 'lulus_gelombang', roundName, sisa: null } : { outcome: 'lulus_menunggu', roundName: null, sisa: null }
-}
+const outcomeOf = (plan: Plan, l: Look): LaporanResult['outcome'] => (plan.kind === 'ganti_file' || l.latest?.laporanDriveId ? 'ganti_file' : 'diterima')
 
-/** What uploading a laporan for this student would do now, read the way the upload reads it (kasir first) */
+/** What uploading a laporan for this student would do now, or the refusal */
 export async function previewLaporan(studentProfileId: string, now = new Date()): Promise<LaporanPreview> {
-  await syncKasir()
   const look = await lookAt(db, studentProfileId)
   const plan = planOf(look, witaDate(now))
-  // The rule becoming Lulus follows (becomeLulus)
-  const result = outcomeOf(plan, plan.kind === 'laporan' ? (await joinableRound(db, plan.receivedOn))?.name ?? null : null)
-  return { ...result, needsReturnDate: look.period.status === 'training', kasirSyncedAt: syncedAt() }
+  return { outcome: outcomeOf(plan, look), needsReturnDate: look.period.status === 'training' }
 }
 
 /**
  * Unggah laporan akhir: the PDF goes to Google Drive, named "NIM - Nama - D1 FBS - Laporan akhir.pdf", and the magang
- * keeps its Drive id, name and the WITA day it came in. A Training student's magang ends as Kembali on `returnedOn`. Biaya
- * kuliah lunas (read fresh from kasir) makes the student Lulus today; otherwise they stay In house, waiting for Luluskan.
- * A Lulus student's file is replaced. A replaced file goes to the Drive trash once the new one is saved.
+ * keeps its Drive id, name and the WITA day it came in. A Training student's magang ends as Kembali on `returnedOn`. The
+ * student stays In house, waiting for the nilai and Luluskan. A laporan already in (a revised one after its tugas akhir
+ * failed) or a Lulus student's is replaced. A replaced file goes to the Drive trash once the new one is saved.
  */
 export async function uploadLaporan(input: { studentProfileId: string; file: File; returnedOn?: string }, actor: Actor, now = new Date()): Promise<LaporanResult> {
   const { file, studentProfileId: id } = input
@@ -142,8 +132,6 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
     throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', 'Laporan harus berupa file PDF')
   }
-  // Before the transaction (it share-locks the student row the sync updates), and before Drive so a refusal leaves no file
-  await syncKasir()
   const drive = getDrive()
   const today = witaDate(now)
   // A first look, outside any transaction: every refusal comes before the file goes to Drive, and no lock is held during the upload
@@ -151,41 +139,33 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   planOf(first, today, input.returnedOn)
   // The program is in the name: someone who continued to another program has two laporan under one NIM
   const uploaded = await drive.upload({ name: `${first.nim} - ${first.name} - ${first.level.toUpperCase()} ${first.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
-  let saved: { result: Outcome; replaced: string | null }
+  let saved: { result: LaporanResult; replaced: string | null }
   try {
     saved = await db.transaction(async (tx) => {
-      // The rounds lock first, as in closing a gelombang, so the two can't each wait for what the other holds
+      // The rounds lock first, as in closing a gelombang and Simpan nilai, so none can each wait for what the other holds
       await lockRounds(tx)
       const [entry] = await tx.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       if (!entry) throw studentNotFound()
-      // The payment is the student's, shared by their programs: share-locked after the entry, as updateStudent locks it
-      await tx.select({ id: students.id }).from(students).where(eq(students.id, entry.studentId)).for('share')
-      // Read again after the locks, so a Kembali, an Urungkan, a status or a payment change that got there first is seen
+      // Read again after the locks, so a Kembali, an Urungkan or a status change that got there first is seen
       const look = await lookAt(tx, id)
       const plan = planOf(look, today, input.returnedOn)
       const m = look.latest!
       const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
-      // The gelombang comes from becoming Lulus itself, so the answer can't disagree with where the student went
-      let lulus: { roundName: string | null } | undefined
       if (plan.kind === 'laporan' && plan.returnedOn) {
-        // Kembali on the return day, recorded by this upload: In house from that day, unless Lulus begins on it (ruling R2)
-        const lulusThatDay = plan.lunas && plan.returnedOn === today
-        // Before the step, so the log reads Kembali and then Lulus; it is written in the same transaction
+        // Kembali on the return day, recorded by this upload: In house from that day
         await recordAudit({
           actorId: actor.id, action: 'magang.returned', entityType: 'student', entityId: id,
           before: { status: look.period.status, statusSince: look.period.startedOn },
-          after: { status: lulusThatDay ? 'lulus' : 'in_house', statusSince: plan.returnedOn, magang: 'kembali' }, ip: actor.ip,
+          after: { status: 'in_house', statusSince: plan.returnedOn, magang: 'kembali' }, ip: actor.ip,
         }, tx)
         // The step ends the magang as Kembali, and only then may it hold a laporan (magang_laporan_kembali)
-        if (lulusThatDay) lulus = await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor)
-        else await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn, actor }, today)
+        await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn, actor }, today)
         await tx.update(magang).set({ ...laporan, endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
       } else {
         // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
         await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn, laporanReceivedAt: m.laporanReceivedAt ?? now }) }).where(eq(magang.id, m.id))
       }
-      if (plan.kind === 'laporan' && plan.lunas && !lulus) lulus = await becomeLulus(tx, id, today, plan.receivedOn, 'unggah', actor)
-      const result = outcomeOf(plan, lulus?.roundName ?? null)
+      const result: LaporanResult = { outcome: outcomeOf(plan, look) }
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id,
         before: m.laporanDriveId ? { laporanDriveId: m.laporanDriveId, laporanName: m.laporanName } : { status: look.period.status },
@@ -204,18 +184,24 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     const { replaced } = saved
     await drive.trash(replaced).catch((e: unknown) => logger.error({ err: e, driveId: replaced }, 'replaced laporan not trashed'))
   }
-  return { ...saved.result, kasirSyncedAt: syncedAt() }
+  return saved.result
 }
 
-// Why Luluskan leaves this student as they are, or null when it fits: In house with a complete magang and biaya kuliah lunas
+// Why Luluskan leaves this student as they are, or null when it fits: In house with a complete magang, both nilai passed and biaya kuliah lunas
 function luluskanSkip(r: Named, l: Look): Skip | null {
   const { status } = l.period
   if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
-  if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Menunggu lunas.')
+  if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Laporan diterima.')
   if (status === 'naik_program') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Naik program, jadi tidak diluluskan di program ini. Luluskan di data programnya yang baru.')
   if (isAway(status)) return skipOf(r, 'BUKAN_IN_HOUSE', `Statusnya ${STUDENT_STATUS_LABELS[status]}. Ubah statusnya ke In house dulu, lalu luluskan.`)
   if (l.latest?.endedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
   if (!l.latest.laporanDriveId) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
+  const magangScore = l.latest.magangScore === null ? null : Number(l.latest.magangScore)
+  const tugasAkhirScore = l.latest.tugasAkhirScore === null ? null : Number(l.latest.tugasAkhirScore)
+  if (magangScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
+  if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, di bawah ${NILAI_LULUS}. Ia mengulang magang: mulai magang lagi.`)
+  if (tugasAkhirScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.')
+  if (!passed(tugasAkhirScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${tugasAkhirScore}, di bawah ${NILAI_LULUS}. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
   if (!tuitionLunas(l)) {
     const sisa = l.totalFee === null || l.outstandingBalance === null ? 'Total bayar belum diisi di kasir' : `sisa ${rupiah(l.outstandingBalance)}`
     return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Luluskan setelah kasir mencatat lunas.`)
@@ -227,8 +213,9 @@ export const LuluskanResult = MagangBulkResult.extend({ kasirSyncedAt: KasirSync
 export type LuluskanResult = z.infer<typeof LuluskanResult>
 
 /**
- * Luluskan: each student waiting for lunas whose biaya kuliah is lunas now (kasir is read again first) becomes Lulus
- * today and joins wisuda; anyone else is skipped and named. A person presses it, so every Lulus has an actor.
+ * Luluskan, the only way to Lulus: each student back from magang with the laporan in, both nilai passed and biaya kuliah
+ * lunas now (kasir is read again first) becomes Lulus today and joins wisuda; anyone else is skipped and named with what
+ * is missing. A person presses it, so every Lulus has an actor.
  */
 export async function luluskan(target: BulkTarget, actor: Actor, now = new Date()): Promise<LuluskanResult> {
   // Outside the transaction, which share-locks the student rows the sync updates; when kasir can't be reached, the copy decides
@@ -305,6 +292,11 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       let current = look.period
       if (current.status === 'lulus') ({ removed, current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah'))
       else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
+      // After the step checks, so a Lulus is named first (Urungkan lulus). The nilai were given for this laporan and this
+      // magang; they are emptied first, by hand, so none is lost without a word
+      if (m.tugasAkhirScore !== null || (m.endedByLaporan && m.magangScore !== null)) {
+        throw new AppError(409, 'NILAI_ADA', 'Nilainya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.')
+      }
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too
       if (m.endedByLaporan && current.status === 'in_house') {
         if (current.magangId !== m.id) throw stepChanged()
@@ -349,7 +341,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
 
 /**
  * Urungkan lulus, after a separate Luluskan: the Lulus period and the wisuda record go, and the laporan stays, so the
- * student is back to waiting for Luluskan (Menunggu lunas). A Lulus the upload made is undone with Urungkan unggah
+ * student is back to waiting for Luluskan (Laporan diterima). A Lulus the upload made is undone with Urungkan unggah
  * laporan instead. Each student is undone or skipped and named with the one cause, so a refusal never stops the others;
  * a refusal is raised before anything is written for that student.
  */

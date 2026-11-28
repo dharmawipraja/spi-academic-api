@@ -13,7 +13,7 @@ import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/g
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import type { AlumniStatus } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeDosen, makePartner, makeStudent, ownerDb, readXlsx } from './helpers.ts'
+import { call, cookieFor, makeDosen, makePartner, makeStudent, ownerDb, readXlsx, graduateWithNilai } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
@@ -58,7 +58,7 @@ const at = async (s: { id: string; profileId: string }, roundId: string, m: { fe
   await db.update(wisudaEntries).set({ joinedAt: new Date(m.joinedAt) }).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, s.profileId)))
 }
 
-// Lulus the way staff make it: a lunas Training student's laporan, uploaded today, into the open gelombang if any
+// Lulus the way staff make it: a lunas Training student's laporan, uploaded today, both nilai passed, then Luluskan, into the open gelombang if any
 async function lulus(name: string) {
   const s = await makeStudent({
     nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', name, status: 'training', statusSince: '2026-02-01',
@@ -69,6 +69,7 @@ async function lulus(name: string) {
   body.set('file', new File([PDF], 'laporan.pdf'))
   const res = await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
   expect(res.status, await res.clone().text()).toBe(200)
+  await graduateWithNilai(app, s.profileId)
   const [r] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId))
   return { ...s, id: r.id, nim: `24FBS${nim}` }
 }
