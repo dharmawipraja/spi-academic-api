@@ -27,7 +27,7 @@ const createCourseRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'post',
   path: '/',
-  request: { body: { content: json(z.object({ code: Code, name: Name, sks: Sks, weights: Weights.optional() })), required: true } },
+  request: { body: { content: json(z.object({ code: Code, name: Name, nameIndonesian: Name, sks: Sks, weights: Weights.optional() })), required: true } },
   responses: { 201: { content: json(Course), description: 'Mata kuliah dibuat' }, ...authErrors, 409: errors('Kode mata kuliah sudah digunakan'), 422: errors('Data tidak valid') },
 })
 
@@ -36,7 +36,7 @@ const updateRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'patch',
   path: '/{id}',
-  request: { params: IdParam, body: { content: json(z.object({ code: Code.optional(), name: Name.optional(), sks: Sks.optional(), weights: Weights.optional() })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ code: Code.optional(), name: Name.optional(), nameIndonesian: Name.optional(), sks: Sks.optional(), weights: Weights.optional() })), required: true } },
   responses: {
     200: { content: json(Course), description: 'Mata kuliah diperbarui' },
     ...authErrors,

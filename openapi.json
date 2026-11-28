@@ -1038,6 +1038,12 @@
           "name": {
             "type": "string"
           },
+          "nameIndonesian": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sks": {
             "type": "integer"
           },
@@ -1049,6 +1055,7 @@
           "id",
           "code",
           "name",
+          "nameIndonesian",
           "sks",
           "weights"
         ]
@@ -7685,6 +7692,11 @@
                     "minLength": 1,
                     "maxLength": 200
                   },
+                  "nameIndonesian": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
                   "sks": {
                     "type": "integer",
                     "minimum": 1,
@@ -7697,6 +7709,7 @@
                 "required": [
                   "code",
                   "name",
+                  "nameIndonesian",
                   "sks"
                 ]
               }
@@ -7801,6 +7814,11 @@
                     "maxLength": 20
                   },
                   "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "nameIndonesian": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200

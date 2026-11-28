@@ -1,0 +1,1 @@
+ALTER TABLE "courses" ADD COLUMN "name_indonesian" text;

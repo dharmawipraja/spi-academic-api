@@ -9,6 +9,8 @@ export const courses = pgTable('courses', {
   id: uuid().primaryKey().defaultRandom(),
   code: text().notNull().unique(),
   name: text().notNull(),
+  // Added 2026-11-28: `name` is the English one; courses made before it have none until staff fill it in
+  nameIndonesian: text(),
   sks: integer().notNull(),
   weightKehadiran: integer().notNull(),
   weightTugas: integer().notNull(),

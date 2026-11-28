@@ -22,7 +22,7 @@ export const Weights = z.object({
 }).refine((w) => w.kehadiran + w.tugas + w.sikap + w.praktik + w.ujian === 100, SUM_MESSAGE).openapi('CourseWeights')
 type Weights = z.infer<typeof Weights>
 
-export const Course = z.object({ id: z.string(), code: z.string(), name: z.string(), sks: z.number().int(), weights: Weights }).openapi('Course')
+export const Course = z.object({ id: z.string(), code: z.string(), name: z.string(), nameIndonesian: z.string().nullable(), sks: z.number().int(), weights: Weights }).openapi('Course')
 export type Course = z.infer<typeof Course>
 
 const notFound = () => new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
@@ -33,6 +33,7 @@ const view = (r: typeof courses.$inferSelect): Course => ({
   id: r.id,
   code: r.code,
   name: r.name,
+  nameIndonesian: r.nameIndonesian,
   sks: r.sks,
   weights: { kehadiran: r.weightKehadiran, tugas: r.weightTugas, sikap: r.weightSikap, praktik: r.weightPraktik, ujian: r.weightUjian },
 })
@@ -50,14 +51,14 @@ const SORT_COLUMNS = { code: courses.code, name: courses.name, sks: courses.sks 
 
 export async function listCourses(q: { page: number; pageSize: number; search?: string; sort?: (typeof COURSE_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const like = q.search ? `%${q.search.replace(/[\\%_]/g, '\\$&')}%` : undefined
-  const where = like ? or(ilike(courses.code, like), ilike(courses.name, like)) : undefined
+  const where = like ? or(ilike(courses.code, like), ilike(courses.name, like), ilike(courses.nameIndonesian, like)) : undefined
   const [{ total }] = await db.select({ total: count() }).from(courses).where(where)
   const rows = await db.select().from(courses).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(courses.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
 
-export async function createCourse(input: { code: string; name: string; sks: number; weights?: Weights }, actor: Actor): Promise<Course> {
-  const values = { code: input.code, name: input.name, sks: input.sks, ...weightColumns(input.weights ?? DEFAULT_COURSE_WEIGHTS) }
+export async function createCourse(input: { code: string; name: string; nameIndonesian: string; sks: number; weights?: Weights }, actor: Actor): Promise<Course> {
+  const values = { code: input.code, name: input.name, nameIndonesian: input.nameIndonesian, sks: input.sks, ...weightColumns(input.weights ?? DEFAULT_COURSE_WEIGHTS) }
   try {
     return await db.transaction(async (tx) => {
       const [taken] = await tx.select({ id: courses.id }).from(courses).where(eq(courses.code, input.code))
@@ -71,7 +72,7 @@ export async function createCourse(input: { code: string; name: string; sks: num
   }
 }
 
-export async function updateCourse(id: string, patch: { code?: string; name?: string; sks?: number; weights?: Weights }, actor: Actor): Promise<Course> {
+export async function updateCourse(id: string, patch: { code?: string; name?: string; nameIndonesian?: string; sks?: number; weights?: Weights }, actor: Actor): Promise<Course> {
   const { weights, ...rest } = patch
   const wanted: Record<string, unknown> = { ...rest, ...(weights ? weightColumns(weights) : {}) }
   try {
@@ -109,7 +110,9 @@ export async function deleteCourse(id: string, actor: Actor): Promise<void> {
 
 export const COURSE_COLUMNS: readonly Column[] = [
   { key: 'code', header: 'Kode', example: 'MK01', text: true },
-  { key: 'name', header: 'Nama', example: 'Food Production 1' },
+  { key: 'name', header: 'Nama', example: 'Food Production 1', note: 'Nama dalam bahasa Inggris.' },
+  // Optional so a template from before it still imports; empty means no Bahasa Indonesia name yet
+  { key: 'nameIndonesian', header: 'Nama (Bahasa Indonesia)', example: 'Produksi Makanan 1', optional: true, note: 'Boleh kosong, lalu diisi lewat Ubah.' },
   { key: 'sks', header: 'SKS', example: '3' },
   { key: 'weightKehadiran', header: 'Bobot Kehadiran', example: '20' },
   { key: 'weightTugas', header: 'Bobot Tugas', example: '10' },
@@ -128,6 +131,7 @@ const WEIGHT_CELLS = ['weightKehadiran', 'weightTugas', 'weightPraktik', 'weight
 const RowSchema = z.object({
   code: z.string().trim().toUpperCase().min(1).max(20),
   name: z.string().trim().min(1).max(200),
+  nameIndonesian: z.string().trim().max(200).transform((v) => v || null).optional(),
   sks: z.coerce.number(SKS_MESSAGE).int(SKS_MESSAGE).min(1, SKS_MESSAGE).max(20, SKS_MESSAGE),
   weightKehadiran: WeightCell,
   weightTugas: WeightCell,
@@ -167,6 +171,7 @@ export async function importCourses(rows: SheetRow[], actor: Actor, dryRun = fal
       await tx.insert(courses).values(valid.map(({ data: d }) => ({
         code: d.code,
         name: d.name,
+        nameIndonesian: d.nameIndonesian ?? null,
         sks: d.sks,
         ...weightColumns(d.weightKehadiran === undefined
           ? DEFAULT_COURSE_WEIGHTS
