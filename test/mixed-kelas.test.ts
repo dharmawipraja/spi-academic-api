@@ -94,7 +94,7 @@ test('after D1\'s two semesters only the longer programs get classes', async () 
   await makeStudent({ cohortId: onlyD1.id, level: 'd1', nim: '26FBS1002' })
   expect((await (await gen(cookie, term.id, onlyD1.id, 3)).json()).items[0].skipped).toBe('Semester melebihi jumlah semester program')
   const empty = await makeCohort({ code: 'FBS-26C', intakeYear: 2026 })
-  expect((await (await gen(cookie, term.id, empty.id, 1)).json()).items[0].skipped).toBe('Kelas ini belum punya mahasiswa In house atau Training')
+  expect((await (await gen(cookie, term.id, empty.id, 1)).json()).items[0].skipped).toBe('Kelas ini belum punya mahasiswa In house atau Magang')
 })
 
 test('the plan names a program whose kurikulum is empty, though another program\'s is filled', async () => {

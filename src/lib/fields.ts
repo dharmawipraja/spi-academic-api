@@ -97,7 +97,8 @@ export const GenderCell = z
 export const Reason = z.string().trim().min(1, 'Alasan wajib diisi').max(300)
 
 const MANUAL_LABELS = MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k])
-const STATUS_BY_LABEL = new Map(MANUAL_STATUSES.map((k) => [STUDENT_STATUS_LABELS[k].toLowerCase(), k as StudentStatus]))
+// 'training': the label before 2026-11-28, so a file filled in before the rename still imports
+const STATUS_BY_LABEL = new Map([...MANUAL_STATUSES.map((k) => [STUDENT_STATUS_LABELS[k].toLowerCase(), k as StudentStatus] as const), ['training', 'training' as StudentStatus] as const])
 export const StatusCell = z
   .string()
   .transform((v, ctx): StudentStatus => {

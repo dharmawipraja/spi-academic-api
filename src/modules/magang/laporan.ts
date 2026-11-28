@@ -59,7 +59,7 @@ const laterThanLaporan = (p: Period) => p.status === 'naik_program'
 // Tanggal kembali is the Training student's Kembali; anyone else's is recorded already, or never was
 const returnedOnRefused = (endedOn: string | null | undefined) => new AppError(400, 'TANGGAL_KEMBALI_BUKAN_TRAINING', endedOn
   ? `Kembali dari tempat magangnya sudah tercatat ${formatTanggal(endedOn)}. Kosongkan Tanggal kembali, lalu unggah lagi.`
-  : 'Tanggal kembali hanya untuk mahasiswa Training. Kosongkan Tanggal kembali, lalu unggah lagi.')
+  : 'Tanggal kembali hanya untuk mahasiswa yang sedang magang. Kosongkan Tanggal kembali, lalu unggah lagi.')
 const syncedAt = () => kasirSyncedAt()?.toISOString() ?? null
 
 /** The entry as the laporan rules read it: its current period, payment and latest magang with its current place */
@@ -101,7 +101,7 @@ function planOf(l: Look, today: string, returnedOn?: string): Plan {
   if (status !== 'training' && status !== 'in_house') throw notStudying(status)
   let on: string | null = null
   if (status === 'training') {
-    if (!l.latest || l.latest.endedAs) throw magangRequired('Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diakhiri dengan laporan akhir. Data magangnya perlu diperbaiki dulu.')
+    if (!l.latest || l.latest.endedAs) throw magangRequired('Mahasiswa berstatus Magang ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diakhiri dengan laporan akhir. Data magangnya perlu diperbaiki dulu.')
     on = returnedOn ?? today
     if (l.place?.startedOn && on < l.place.startedOn) throw beforePlaceStart({ name: l.place.name, startedOn: l.place.startedOn }, 'sekarang')
   } else if (l.latest?.endedAs !== 'kembali') throw magangRequired()

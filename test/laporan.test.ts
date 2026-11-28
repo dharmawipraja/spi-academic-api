@@ -447,7 +447,7 @@ test('every upload refusal happens before Drive', async () => {
     [stopped.profileId, {}, 409, 'MAGANG_REQUIRED', magangRequired],
     [moved.profileId, { returnedOn: '2026-09-15' }, 400, 'BEFORE_MAGANG_START', 'Tempat magangnya sekarang, Hotel B, mulai 1 Okt 2026. Pilih tanggal pada atau setelahnya.'],
     [naik.profileId, {}, 409, 'NOT_STUDYING', 'Data program ini sudah Naik program. Unggah laporan akhir di data programnya yang baru.'],
-    [bare.profileId, {}, 409, 'MAGANG_REQUIRED', 'Mahasiswa Training ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diakhiri dengan laporan akhir. Data magangnya perlu diperbaiki dulu.'],
+    [bare.profileId, {}, 409, 'MAGANG_REQUIRED', 'Mahasiswa berstatus Magang ini tidak punya magang yang berjalan, jadi magangnya tidak bisa diakhiri dengan laporan akhir. Data magangnya perlu diperbaiki dulu.'],
     ['00000000-0000-4000-8000-000000000000', {}, 404, 'STUDENT_NOT_FOUND'],
     [moved.profileId, { file: new File([PNG], 'laporan.pdf') }, 415, 'FILE_TYPE_NOT_ALLOWED'],
     [moved.profileId, { file: new File([PNG], 'laporan.png') }, 415, 'FILE_TYPE_NOT_ALLOWED'],

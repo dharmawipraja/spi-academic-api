@@ -206,7 +206,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const skip = (skipped: string) => items.push({ ...result, skipped })
 
       const programs = programsOf.get(cohortId) ?? []
-      if (!programs.length) { skip('Kelas ini belum punya mahasiswa In house atau Training'); continue }
+      if (!programs.length) { skip('Kelas ini belum punya mahasiswa In house atau Magang'); continue }
       if (semester > lastSemester(programs)) { skip('Semester melebihi jumlah semester program'); continue }
       // The courses of every program's kurikulum, once each; a student then joins only their own program's (inOwnKurikulum)
       const pkgCourses = await tx

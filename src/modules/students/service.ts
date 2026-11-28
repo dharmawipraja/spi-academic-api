@@ -140,7 +140,7 @@ const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Progra
 const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
-export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti', details)
+export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa')
 // Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
 const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
@@ -150,7 +150,7 @@ const nimLocked = (kasirDown: boolean) => new AppError(400, 'NIM_LOCKED', kasirD
 const STATUS_REASON_REQUIRED = 'Alasan wajib diisi untuk status Cuti dan Keluar'
 const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', STATUS_REASON_REQUIRED)
 // A magang is its own record now: Training begins with Mulai magang and ends with Kembali dari tempat magang, Cuti or Keluar
-export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Training dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.')
+export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Magang dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.')
 const useKembaliMagang = () => new AppError(400, 'USE_KEMBALI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Kembali dari tempat magang, di halaman Magang atau bagian Magang mahasiswa.')
 // A day that puts a magang's dates out of order, such as an end before its last place began
 export const beforeMagangStart = (message: string) => new AppError(400, 'BEFORE_MAGANG_START', message)
@@ -617,7 +617,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
 }
 
 export const notInHouseMessage = (status: StudentStatus) => status === 'training'
-  ? 'Statusnya Training. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.'
+  ? 'Statusnya Magang. Catat Kembali dari tempat magang dulu, lalu tambahkan ke kelas kuliah.'
   : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Hanya mahasiswa In house yang ikut kelas kuliah; ubah statusnya dulu bila sudah kembali kuliah.`
 
 const USER_KEYS = ['name', 'email', 'phone'] as const
@@ -826,15 +826,15 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D1', options: ['D1', 'D2', 'D3'] },
   { key: 'jurusan', header: 'Jurusan', example: 'FBS', note: 'Kode jurusan seperti di halaman Jurusan, contoh FBS.' },
   { key: 'cameFrom', header: 'Asal', example: 'Baru', options: ASAL_OPTIONS, note: 'Boleh kosong (sama dengan Baru). Lanjut dari D1 atau D2 untuk mahasiswa yang masuk langsung ke program yang lebih tinggi; harus di bawah Program.' },
-  { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]), note: 'Training perlu Tempat magang dan Dosen pembimbing.' },
+  { key: 'status', header: 'Status perkuliahan', example: 'In house', options: MANUAL_STATUSES.map((k) => STUDENT_STATUS_LABELS[k]), note: 'Magang perlu Tempat magang dan Dosen pembimbing.' },
   { key: 'statusReason', header: 'Alasan', example: '', note: 'Wajib untuk status Cuti dan Keluar; kosongkan untuk status lain.' },
   { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01; tidak boleh melewati hari ini.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Wajib' },
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Kode kelas seperti di halaman Kelas, contoh FBS-26A; kelasnya harus sudah ada dan cocok dengan Jurusan, Tahun masuk dan Gelombang masuk. Satu kelas boleh berisi mahasiswa D1, D2 dan D3.' },
-  { key: 'ojtPartner', header: 'Tempat magang', example: '', note: 'Untuk Training, atau In house yang sudah kembali. Nama Mitra persis seperti di halaman Mitra.' },
+  { key: 'ojtPartner', header: 'Tempat magang', example: '', note: 'Untuk status Magang, atau In house yang sudah kembali. Nama Mitra persis seperti di halaman Mitra.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Bersama Tempat magang. Nama dosen aktif persis seperti di halaman Pegawai.' },
-  { key: 'magangStart', header: 'Mulai magang', example: '', text: true, note: 'Boleh kosong. Hari pertama di Tempat magang, ditulis TTTT-BB-HH, contoh 2026-08-01. Untuk Training menjadi Sejak-nya.' },
+  { key: 'magangStart', header: 'Mulai magang', example: '', text: true, note: 'Boleh kosong. Hari pertama di Tempat magang, ditulis TTTT-BB-HH, contoh 2026-08-01. Untuk status Magang menjadi Sejak-nya.' },
   { key: 'magangEnd', header: 'Kembali dari tempat magang', example: '', text: true, note: 'Untuk In house yang sudah kembali, ditulis TTTT-BB-HH, contoh 2026-10-20. Menjadi Sejak-nya.' },
 ]
 
@@ -939,7 +939,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     }
     // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up (S-1)
     if (isAway(data.status) && (data.ojtPartner || data.supervisor)) {
-      extra.push({ row, column: header('status'), message: 'Tempat magang hanya untuk status Training, atau In house yang sudah kembali.' })
+      extra.push({ row, column: header('status'), message: 'Tempat magang hanya untuk status Magang, atau In house yang sudah kembali.' })
       continue
     }
     let ojtPartnerId: string | null = null
@@ -968,7 +968,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       supervisorId = ids[0]
     }
     if (data.status === 'training' && !(ojtPartnerId && supervisorId)) {
-      extra.push({ row, column: header('status'), message: 'Status Training perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })
+      extra.push({ row, column: header('status'), message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })
       continue
     }
     // An In house student's placement is a magang that already ended: it needs its Kembali, which is its Sejak
@@ -990,7 +990,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     if (data.magangStart && data.status !== 'training' && !data.magangEnd) {
-      extra.push({ row, column: header('magangStart'), message: `Mulai magang hanya untuk status Training, atau In house yang sudah kembali (isi juga ${back}).` })
+      extra.push({ row, column: header('magangStart'), message: `Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga ${back}).` })
       continue
     }
     if (data.magangStart && data.magangEnd && data.magangStart > data.magangEnd) {

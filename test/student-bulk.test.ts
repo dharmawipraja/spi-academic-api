@@ -65,7 +65,7 @@ test('a change that would give one person two current profiles skips that entry 
   const res = await post('', { target: { ids: [b.profileId, c.profileId] }, status: 'in_house' })
   expect(await res.json()).toEqual({
     changed: 1, changedIds: [c.profileId],
-    skipped: [{ id: b.profileId, nim: '26FBS1001', name: 'Test User', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' }],
+    skipped: [{ id: b.profileId, nim: '26FBS1001', name: 'Test User', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Magang atau Cuti. Ubah status data itu dulu.' }],
   })
   expect([await statusOf(b.profileId), await statusOf(c.profileId)]).toEqual(['keluar', 'in_house'])
 })
@@ -130,7 +130,7 @@ test('the preview takes the apply\'s day and reason and names the same skips, so
   expect([counted.changing, applied.changed]).toEqual([2, 2])
   expect(applied.changedIds.sort()).toEqual([d2.profileId, fine.profileId].sort())
   expect(applied.skipped).toEqual(expect.arrayContaining([
-    { id: d1.profileId, nim: '25FBS1001', name: 'Ayu', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.' },
+    { id: d1.profileId, nim: '25FBS1001', name: 'Ayu', reason: 'ANOTHER_PROFILE_ACTIVE', message: 'Sudah punya data program lain yang In house, Magang atau Cuti. Ubah status data itu dulu.' },
     { id: late.profileId, nim: '26FBS1001', name: 'Budi', reason: 'PERIOD_DATE', message: 'Statusnya sekarang sejak 1 Okt 2026. Pilih tanggal pada atau setelahnya.' },
     { id: lulus.profileId, nim: '24FBS1001', name: 'Citra', reason: 'STATUS_LOCKED', message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan lulus di halaman mahasiswa.' },
     { id: naik.profileId, nim: '24FBS1002', name: 'Dewi', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' },

@@ -270,7 +270,7 @@ test('a user can be in house, training or on leave under one NIM only', async ()
   const older = await makeStudent({ nim: '24FBS1001', jurusan: 'HK', level: 'd1', userId: first.userId, status: 'keluar' })
   const res = await patch(cookie, older.profileId, { status: 'in_house' })
   expect(res.status).toBe(409)
-  expect((await res.json()).error).toEqual({ code: 'ANOTHER_PROFILE_ACTIVE', message: 'Mahasiswa ini sudah punya data lain yang berstatus In house, Training atau Cuti' })
+  expect((await res.json()).error).toEqual({ code: 'ANOTHER_PROFILE_ACTIVE', message: 'Mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti' })
 })
 
 // The form's words for the refusals bulk Ubah status skips with its own (student-bulk.test.ts)

@@ -9,25 +9,25 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 1 | In house | Ubah status ke Training | Staf Akademik | Ditolak: Training dimulai dengan Mulai magang | | |
-| 2 | Training | Ubah status ke In house | Staf Akademik | Ditolak: mahasiswa yang kembali dari tempat magang dicatat dengan Kembali dari tempat magang | | |
-| 3 | Training | Ubah status ke Cuti dengan alasan | Staf Akademik | Menjadi Cuti; magangnya berakhir (Berhenti) pada tanggal itu | | |
-| 4 | Training | Ubah status massal ke In house | Staf Akademik | Dilewati dan disebut di hasil: Training kembali ke In house lewat Kembali dari tempat magang | | |
+| 1 | In house | Ubah status ke Magang | Staf Akademik | Ditolak: Magang dimulai dengan Mulai magang | | |
+| 2 | Magang | Ubah status ke In house | Staf Akademik | Ditolak: mahasiswa yang kembali dari tempat magang dicatat dengan Kembali dari tempat magang | | |
+| 3 | Magang | Ubah status ke Cuti dengan alasan | Staf Akademik | Menjadi Cuti; magangnya berakhir (Berhenti) pada tanggal itu | | |
+| 4 | Magang | Ubah status massal ke In house | Staf Akademik | Dilewati dan disebut di hasil: Magang kembali ke In house lewat Kembali dari tempat magang | | |
 | 5 | In house | Ubah status ke Cuti tanpa alasan | Staf Akademik | Ditolak: Cuti perlu alasan | | |
 | 6 | In house | Ubah status ke Cuti dengan alasan | Staf Akademik | Menjadi Cuti, alasannya disimpan | | |
 | 7 | In house | Ubah status ke Cuti dengan alasan, Sejak besok | Staf Akademik | Ditolak: Sejak tidak boleh melewati hari ini; status dicatat pada harinya | | |
 | 8 | In house | Ubah status ke Keluar tanpa alasan | Staf Akademik | Ditolak: Keluar perlu alasan | | |
-| 9 | Training | Ubah status ke Keluar dengan alasan | Staf Akademik | Menjadi Keluar (tidak bisa masuk aplikasi lagi); magangnya berakhir (Berhenti) | | |
+| 9 | Magang | Ubah status ke Keluar dengan alasan | Staf Akademik | Menjadi Keluar (tidak bisa masuk aplikasi lagi); magangnya berakhir (Berhenti) | | |
 | 10 | Cuti | Ubah status ke In house | Staf Akademik | Kembali In house, alasan cuti dihapus | | |
 | 11 | Keluar | Ubah status ke In house (salah input) | Staf Akademik | Kembali In house | | |
 | 12 | Lulus | Ubah status ke In house lewat formulir | Staf Akademik | Ditolak: status Lulus tidak bisa diubah tangan; jalan kembalinya Urungkan unggah laporan atau Urungkan lulus | | |
 | 13 | Lulus | Ubah status massal ke Cuti | Staf Akademik | Dilewati dan disebut di hasil; mahasiswa lain tetap diubah | | |
-| 14 | Training, sudah pindah tempat | Ubah status massal ke Cuti, tanggal sebelum tempat sekarang dimulai | Staf Akademik | Dilewati dan disebut di hasil dengan tanggal mulai tempatnya; mahasiswa lain tetap diubah | | |
+| 14 | Magang, sudah pindah tempat | Ubah status massal ke Cuti, tanggal sebelum tempat sekarang dimulai | Staf Akademik | Dilewati dan disebut di hasil dengan tanggal mulai tempatnya; mahasiswa lain tetap diubah | | |
 | 15 | Menunggu laporan (sudah kembali dari tempat magang hari ini) | Ubah status massal ke Cuti, tanggal sebelum status sekarang dimulai | Staf Akademik | Dilewati dan disebut di hasil dengan tanggal status sekarang; mahasiswa lain tetap diubah | | |
 | 16 | Keluar, sudah punya data program lain yang In house | Ubah status massal ke Cuti | Staf Akademik | Dilewati dan disebut di hasil: satu mahasiswa hanya punya satu program yang berjalan; mahasiswa lain tetap diubah | | |
-| 17 | Training | Ubah Sejak saja di formulir status | Staf Akademik | Ditolak: tanggal Training dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang | | |
+| 17 | Magang | Ubah Sejak saja di formulir status | Staf Akademik | Ditolak: tanggal Magang dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang | | |
 | 18 | Cuti | Perbaiki tanggal status | Staf Akademik | Tanggal Cuti dipindah, di antara status sebelum dan sesudahnya | | |
-| 19 | Training | Perbaiki tanggal status | Staf Akademik | Ditolak: tanggal Training dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang | | |
+| 19 | Magang | Perbaiki tanggal status | Staf Akademik | Ditolak: tanggal Magang dicatat lewat Mulai magang, jadi diubah lewat Perbaiki di bagian Magang | | |
 | 20 | Lulus | Perbaiki tanggal status | Staf Akademik | Ditolak: tanggal Lulus tidak diperbaiki | | |
 | 21 | Naik program | Ubah status ke In house lewat formulir | Staf Akademik | Ditolak: status Naik program tidak diubah tangan | | |
 | 22 | Naik program | Ubah status massal ke Keluar | Staf Akademik | Dilewati dan disebut di hasil; mahasiswa lain tetap diubah | | |
@@ -36,45 +36,45 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 23 | In house | Mulai magang dengan tempat magang dan dosen pembimbing | Staf Akademik | Menjadi Training sejak hari Mulai, dengan magang yang berjalan di tempat magang dan dengan dosen pembimbing itu | | |
+| 23 | In house | Mulai magang dengan tempat magang dan dosen pembimbing | Staf Akademik | Menjadi Magang sejak hari Mulai, dengan magang yang berjalan di tempat magang dan dengan dosen pembimbing itu | | |
 | 24 | Cuti | Mulai magang | Staf Akademik | Dilewati dan disebut di hasil: hanya mahasiswa In house yang mulai magang | | |
 | 25 | Naik program | Mulai magang | Staf Akademik | Dilewati dan disebut di hasil: hanya mahasiswa In house yang mulai magang | | |
-| 26 | Training | Kembali dari tempat magang | Staf Akademik | Menjadi In house pada hari itu; magangnya berakhir Kembali dan menunggu laporan; kelasnya tidak berubah | | |
+| 26 | Magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house pada hari itu; magangnya berakhir Kembali dan menunggu laporan; kelasnya tidak berubah | | |
 | 27 | In house | Kembali dari tempat magang | Staf Akademik | Dilewati dan disebut di hasil: hanya mahasiswa yang sedang magang | | |
 | 28 | Menunggu laporan (sudah kembali dari tempat magang) | Kembali dari tempat magang | Staf Akademik | Dilewati dan disebut di hasil: sudah kembali | | |
 | 29 | Menunggu laporan (sudah kembali dari tempat magang) | Mulai magang di tempat lain | Staf Akademik | Dilewati dan disebut di hasil: sudah kembali dan menunggu laporan akhir; bila ia pindah tempat, bukan kembali, pakai Urungkan kembali lalu Pindah tempat | | |
 | 30 | Menunggu lunas (laporan sudah diterima) | Mulai magang | Staf Akademik | Dilewati dan disebut di hasil: laporannya sudah diterima; luluskan setelah biaya kuliah lunas | | |
 | 31 | In house sejak hari ini (kembali dari Cuti), belum pernah magang | Mulai magang bertanggal sebelum hari itu | Staf Akademik | Dilewati dan disebut di hasil dengan tanggal status sekarang; mahasiswa lain tetap mulai | | |
-| 32 | Training | Pindah tempat ke Hotel B | Staf Akademik | Tetap Training dan magang yang sama; tempat baru dari hari itu | | |
-| 33 | Training | Pindah tempat bertanggal sebelum Mulai | Staf Akademik | Dilewati dan disebut di hasil: tanggal pindah harus setelah awal tempat sekarang | | |
-| 34 | Training sudah pindah ke Hotel B | Pindah tempat ke Hotel B | Staf Akademik | Dilewati dan disebut di hasil: sudah di tempat itu | | |
-| 35 | Training sudah pindah ke Hotel B | Kembali dari tempat magang bertanggal sebelum pindah | Staf Akademik | Dilewati dan disebut di hasil: magang tidak bisa berakhir sebelum tempat sekarang dimulai | | |
-| 36 | Training sudah pindah ke Hotel B | Kembali dari tempat magang | Staf Akademik | Menjadi In house; magangnya berakhir Kembali di tempat terakhir dengan kedua tempat tercatat | | |
-| 37 | Training | Ganti dosen pembimbing | Staf Akademik | Magang yang berjalan memakai dosen pembimbing baru; tempat dan status tetap | | |
+| 32 | Magang | Pindah tempat ke Hotel B | Staf Akademik | Tetap Magang dan magang yang sama; tempat baru dari hari itu | | |
+| 33 | Magang | Pindah tempat bertanggal sebelum Mulai | Staf Akademik | Dilewati dan disebut di hasil: tanggal pindah harus setelah awal tempat sekarang | | |
+| 34 | Magang sudah pindah ke Hotel B | Pindah tempat ke Hotel B | Staf Akademik | Dilewati dan disebut di hasil: sudah di tempat itu | | |
+| 35 | Magang sudah pindah ke Hotel B | Kembali dari tempat magang bertanggal sebelum pindah | Staf Akademik | Dilewati dan disebut di hasil: magang tidak bisa berakhir sebelum tempat sekarang dimulai | | |
+| 36 | Magang sudah pindah ke Hotel B | Kembali dari tempat magang | Staf Akademik | Menjadi In house; magangnya berakhir Kembali di tempat terakhir dengan kedua tempat tercatat | | |
+| 37 | Magang | Ganti dosen pembimbing | Staf Akademik | Magang yang berjalan memakai dosen pembimbing baru; tempat dan status tetap | | |
 | 38 | In house | Ganti dosen pembimbing | Staf Akademik | Dilewati dan disebut di hasil: hanya mahasiswa yang sedang magang | | |
-| 39 | Training | Ganti dosen pembimbing ke dosen pembimbingnya sendiri | Staf Akademik | Tidak berubah, tidak dihitung dan tidak dilewati: tidak ada yang perlu diubah | | |
-| 40 | Training, dibimbing dosen ini | Pindah tempat | Dosen pembimbingnya | Tetap Training; tempat magang berganti dari hari itu | | |
-| 41 | Training, dibimbing dosen lain | Pindah tempat | Dosen lain | Tidak berubah dan tidak menyebut mahasiswanya: dosen hanya bisa memindahkan mahasiswa bimbingannya | | |
+| 39 | Magang | Ganti dosen pembimbing ke dosen pembimbingnya sendiri | Staf Akademik | Tidak berubah, tidak dihitung dan tidak dilewati: tidak ada yang perlu diubah | | |
+| 40 | Magang, dibimbing dosen ini | Pindah tempat | Dosen pembimbingnya | Tetap Magang; tempat magang berganti dari hari itu | | |
+| 41 | Magang, dibimbing dosen lain | Pindah tempat | Dosen lain | Tidak berubah dan tidak menyebut mahasiswanya: dosen hanya bisa memindahkan mahasiswa bimbingannya | | |
 | 42 | Menunggu laporan, dosen pembimbing terakhirnya dosen ini | Pindah tempat | Dosen pembimbingnya | Tidak berubah: dosen hanya memindahkan mahasiswa yang sedang magang | | |
-| 43 | Training | Urungkan mulai magang | Staf Akademik | Magangnya dihapus; kembali In house dengan tanggal sejak sebelum Mulai | | |
-| 44 | Training dari impor, sudah pindah tempat | Urungkan mulai magang | Staf Akademik | Dilewati dan disebut di hasil: langkah terakhirnya pindah tempat, bukan mulai magang | | |
-| 45 | Training dari impor | Urungkan mulai magang | Staf Akademik | Dilewati dan disebut di hasil: magang dari impor tidak dihapus; diperbaiki lewat Perbaiki | | |
-| 46 | Training sudah pindah ke Hotel B | Urungkan pindah | Staf Akademik | Tempat terbarunya dihapus; tetap Training di tempat sebelumnya | | |
-| 47 | Menunggu laporan (sudah kembali dari tempat magang) | Urungkan kembali | Staf Akademik | Magangnya dibuka lagi; kembali Training sejak Mulai magang | | |
-| 48 | Cuti, dan Cuti itu menghentikan magangnya | Urungkan berhenti | Staf Akademik | Magangnya dibuka lagi; kembali Training sejak Mulai magang, alasan cuti dihapus | | |
+| 43 | Magang | Urungkan mulai magang | Staf Akademik | Magangnya dihapus; kembali In house dengan tanggal sejak sebelum Mulai | | |
+| 44 | Magang dari impor, sudah pindah tempat | Urungkan mulai magang | Staf Akademik | Dilewati dan disebut di hasil: langkah terakhirnya pindah tempat, bukan mulai magang | | |
+| 45 | Magang dari impor | Urungkan mulai magang | Staf Akademik | Dilewati dan disebut di hasil: magang dari impor tidak dihapus; diperbaiki lewat Perbaiki | | |
+| 46 | Magang sudah pindah ke Hotel B | Urungkan pindah | Staf Akademik | Tempat terbarunya dihapus; tetap Magang di tempat sebelumnya | | |
+| 47 | Menunggu laporan (sudah kembali dari tempat magang) | Urungkan kembali | Staf Akademik | Magangnya dibuka lagi; kembali berstatus Magang sejak Mulai magang | | |
+| 48 | Cuti, dan Cuti itu menghentikan magangnya | Urungkan berhenti | Staf Akademik | Magangnya dibuka lagi; kembali berstatus Magang sejak Mulai magang, alasan cuti dihapus | | |
 | 49 | Menunggu laporan, lalu dosen pembimbingnya dinonaktifkan | Urungkan kembali tanpa dosen pembimbing pengganti | Staf Akademik | Dilewati dan disebut di hasil dengan nama dosennya: magangnya tidak dibuka lagi di bawah dosen yang tidak aktif | | |
-| 50 | Menunggu laporan, lalu dosen pembimbingnya dinonaktifkan | Urungkan kembali dengan dosen pembimbing pengganti | Staf Akademik | Magangnya dibuka lagi di bawah dosen pengganti; kembali Training sejak Mulai magang | | |
-| 51 | Keluar setelah Training, dan mahasiswa itu sudah mulai D2 In house | Urungkan berhenti | Staf Akademik | Dilewati dan disebut di hasil: program lain mahasiswa itu sedang berjalan, jadi tidak kembali Training | | |
+| 50 | Menunggu laporan, lalu dosen pembimbingnya dinonaktifkan | Urungkan kembali dengan dosen pembimbing pengganti | Staf Akademik | Magangnya dibuka lagi di bawah dosen pengganti; kembali berstatus Magang sejak Mulai magang | | |
+| 51 | Keluar setelah Magang, dan mahasiswa itu sudah mulai D2 In house | Urungkan berhenti | Staf Akademik | Dilewati dan disebut di hasil: program lain mahasiswa itu sedang berjalan, jadi tidak kembali berstatus Magang | | |
 | 52 | Menunggu laporan (sudah kembali dari tempat magang) | Urungkan mulai magang (layar yang belum diperbarui) | Staf Akademik | Dilewati dan disebut di hasil: langkah magang terakhirnya sudah bukan Mulai | | |
 | 53 | Lulus | Urungkan kembali | Staf Akademik | Dilewati dan disebut di hasil: magang mahasiswa Lulus tidak diurungkan; jalan kembalinya Urungkan unggah laporan | | |
 | 54 | Lulus setelah kembali dari tempat magang (In house) | Urungkan kembali (layar yang belum diperbarui) | Staf Akademik | Dilewati dan disebut di hasil: laporannya sudah diunggah; jalan kembalinya Urungkan unggah laporan | | |
 | 55 | Menunggu lunas (laporan sudah diterima) | Urungkan kembali (layar yang belum diperbarui) | Staf Akademik | Dilewati dan disebut di hasil: langkah terakhirnya unggah laporan; jalan kembalinya Urungkan unggah laporan | | |
 | 56 | Kembali dari tempat magang, lalu Lanjut program | Urungkan kembali (layar yang belum diperbarui) | Staf Akademik | Dilewati dan disebut di hasil: program berikutnya sudah dimulai | | |
-| 57 | Training | Perbaiki tempat magang | Staf Akademik | Tempat magang diganti di catatan yang sama, tanpa baris riwayat baru; status tetap | | |
+| 57 | Magang | Perbaiki tempat magang | Staf Akademik | Tempat magang diganti di catatan yang sama, tanpa baris riwayat baru; status tetap | | |
 | 58 | Lulus | Perbaiki tempat magang | Staf Akademik | Ditolak: magang mahasiswa yang sudah Lulus tidak diubah lagi | | |
-| 59 | Training sudah pindah ke Hotel B | Perbaiki tempat pertama menjadi Hotel B | Staf Akademik | Ditolak: dua tempat yang berurutan tidak boleh sama | | |
+| 59 | Magang sudah pindah ke Hotel B | Perbaiki tempat pertama menjadi Hotel B | Staf Akademik | Ditolak: dua tempat yang berurutan tidak boleh sama | | |
 | 60 | Menunggu laporan (sudah kembali dari tempat magang) | Perbaiki dosen pembimbing ke dosen yang sudah tidak aktif | Staf Akademik | Dosen pembimbing diganti di catatan yang sama: magang yang sudah berakhir boleh mencatat dosen yang kini tidak aktif | | |
-| 61 | Training | Perbaiki dosen pembimbing | Staf Akademik | Ditolak: dosen pembimbing magang yang berjalan diganti lewat Ganti dosen pembimbing | | |
+| 61 | Magang | Perbaiki dosen pembimbing | Staf Akademik | Ditolak: dosen pembimbing magang yang berjalan diganti lewat Ganti dosen pembimbing | | |
 | 62 | Cuti, dan Cuti itu menghentikan magangnya | Perbaiki tanggal berhenti di magangnya | Staf Akademik | Ditolak: tanggal berhenti milik status Cuti; ubah lewat Perbaiki pada status Cuti di riwayat status | | |
 | 63 | Menunggu laporan (sudah kembali dari tempat magang) | Perbaiki tanggal kembali ke hari lain | Staf Akademik | Tanggal kembali berubah di magangnya, dan status In house yang dimulainya ikut berpindah | | |
 | 64 | Menunggu lunas, laporan diterima 20 Okt dan kembali dari tempat magang 15 Okt | Perbaiki tanggal kembali ke 25 Okt (setelah laporan diterima) | Staf Akademik | Ditolak: tanggal kembali pada atau sebelum hari laporannya diterima | | |
@@ -83,12 +83,12 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 65 | Training, biaya kuliah lunas, belum ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus hari itu; magangnya berakhir Kembali pada hari itu; Menunggu gelombang wisuda berikutnya | | |
+| 65 | Magang, biaya kuliah lunas, belum ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus hari itu; magangnya berakhir Kembali pada hari itu; Menunggu gelombang wisuda berikutnya | | |
 | 66 | Menunggu laporan (sudah kembali dari tempat magang), biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Menjadi Lulus; magangnya tetap berakhir Kembali seperti dicatat; belum ada gelombang terbuka, jadi Menunggu gelombang wisuda berikutnya | | |
-| 67 | Training, biaya kuliah lunas, ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan langsung masuk gelombang itu sebagai Belum bayar | | |
-| 68 | Training, biaya kuliah belum lunas | Unggah laporan akhir | Staf Akademik | Laporannya diterima dan disimpan; magangnya berakhir Kembali pada hari itu; tetap In house, di daftar Menunggu lunas | | |
-| 69 | Training, sudah pindah ke Hotel B | Unggah laporan akhir dengan tanggal kembali sebelum mulai di Hotel B | Staf Akademik | Ditolak sebelum file dikirim ke Drive: tanggal kembali tidak boleh sebelum tempat magangnya sekarang dimulai | | |
-| 70 | Menunggu laporan (sudah kembali dari tempat magang) | Unggah laporan akhir dengan tanggal kembali | Staf Akademik | Ditolak sebelum file dikirim ke Drive: kembalinya sudah tercatat; tanggal kembali hanya untuk mahasiswa Training | | |
+| 67 | Magang, biaya kuliah lunas, ada gelombang terbuka | Unggah laporan akhir | Staf Akademik | Menjadi Lulus dan langsung masuk gelombang itu sebagai Belum bayar | | |
+| 68 | Magang, biaya kuliah belum lunas | Unggah laporan akhir | Staf Akademik | Laporannya diterima dan disimpan; magangnya berakhir Kembali pada hari itu; tetap In house, di daftar Menunggu lunas | | |
+| 69 | Magang, sudah pindah ke Hotel B | Unggah laporan akhir dengan tanggal kembali sebelum mulai di Hotel B | Staf Akademik | Ditolak sebelum file dikirim ke Drive: tanggal kembali tidak boleh sebelum tempat magangnya sekarang dimulai | | |
+| 70 | Menunggu laporan (sudah kembali dari tempat magang) | Unggah laporan akhir dengan tanggal kembali | Staf Akademik | Ditolak sebelum file dikirim ke Drive: kembalinya sudah tercatat; tanggal kembali hanya untuk mahasiswa Magang | | |
 | 71 | In house, belum pernah magang | Unggah laporan akhir | Staf Akademik | Ditolak: belum magang; mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang | | |
 | 72 | Cuti | Unggah laporan akhir | Staf Akademik | Ditolak, dengan alasannya | | |
 | 73 | Naik program | Unggah laporan akhir | Staf Akademik | Ditolak: program yang ditinggalkan karena Naik program tidak diluluskan | | |
@@ -99,27 +99,27 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 78 | Menunggu lunas, lalu kasir mencatat lunas; ada gelombang terbuka | Luluskan | Staf Akademik | Menjadi Lulus hari ini; masuk gelombang itu sebagai Belum bayar karena laporannya diterima sebelum Pendaftaran tutup | | |
 | 79 | Menunggu lunas, biaya kuliah masih belum lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil, dengan sisa biaya kuliahnya | | |
 | 80 | Menunggu laporan (sudah kembali dari tempat magang) | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: laporan akhirnya belum diterima | | |
-| 81 | Training | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: unggah laporan akhir dulu | | |
+| 81 | Magang | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: unggah laporan akhir dulu | | |
 | 82 | Lulus | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: sudah Lulus | | |
 
 ## Urungkan unggah laporan dan Urungkan lulus
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 83 | Lulus dari Training (laporan yang mengakhiri magangnya), Belum bayar | Urungkan unggah laporan | Staf Akademik | Kembali Training dengan tanggal sejaknya semula; magang yang diakhiri laporan berjalan lagi; data wisuda dihapus, laporan ke tempat sampah Drive | | |
+| 83 | Lulus dari Magang (laporan yang mengakhiri magangnya), Belum bayar | Urungkan unggah laporan | Staf Akademik | Kembali Magang dengan tanggal sejaknya semula; magang yang diakhiri laporan berjalan lagi; data wisuda dihapus, laporan ke tempat sampah Drive | | |
 | 84 | Lulus setelah kembali dari tempat magang (In house), Belum bayar | Urungkan unggah laporan | Staf Akademik | Kembali In house dengan tanggal sejaknya semula (Menunggu laporan); magangnya tetap berakhir Kembali; data wisuda dihapus, laporan ke tempat sampah Drive | | |
-| 85 | Menunggu lunas (laporan yang mengakhiri magangnya) | Urungkan unggah laporan | Staf Akademik | Kembali Training sejak Mulai magang; magangnya berjalan lagi; laporan ke tempat sampah Drive | | |
+| 85 | Menunggu lunas (laporan yang mengakhiri magangnya) | Urungkan unggah laporan | Staf Akademik | Kembali Magang sejak Mulai magang; magangnya berjalan lagi; laporan ke tempat sampah Drive | | |
 | 86 | Lulus lewat Luluskan, Belum bayar | Urungkan lulus | Staf Akademik | Kembali In house, Menunggu lunas; laporannya tetap; data wisuda dihapus | | |
-| 87 | Lulus dari Training (laporan yang mengakhiri magangnya) | Urungkan lulus | Staf Akademik | Ditolak: Lulus ini tercatat bersama unggah laporan; pakai Urungkan unggah laporan | | |
+| 87 | Lulus dari Magang (laporan yang mengakhiri magangnya) | Urungkan lulus | Staf Akademik | Ditolak: Lulus ini tercatat bersama unggah laporan; pakai Urungkan unggah laporan | | |
 | 88 | In house | Urungkan lulus (layar yang belum diperbarui) | Staf Akademik | Ditolak: langkah terakhirnya sudah berubah | | |
 | 89 | Menunggu laporan (belum ada laporan) | Urungkan unggah laporan (layar yang belum diperbarui) | Staf Akademik | Ditolak: langkah terakhirnya sudah berubah | | |
 | 90 | Lulus lewat Luluskan, biaya wisuda sudah dicentang | Urungkan lulus | Staf Akademik | Ditolak: hapus tanda bayar dulu | | |
-| 91 | Lulus dari Training, lalu dosen pembimbingnya dinonaktifkan | Urungkan unggah laporan tanpa dosen pembimbing pengganti | Staf Akademik | Ditolak dengan nama dosennya: magangnya tidak dibuka lagi di bawah dosen yang tidak aktif; pilih dosen pembimbing pengganti | | |
-| 92 | Lulus dari Training, lalu dosen pembimbingnya dinonaktifkan | Urungkan unggah laporan dengan dosen pembimbing pengganti | Staf Akademik | Kembali Training sejak Mulai magang; magangnya berjalan lagi di bawah dosen pengganti; laporan ke tempat sampah Drive | | |
+| 91 | Lulus dari Magang, lalu dosen pembimbingnya dinonaktifkan | Urungkan unggah laporan tanpa dosen pembimbing pengganti | Staf Akademik | Ditolak dengan nama dosennya: magangnya tidak dibuka lagi di bawah dosen yang tidak aktif; pilih dosen pembimbing pengganti | | |
+| 92 | Lulus dari Magang, lalu dosen pembimbingnya dinonaktifkan | Urungkan unggah laporan dengan dosen pembimbing pengganti | Staf Akademik | Kembali Magang sejak Mulai magang; magangnya berjalan lagi di bawah dosen pengganti; laporan ke tempat sampah Drive | | |
 | 93 | Lulus lewat Luluskan | Urungkan unggah laporan | Staf Akademik | Ditolak: langkah terakhirnya Luluskan; urungkan lulus dulu, lalu urungkan laporannya | | |
 | 94 | Lulus setelah kembali dari tempat magang (In house), lewat unggah laporan | Urungkan lulus | Staf Akademik | Ditolak: Lulus ini tercatat bersama unggah laporan; pakai Urungkan unggah laporan | | |
 | 95 | Menunggu lunas, lalu Cuti dan kembali In house | Urungkan unggah laporan | Staf Akademik | Ditolak: langkah terakhirnya sudah bukan unggah laporan | | |
-| 96 | Lulus dari Training, lalu data D2 mahasiswa itu dibuat dan berstatus In house | Urungkan unggah laporan | Staf Akademik | Ditolak: satu orang hanya studi di satu program | | |
+| 96 | Lulus dari Magang, lalu data D2 mahasiswa itu dibuat dan berstatus In house | Urungkan unggah laporan | Staf Akademik | Ditolak: satu orang hanya studi di satu program | | |
 | 97 | Lulus, Terdaftar (biaya wisuda sudah dicentang) | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus tanda bayar dulu | | |
 | 98 | Lulus, Tidak ikut | Urungkan unggah laporan | Staf Akademik | Ditolak: pilih Ikutkan gelombang ini dulu | | |
 | 99 | Lulus, sudah punya status alumni (Landbase) | Urungkan unggah laporan | Staf Akademik | Ditolak: hapus status alumni dulu | | |
@@ -220,7 +220,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 169 | In house D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 In house dengan NIM yang sama; data D1 menjadi Naik program dan keluar dari kelasnya | | |
 | 170 | Cuti D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 In house; data D1 menjadi Naik program, alasan cuti dihapus | | |
 | 171 | Lulus D1 | Lanjut program ke D2 | Staf Akademik | Data baru D2 dengan NIM yang sama; data D1 tetap Lulus | | |
-| 172 | Training | Lanjut program | Staf Akademik | Ditolak: catat Kembali dari tempat magang dulu | | |
+| 172 | Magang | Lanjut program | Staf Akademik | Ditolak: catat Kembali dari tempat magang dulu | | |
 | 173 | Keluar | Lanjut program | Staf Akademik | Ditolak | | |
 | 174 | In house D1 | Lanjut program ke D1 | Staf Akademik | Ditolak: program baru harus lebih tinggi | | |
 | 175 | In house D1 FBS | Lanjut program ke D2 HK | Staf Akademik | Ditolak: program baru harus di jurusan yang sama | | |
@@ -253,13 +253,13 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 195 | Training di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke kelas kuliah kelas A semester ini | | |
+| 195 | Magang di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke kelas kuliah kelas A semester ini | | |
 
 ## Lulus (syarat lulus: laporan akhir)
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 196 | Training di kelas A, biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Lulus dan keluar dari kelas A; kelas A tetap tercatat di Riwayat kelas | | |
+| 196 | Magang di kelas A, biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Lulus dan keluar dari kelas A; kelas A tetap tercatat di Riwayat kelas | | |
 
 ## Status perkuliahan
 

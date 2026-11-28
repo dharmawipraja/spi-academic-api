@@ -78,8 +78,8 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 3, column: 'Angkatan', message: 'Angkatan harus angka 1-999, contoh 25' },
     { row: 4, column: 'Program', message: 'Program harus D1, D2 atau D3' },
     { row: 5, column: 'Jurusan', message: 'Jurusan ABC tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.' },
-    { row: 6, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
-    { row: 7, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Training, Cuti, Keluar' },
+    { row: 6, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Magang, Cuti, Keluar' },
+    { row: 7, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Magang, Cuti, Keluar' },
     { row: 8, column: 'NIM', message: 'Wajib diisi' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
@@ -205,7 +205,7 @@ test('Tempat magang and Dosen pembimbing import, the partner and the dosen match
   ])
   // Training starts with a place and a pembimbing; the other statuses may have neither
   const half = await run([row('26FBS1001', 'Hotel Mulia Bali', ''), row('26FBS1002', '', 'I Made Sudarma'), row('26FBS1003', '', '')])
-  expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Training perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })))
+  expect(await errorsOf(half)).toEqual([2, 3, 4].map((r) => ({ row: r, column: 'Status perkuliahan', message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })))
   const inHouse = ['26FBS1002', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', '', '', '']
   expect(await (await run([row('26FBS1001', ' hotel mulia  bali ', 'i made  sudarma'), inHouse])).json()).toMatchObject({ imported: 2 })
   const rows = await db.select({ ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -398,8 +398,8 @@ test('import of a row back from the tempat magang takes an optional Mulai on or 
     expect(bad.status).toBe(422)
     expect(await errorsOf(bad)).toEqual([
       { row: 2, column: 'Mulai magang', message: 'Mulai magang tidak boleh setelah Kembali dari tempat magang. Periksa kedua tanggalnya, lalu impor lagi.' },
-      { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya untuk status Training, atau In house yang sudah kembali (isi juga Kembali dari tempat magang).' },
-      { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya untuk status Training, atau In house yang sudah kembali (isi juga Kembali dari tempat magang).' },
+      { row: 3, column: 'Mulai magang', message: 'Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga Kembali dari tempat magang).' },
+      { row: 4, column: 'Mulai magang', message: 'Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga Kembali dari tempat magang).' },
     ])
   }
   expect(await db.select().from(studentProfiles)).toEqual([])
@@ -413,7 +413,7 @@ test('import of a row back from the tempat magang takes an optional Mulai on or 
 test('a Cuti row with a Tempat magang is refused, not dropped', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
-  const s1 = 'Tempat magang hanya untuk status Training, atau In house yang sudah kembali.'
+  const s1 = 'Tempat magang hanya untuk status Magang, atau In house yang sudah kembali.'
   const rows = [
     inHouseRow('26FBS1001', { 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma' }),
     inHouseRow('26FBS1002', { 'Status perkuliahan': 'Keluar', Alasan: 'Pindah', 'Dosen pembimbing': 'I Made Sudarma', 'Mulai magang': '2026-08-01' }),

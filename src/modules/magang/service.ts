@@ -314,7 +314,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
           const [other] = await tx.select({ id: statusPeriods.studentProfileId }).from(statusPeriods)
             .where(and(eq(statusPeriods.studentId, r.studentId), eq(statusPeriods.current, true), inArray(statusPeriods.status, [...CURRENT_STATUSES]), ne(statusPeriods.studentProfileId, r.id)))
           if (other) {
-            skipped.push(skipOf(r, 'ANOTHER_PROFILE_ACTIVE', 'Sudah punya data program lain yang In house, Training atau Cuti, jadi tidak kembali Training. Ubah status data itu dulu, lalu urungkan lagi.'))
+            skipped.push(skipOf(r, 'ANOTHER_PROFILE_ACTIVE', 'Sudah punya data program lain yang In house, Magang atau Cuti, jadi tidak kembali berstatus Magang. Ubah status data itu dulu, lalu urungkan lagi.'))
             continue
           }
         }

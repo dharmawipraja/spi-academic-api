@@ -23,7 +23,8 @@ export const CURRENT_STATUSES: readonly StudentStatus[] = ['in_house', 'training
 
 export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
   in_house: 'In house',
-  training: 'Training',
+  // One word for it on screen, Magang (owner, 2026-11-28; SPI may pick another later). The enum value stays training
+  training: 'Magang',
   cuti: 'Cuti',
   keluar: 'Keluar',
   lulus: 'Lulus',

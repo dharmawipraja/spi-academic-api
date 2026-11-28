@@ -131,7 +131,7 @@ test('PATCH status training answers USE_MULAI_MAGANG', async () => {
   const s = await makeStudent({ nim: '26FBS1001', ...fbs })
   const res = await patch(s.profileId, { status: 'training' })
   expect(res.status).toBe(400)
-  expect((await res.json()).error).toEqual({ code: 'USE_MULAI_MAGANG', message: 'Status Training dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.' })
+  expect((await res.json()).error).toEqual({ code: 'USE_MULAI_MAGANG', message: 'Status Magang dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.' })
   expect((await profile(s.profileId)).status).toBe('in_house')
 })
 
@@ -774,7 +774,7 @@ test('undo berhenti from Keluar skips and names the student whose other program 
   expect(res.status, await res.clone().text()).toBe(200)
   expect(await res.json()).toEqual({
     changed: 1, changedIds: [free.profileId],
-    skipped: [skip(blocked, '26FBS1001', 'ANOTHER_PROFILE_ACTIVE', 'Sudah punya data program lain yang In house, Training atau Cuti, jadi tidak kembali Training. Ubah status data itu dulu, lalu urungkan lagi.')],
+    skipped: [skip(blocked, '26FBS1001', 'ANOTHER_PROFILE_ACTIVE', 'Sudah punya data program lain yang In house, Magang atau Cuti, jadi tidak kembali berstatus Magang. Ubah status data itu dulu, lalu urungkan lagi.')],
   })
   expect(await profile(blocked.profileId)).toMatchObject({ status: 'keluar' })
   expect(await profile(free.profileId)).toMatchObject({ status: 'training' })

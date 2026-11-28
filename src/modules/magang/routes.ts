@@ -78,7 +78,7 @@ export const MagangLuluskanBody = z.object({ target: BulkTarget }).strict().open
 const LaporanForm = z.object({
   studentProfileId: z.uuid(),
   file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }),
-  // Tanggal kembali, for a Training student only (refused for anyone else): the day the magang ends as Kembali; today when left out
+  // Tanggal kembali, for a Magang student only (refused for anyone else): the day the magang ends as Kembali; today when left out
   returnedOn: StatusSince.optional(),
 }).strict()
 
@@ -105,9 +105,9 @@ const laporanRoute = createRoute({
   path: '/laporan',
   request: { body: { content: { 'multipart/form-data': { schema: LaporanForm } }, required: true } },
   responses: {
-    200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang wisuda berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Training sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
+    200: { content: json(LaporanResult), description: 'Laporan akhir diterima: Lulus (masuk gelombang yang terbuka atau menunggu gelombang wisuda berikutnya) bila biaya kuliah lunas, atau tetap In house menunggu lunas; mahasiswa Magang sekaligus kembali dari tempat magang. Mahasiswa Lulus: hanya filenya yang diganti' },
     ...authErrors,
-    400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START), atau diisi untuk mahasiswa yang bukan Training (TANGGAL_KEMBALI_BUKAN_TRAINING)'),
+    400: errors('Tanggal kembali sebelum tempat magangnya sekarang dimulai (BEFORE_MAGANG_START), atau diisi untuk mahasiswa yang bukan Magang (TANGGAL_KEMBALI_BUKAN_TRAINING)'),
     404: errors('Mahasiswa tidak ditemukan'),
     409: errors('Laporan tidak bisa diterima: statusnya Cuti, Keluar atau Naik program (NOT_STUDYING), atau belum magang atau magangnya berhenti (MAGANG_REQUIRED)'),
     413: errors('File lebih dari 10 MB'),
@@ -136,7 +136,7 @@ const laporanUndoRoute = createRoute({
   path: '/laporan/undo',
   request: { body: { content: json(LaporanUndoBody), required: true } },
   responses: {
-    204: { description: 'Urungkan unggah laporan, selama unggahan itu langkah terakhirnya: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Training sejak Mulai), di bawah supervisorId bila dosen pembimbingnya sudah tidak aktif' },
+    204: { description: 'Urungkan unggah laporan, selama unggahan itu langkah terakhirnya: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Magang sejak Mulai), di bawah supervisorId bila dosen pembimbingnya sudah tidak aktif' },
     ...authErrors,
     400: errors('Dosen pembimbing pengganti bukan dosen aktif (NOT_A_LECTURER)'),
     404: errors('Mahasiswa tidak ditemukan'),
@@ -163,7 +163,7 @@ const startRoute = createRoute({
   path: '/start',
   request: { body: { content: json(MagangStartBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Training sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang: Menunggu laporan atau Menunggu lunas, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)' },
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang: Menunggu laporan atau Menunggu lunas, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)' },
     400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
     ...authErrors,
     404: errors('Mitra (tempat magang) tidak ditemukan'),
@@ -177,7 +177,7 @@ const returnRoute = createRoute({
   path: '/return',
   request: { body: { content: json(MagangReturnBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training kembali dari tempat magang (magangnya berakhir Kembali) dan menjadi In house pada hari itu; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, atau TANGGAL_KEMBALI bila sebelum tempat sekarang dimulai)' },
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Magang kembali dari tempat magang (magangnya berakhir Kembali) dan menjadi In house pada hari itu; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, atau TANGGAL_KEMBALI bila sebelum tempat sekarang dimulai)' },
     ...authErrors,
     422: errors('Data tidak valid'),
   },
@@ -189,7 +189,7 @@ const moveRoute = createRoute({
   path: '/move',
   request: { body: { content: json(MagangMoveBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training pindah ke tempat magang baru pada hari itu dan tetap Training dengan dosen pembimbing yang sama; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)' },
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Magang pindah ke tempat magang baru pada hari itu dan tetap Magang dengan dosen pembimbing yang sama; yang lain dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG, TEMPAT_SAMA, TANGGAL_PINDAH bila tidak setelah awal tempat sekarang)' },
     ...authErrors,
     404: errors('Mitra (tempat magang) tidak ditemukan'),
     422: errors('Data tidak valid'),
@@ -202,7 +202,7 @@ const supervisorRoute = createRoute({
   path: '/supervisor',
   request: { body: { content: json(MagangSupervisorBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Training dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG); yang sudah dibimbing dosen itu tidak berubah, tidak dihitung dan tidak dilewati' },
+    200: { content: json(MagangBulkResult), description: 'Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Magang dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG); yang sudah dibimbing dosen itu tidak berubah, tidak dihitung dan tidak dilewati' },
     400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
     ...authErrors,
     422: errors('Data tidak valid'),
@@ -215,7 +215,7 @@ const undoRoute = createRoute({
   path: '/undo',
   request: { body: { content: json(MagangUndoBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Langkah magang terakhir diurungkan: mulai (magangnya dihapus, kembali ke status sebelumnya), pindah (tempat terbaru dihapus), kembali atau berhenti (magangnya dibuka lagi, kembali Training sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), magang dari impor (MAGANG_DARI_IMPOR), dosen pembimbing magang yang dibuka lagi tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF), atau mahasiswa yang Keluar dan datanya yang lain sedang aktif (ANOTHER_PROFILE_ACTIVE)' },
+    200: { content: json(MagangBulkResult), description: 'Langkah magang terakhir diurungkan: mulai (magangnya dihapus, kembali ke status sebelumnya), pindah (tempat terbaru dihapus), kembali atau berhenti (magangnya dibuka lagi, kembali Magang sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), magang dari impor (MAGANG_DARI_IMPOR), dosen pembimbing magang yang dibuka lagi tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF), atau mahasiswa yang Keluar dan datanya yang lain sedang aktif (ANOTHER_PROFILE_ACTIVE)' },
     400: errors('Dosen pembimbing pengganti bukan dosen aktif (NOT_A_LECTURER)'),
     ...authErrors,
     422: errors('Data tidak valid'),
@@ -228,8 +228,8 @@ const fixPlaceRoute = createRoute({
   path: '/places/{id}',
   request: { params: IdParam, body: { content: json(MagangPlaceFix), required: true } },
   responses: {
-    204: { description: 'Tempat magang diperbaiki; tanggal Training ikut berubah bila tempat pertama yang diubah' },
-    400: errors('Tanggal tidak di antara tempat sebelum dan sesudahnya, atau setelah magangnya berakhir (PLACE_DATE_ORDER), tempat magang sama dengan tempat sebelum atau sesudahnya (TEMPAT_SAMA), atau tanggal Training keluar dari urutan statusnya (PERIOD_DATE)'),
+    204: { description: 'Tempat magang diperbaiki; tanggal Magang ikut berubah bila tempat pertama yang diubah' },
+    400: errors('Tanggal tidak di antara tempat sebelum dan sesudahnya, atau setelah magangnya berakhir (PLACE_DATE_ORDER), tempat magang sama dengan tempat sebelum atau sesudahnya (TEMPAT_SAMA), atau tanggal Magang keluar dari urutan statusnya (PERIOD_DATE)'),
     ...authErrors,
     404: errors('Tempat magang atau mitra tidak ditemukan'),
     409: errors('Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED)'),
@@ -258,7 +258,7 @@ const supervisedMoveRoute = createRoute({
   path: '/supervised-students/move',
   request: { body: { content: json(SupervisedMoveBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Training bimbingan dosen ini pindah ke tempat magang baru; mahasiswa lain (bukan bimbingannya atau bukan Training) dilewati tanpa disebut, kecuali tempat sama atau tanggal tidak setelah awal tempat sekarang' },
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Magang bimbingan dosen ini pindah ke tempat magang baru; mahasiswa lain (bukan bimbingannya atau bukan Magang) dilewati tanpa disebut, kecuali tempat sama atau tanggal tidak setelah awal tempat sekarang' },
     ...authErrors,
     404: errors('Mitra (tempat magang) tidak ditemukan'),
     422: errors('Data tidak valid'),

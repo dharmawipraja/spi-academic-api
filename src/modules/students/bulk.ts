@@ -116,7 +116,7 @@ const SKIP_WORDS: Record<StatusRefusal, (r: Target) => string> = {
     ? 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.'
     : `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${lulusUndoNameOf(r.lulusVia)} di halaman mahasiswa.`,
   SEDANG_MAGANG: () => 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.',
-  ANOTHER_PROFILE_ACTIVE: () => 'Sudah punya data program lain yang In house, Training atau Cuti. Ubah status data itu dulu.',
+  ANOTHER_PROFILE_ACTIVE: () => 'Sudah punya data program lain yang In house, Magang atau Cuti. Ubah status data itu dulu.',
   BEFORE_MAGANG_START: (r) => beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince! }, 'sekarang').message,
   PERIOD_DATE: (r) => `Statusnya sekarang sejak ${formatTanggal(r.statusSince!)}. Pilih tanggal pada atau setelahnya.`,
 }
