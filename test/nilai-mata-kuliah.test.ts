@@ -11,7 +11,7 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
 import { finalOf } from '../src/modules/offerings/nilai-math.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, setStatus, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, setStatus, sheetFile, upload, switchOffTerm } from './helpers.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import type { SessionUser } from '../src/types.ts'
@@ -200,6 +200,20 @@ test('not started semester is read-only for staff too', async () => {
   const e = await enroll(o.id, s.profileId)
   expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_BELUM })
   expect(await refusal(await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_BELUM])
+})
+
+// A semester switched off after it started (old data or a rollback to v1.2.1) may hold nilai: staff still correct them, a dosen can't
+const MSG_NONAKTIF = 'Semester ini sedang tidak berjalan. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
+test('a semester switched off after it started: staff only, a dosen is refused', async () => {
+  const { cohort, term, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  const d = await teacher(o.id)
+  await switchOffTerm(term.id)
+  expect(await refusal(await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_NONAKTIF])
+  expect(await (await readSheet(d.cookie, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_NONAKTIF })
+  expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: true, readOnlyReason: null })
+  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
 })
 
 test('cancelled class read-only, scores back after Pulihkan', async () => {
