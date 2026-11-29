@@ -5,7 +5,7 @@ import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { TERM_SORTS, Term, activateTerm, createTerm, deactivateTerm, deleteTerm, listTerms, updateTermDates } from './service.ts'
+import { TERM_SORTS, Term, activateTerm, closeTerm, createTerm, deactivateTerm, deleteTerm, listTerms, updateTermDates } from './service.ts'
 
 const common = { tags: ['terms'], security }
 
@@ -33,7 +33,16 @@ const activateRoute = createRoute({
   method: 'post',
   path: '/{id}/activate',
   request: { params: IdParam },
-  responses: { 200: { content: json(Term), description: 'Semester dimulai; semester sebelumnya ditutup' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Semester sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(Term), description: 'Semester dimulai; semester sebelumnya ditutup' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Semester sebelumnya belum ditutup (TERM_NOT_CLOSED), sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)'), 422: errors('Data tidak valid') },
+})
+
+const closeRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/{id}/close',
+  request: { params: IdParam },
+  responses: { 200: { content: json(Term), description: 'Semester ditutup; kelas kuliah dan mahasiswanya terkunci' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Bukan semester yang sedang berjalan (TERM_NOT_ACTIVE)'), 422: errors('Data tidak valid') },
 })
 
 const deactivateRoute = createRoute({
@@ -74,6 +83,7 @@ export const termRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listTerms(c.req.valid('query')), 200))
   .openapi(createTermRoute, async (c) => c.json(await createTerm(c.req.valid('json'), actorOf(c)), 201))
   .openapi(activateRoute, async (c) => c.json(await activateTerm(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(closeRoute, async (c) => c.json(await closeTerm(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(deactivateRoute, async (c) => c.json(await deactivateTerm(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(updateDatesRoute, async (c) => c.json(await updateTermDates(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(deleteRoute, async (c) => {

@@ -136,7 +136,7 @@ export const RULES: Rule[] = [
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
     join students s on s.id = p.student_id
-    where e.left_at is null and o.cancelled_at is null
+    where e.left_at is null and o.cancelled_at is null and t.closed_at is null
     and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
     and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)
     -- A retake: added by hand (enrollment.created) while the student was not in that kelas. A class held as a member and
@@ -152,8 +152,9 @@ export const RULES: Rule[] = [
   { name: 'a student in a class of the term under way, or a later one, who is not In house', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
     join current_periods cp on cp.student_profile_id = e.student_profile_id join student_profiles p on p.id = e.student_profile_id join students s on s.id = p.student_id
-    where e.left_at is null and cp.status <> 'in_house'
+    where e.left_at is null and cp.status <> 'in_house' and t.closed_at is null
     and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)` },
+  // A closed (Tutup semester) term is frozen, so the three rules below leave its rows out
   // A new student, a kelas move and a return to In house all join the kelas's classes; taken out by hand still leaves a row
   { name: 'an In house kelas member with no row in any of the kelas\'s classes this term', needsActiveTerm: true, broken: sql`
     select s.nim from cohort_memberships m join current_periods cp on cp.student_profile_id = m.student_profile_id and cp.status = 'in_house'
@@ -163,7 +164,7 @@ export const RULES: Rule[] = [
     and exists (select 1 from class_offerings o join terms t on t.id = o.term_id
       join curriculum_packages pk on pk.jurusan_id = p.jurusan_id and pk.level = p.level and pk.semester = o.semester
       join curriculum_package_courses pc on pc.package_id = pk.id and pc.course_id = o.course_id
-      where o.cohort_id = m.cohort_id and t.is_active and o.cancelled_at is null)
+      where o.cohort_id = m.cohort_id and t.is_active and t.closed_at is null and o.cancelled_at is null)
     and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
       where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)` },
   // A dosen is replaced on their classes before being switched off or losing the role (users/service.ts assertNotTeaching)

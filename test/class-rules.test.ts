@@ -152,6 +152,8 @@ test('Aktifkan semester at the same moment as a status change or a kelas move le
   const mk = await makeCourse('MK101', 3)
   await makePackage({ semester: 1, courseIds: [mk.id] })
   for (let i = 0; i < N; i++) {
+    // Tutup the term of the round before: Mulai refuses while it runs
+    if (i) await ownerDb.execute(sql`update terms set closed_at = now() where is_active`)
     const term = await makeTerm({ academicYear: 2030 + i, kind: 'ganjil' })
     const a = await makeCohort({ intakeYear: 2026, label: `A${i}` })
     const b = await makeCohort({ intakeYear: 2026, label: `B${i}` })
@@ -350,4 +352,30 @@ test('Pulihkan drops a dosen switched off while the class was cancelled, and say
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
   const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.restored'`))]
   expect(log.after).toEqual({ studentsBack: 0, lecturersDropped: [sari.id] })
+})
+
+test('closed active term is frozen for status changes', async () => {
+  const { term, kelas, cookie, gen } = await setup()
+  const later = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const other = await makeCohort({ intakeYear: 2026, label: 'B' })
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
+  expect((await gen()).status).toBe(200)
+  // The next term's classes are made ahead for both kelas, and the student sits in the first
+  const [o] = await db.select().from(classOfferings)
+  const ahead = await db.insert(classOfferings).values([kelas.id, other.id].map((cohortId) => ({ termId: later.id, cohortId, courseId: o.courseId, semester: 1 }))).returning()
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: ahead.find((a) => a.cohortId === kelas.id)!.id, source: 'kelas' })
+  expect((await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })).status).toBe(200)
+  const rows = async () => (await db.select({ termId: enrollments.termId, left: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))).sort((x, y) => (x.termId === term.id ? -1 : y.termId === term.id ? 1 : 0))
+  await setStatus(s.profileId, 'cuti', 'Sakit')
+  // Active term's row untouched; the later term's row is deleted as before
+  expect(await rows()).toEqual([{ termId: term.id, left: null }])
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { status: 'in_house' } })).status).toBe(200)
+  expect(await rows()).toEqual([{ termId: term.id, left: null }, { termId: later.id, left: null }])
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: other.id } })).status).toBe(200)
+  expect(await rows()).toEqual([{ termId: term.id, left: null }, { termId: later.id, left: null }])
+  // Cuti again while closed; a later-term row slipped in meanwhile is marked by Mulai's catch-up, the closed term's row stays as it was
+  await setStatus(s.profileId, 'cuti', 'Sakit')
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: ahead.find((a) => a.cohortId === other.id)!.id, source: 'kelas' })
+  expect((await call(app, 'POST', `/api/terms/${later.id}/activate`, { cookie })).status).toBe(200)
+  expect(await rows()).toEqual([{ termId: term.id, left: null }, { termId: later.id, left: 'status' }])
 })

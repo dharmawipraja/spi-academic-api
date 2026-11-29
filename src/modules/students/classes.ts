@@ -51,11 +51,12 @@ export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<
 // As terms/service.ts termRank (not imported: that module calls back into this one)
 const termRank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
 
-async function openTerms(tx: DbOrTx): Promise<{ active: string; later: string[] } | null> {
+// `active` is null while the running term is closed (Tutup semester): its rows are frozen, only `later` terms still move
+async function openTerms(tx: DbOrTx): Promise<{ active: string | null; anchor: string; later: string[] } | null> {
   await classRowsShared(tx)
   const all = await tx.select().from(terms)
   const active = all.find((t) => t.isActive)
-  return active ? { active: active.id, later: all.filter((t) => termRank(t) > termRank(active)).map((t) => t.id) } : null
+  return active ? { active: active.closedAt ? null : active.id, anchor: active.id, later: all.filter((t) => termRank(t) > termRank(active)).map((t) => t.id) } : null
 }
 
 /**
@@ -71,7 +72,7 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
     reason === 'status' ? isNull(enrollments.leftReason) : heldRow,
     kelas ? inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))) : undefined,
   )
-  const marked = await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId })
+  const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId }) : []
   const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, inArray(enrollments.termId, t.later))).returning({ offeringId: enrollments.offeringId }) : []
   return [...marked, ...gone].map((r) => r.offeringId)
 }
@@ -84,7 +85,7 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
 export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string): Promise<string[]> {
   const t = await openTerms(tx)
   if (!t) return []
-  const termIds = [t.active, ...t.later]
+  const termIds = t.active ? [t.active, ...t.later] : t.later
   const classes = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings)
     .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId)))
   if (!classes.length) return []
@@ -145,7 +146,7 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
     // A retake by hand in another kelas's class comes back too; it was left only because of the status
     const t = await openTerms(tx)
     // Back from Lulus into no kelas (it no longer fits): its classes stay left, or they would sit in a kelas it is not in
-    if (t && (open || from !== 'lulus')) joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null })
+    if (t?.active && (open || from !== 'lulus')) joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null })
       .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
     if (open) joined = [...new Set([...joined, ...(await joinClasses(tx, profileId, open.cohortId))])]
   }
@@ -163,7 +164,7 @@ export async function syncActiveTerm(tx: DbOrTx): Promise<{ classesLeft: number;
   const t = await openTerms(tx)
   if (!t) return { classesLeft: 0, classesJoined: 0 }
   const notInHouse = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) <> 'in_house'`
-  const marked = await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id })
+  const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id }) : []
   const gone = t.later.length ? await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse)).returning({ id: enrollments.id }) : []
   const members = await tx.select({ profileId: cohortMemberships.studentProfileId, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))

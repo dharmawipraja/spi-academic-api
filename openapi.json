@@ -17377,7 +17377,92 @@
             }
           },
           "409": {
-            "description": "Semester sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)",
+            "description": "Semester sebelumnya belum ditutup (TERM_NOT_CLOSED), sudah lewat (TERM_CLOSED) atau lebih lama dari yang sudah berjalan (TERM_OLDER)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terms/{id}/close": {
+      "post": {
+        "tags": [
+          "terms"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semester ditutup; kelas kuliah dan mahasiswanya terkunci",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Term"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Semester tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bukan semester yang sedang berjalan (TERM_NOT_ACTIVE)",
             "content": {
               "application/json": {
                 "schema": {

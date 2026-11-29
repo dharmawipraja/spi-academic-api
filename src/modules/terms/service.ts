@@ -127,6 +127,7 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     if (all.some((t) => (t.isActive || t.closedAt) && termRank(t) > termRank(target))) {
       throw new AppError(409, 'TERM_OLDER', `Semester ${termView(target).name} lebih lama dari semester yang sudah berjalan, jadi tidak bisa dimulai.`)
     }
+    if (active && !active.closedAt) throw new AppError(409, 'TERM_NOT_CLOSED', `Semester ${termView(active).name} masih berjalan. Tutup semester itu dulu, lalu mulai semester baru.`)
     // Deactivate first: terms_one_active is checked per statement
     await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.isActive, true))
     // Every earlier term is now history
@@ -136,6 +137,21 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
     const synced = await syncActiveTerm(tx)
     await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }) }, ip: actor.ip }, tx)
+    return termView(row)
+  })
+}
+
+// Tutup semester: the running term's classes and rosters freeze (D7); it stays the active one until Mulai of the next
+export async function closeTerm(id: string, actor: Actor): Promise<Term> {
+  return db.transaction(async (tx) => {
+    // Same order as activateTerm: class rows first, then the term row
+    await classRowsExclusive(tx)
+    const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    if (!target) throw notFound()
+    if (!target.isActive) throw new AppError(409, 'TERM_NOT_ACTIVE', 'Hanya semester yang sedang berjalan yang bisa ditutup.')
+    if (target.closedAt) return termView(target)
+    const [row] = await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    await recordAudit({ actorId: actor.id, action: 'term.closed', entityType: 'term', entityId: id, before: { closedAt: null }, after: { closedAt: row.closedAt }, ip: actor.ip }, tx)
     return termView(row)
   })
 }

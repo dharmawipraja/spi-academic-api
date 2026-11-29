@@ -23,6 +23,7 @@ export type AuditAction =
   | 'term.created'
   | 'term.activated'
   | 'term.deactivated'
+  | 'term.closed'
   | 'term.dates_changed'
   | 'term.deleted'
   | 'course.created'

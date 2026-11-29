@@ -16,6 +16,7 @@ test('activating a term switches the active one in one step', async () => {
   const b = await (await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'genap') })).json()
   expect(a.name).toBe('Ganjil 2026/2027')
   await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  await call(app, 'POST', `/api/terms/${a.id}/close`, { cookie })
   await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })
   const list = await (await call(app, 'GET', '/api/terms', { cookie })).json()
   expect(list.total).toBe(2)
@@ -53,11 +54,11 @@ test('two simultaneous activations leave exactly one active term and no 500', as
   const cookie = await cookieFor(app)
   const [a, b, c] = await Promise.all([2026, 2027, 2028].map(async (academicYear) => (await call(app, 'POST', '/api/terms', { cookie, json: body(academicYear, 'ganjil') })).json()))
   await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  await call(app, 'POST', `/api/terms/${a.id}/close`, { cookie })
   const res = await Promise.all([b, c].map((t) => call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })))
-  // Whichever came second: 2028 after 2027 is fine; 2027 after 2028 is going back in time (TERM_OLDER). Never a 500
-  expect(res[1].status).toBe(200)
-  expect([200, 409]).toContain(res[0].status)
-  expect((await db.select().from(terms).where(eq(terms.isActive, true))).map((t) => t.id)).toEqual([c.id])
+  // The second one finds the first still running (TERM_NOT_CLOSED) or older (TERM_OLDER). Never a 500
+  expect(res.map((r) => r.status).sort()).toEqual([200, 409])
+  expect((await db.select().from(terms).where(eq(terms.isActive, true)))).toHaveLength(1)
 })
 
 test('a term needs its dates in order, and activating one closes every earlier term for good', async () => {
@@ -68,6 +69,7 @@ test('a term needs its dates in order, and activating one closes every earlier t
   const [a, b] = await Promise.all([body(2026, 'ganjil'), body(2026, 'genap')].map(async (json) => (await call(app, 'POST', '/api/terms', { cookie, json })).json()))
   expect(a).toMatchObject({ startsOn: '2026-08-01', endsOn: '2027-01-31', closed: false })
   await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  await call(app, 'POST', `/api/terms/${a.id}/close`, { cookie })
   await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })
   const list = (await (await call(app, 'GET', '/api/terms', { cookie })).json()).items
   expect(list.map((t: { name: string; isActive: boolean; closed: boolean }) => [t.name, t.isActive, t.closed])).toEqual([['Genap 2026/2027', true, false], ['Ganjil 2026/2027', false, true]])
@@ -120,4 +122,49 @@ test('a semester lasts at most a year, so a mistyped year can\'t make thousands 
   const patch = await call(app, 'PATCH', `/api/terms/${open.id}`, { cookie, json: { startsOn: '2028-08-01', endsOn: '2029-08-03' } })
   expect((await patch.json()).error.code).toBe('TERM_DATES')
   expect((await call(app, 'PATCH', `/api/terms/${open.id}`, { cookie, json: { startsOn: '2028-08-01', endsOn: '2029-08-02' } })).status).toBe(200)
+})
+
+test('close marks the active term closed and keeps it active', async () => {
+  const cookie = await cookieFor(app)
+  const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const res = await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie })
+  expect([res.status, await res.json()]).toMatchObject([200, { id: t.id, isActive: true, closed: true }])
+  const [row] = await db.select().from(terms).where(eq(terms.id, t.id))
+  expect([row.isActive, row.closedAt !== null]).toEqual([true, true])
+  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.closed'))
+  expect(audit).toMatchObject({ entityId: t.id, before: { closedAt: null } })
+  expect((audit.after as { closedAt: string }).closedAt).toBeTruthy()
+  // Closing again changes nothing and writes no second audit row
+  expect((await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie })).status).toBe(200)
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.closed'))).toHaveLength(1)
+  expect((await call(app, 'POST', `/api/terms/${crypto.randomUUID()}/close`, { cookie })).status).toBe(404)
+})
+
+test('close refuses a term that is not active', async () => {
+  const cookie = await cookieFor(app)
+  const t = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+  const res = await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie })
+  expect([res.status, (await res.json()).error.code]).toEqual([409, 'TERM_NOT_ACTIVE'])
+})
+
+test('activate refuses while the active term is open', async () => {
+  const cookie = await cookieFor(app)
+  await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const res = await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie })
+  const err = (await res.json()).error
+  expect([res.status, err.code]).toEqual([409, 'TERM_NOT_CLOSED'])
+  expect(err.message).toBe('Semester Ganjil 2026/2027 masih berjalan. Tutup semester itu dulu, lalu mulai semester baru.')
+})
+
+test('activate after close works and still closes a skipped earlier term', async () => {
+  const cookie = await cookieFor(app)
+  const skipped = await makeTerm({ academicYear: 2025, kind: 'genap' })
+  const running = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  expect((await call(app, 'POST', `/api/terms/${running.id}/close`, { cookie })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie })).status).toBe(200)
+  const rows = await db.select().from(terms)
+  const by = (id: string) => rows.find((r) => r.id === id)!
+  expect([by(skipped.id), by(running.id), by(next.id)].map((r) => [r.isActive, r.closedAt !== null])).toEqual([[false, true], [false, true], [true, false]])
 })

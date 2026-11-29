@@ -86,6 +86,7 @@ test('after classes in an earlier term the plan proposes the next semester, and 
   // Made ahead, the next term's classes don't move Semester Berjalan; activating that term does, and the starting
   // semester stored on the kelas stays as it was
   expect(await semesterOf(cookie, cohort.id)).toBe(1)
+  await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })
   expect((await call(app, 'POST', `/api/terms/${genap.id}/activate`, { cookie })).status).toBe(200)
   expect(await semesterOf(cookie, cohort.id)).toBe(2)
   expect((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester).toBe(1)
@@ -98,6 +99,7 @@ test('a term spent on magang is not a semester: the next classes follow the last
   const genap = await makeTerm({ academicYear: 2027, kind: 'genap' })
   const later = await makeTerm({ academicYear: 2028, kind: 'ganjil' })
   // The whole kelas is away in Genap: listed as on magang, with no classes
+  await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })
   expect((await call(app, 'POST', `/api/terms/${genap.id}/activate`, { cookie })).status).toBe(200)
   await db.update(cohortMemberships).set({ endedAt: new Date() }).where(eq(cohortMemberships.studentProfileId, s1.profileId))
   const away = await makeStudent({ cohortId: cohort.id, nim: '26FBS2008', status: 'training' })
@@ -166,6 +168,7 @@ test('a closed term is history: no run, roster or schedule change there, and it 
   const [o] = await db.select().from(classOfferings)
   const older = await makeTerm({ academicYear: 2026, kind: 'genap' })
   const genap = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })
   expect((await call(app, 'POST', `/api/terms/${genap.id}/activate`, { cookie })).status).toBe(200)
   const closed = (await (await call(app, 'GET', '/api/terms', { cookie })).json()).items.filter((t: { closed: boolean }) => t.closed).map((t: { id: string }) => t.id).sort()
   expect(closed).toEqual([older.id, term.id].sort())

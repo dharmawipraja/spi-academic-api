@@ -4,6 +4,8 @@ import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
+import { db } from '../src/db/client.ts'
+import { classOfferings } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
@@ -157,18 +159,45 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
   }
 }, TIMEOUT)
 
+// Tutup semester takes the same locks as Aktifkan; a kelas move either lands before it or finds the term frozen
+test('Tutup semester at the same moment as a kelas move leaves every class rule holding', { timeout: 120_000 }, async () => {
+  const N = Number(process.env.RACE_N ?? 4)
+  const cookie = await cookieFor(app)
+  const other = await cookieFor(app)
+  const mk = await makeCourse('MK101', 3)
+  await makePackage({ semester: 1, courseIds: [mk.id] })
+  for (let i = 0; i < N; i++) {
+    const term = await makeTerm({ academicYear: 2030 + i, kind: 'ganjil', isActive: true })
+    const a = await makeCohort({ intakeYear: 2026, label: `A${i}` })
+    const b = await makeCohort({ intakeYear: 2026, label: `B${i}` })
+    const s = await makeStudent({ cohortId: a.id, nim: `26FBS7${String(i).padStart(3, '0')}` })
+    for (const k of [a, b]) await db.insert(classOfferings).values({ termId: term.id, cohortId: k.id, courseId: mk.id, semester: 1 })
+    await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id, source) select ${s.profileId}, id, 'kelas' from class_offerings where term_id = ${term.id} and cohort_id = ${a.id}`)
+    const [close, move] = await Promise.all([
+      call(app, 'POST', `/api/terms/${term.id}/close`, { cookie }),
+      call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: other, json: { cohortId: b.id } }),
+    ])
+    expect([close.status, move.status], await move.clone().text()).toEqual([200, 200])
+    expect(await broken(), `round ${i}`).toEqual([])
+    await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+  }
+})
+
 // Buat kelas kuliah reads the active semester while another staff member activates a different one. The run must see
 // one of the two, never "no active semester" in between.
 test(`Buat kelas kuliah during Aktifkan semester never answers "Belum ada semester yang berjalan" (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
-  await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  let running = (await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })).id
   // Time only moves forward, so each round activates a newer term; the run is for one after all of them
   const later = await makeTerm({ academicYear: 2099, kind: 'ganjil' })
   await makePackage({ semester: 1, courseIds: [(await makeCourse('MK101')).id] })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   for (let i = 0; i < N; i++) {
     const next = await makeTerm({ academicYear: 2027 + i, kind: 'ganjil' })
+    // Tutup first: Mulai refuses while the running term is open
+    expect((await call(app, 'POST', `/api/terms/${running}/close`, { cookie: two })).status).toBe(200)
+    running = next.id
     const [gen, act] = await Promise.all([
       call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: later.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } }),
       call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: two }),
