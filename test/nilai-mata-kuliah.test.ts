@@ -10,7 +10,8 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
 import { finalOf } from '../src/modules/offerings/nilai-math.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, setStatus, sheetFile, upload } from './helpers.ts'
+import { checkData } from '../src/db/invariants.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import type { SessionUser } from '../src/types.ts'
 
@@ -330,7 +331,22 @@ test('move copies scores to the new kelas class', async () => {
   expect([from.leftReason, to.leftReason, to.scoreKehadiran]).toEqual(['moved', null, '50.00'])
   expect(to.scoredAt).toEqual(from.scoredAt)
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))
-  expect(JSON.stringify(log.after)).toContain(`"toEnrollmentId":"${to.id}"`)
+  const none = { kehadiran: null, tugas: null, sikap: null, praktik: null, ujian: null }
+  expect((log.after as { scoresMoved: unknown }).scoresMoved).toEqual([{ fromEnrollmentId: from.id, toEnrollmentId: to.id, before: none, after: { ...none, kehadiran: 50 } }])
+})
+
+// A kelas move while on Cuti: the class left by the status stays on its sheet, marked, with its scores (controller ruling
+// 2026-11-29); back In house, it leaves with the move and its scores follow to the new kelas's class
+test('kelas change while Cuti keeps the scored status row, and the scores follow on the way back', async () => {
+  const { a, b, rowIn, moveTo, score, profileId } = await twoKelas()
+  await score(a.id, 50)
+  await setStatus(profileId, 'cuti')
+  await moveTo(b.id)
+  expect([(await rowIn(a.id)).leftReason, (await rowIn(a.id)).scoreKehadiran]).toEqual(['status', '50.00'])
+  await setStatus(profileId, 'in_house')
+  const [from, to] = [await rowIn(a.id), await rowIn(b.id)]
+  expect([from.leftReason, from.scoreKehadiran, to.leftReason, to.scoreKehadiran]).toEqual(['moved', '50.00', null, '50.00'])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 
 test('move back revives with the scores of the row left', async () => {

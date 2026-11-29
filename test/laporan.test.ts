@@ -975,6 +975,36 @@ test('upgrader\'s D1 course at 0 blocks D2 Lulus', async () => {
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 
+// Lanjut program before Tutup semester: the D1 class of the open semester stays on its sheet, marked, and counts for D2 (D9, D11)
+test('Lanjut program in the open semester keeps the D1 class on its sheet and its 0 blocks D2 Lulus', async () => {
+  fakeKasir.configured = false
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, code: 'FBS-26A' })
+  const d1 = await returned({ nim: '24FBS1001', cohortId: kelas.id })
+  const row = await tookCourse(d1.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: 0, cohortId: kelas.id })
+  const d2 = await upgraded(d1)
+  expect((await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, row.enrollmentId)))[0].leftReason).toBe('status')
+  const sheet = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}/nilai`, { cookie: await cookieFor(app) })).json()
+  expect(sheet.rows).toMatchObject([{ enrollmentId: row.enrollmentId, left: true }])
+  expect(await skippedBy([d2])).toEqual({ changedIds: [], skipped: [[d2, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.']] })
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+// A semester prepared and then skipped never started: Mulai of a later one drops its unscored rows instead of closing them
+// into history, where they would count for Luluskan with no nilai that can ever be written
+test('Mulai of a later semester drops the unscored rows of a skipped semester, so they do not block Luluskan', async () => {
+  fakeKasir.configured = false
+  const skipped = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const s = await ready('24FBS1001')
+  const prepared = await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: skipped.id, score: null })
+  expect((await post(`/api/terms/${next.id}/activate`, undefined)).status).toBe(200)
+  expect(await db.select().from(enrollments).where(eq(enrollments.id, prepared.enrollmentId))).toEqual([])
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.activated'))
+  expect(log.after).toMatchObject({ classesDropped: 1 })
+  expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
+})
+
 test('D1 Lulus is not blocked by later D2 classes', async () => {
   fakeKasir.configured = false
   const [d1Term, d2Term] = [await pastTerm(2026, 'ganjil'), await pastTerm(2027, 'ganjil')]

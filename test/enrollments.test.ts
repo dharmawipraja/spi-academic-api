@@ -262,9 +262,10 @@ test('a kelas change keeps a class the student already retakes with the new kela
   await gen(cookie, term.id, a.id)
   await setStatus(cuti.profileId, 'cuti', 'Sakit')
   expect((await move(cookie, cuti.profileId, c.id)).status).toBe(200)
+  // A's classes, left with the Cuti, stay on their sheets marked (controller ruling 2026-11-29); none of C's yet
   const held = await heldBy(cuti.profileId)
-  expect([held(term.id, a.id), held(term.id, c.id)]).toEqual([0, 0])
-  // Back In house, they join the new kelas's classes at once (the owner, 2026-11-20), so a run has nothing to add
+  expect([held(term.id, a.id), held(term.id, c.id)]).toEqual([2, 0])
+  // Back In house, A's rows leave with the move and they join the new kelas's classes at once (the owner, 2026-11-20), so a run has nothing to add
   await setStatus(cuti.profileId, 'in_house')
   const back = await heldBy(cuti.profileId)
   expect([back(term.id, a.id), back(term.id, c.id)]).toEqual([0, 2])

@@ -11,7 +11,7 @@ export const terms = pgTable('terms', {
   // WITA days. Required for a new term (the API checks); nullable so the previous release can still make one
   startsOn: date(),
   endsOn: date(),
-  // Set when a later term is activated: a closed term's classes and rosters are history and can't be changed
+  // Set by Tutup semester, or by Mulai of a later term for an earlier one it skipped: a closed term's classes and rosters are history and can't be changed
   closedAt: timestamp({ withTimezone: true }),
   // Set by the first Mulai semester and never cleared (Nonaktifkan leaves it): a started term may hold nilai, a term never
   // started holds none (nilai mata kuliah D13; Luluskan counts only started terms, and Lulus drops rows of terms never started)

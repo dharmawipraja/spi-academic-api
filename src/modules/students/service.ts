@@ -37,6 +37,7 @@ import { addStep, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, 
 import type { StatusRefusal } from './periods.ts'
 import { statusRefusalOf } from './bulk.ts'
 import { leaveClasses, missingOwnClasses, moveClasses } from './classes.ts'
+import type { ScoreMove } from './classes.ts'
 import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
@@ -541,7 +542,8 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         // The membership ends at the period's own created_at (both now()), which is how its undo finds the kelas left.
         await addStep(tx, id, { status: 'naik_program', startedOn: witaDate(new Date()), actor })
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
-        // Every class it holds from the active term on, those of its kelas and any added by hand; earlier terms are history
+        // Later terms' classes go, those of its kelas and any added by hand; the active term's, already marked by the Naik
+        // program step, stay on their sheets and count for the new entry's Luluskan; earlier terms are history
         classesLeft = (await leaveClasses(tx, id, 'moved')).length
       }
       const { cohortId, ...program } = next
@@ -615,7 +617,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
       const back = restore ? (await removeLatestPeriod(tx, earlier.id, actor)).current : was
       const { status, startedOn: statusSince } = back
-      let moved: { left: number; joined: number; scoresMoved: unknown[] } = { left: 0, joined: 0, scoresMoved: [] }
+      let moved: { left: number; joined: number; scoresMoved: ScoreMove[] } = { left: 0, joined: 0, scoresMoved: [] }
       if (kelas) {
         await tx.insert(cohortMemberships).values({ studentProfileId: earlier.id, cohortId: kelas })
         moved = await moveClasses(tx, earlier.id, null, status === 'in_house' ? kelas : null)
@@ -794,7 +796,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       // Written before classes follow, so joining a kelas's classes reads the new program's kurikulum (students/classes.ts)
       const profileKeys = keys.filter((k) => !(PERIOD_KEYS as readonly string[]).includes(k) && k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
       if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
-      let moved: { left: number; joined: number; scoresMoved: unknown[] } | undefined
+      let moved: { left: number; joined: number; scoresMoved: ScoreMove[] } | undefined
       if (membershipChanged) {
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         if (next.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: id, cohortId: next.cohortId })

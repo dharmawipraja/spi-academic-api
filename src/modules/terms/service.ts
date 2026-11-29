@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNull } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -8,9 +8,9 @@ import { pgError } from '../../lib/db-errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
-import { syncActiveTerm } from '../students/classes.ts'
+import { deletable, syncActiveTerm } from '../students/classes.ts'
 import { termStarted, terms } from './schema.ts'
-import { classOfferings } from '../offerings/schema.ts'
+import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
 
 // Which semesters are over is read from the active one, so what depends on it waits while none is active
@@ -131,14 +131,17 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     if (active && !active.closedAt) throw new AppError(409, 'TERM_NOT_CLOSED', `Semester ${termView(active).name} masih berjalan. Tutup semester itu dulu, lalu mulai semester baru.`)
     // Deactivate first: terms_one_active is checked per statement
     await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.isActive, true))
-    // Every earlier term is now history
+    // Every earlier term is now history. One skipped, never started (started_at is set by Mulai only), first drops the rows
+    // that can never hold nilai: closed, it would count as started and they would block Luluskan
     const earlier = all.filter((t) => termRank(t) < termRank(target) && !t.closedAt).map((t) => t.id)
+    const skipped = all.filter((t) => earlier.includes(t.id) && !t.isActive && t.startedAt === null).map((t) => t.id)
+    const dropped = skipped.length ? (await tx.delete(enrollments).where(and(inArray(enrollments.termId, skipped), deletable)).returning({ id: enrollments.id })).length : 0
     for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
     // started_at: the first Mulai only; Nonaktifkan and a later Mulai keep it (a started term may hold nilai)
     const [row] = await tx.update(terms).set({ isActive: true, startedAt: target.startedAt ?? new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
     const synced = await syncActiveTerm(tx)
-    await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }) }, ip: actor.ip }, tx)
+    await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }), ...(dropped && { classesDropped: dropped }) }, ip: actor.ip }, tx)
     return termView(row)
   })
 }

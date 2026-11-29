@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { SQLWrapper } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
@@ -17,7 +17,7 @@ import type { StudentStatus } from './schema.ts'
 // nothing moves, except that Lulus drops its rows in every semester never started (followStatus).
 
 // Only rows that can never hold nilai are deleted: in a term not started (a started one switched off may hold nilai), with no score
-const deletable = and(
+export const deletable = and(
   inArray(enrollments.termId, sql`(select ${terms.id} from ${terms} where not ${termStartedSql})`),
   isNull(enrollments.scoreKehadiran), isNull(enrollments.scoreTugas), isNull(enrollments.scoreSikap), isNull(enrollments.scorePraktik), isNull(enrollments.scoreUjian),
 )
@@ -66,20 +66,20 @@ async function openTerms(tx: DbOrTx): Promise<{ active: string | null; anchor: s
 }
 
 /**
- * The student leaves their classes (only `kelas`'s, when given): this term's stay on the list marked `reason`, later terms'
- * go. `status` (left In house) marks only rows still in; `moved` also takes rows already marked `status`. Returns the
- * classes left.
+ * The student leaves their classes (only `kelas`'s, when given): this term's rows still in stay on the list marked `reason`,
+ * later terms' go (for `moved` also those already marked `status`). This term's rows marked `status` stay so (controller
+ * ruling 2026-11-29): left mid-term, they stay on their sheet, gradeable and counted for Luluskan (D9, D11); a return to In
+ * house moves them on then (followStatus). Returns the classes left.
  */
 export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'status' | 'moved', kelas?: string): Promise<string[]> {
   const t = await openTerms(tx)
   if (!t) return []
   const mine = and(
     eq(enrollments.studentProfileId, profileId),
-    reason === 'status' ? isNull(enrollments.leftReason) : heldRow,
     kelas ? inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))) : undefined,
   )
-  const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId }) : []
-  const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, inArray(enrollments.termId, t.later), deletable)).returning({ offeringId: enrollments.offeringId }) : []
+  const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, isNull(enrollments.leftReason), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId }) : []
+  const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, reason === 'status' ? isNull(enrollments.leftReason) : heldRow, inArray(enrollments.termId, t.later), deletable)).returning({ offeringId: enrollments.offeringId }) : []
   return [...marked, ...gone].map((r) => r.offeringId)
 }
 
@@ -120,26 +120,35 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
   return [...reviveClasses, ...add.map((a) => a.offeringId)]
 }
 
+type Scores = { kehadiran: number | null; tugas: number | null; sikap: number | null; praktik: number | null; ujian: number | null }
+export type ScoreMove = { fromEnrollmentId: string; toEnrollmentId: string; before: Scores; after: Scores }
+
 /**
- * A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's. Scores entered so far
- * follow them (D11a): for each course of the active, open term, the row left is the truth, so if it has any score its five
- * scores and scored_by/at overwrite the row joined. Only the target rows are updated: no new locks.
+ * Scores entered so far follow a kelas move (D11a): for each course of the active term, the row left (`moved`) is the truth,
+ * so if it has any score its five scores and scored_by/at overwrite the row joined. Only the target rows are updated: no new
+ * locks. Returns each copy with the target's scores before and after, for the audit row.
  */
-export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number; scoresMoved: { fromEnrollmentId: string; toEnrollmentId: string }[] }> {
+async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds: string[], joinedIds: string[]): Promise<ScoreMove[]> {
+  const moves: ScoreMove[] = []
+  if (!leftIds.length || !joinedIds.length) return moves
+  const rows = await tx.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, active), inArray(enrollments.offeringId, [...leftIds, ...joinedIds])))
+  const n = (v: string | null) => (v === null ? null : Number(v))
+  const scores = (r: (typeof rows)[number]): Scores => ({ kehadiran: n(r.scoreKehadiran), tugas: n(r.scoreTugas), sikap: n(r.scoreSikap), praktik: n(r.scorePraktik), ujian: n(r.scoreUjian) })
+  for (const src of rows.filter((r) => leftIds.includes(r.offeringId) && r.leftReason === 'moved' && Object.values(scores(r)).some((v) => v !== null))) {
+    const dst = rows.find((r) => r.courseId === src.courseId && joinedIds.includes(r.offeringId) && r.leftReason === null)
+    if (!dst) continue
+    await tx.update(enrollments).set({ scoreKehadiran: src.scoreKehadiran, scoreTugas: src.scoreTugas, scoreSikap: src.scoreSikap, scorePraktik: src.scorePraktik, scoreUjian: src.scoreUjian, scoredById: src.scoredById, scoredAt: src.scoredAt }).where(eq(enrollments.id, dst.id))
+    moves.push({ fromEnrollmentId: src.id, toEnrollmentId: dst.id, before: scores(dst), after: scores(src) })
+  }
+  return moves
+}
+
+/** A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's; scores follow (copyScores) */
+export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number; scoresMoved: ScoreMove[] }> {
   const leftIds = from ? await leaveClasses(tx, profileId, 'moved', from) : []
   const joinedIds = to ? await joinClasses(tx, profileId, to) : []
-  const scoresMoved: { fromEnrollmentId: string; toEnrollmentId: string }[] = []
   const active = leftIds.length && joinedIds.length ? (await openTerms(tx))?.active : null
-  if (active) {
-    const rows = await tx.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, active), inArray(enrollments.offeringId, [...leftIds, ...joinedIds])))
-    const hasScore = (r: (typeof rows)[number]) => [r.scoreKehadiran, r.scoreTugas, r.scoreSikap, r.scorePraktik, r.scoreUjian].some((v) => v !== null)
-    for (const src of rows.filter((r) => leftIds.includes(r.offeringId) && r.leftReason === 'moved' && hasScore(r))) {
-      const dst = rows.find((r) => r.courseId === src.courseId && joinedIds.includes(r.offeringId) && r.leftReason === null)
-      if (!dst) continue
-      await tx.update(enrollments).set({ scoreKehadiran: src.scoreKehadiran, scoreTugas: src.scoreTugas, scoreSikap: src.scoreSikap, scorePraktik: src.scorePraktik, scoreUjian: src.scoreUjian, scoredById: src.scoredById, scoredAt: src.scoredAt }).where(eq(enrollments.id, dst.id))
-      scoresMoved.push({ fromEnrollmentId: src.id, toEnrollmentId: dst.id })
-    }
-  }
+  const scoresMoved = active ? await copyScores(tx, profileId, active, leftIds, joinedIds) : []
   return { left: leftIds.length, joined: joinedIds.length, scoresMoved }
 }
 
@@ -163,15 +172,23 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
     order by m.ended_at desc limit 1)`)
   let left: string[] = []
   let joined: string[] = []
+  let scoresMoved: ScoreMove[] = []
   if (from === 'in_house') left = await leaveClasses(tx, profileId, 'status')
   else if (to === 'in_house') {
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
-    // A retake by hand in another kelas's class comes back too; it was left only because of the status
     const t = await openTerms(tx)
     // Back from Lulus into no kelas (it no longer fits): its classes stay left, or they would sit in a kelas it is not in
-    if (t?.active && (open || from !== 'lulus')) joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null })
-      .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
+    if (t?.active && (open || from !== 'lulus')) {
+      const away = and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active))
+      // A kelas the student no longer belongs to (moved or taken out while away; leaveClasses kept its rows marked status):
+      // its rows leave with the move now, as offerings/service.ts restoreOffering decides, and their scores follow below
+      const elsewhere = open ? notInArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, open.cohortId))) : undefined
+      left = (await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(away, ne(enrollments.source, 'manual'), elsewhere)).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
+      // The rest come back, a retake by hand in another kelas's class too: it was left only because of the status
+      joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null }).where(away).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
+    }
     if (open) joined = [...new Set([...joined, ...(await joinClasses(tx, profileId, open.cohortId))])]
+    if (t?.active) scoresMoved = await copyScores(tx, profileId, t.active, left, joined)
   }
   // A Lulus entry's rows in every semester never started go, also while no semester is active (leaveClasses then moves
   // nothing): they can never take nilai, and Mulai of that semester would mark them left and counted for Luluskan
@@ -181,7 +198,7 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
     left = [...new Set([...left, ...gone.map((r) => r.offeringId)])]
   }
   if (left.length || joined.length) {
-    await recordAudit({ actorId: actor?.id ?? null, action: 'student.classes_followed', entityType: 'student', entityId: profileId, after: { from, to, classesLeft: left, classesJoined: joined }, ip: actor?.ip ?? null }, tx)
+    await recordAudit({ actorId: actor?.id ?? null, action: 'student.classes_followed', entityType: 'student', entityId: profileId, after: { from, to, classesLeft: left, classesJoined: joined, ...(scoresMoved.length && { scoresMoved }) }, ip: actor?.ip ?? null }, tx)
   }
 }
 

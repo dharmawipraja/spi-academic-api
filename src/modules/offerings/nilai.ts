@@ -2,6 +2,7 @@ import { z } from '@hono/zod-openapi'
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
@@ -133,12 +134,14 @@ export async function getNilaiSheet(offeringId: string, viewer: SessionUser): Pr
 export async function saveNilaiSheet(offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<NilaiSheet> {
   return db.transaction(async (tx) => {
     await lockRounds(tx)
+    // Tutup semester holds this exclusive: a save lands before the close or reads the closed term
+    await classRowsShared(tx)
     return (await applyNilaiSheet(tx, offeringId, input, viewer, actor)).sheet
   })
 }
 
 /**
- * One Simpan nilai inside the caller's transaction, which already holds lockRounds. Locks the class row, then its rows;
+ * One Simpan nilai inside the caller's transaction, which already holds lockRounds and classRowsShared. Locks the class row, then its rows;
  * every refusal comes before any write. Returns the sheet and how many rows changed. A value equal to the stored one is no change: no write, no audit, no Lulus check.
  */
 export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<{ sheet: NilaiSheet; changed: number }> {
@@ -255,6 +258,7 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
   try {
     await db.transaction(async (tx) => {
       await lockRounds(tx)
+      await classRowsShared(tx)
       try {
         changed = (await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores })) }, viewer, actor)).changed
       } catch (err) {

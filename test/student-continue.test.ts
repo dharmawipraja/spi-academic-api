@@ -142,11 +142,14 @@ test('upgrade leaves the D1 kelas and its classes from the active term on', asyn
   const res = await lanjut(s.profileId, { cohortId: kelasD2.id })
   expect(res.status).toBe(201)
   const d2 = await res.json()
-  // Held rows: those the old program left stay, marked moved
+  // Held rows: the active term's, the kelas's and the one added by hand, stay on their sheets marked status (controller
+  // ruling 2026-11-29: they still count for the D2 entry's Luluskan); the term that is over is history
   const classes = (profileId: string) => db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments)
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(and(eq(enrollments.studentProfileId, profileId), heldRow))
   expect(await openKelas(s.profileId)).toHaveLength(0)
-  expect(await classes(s.profileId)).toEqual([{ termId: past.id, cohortId: kelasA.id }])
+  const held = await classes(s.profileId)
+  expect(held).toHaveLength(3)
+  expect(held).toEqual(expect.arrayContaining([{ termId: past.id, cohortId: kelasA.id }, { termId: term.id, cohortId: kelasA.id }, { termId: term.id, cohortId: kelasB.id }]))
   expect(await classes(d2.id)).toEqual([{ termId: term.id, cohortId: kelasD2.id }])
   expect(d2.cohort.id).toBe(kelasD2.id)
 })
@@ -308,7 +311,8 @@ test('cancel after an upgrade from In house restores D1', async () => {
   const classes = await classesOf(s.profileId)
   expect(classes).toHaveLength(1)
   const d2 = await (await lanjut(s.profileId)).json()
-  expect(await classesOf(s.profileId)).toHaveLength(0)
+  // The class stays on its sheet, marked status (controller ruling 2026-11-29)
+  expect(await classesOf(s.profileId)).toEqual(classes)
   const res = await cancel(d2.id)
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ id: s.profileId, status: 'in_house', statusSince: '2025-08-01', cohort: { id: kelasA.id } })
@@ -317,8 +321,11 @@ test('cancel after an upgrade from In house restores D1', async () => {
   expect(await periods(s.profileId)).toEqual([['in_house', '2025-08-01', null]])
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
   expect([log.entityId, log.before, log.after]).toEqual([s.profileId, { profileId: d2.id, level: 'd2' }, { status: 'in_house', statusSince: '2025-08-01', classesJoined: 1 }])
+  // The Naik program step marks the class left (student.classes_followed); Lanjut program itself moves nothing more
   const [up] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
-  expect(up.after).toMatchObject({ classesLeft: 1 })
+  expect(up.after).not.toHaveProperty('classesLeft')
+  const followed = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.classes_followed'), eq(auditLogs.entityId, s.profileId)))
+  expect(followed.map((l) => l.after)).toContainEqual(expect.objectContaining({ from: 'in_house', to: 'naik_program', classesLeft: expect.arrayContaining([expect.any(String)]) }))
 })
 
 test('cancel after an upgrade from Cuti restores the reason', async () => {

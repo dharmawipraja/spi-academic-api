@@ -6,7 +6,8 @@ import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
-import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
@@ -184,6 +185,56 @@ test(`Tutup semester at the same moment as a kelas move freezes the roster or le
     const byKelas = (id: string) => rows.filter((r) => r.cohortId === id).map((r) => r.left)
     const outcome = [byKelas(a.id), byKelas(b.id)]
     expect([[[null], []], [['moved'], [null]]], `round ${i}: ${JSON.stringify(outcome)}`).toContainEqual(outcome)
+    await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+  }
+}, TIMEOUT)
+
+// Tutup semester takes the class-rows lock exclusive and Simpan nilai takes it shared (after the rounds lock), so a dosen's
+// save lands before the close or reads the closed term and is refused; never a dosen write after closed_at
+async function dosenClass(i: number, term: { id: string }) {
+  const kelas = await makeCohort({ intakeYear: 2026, label: `T${i}` })
+  const s = await makeStudent({ cohortId: kelas.id, nim: `26FBS8${String(i).padStart(3, '0')}` })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse(`TS${i}`)).id, semester: 1 }).returning({ id: classOfferings.id })
+  const [e] = await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id }).returning({ id: enrollments.id })
+  const d = await makeDosen({ name: `Dosen T${i}` })
+  await db.insert(offeringLecturers).values({ offeringId: o.id, userId: d.id })
+  const dosen = await loginAs(app, d)
+  const save = () => call(app, 'PUT', `/api/class-offerings/${o.id}/nilai`, { cookie: dosen, json: { rows: [{ enrollmentId: e.id, scores: { ujian: 70 } }] } })
+  return { enrollmentId: e.id, save }
+}
+
+test('Simpan nilai waits while Tutup semester holds the class rows, then reads the closed term', async () => {
+  const term = await makeTerm({ academicYear: 2040, kind: 'ganjil', isActive: true })
+  const { enrollmentId, save } = await dosenClass(99, term)
+  let pending: Promise<Response> | undefined
+  let settled = false
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(7101947)`)
+    pending = save().finally(() => { settled = true })
+    await new Promise((done) => setTimeout(done, 300))
+    expect(settled).toBe(false)
+    await tx.execute(sql`update terms set closed_at = now() where id = ${term.id}`)
+  })
+  const res = await pending!
+  expect([res.status, (await res.json()).error?.code]).toEqual([409, 'NILAI_DITUTUP'])
+  expect((await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0].ujian).toBeNull()
+  await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+})
+
+test(`Tutup semester and a dosen's Simpan nilai at once: the save lands first or is refused NILAI_DITUTUP (x${N})`, async () => {
+  const staff = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const term = await makeTerm({ academicYear: 2050 + i, kind: 'ganjil', isActive: true })
+    const { enrollmentId, save } = await dosenClass(i, term)
+    const close = () => call(app, 'POST', `/api/terms/${term.id}/close`, { cookie: staff })
+    const [closed, saved] = await Promise.all(i % 2 ? [after(i, close), save()] : [close(), after(i, save)])
+    const answers = `${await closed.clone().text()} ${await saved.clone().text()}`
+    expect(closed.status, answers).toBe(200)
+    const [t] = await db.select({ closedAt: terms.closedAt }).from(terms).where(eq(terms.id, term.id))
+    const [e] = await db.select({ ujian: enrollments.scoreUjian, scoredAt: enrollments.scoredAt }).from(enrollments).where(eq(enrollments.id, enrollmentId))
+    // Both stamps are JS milliseconds, so a save just before the close may share its millisecond; the test above holds the lock itself
+    if (saved.status === 200) expect(e.scoredAt!.getTime(), answers).toBeLessThanOrEqual(t.closedAt!.getTime())
+    else expect([saved.status, (await saved.json()).error.code, e.ujian], answers).toEqual([409, 'NILAI_DITUTUP', null])
     await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
   }
 }, TIMEOUT)
