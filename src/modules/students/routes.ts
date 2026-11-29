@@ -261,7 +261,7 @@ const continueRoute = createRoute({
     },
   },
   responses: {
-    201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan mata kuliahnya mulai semester yang berjalan); yang sudah Lulus tidak berubah.' },
+    201: { content: json(StudentSummary), description: 'Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas; mata kuliahnya semester ini tetap di daftar nilai, ditandai keluar); yang sudah Lulus tidak berubah.' },
     400: errors('Program baru tidak lebih tinggi atau jurusannya lain (PROGRAM_ORDER), program itu sudah ada (SAME_PROGRAM), atau kelas tidak sesuai jurusan, tahun masuk dan gelombang masuk'),
     ...authErrors,
     404: errors('Mahasiswa atau kelas tidak ditemukan'),

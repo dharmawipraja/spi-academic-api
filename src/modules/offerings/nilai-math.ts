@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
-import type { SQL } from 'drizzle-orm'
+import type { SQL, SQLWrapper } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
 
@@ -37,6 +38,20 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
   where (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}
   order by chain.root, ${enrollments.courseId}, ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
+
+/**
+ * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took, in a semester
+ * already started, whose latest counted final is missing (null) or 0, by course code
+ */
+export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code: string; name: string; final: number | null }[]> {
+  const rows = await tx.execute<{ code: string; name: string; final: string | null }>(sql`
+    select code, name, final from (${latestCourseNilai(sql`select ${profileId}::uuid`)}) x where final is null or final <= 0 order by code`)
+  return [...rows].map((r) => ({ code: r.code, name: r.name, final: r.final === null ? null : Number(r.final) }))
+}
+
+/** The same check per row of an outer query whose entry id is `profileId`: any mata kuliah counted for Luluskan with its final missing (null) or 0 */
+export const courseFinalMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final is null)`
+export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final <= 0)`
 
 // For tests and later callers: the final nilai and pass flag of one enrollment
 export async function finalOf(enrollmentId: string): Promise<{ final: string | null; passed: boolean | null }> {

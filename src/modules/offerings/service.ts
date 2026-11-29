@@ -18,7 +18,7 @@ import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { magang } from '../magang/schema.ts'
-import { cohortMemberships, currentPeriods, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
+import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
 import { currentPeriod } from '../students/periods.ts'
 import { notInHouseMessage } from '../students/service.ts'
 import type { StudentStatus } from '../students/schema.ts'
@@ -482,7 +482,7 @@ const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa s
 export async function enrollStudent(offeringId: string, studentProfileId: string, actor: Actor): Promise<ClassOfferingDetail> {
   try {
     return await db.transaction(async (tx) => {
-      const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
+      const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
       if (!offering) throw offeringNotFound()
       await assertTermOpen(tx, offering.termId)
       if (offering.cancelledAt) throw cancelled()
@@ -492,16 +492,21 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       const { status } = await currentPeriod(tx, studentProfileId)
       if (!STUDYING_STATUSES.includes(status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', notInHouseMessage(status))
       const rows = await tx
-        .select({ id: enrollments.id, offeringId: enrollments.offeringId, leftReason: enrollments.leftReason })
+        .select({ id: enrollments.id, offeringId: enrollments.offeringId, leftReason: enrollments.leftReason, source: enrollments.source })
         .from(enrollments)
         .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(enrollments.termId, offering.termId), eq(enrollments.courseId, offering.courseId)))))
       const own = rows.find((r) => r.offeringId === offeringId)
       if (own?.leftReason === null || own?.leftReason === 'status') throw alreadyEnrolled()
       if (rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+      // A retake (manual) is a hand add into a class of a kelas the student is not in, as invariants.ts reads it; one into
+      // their own kelas's class is a kelas row and leaves with a later kelas move. Read under the student lock a kelas move takes.
+      const [member] = await tx.select({ id: cohortMemberships.id }).from(cohortMemberships)
+        .where(and(eq(cohortMemberships.studentProfileId, studentProfileId), eq(cohortMemberships.cohortId, offering.cohortId), isNull(cohortMemberships.endedAt)))
+      const source = member && own?.source !== 'manual' ? 'kelas' : 'manual'
       // Taken out earlier (by hand, a kelas move or a cancel): the same row comes back, so its history stays in one place
       const [created] = own
-        ? await tx.update(enrollments).set({ leftAt: null, leftReason: null, source: 'manual' }).where(eq(enrollments.id, own.id)).returning({ id: enrollments.id })
-        : await tx.insert(enrollments).values({ studentProfileId, offeringId, source: 'manual' }).returning({ id: enrollments.id })
+        ? await tx.update(enrollments).set({ leftAt: null, leftReason: null, source }).where(eq(enrollments.id, own.id)).returning({ id: enrollments.id })
+        : await tx.insert(enrollments).values({ studentProfileId, offeringId, source }).returning({ id: enrollments.id })
       await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: created.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
       return (await loadDetail(tx, offeringId))!
     })
@@ -676,17 +681,24 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     if (gone.length) await tx.delete(offeringLecturers).where(and(eq(offeringLecturers.offeringId, id), inArray(offeringLecturers.userId, gone.map((u) => u.id))))
     const elsewhere = tx.select({ one: sql`1` }).from(sql`${enrollments} as other`)
       .where(sql`other.student_profile_id = ${enrollments.studentProfileId} and other.term_id = ${locked.termId} and other.course_id = ${locked.courseId} and other.offering_id <> ${id} and (other.left_reason is null or other.left_reason = 'status')`)
-    // What happened to a student while it was cancelled holds as if it had run: one who changed kelas is off the list (moved),
-    // unless added by hand (a retake), and one who left In house stays on it, marked (status), as students/classes.ts does
-    const inKelas = sql`exists (select 1 from ${cohortMemberships} m where m.student_profile_id = ${enrollments.studentProfileId} and m.cohort_id = ${locked.cohortId} and m.ended_at is null)`
-    const studying = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) = 'in_house'`
-    const reason = sql`case when ${enrollments.source} <> 'manual' and not ${inKelas} then 'moved'::enrollment_left when not ${studying} then 'status'::enrollment_left end`
     // A retake added by hand whose entry, or a later one in its chain, is Lulus stays cancelled: Luluskan checked that entry
     // without it, and it would come back counted with no nilai that can still be written (NILAI_TERKUNCI). A row from the
     // kelas comes back moved (Lulus ended the membership), so Urungkan lulus rejoins it. Luluskan key-shares this class row
     // first, so the Lulus read here is the one it committed.
     const cancelledOf = await tx.select({ studentProfileId: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled')))
     const lulus = [...(await lockedByLulus(tx, [...new Set(cancelledOf.map((r) => r.studentProfileId))]))]
+    // Otherwise what happened while it was cancelled holds as if it had run (students/classes.ts): one who left the kelas while
+    // In house is off the list (moved), unless a retake; one who left In house first is on it, marked (status), also through a
+    // later kelas move or Lanjut program, and counted for Luluskan. Left In house: the first period after the last In house one.
+    const inKelas = sql`exists (select 1 from ${cohortMemberships} m where m.student_profile_id = ${enrollments.studentProfileId} and m.cohort_id = ${locked.cohortId} and m.ended_at is null)`
+    const studying = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) = 'in_house'`
+    const leftInHouseAt = sql`(select min(sp.created_at) from ${statusPeriods} sp where sp.student_profile_id = ${enrollments.studentProfileId}
+      and sp.seq > coalesce((select max(i.seq) from ${statusPeriods} i where i.student_profile_id = ${enrollments.studentProfileId} and i.status = 'in_house'), 0))`
+    const leftKelasAway = sql`exists (select 1 from ${cohortMemberships} m where m.student_profile_id = ${enrollments.studentProfileId} and m.cohort_id = ${locked.cohortId} and m.ended_at >= ${leftInHouseAt})`
+    const ofLulus = lulus.length ? inArray(enrollments.studentProfileId, lulus) : sql`false`
+    const reason = sql`case when ${ofLulus} then 'moved'::enrollment_left
+      when ${enrollments.source} <> 'manual' and not ${inKelas} and (${studying} or not ${leftKelasAway}) then 'moved'::enrollment_left
+      when not ${studying} then 'status'::enrollment_left end`
     const back = await tx.update(enrollments)
       .set({ leftAt: sql`case when ${reason} is null then null else ${enrollments.leftAt} end`, leftReason: reason })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere), lulus.length ? or(ne(enrollments.source, 'manual'), notInArray(enrollments.studentProfileId, lulus)) : undefined)).returning({ id: enrollments.id })

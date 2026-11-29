@@ -4323,6 +4323,31 @@
           "missingClasses": {
             "type": "integer"
           },
+          "courseGaps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "final": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "name",
+                "final"
+              ]
+            }
+          },
           "leftCohort": {
             "type": [
               "object",
@@ -17393,7 +17418,7 @@
         },
         "responses": {
           "201": {
-            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas dan mata kuliahnya mulai semester yang berjalan); yang sudah Lulus tidak berubah.",
+            "description": "Data baru mahasiswa untuk program berikutnya: NIM yang sama, In house sejak hari ini. Data program sebelumnya yang In house atau Cuti ditutup sebagai Naik program (keluar dari kelas; mata kuliahnya semester ini tetap di daftar nilai, ditandai keluar); yang sudah Lulus tidak berubah.",
             "content": {
               "application/json": {
                 "schema": {

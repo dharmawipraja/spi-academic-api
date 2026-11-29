@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type ExcelJS from 'exceljs'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
@@ -320,7 +321,7 @@ async function twoKelas() {
     .where(and(eq(classOfferings.cohortId, kelas), eq(enrollments.studentProfileId, profileId))))[0].e
   const moveTo = async (kelas: string) => expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: kelas } })).status).toBe(200)
   const score = (kelas: string, v: number) => rowIn(kelas).then((e) => db.update(enrollments).set({ scoreKehadiran: String(v), scoredAt: new Date() }).where(eq(enrollments.id, e.id)))
-  return { a, b, term, rowIn, moveTo, score, profileId: s.profileId }
+  return { a, b, term, cookie, rowIn, moveTo, score, profileId: s.profileId }
 }
 
 test('move copies scores to the new kelas class', async () => {
@@ -378,6 +379,92 @@ test('no copy into a closed term', async () => {
   await moveTo(b.id)
   expect((await rowIn(a.id)).leftReason).toBeNull()
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, profileId))).toHaveLength(1)
+})
+
+const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
+const takeOut = async (cookie: string, e: { id: string; offeringId: string }) =>
+  expect((await call(app, 'DELETE', `/api/class-offerings/${e.offeringId}/enrollments/${e.id}`, { cookie })).status).toBe(204)
+const addByHand = async (cookie: string, offeringId: string, studentProfileId: string) =>
+  expect((await call(app, 'POST', `/api/class-offerings/${offeringId}/enrollments`, { cookie, json: { studentProfileId } })).status).toBe(201)
+
+// Put back by hand into a class of their own kelas: a kelas row, not a retake, so it leaves with a later kelas move
+test('own kelas class put back by hand, then Cuti and a kelas move: back In house it leaves with the move, scores follow', async () => {
+  const { a, b, cookie, rowIn, moveTo, score, profileId } = await twoKelas()
+  await takeOut(cookie, await rowIn(a.id))
+  await addByHand(cookie, (await rowIn(a.id)).offeringId, profileId)
+  await score(a.id, 50)
+  await setStatus(profileId, 'cuti')
+  await moveTo(b.id)
+  await setStatus(profileId, 'in_house')
+  const [from, to] = [await rowIn(a.id), await rowIn(b.id)]
+  expect([from.leftReason, to.leftReason, to.scoreKehadiran]).toEqual(['moved', null, '50.00'])
+  expect(await broken()).toEqual([])
+})
+
+test('a retake by hand in another kelas\'s class comes back after Cuti', async () => {
+  const { a, b, cookie, rowIn, profileId } = await twoKelas()
+  const own = await rowIn(a.id)
+  await takeOut(cookie, own)
+  const [other] = await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  await addByHand(cookie, other.id, profileId)
+  await setStatus(profileId, 'cuti')
+  await setStatus(profileId, 'in_house')
+  expect([(await rowIn(b.id)).leftReason, (await rowIn(b.id)).source, (await rowIn(a.id)).leftReason]).toEqual([null, 'manual', 'removed'])
+  expect(await broken()).toEqual([])
+})
+
+// To a kelas with no class of the course this term, so nothing else holds it and Pulihkan brings the row back
+test('Pulihkan after a kelas move takes an own-kelas row put back by hand off the list', async () => {
+  const { a, cookie, rowIn, moveTo, profileId } = await twoKelas()
+  const c = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'C', currentSemester: 1 })
+  const own = await rowIn(a.id)
+  await takeOut(cookie, own)
+  await addByHand(cookie, own.offeringId, profileId)
+  expect((await call(app, 'POST', `/api/class-offerings/${own.offeringId}/cancel`, { cookie })).status).toBe(200)
+  await moveTo(c.id)
+  expect((await call(app, 'POST', `/api/class-offerings/${own.offeringId}/restore`, { cookie })).status).toBe(200)
+  expect((await rowIn(a.id)).leftReason).toBe('moved')
+  expect(await broken()).toEqual([])
+})
+
+// Pulihkan reads the order: a kelas move made while In house took the row off, so Cuti after it doesn't put it back on
+test('Pulihkan: moved kelas while In house, then Cuti, the row stays off the list', async () => {
+  const { a, cookie, rowIn, moveTo, profileId } = await twoKelas()
+  const c = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'C', currentSemester: 1 })
+  const own = await rowIn(a.id)
+  expect((await call(app, 'POST', `/api/class-offerings/${own.offeringId}/cancel`, { cookie })).status).toBe(200)
+  await moveTo(c.id)
+  await setStatus(profileId, 'cuti')
+  expect((await call(app, 'POST', `/api/class-offerings/${own.offeringId}/restore`, { cookie })).status).toBe(200)
+  expect((await rowIn(a.id)).leftReason).toBe('moved')
+  expect(await broken()).toEqual([])
+})
+
+test('Pulihkan: Cuti, then a kelas move, the row is back on the list, marked', async () => {
+  const { a, cookie, rowIn, moveTo, profileId } = await twoKelas()
+  const c = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'C', currentSemester: 1 })
+  const own = await rowIn(a.id)
+  expect((await call(app, 'POST', `/api/class-offerings/${own.offeringId}/cancel`, { cookie })).status).toBe(200)
+  await setStatus(profileId, 'cuti')
+  await moveTo(c.id)
+  expect((await call(app, 'POST', `/api/class-offerings/${own.offeringId}/restore`, { cookie })).status).toBe(200)
+  expect((await rowIn(a.id)).leftReason).toBe('status')
+  expect(await broken()).toEqual([])
+})
+
+test('the source migration makes a hand add into the own kelas a kelas row and keeps a retake manual', async () => {
+  const fix = readFileSync('drizzle/0017_enrollment_source_kelas.sql', 'utf8')
+  const { a, b, cookie, rowIn, profileId } = await twoKelas()
+  const own = await rowIn(a.id)
+  await takeOut(cookie, own)
+  await addByHand(cookie, own.offeringId, profileId)
+  await takeOut(cookie, own)
+  const [other] = await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  await addByHand(cookie, other.id, profileId)
+  // As the release before stamped every hand add
+  await db.update(enrollments).set({ source: 'manual' }).where(eq(enrollments.studentProfileId, profileId))
+  await ownerDb.execute(sql.raw(fix))
+  expect([(await rowIn(a.id)).source, (await rowIn(b.id)).source]).toEqual(['kelas', 'manual'])
 })
 
 // ---- Nilai Excel template and import (Task 7) ----

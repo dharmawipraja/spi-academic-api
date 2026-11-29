@@ -11,7 +11,7 @@ import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { luluskan, undoLaporan, uploadLaporan } from '../src/modules/magang/laporan.ts'
-import { courseGaps } from '../src/modules/offerings/nilai.ts'
+import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { enrollments } from '../src/modules/offerings/schema.ts'
 import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
@@ -987,6 +987,21 @@ test('Lanjut program in the open semester keeps the D1 class on its sheet and it
   const sheet = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}/nilai`, { cookie: await cookieFor(app) })).json()
   expect(sheet.rows).toMatchObject([{ enrollmentId: row.enrollmentId, left: true }])
   expect(await skippedBy([d2])).toEqual({ changedIds: [], skipped: [[d2, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.']] })
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+// Pulihkan holds what happened while the class was cancelled as if it had run: Lanjut left it by status, kept and counted
+test('a class cancelled, then Lanjut program, then Pulihkan: the D1 row comes back on its sheet and its 0 blocks D2 Lulus', async () => {
+  fakeKasir.configured = false
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, code: 'FBS-26A' })
+  const d1 = await returned({ nim: '24FBS1001', cohortId: kelas.id })
+  const row = await tookCourse(d1.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: 0, cohortId: kelas.id })
+  expect((await post(`/api/class-offerings/${row.offeringId}/cancel`, undefined)).status).toBe(200)
+  const d2 = await upgraded(d1)
+  expect((await post(`/api/class-offerings/${row.offeringId}/restore`, undefined)).status).toBe(200)
+  expect((await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, row.enrollmentId)))[0].leftReason).toBe('status')
+  expect((await skippedBy([d2])).skipped).toEqual([[d2, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.']])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 

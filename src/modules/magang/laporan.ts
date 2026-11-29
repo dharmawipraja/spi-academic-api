@@ -28,7 +28,7 @@ import { STUDENT_STATUS_LABELS, cohortMemberships, statusPeriods, studentProfile
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../students/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { courseGaps } from '../offerings/nilai.ts'
+import { courseGaps } from '../offerings/nilai-math.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { magang, magangPlaces } from './schema.ts'
 import { passed } from './nilai.ts'

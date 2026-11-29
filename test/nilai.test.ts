@@ -6,7 +6,8 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { magang } from '../src/modules/magang/schema.ts'
-import { call, cookieFor, createUser, graduateWithNilai, loginAs, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { enrollments } from '../src/modules/offerings/schema.ts'
+import { call, cookieFor, createUser, graduateWithNilai, loginAs, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, readXlsx, sheetFile, tookCourse, upload } from './helpers.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -142,6 +143,27 @@ test('the Nilai filter finds students back from magang with a nilai missing, one
   expect(await ids('nilai=belum')).toContain(back.profileId)
   expect((await save(back.profileId, { magangScore: 70 })).status).toBe(200)
   expect(await ids('nilai=lulus')).toEqual(expect.arrayContaining([back.profileId, passed.profileId]))
+})
+
+// Luluskan also needs every mata kuliah passed (2026-11-29): the Nilai filter, the dashboard's siap diluluskan count with
+// it, and the student's own answers read the same check
+test('the Nilai filter and the student\'s courseGaps count a mata kuliah final that is 0 or missing', async () => {
+  const s = await withLaporan('24FBS1001')
+  expect((await save(s.profileId, { magangScore: 80, examinerId: (await makeDosen()).id, tugasAkhirScore: 80 })).status).toBe(200)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const row = await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: 0 })
+  const cookie = await cookieFor(app)
+  const ids = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()).items.map((i: { id: string }) => i.id)
+  const gaps = async () => (await (await call(app, 'GET', `/api/students/${s.profileId}`, { cookie })).json()).courseGaps
+  const setScore = (v: string | null) => db.update(enrollments).set({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v }).where(eq(enrollments.id, row.enrollmentId))
+  expect(await ids('nilai=gagal')).toEqual([s.profileId])
+  expect(await gaps()).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: 0 }])
+  await setScore(null)
+  expect(await ids('nilai=belum')).toEqual([s.profileId])
+  expect(await gaps()).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: null }])
+  await setScore('80')
+  expect(await ids('nilai=lulus')).toEqual([s.profileId])
+  expect(await gaps()).toEqual([])
 })
 
 const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji', 'Nilai tugas akhir']

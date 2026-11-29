@@ -20,7 +20,7 @@ export const Term = z
   .object({
     id: z.string(), academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), name: z.string(), isActive: z.boolean(),
     startsOn: z.string().nullable(), endsOn: z.string().nullable(),
-    // Closed: a later semester has been activated, so this one's classes and rosters are history and can't change
+    // Closed by Tutup semester (or by Mulai of a later one it skipped): its classes and rosters are history and can't change
     closed: z.boolean(),
   })
   .openapi('Term')

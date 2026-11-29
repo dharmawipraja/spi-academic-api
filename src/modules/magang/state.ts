@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi'
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import { courseFinalFailedSql, courseFinalMissingSql } from '../offerings/nilai-math.ts'
 import { currentPeriods } from '../students/schema.ts'
 import { latestMagang } from './schema.ts'
 
@@ -12,16 +13,18 @@ export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan', 'menunggu_l
 export const MagangState = z.enum(MAGANG_STATES).openapi('MagangState')
 export type MagangState = z.infer<typeof MagangState>
 
-// Where an In house student back from magang stands with the nilai (the owner, 2026-11-28): one that can be given is
-// still missing (belum: the nilai magang, or the nilai tugas akhir once the laporan is in), one is 0 (the pass mark is above 0)
-// (gagal: Luluskan skips them, a failed nilai magang means Mulai magang again), or every one given so far passed
-// (lulus: both, once the laporan is in). The Nilai filter and its facet read it; null for anyone else. A failed one counts first.
+// Where an In house student back from magang stands with the nilai Luluskan reads (the owner, 2026-11-28; mata kuliah
+// 2026-11-29): one that can be given is still missing (belum: the nilai magang, the nilai tugas akhir once the laporan is
+// in, or a mata kuliah's final), one is 0 (the pass mark is above 0) (gagal: Luluskan skips them, a failed nilai magang
+// means Mulai magang again), or every one given so far passed (lulus: all of them, once the laporan is in). The Nilai
+// filter, its facet and the dashboard's siap diluluskan count read it; null for anyone else. A failed one counts first.
 export const NILAI_STATES = ['belum', 'gagal', 'lulus'] as const
 export const NilaiState = z.enum(NILAI_STATES).openapi('NilaiState')
 export type NilaiState = z.infer<typeof NilaiState>
 export const nilaiStateSql: SQL<string | null> = sql<string | null>`case when ${currentPeriods.status} = 'in_house' and ${latestMagang.endedAs} = 'kembali' then
-  (select case when m.magang_score <= 0 or m.tugas_akhir_score <= 0 then 'gagal'
-    when m.magang_score is null or (m.laporan_drive_id is not null and m.tugas_akhir_score is null) then 'belum' else 'lulus' end from magang m where m.id = ${latestMagang.magangId}) end`
+  (select case when m.magang_score <= 0 or m.tugas_akhir_score <= 0 or ${courseFinalFailedSql(currentPeriods.studentProfileId)} then 'gagal'
+    when m.magang_score is null or (m.laporan_drive_id is not null and m.tugas_akhir_score is null) or ${courseFinalMissingSql(currentPeriods.studentProfileId)} then 'belum'
+    else 'lulus' end from magang m where m.id = ${latestMagang.magangId}) end`
 
 // The last magang step Urungkan can undo: Urungkan mulai magang, pindah, kembali or berhenti
 export const MagangUndoStep = z.enum(['mulai', 'pindah', 'kembali', 'berhenti']).openapi('MagangUndoStep')

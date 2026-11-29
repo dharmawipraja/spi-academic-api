@@ -88,16 +88,6 @@ export async function lockedByLulus(tx: DbOrTx, profileIds: string[]): Promise<S
   return new Set([...rows].map((r) => r.root))
 }
 
-/**
- * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took, in a semester
- * already started, whose latest counted final is missing (null) or 0, by course code
- */
-export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code: string; name: string; final: number | null }[]> {
-  const rows = await tx.execute<{ code: string; name: string; final: string | null }>(sql`
-    select code, name, final from (${latestCourseNilai(sql`select ${profileId}::uuid`)}) x where final is null or final <= 0 order by code`)
-  return [...rows].map((r) => ({ code: r.code, name: r.name, final: num(r.final) }))
-}
-
 async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Promise<NilaiSheet> {
   const [o] = await tx.select({ cancelledAt: classOfferings.cancelledAt, termActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt, weights: perComponent(weight) })
     .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
