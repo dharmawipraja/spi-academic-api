@@ -39,7 +39,7 @@ export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<
   const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n from ${cohortMemberships} m
     join ${studentProfiles} sp on sp.id = m.student_profile_id
     join ${currentPeriods} cp on cp.student_profile_id = sp.id and cp.status = 'in_house'
-    join ${terms} t on t.is_active
+    join ${terms} t on t.is_active and t.closed_at is null
     join (select distinct o.cohort_id, o.term_id, o.semester from ${classOfferings} o) k on k.cohort_id = m.cohort_id and k.term_id = t.id
     join ${curriculumPackages} p on p.jurusan_id = sp.jurusan_id and p.level = sp.level and p.semester = k.semester
     join ${curriculumPackageCourses} pc on pc.package_id = p.id

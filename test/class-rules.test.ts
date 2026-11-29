@@ -2,6 +2,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
@@ -15,10 +16,10 @@ async function setup() {
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   const mk = await makeCourse('MK101', 3)
-  await makePackage({ semester: 1, courseIds: [mk.id] })
+  const pkg = await makePackage({ semester: 1, courseIds: [mk.id] })
   const cookie = await cookieFor(app)
   const gen = () => call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
-  return { term, kelas, mk, cookie, gen }
+  return { term, kelas, mk, cookie, gen, pkg }
 }
 const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 
@@ -355,7 +356,7 @@ test('Pulihkan drops a dosen switched off while the class was cancelled, and say
 })
 
 test('closed active term is frozen for status changes', async () => {
-  const { term, kelas, cookie, gen } = await setup()
+  const { term, kelas, cookie, gen, pkg } = await setup()
   const later = await makeTerm({ academicYear: 2026, kind: 'genap' })
   const other = await makeCohort({ intakeYear: 2026, label: 'B' })
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
@@ -364,7 +365,13 @@ test('closed active term is frozen for status changes', async () => {
   const [o] = await db.select().from(classOfferings)
   const ahead = await db.insert(classOfferings).values([kelas.id, other.id].map((cohortId) => ({ termId: later.id, cohortId, courseId: o.courseId, semester: 1 }))).returning()
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: ahead.find((a) => a.cohortId === kelas.id)!.id, source: 'kelas' })
+  // A course the kelas has no class for yet: staff are told to run Buat kelas kuliah again, until the term is closed
+  const extra = await makeCourse('MK102', 2)
+  await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: extra.id })
+  const missing = async () => (await (await call(app, 'GET', `/api/students/${s.profileId}`, { cookie })).json()).missingClasses
+  expect(await missing()).toBe(1)
   expect((await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })).status).toBe(200)
+  expect(await missing()).toBe(0)
   const rows = async () => (await db.select({ termId: enrollments.termId, left: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))).sort((x, y) => (x.termId === term.id ? -1 : y.termId === term.id ? 1 : 0))
   await setStatus(s.profileId, 'cuti', 'Sakit')
   // Active term's row untouched; the later term's row is deleted as before

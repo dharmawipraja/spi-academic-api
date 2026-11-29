@@ -4,8 +4,9 @@ import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
-import { classOfferings } from '../src/modules/offerings/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
@@ -160,8 +161,7 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
 }, TIMEOUT)
 
 // Tutup semester takes the same locks as Aktifkan; a kelas move either lands before it or finds the term frozen
-test('Tutup semester at the same moment as a kelas move leaves every class rule holding', { timeout: 120_000 }, async () => {
-  const N = Number(process.env.RACE_N ?? 4)
+test(`Tutup semester at the same moment as a kelas move freezes the roster or lets the move land first (x${N})`, async () => {
   const cookie = await cookieFor(app)
   const other = await cookieFor(app)
   const mk = await makeCourse('MK101', 3)
@@ -178,10 +178,15 @@ test('Tutup semester at the same moment as a kelas move leaves every class rule 
       call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: other, json: { cohortId: b.id } }),
     ])
     expect([close.status, move.status], await move.clone().text()).toEqual([200, 200])
-    expect(await broken(), `round ${i}`).toEqual([])
+    // Close first: A's row still held, no row in B. Move first: A's row marked moved, B's held. Nothing in between
+    const rows = await db.select({ cohortId: classOfferings.cohortId, left: enrollments.leftReason }).from(enrollments)
+      .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, s.profileId))
+    const byKelas = (id: string) => rows.filter((r) => r.cohortId === id).map((r) => r.left)
+    const outcome = [byKelas(a.id), byKelas(b.id)]
+    expect([[[null], []], [['moved'], [null]]], `round ${i}: ${JSON.stringify(outcome)}`).toContainEqual(outcome)
     await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
   }
-})
+}, TIMEOUT)
 
 // Buat kelas kuliah reads the active semester while another staff member activates a different one. The run must see
 // one of the two, never "no active semester" in between.

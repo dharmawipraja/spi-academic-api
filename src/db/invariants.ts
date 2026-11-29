@@ -132,6 +132,7 @@ export const RULES: Rule[] = [
     join magang m on m.student_profile_id = p.id and m.ended_as is null
     where cp.status = 'training' and not exists (
       select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'dosen' where u.id = m.supervisor_id and u.is_active)` },
+  // A closed (Tutup semester) term is frozen, so the rules below about the term under way leave its rows out
   // A row "in" a class: not left. A hand-added retake may sit in another kelas's class.
   { name: 'a class of the term under way, or a later one, held in a kelas the student is not in', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
@@ -154,7 +155,6 @@ export const RULES: Rule[] = [
     join current_periods cp on cp.student_profile_id = e.student_profile_id join student_profiles p on p.id = e.student_profile_id join students s on s.id = p.student_id
     where e.left_at is null and cp.status <> 'in_house' and t.closed_at is null
     and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)` },
-  // A closed (Tutup semester) term is frozen, so the three rules below leave its rows out
   // A new student, a kelas move and a return to In house all join the kelas's classes; taken out by hand still leaves a row
   { name: 'an In house kelas member with no row in any of the kelas\'s classes this term', needsActiveTerm: true, broken: sql`
     select s.nim from cohort_memberships m join current_periods cp on cp.student_profile_id = m.student_profile_id and cp.status = 'in_house'
