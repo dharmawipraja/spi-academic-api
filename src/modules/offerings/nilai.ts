@@ -211,7 +211,7 @@ export async function nilaiTemplate(offeringId: string, viewer: SessionUser): Pr
 
 /**
  * Impor nilai of one kelas kuliah: every row checked, then all go in as one Simpan nilai (one audit row) or none. An empty
- * cell leaves the score; a dry run does everything and rolls back.
+ * cell leaves the score, a row of empty cells is skipped; a dry run does everything and rolls back.
  */
 export async function importNilaiSheet(offeringId: string, rows: SheetRow[], viewer: SessionUser, actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const sheet = await getNilaiSheet(offeringId, viewer)
@@ -230,10 +230,10 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
     const scores = Object.fromEntries(weighted.filter((c) => got[c] !== undefined).map((c) => [c, got[c]])) as Partial<Record<Component, number>>
     if (seen.has(nim)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} muncul lebih dari sekali` })
     seen.add(nim)
-    if (!Object.keys(scores).length) extra.push({ row, column: weighted.length ? header(weighted[0]) : header('nim'), message: 'Baris ini tidak berisi nilai' })
     const on = byNim.get(nim)
     if (!on) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} tidak ada di kelas kuliah ini` })
-    else planned.push({ row, enrollmentId: on.enrollmentId, scores })
+    // Empty cells mean unchanged, so a row with no scores is skipped (a pre-filled template of a partly graded class)
+    else if (Object.keys(scores).length) planned.push({ row, enrollmentId: on.enrollmentId, scores })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], columns)
 

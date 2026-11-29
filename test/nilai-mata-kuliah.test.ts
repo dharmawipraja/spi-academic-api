@@ -432,7 +432,6 @@ test('one bad row writes nothing', async () => {
   const { o, staf, ea } = await twoStudents()
   const res = await importSheet(staf, o.id, [['26FBS2001', '', null, null, null, null, 60], ['26FBS2002', '', null, null, null, null, null], ['26FBS2001', '', null, null, null, null, 70]])
   expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [
-    { row: 3, column: 'Kehadiran (20%)', message: 'Baris ini tidak berisi nilai' },
     { row: 4, column: 'NIM', message: 'NIM 26FBS2001 muncul lebih dari sekali' },
   ]])
   expect([(await scoresOf(ea)).scoreUjian, await audits()]).toEqual([null, 0])
@@ -461,4 +460,17 @@ test('dosen refused after close, staff allowed', async () => {
   const d = await teacher(o.id)
   expect(await refusal(await importSheet(d.cookie, o.id, [['26FBS2001', '', null, null, null, null, 60]]))).toEqual([409, 'NILAI_DITUTUP', MSG_TUTUP])
   expect((await importSheet(staf, o.id, [['26FBS2001', '', null, null, null, null, 60]])).status).toBe(200)
+})
+
+test('template of a partly graded class uploads: empty rows are skipped, only the filled cell changes', async () => {
+  const { o, staf, ea, eb } = await twoStudents()
+  await db.update(enrollments).set({ scoreUjian: '70' }).where(eq(enrollments.id, ea))
+  const sheet = await readXlsx(await call(app, 'GET', TEMPLATE(o.id), { cookie: staf }))
+  sheet[1][2] = '85' // Kehadiran of Ayu
+  const res = await importSheet(staf, o.id, sheet.slice(1))
+  expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
+  const a = await scoresOf(ea)
+  expect([a.scoreKehadiran, a.scoreUjian, (await scoresOf(eb)).scoreUjian]).toEqual(['85.00', '70.00', null])
+  const none = await importSheet(staf, o.id, [['26FBS2002', '', null, null, null, null, null]], true)
+  expect([none.status, await none.json()]).toEqual([200, { imported: 0 }])
 })
