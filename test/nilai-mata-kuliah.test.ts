@@ -648,12 +648,14 @@ test('student course nilai groups by semester and marks the retake that counts',
   const res = await call(app, 'GET', `/api/students/${s.profileId}/course-nilai`, { cookie: staf })
   expect(res.status).toBe(200)
   const { terms: t } = await res.json()
-  expect(t.map((x: { termId: string; semester: number }) => [x.termId, x.semester])).toEqual([[past.id, 1], [term.id, 1], [future.id, 2]])
+  // A semester that hasn't started takes no nilai and counts for nothing, so it is left out (its classes show on the
+  // student's Kelas kuliah list instead)
+  expect(t.map((x: { termId: string; semester: number }) => [x.termId, x.semester])).toEqual([[past.id, 1], [term.id, 1]])
   expect(t.map((x: { courses: unknown[] }) => x.courses)).toEqual([
     [{ enrollmentId: e1, code: 'MK201', name: expect.any(String), sks: expect.any(Number), final: 40, counts: false }],
     [{ enrollmentId: e2, code: 'MK201', name: expect.any(String), sks: expect.any(Number), final: 80, counts: true }],
-    [{ enrollmentId: e3, code: 'MK202', name: expect.any(String), sks: expect.any(Number), final: null, counts: false }],
   ])
+  expect(t.flatMap((x: { courses: { enrollmentId: string }[] }) => x.courses.map((c) => c.enrollmentId))).not.toContain(e3)
 })
 
 test('unknown profile id is 404', async () => {

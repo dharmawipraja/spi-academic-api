@@ -305,7 +305,7 @@ export const StudentCourseNilai = z.object({
 }).openapi('StudentCourseNilai')
 export type StudentCourseNilai = z.infer<typeof StudentCourseNilai>
 
-/** A student's nilai per semester, over every program entry of the person (earlier and later), oldest semester first */
+/** A student's nilai per started semester, over every program entry of the person (earlier and later), oldest semester first */
 export async function studentCourseNilai(profileId: string): Promise<StudentCourseNilai> {
   const [p] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
   if (!p) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
@@ -321,7 +321,8 @@ export async function studentCourseNilai(profileId: string): Promise<StudentCour
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
-    .where(and(eq(studentProfiles.studentId, p.studentId), heldRow))
+    // A semester that hasn't started takes no nilai and counts for nothing, so it isn't listed
+    .where(and(eq(studentProfiles.studentId, p.studentId), heldRow, termStartedSql))
     .orderBy(asc(sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int`), asc(courses.code))
   const out: StudentCourseNilai['terms'] = []
   for (const r of rows) {

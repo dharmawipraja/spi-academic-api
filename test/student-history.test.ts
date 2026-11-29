@@ -9,7 +9,7 @@ const app = createApp()
 const history = async (id: string) => call(app, 'GET', `/api/students/${id}/history`, { cookie: await cookieFor(app) })
 
 test('history lists every program, and classes only up to the entry viewed', async () => {
-  const t1 = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+  const t1 = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const t2 = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
   const kelasD1 = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
   const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027, label: 'A' })
@@ -27,7 +27,9 @@ test('history lists every program, and classes only up to the entry viewed', asy
   const onD2 = await (await history(d2.id)).json()
   expect(onD2.programs.map((p: { level: string }) => p.level)).toEqual(['d1', 'd2'])
   expect(onD2.classes.map((c: { level: string; course: { code: string } }) => [c.level, c.course.code])).toEqual([['d2', 'MK201'], ['d1', 'MK101']])
-  expect(onD2.classes[0].term).toEqual({ academicYear: 2027, kind: 'ganjil' })
+  // started: the page hides a term that hasn't started yet and puts the calendar on the newest one that has
+  expect(onD2.classes[0].term).toEqual({ academicYear: 2027, kind: 'ganjil', started: false })
+  expect(onD2.classes[1].term).toEqual({ academicYear: 2026, kind: 'ganjil', started: true })
   // Dosen and jadwal of the class, as the Kelas Kuliah page shows them
   expect(onD2.classes[0]).toMatchObject({ lecturers: [{ id: dosen.id, name: 'I Ketut Wirata' }], slots: [{ day: 2, startsAt: '08:00', endsAt: '12:00', room: 'Main Kitchen' }] })
   expect(onD2.classes[1]).toMatchObject({ lecturers: [], slots: [] })

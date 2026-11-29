@@ -5271,11 +5271,15 @@
                         "ganjil",
                         "genap"
                       ]
+                    },
+                    "started": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "academicYear",
-                    "kind"
+                    "kind",
+                    "started"
                   ]
                 },
                 "course": {

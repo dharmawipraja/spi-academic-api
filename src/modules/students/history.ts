@@ -13,7 +13,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { ClassOffering, offeringViews } from '../offerings/service.ts'
 import { partners } from '../partners/schema.ts'
-import { terms } from '../terms/schema.ts'
+import { termStartedSql, terms } from '../terms/schema.ts'
 import { heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
@@ -39,7 +39,8 @@ export const StudentHistory = z.object({
     enrollmentId: z.string(),
     profileId: z.string(),
     level: Level,
-    term: z.object({ academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']) }),
+    // started: Mulai semester has run (termStartedSql); a term not started yet holds the classes made ahead for it
+    term: z.object({ academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), started: z.boolean() }),
     course: z.object({ code: z.string(), name: z.string() }),
     lecturers: ClassOffering.shape.lecturers,
     slots: ClassOffering.shape.slots,
@@ -101,7 +102,7 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
 
   const rows = await db
     .select({
-      enrollmentId: enrollments.id, profileId: enrollments.studentProfileId, offeringId: enrollments.offeringId, term: { academicYear: terms.academicYear, kind: terms.kind }, course: { code: courses.code, name: courses.name },
+      enrollmentId: enrollments.id, profileId: enrollments.studentProfileId, offeringId: enrollments.offeringId, term: { academicYear: terms.academicYear, kind: terms.kind, started: sql<boolean>`${termStartedSql}`.mapWith(Boolean) }, course: { code: courses.code, name: courses.name },
     })
     .from(enrollments)
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
