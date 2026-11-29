@@ -207,7 +207,9 @@ export async function makeStudent(opts: {
 export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 'genap'; isActive?: boolean; closed?: boolean } = {}): Promise<{ id: string }> {
   const academicYear = opts.academicYear ?? 2027
   const kind = opts.kind ?? 'ganjil'
-  const [row] = await db.insert(terms).values({ academicYear, kind, isActive: opts.isActive ?? false, ...usualTermDates(academicYear, kind), closedAt: opts.closed ? new Date() : null }).returning({ id: terms.id })
+  // An active or closed term has started (Mulai semester), as the migration that added started_at marks them
+  const startedAt = opts.isActive || opts.closed ? new Date() : null
+  const [row] = await db.insert(terms).values({ academicYear, kind, isActive: opts.isActive ?? false, ...usualTermDates(academicYear, kind), closedAt: opts.closed ? new Date() : null, startedAt }).returning({ id: terms.id })
   return row
 }
 
@@ -248,12 +250,12 @@ export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: str
 }
 
 /**
- * A class row on the entry: `courseId` in a class of a kelas of its own, made here, in `termId` (best a closed past term,
+ * A class row on the entry: `courseId` in a class of `cohortId` (a kelas of its own, made here, when left out), in `termId` (best a closed past term,
  * so no rule on the term under way applies), scored `score` on every component (null: nothing entered yet) and left for
  * `left` when given
  */
-export async function tookCourse(profileId: string, o: { courseId: string; termId: string; score: number | null; left?: 'status' | 'moved' | 'removed' | 'cancelled' }): Promise<{ enrollmentId: string; offeringId: string }> {
-  const cohortId = (await makeCohort({ code: `K${randomUUID().slice(0, 8).toUpperCase()}` })).id
+export async function tookCourse(profileId: string, o: { courseId: string; termId: string; score: number | null; left?: 'status' | 'moved' | 'removed' | 'cancelled'; cohortId?: string }): Promise<{ enrollmentId: string; offeringId: string }> {
+  const cohortId = o.cohortId ?? (await makeCohort({ code: `K${randomUUID().slice(0, 8).toUpperCase()}` })).id
   const [offering] = await db.insert(classOfferings).values({ termId: o.termId, cohortId, courseId: o.courseId, semester: 1 }).returning({ id: classOfferings.id })
   const s = o.score === null ? null : String(o.score)
   const [row] = await db.insert(enrollments).values({

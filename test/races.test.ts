@@ -306,6 +306,81 @@ test(`Luluskan and Simpan nilai mata kuliah setting a final of 0 on one student:
   }
 }, TIMEOUT)
 
+// Luluskan reads the mata kuliah before it writes Lulus; whatever adds a counted row for the student in between must wait
+// for it or go first (fix round 1). Each pair: never Lulus with a counted mata kuliah unscored (broken() clean every round).
+// The student is ready for Luluskan but for one row, In house in kelas `kelasId` (FBS D1 2026).
+async function readyInKelas(cookie: string, nim: string, kelasId: string, placed: { ojtPartnerId: string; supervisorId: string }) {
+  const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', cohortId: kelasId, ...placed })
+  expect(await (await upload(cookie, s.profileId)).json()).toEqual({ outcome: 'diterima' })
+  await passNilai(s.profileId)
+  return s
+}
+const kelasCode = (prefix: string, i: number) => `${prefix}${String(i).padStart(3, '0')}`
+const outcome = async (lulus: Response, other: Response, otherOk: number[], profileId: string) => {
+  const answers = `${await lulus.clone().text()} ${await other.clone().text()}`
+  expect(lulus.status, answers).toBe(200)
+  expect(otherOk, answers).toContain(other.status)
+  const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
+  if (!changed) expect(skipped.map((x) => x.reason), answers).toEqual(['NILAI_MATA_KULIAH'])
+  expect(await broken()).toEqual([])
+}
+
+test(`Luluskan and Mulai semester of a semester where the student has an unscored row: never Lulus on it (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  const course = (await makeCourse('RM101')).id
+  for (let i = 0; i < N; i++) {
+    // The running semester closed, the next one prepared with the student's row in it
+    const [active] = [...(await ownerDb.execute(sql`select id from terms where is_active`))] as { id: string }[]
+    if (active) expect((await call(app, 'POST', `/api/terms/${active.id}/close`, { cookie: one })).status).toBe(200)
+    const term = await makeTerm({ academicYear: 2030 + i, kind: 'ganjil' })
+    const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, code: kelasCode('RM', i) })
+    const s = await readyInKelas(one, `26FBS8${String(i).padStart(4, '0')}`, kelas.id, placed)
+    await tookCourse(s.profileId, { courseId: course, termId: term.id, score: null, cohortId: kelas.id })
+    const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
+    const mulai = () => call(app, 'POST', `/api/terms/${term.id}/activate`, { cookie: two })
+    const [lulus, started] = await Promise.all(i % 2 ? [after(i, press), mulai()] : [press(), after(i, mulai)])
+    await outcome(lulus, started, [200], s.profileId)
+  }
+}, TIMEOUT)
+
+test(`Luluskan and Buat kelas kuliah for the student's kelas: never Lulus beside a new unscored row (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('RG101')).id] })
+  for (let i = 0; i < N; i++) {
+    const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, code: kelasCode('RG', i) })
+    const s = await readyInKelas(one, `26FBS9${String(i).padStart(4, '0')}`, kelas.id, placed)
+    const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
+    const generate = () => call(app, 'POST', '/api/class-offerings/generate', { cookie: two, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+    const [lulus, made] = await Promise.all(i % 2 ? [after(i, press), generate()] : [press(), after(i, generate)])
+    await outcome(lulus, made, [200], s.profileId)
+  }
+}, TIMEOUT)
+
+test(`Luluskan and Pulihkan of a cancelled class the student was in: never Lulus beside a revived unscored row (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const course = (await makeCourse('RP101')).id
+  for (let i = 0; i < N; i++) {
+    const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, code: kelasCode('RP', i) })
+    const s = await readyInKelas(one, `26FBS0${String(i).padStart(4, '0')}`, kelas.id, placed)
+    // A retake added by hand, its class cancelled since
+    const row = await tookCourse(s.profileId, { courseId: course, termId: term.id, score: null, left: 'cancelled', cohortId: kelas.id })
+    await db.update(enrollments).set({ source: 'manual' }).where(eq(enrollments.id, row.enrollmentId))
+    await db.update(classOfferings).set({ cancelledAt: new Date() }).where(eq(classOfferings.id, row.offeringId))
+    const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
+    const restore = () => call(app, 'POST', `/api/class-offerings/${row.offeringId}/restore`, { cookie: two })
+    const [lulus, restored] = await Promise.all(i % 2 ? [after(i, press), restore()] : [press(), after(i, restore)])
+    await outcome(lulus, restored, [200], s.profileId)
+  }
+}, TIMEOUT)
+
 // The dosen's Pindah tempat reads who supervises the student from the magang, not from the student's locked row: a
 // Ganti pembimbing that commits while the move waits for that lock must still keep the old dosen out
 test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to another dosen at that moment (x${N})`, async () => {

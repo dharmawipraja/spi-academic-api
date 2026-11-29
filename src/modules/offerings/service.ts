@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, notExists, notInArray, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { employeeCourses } from '../employees/schema.ts'
@@ -29,6 +29,7 @@ import { heldRow, inOwnKurikulum } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
+import { lockedByLulus } from './nilai.ts'
 import { COMPONENTS, score } from './nilai-math.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
@@ -672,9 +673,14 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     const inKelas = sql`exists (select 1 from ${cohortMemberships} m where m.student_profile_id = ${enrollments.studentProfileId} and m.cohort_id = ${locked.cohortId} and m.ended_at is null)`
     const studying = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) = 'in_house'`
     const reason = sql`case when ${enrollments.source} <> 'manual' and not ${inKelas} then 'moved'::enrollment_left when not ${studying} then 'status'::enrollment_left end`
+    // A row whose entry, or a later one in its chain, is Lulus stays cancelled: Luluskan checked that entry without it, and a
+    // revived row would count with no nilai that can still be written (NILAI_TERKUNCI). Luluskan key-shares this class row
+    // first, so the Lulus read here is the one it committed.
+    const cancelledOf = await tx.select({ studentProfileId: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled')))
+    const lulus = [...(await lockedByLulus(tx, [...new Set(cancelledOf.map((r) => r.studentProfileId))]))]
     const back = await tx.update(enrollments)
       .set({ leftAt: sql`case when ${reason} is null then null else ${enrollments.leftAt} end`, leftReason: reason })
-      .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere))).returning({ id: enrollments.id })
+      .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere), lulus.length ? notInArray(enrollments.studentProfileId, lulus) : undefined)).returning({ id: enrollments.id })
     await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
     // A dosen pengganti on one of its meetings to come is held to the same rule
     const fromMeetings = await dropInactiveMeetingLecturers(tx, id)

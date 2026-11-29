@@ -319,5 +319,5 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   expect(tally.size).toBeGreaterThan(20)
   // A long walk reaches the paths that need a run of steps: Urungkan under a replacement dosen, Koreksi to Tidak hadir while a
   // gelombang is open (the student joins it), a row imported back from the tempat magang
-  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang', 'magang-repeated']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
+  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang', 'magang-repeated', 'in-classes', 'next-semester-started']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
 }, 1_800_000)

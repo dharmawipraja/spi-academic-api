@@ -133,7 +133,8 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     // Every earlier term is now history
     const earlier = all.filter((t) => termRank(t) < termRank(target) && !t.closedAt).map((t) => t.id)
     for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
-    const [row] = await tx.update(terms).set({ isActive: true, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    // started_at: the first Mulai only; Nonaktifkan and a later Mulai keep it (a started term may hold nilai)
+    const [row] = await tx.update(terms).set({ isActive: true, startedAt: target.startedAt ?? new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
     const synced = await syncActiveTerm(tx)
     await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }) }, ip: actor.ip }, tx)

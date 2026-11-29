@@ -120,8 +120,8 @@ async function seedScenario(db: Db) {
     ...['Warung Nasi Bu Dewi', 'Restoran Teras Kuta', 'Kopi Kintamani Sanur', 'Dapur Laut Tuban', 'Cafe Pasar Sukawati', 'Kedai Jaja Bali'].map((name) => ({ name, type: 'restaurant' as const, startDate: '2025-06-01', endDate: '2028-05-31' })),
   ]).returning({ id: partners.id })
 
-  await db.insert(terms).values({ academicYear: 2025, kind: 'genap', ...usualTermDates(2025, 'genap'), closedAt: new Date() })
-  const [term] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil', isActive: true, ...usualTermDates(2026, 'ganjil') }).returning({ id: terms.id })
+  await db.insert(terms).values({ academicYear: 2025, kind: 'genap', ...usualTermDates(2025, 'genap'), closedAt: new Date(), startedAt: new Date() })
+  const [term] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil', isActive: true, ...usualTermDates(2026, 'ganjil'), startedAt: new Date() }).returning({ id: terms.id })
   const j = Object.fromEntries((await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan)).map((r) => [r.code, r.id]))
   const mk = await db.insert(courses).values([
     { code: 'MK101', name: 'Pengantar Hospitality', sks: 2 },

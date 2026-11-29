@@ -2,6 +2,7 @@ import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { getDrive } from '../../lib/google-drive.ts'
 import { logger } from '../../lib/logger.ts'
@@ -23,10 +24,12 @@ import type { BulkTarget } from '../students/bulk.ts'
 import { hasLaterEntry } from '../students/filter.ts'
 import { addStep, currentPeriod, removeLatestPeriod } from '../students/periods.ts'
 import type { Period } from '../students/periods.ts'
-import { STUDENT_STATUS_LABELS, statusPeriods, studentProfiles, students } from '../students/schema.ts'
+import { STUDENT_STATUS_LABELS, cohortMemberships, statusPeriods, studentProfiles, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../students/service.ts'
+import { cohorts } from '../cohorts/schema.ts'
 import { courseGaps } from '../offerings/nilai.ts'
+import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { magang, magangPlaces } from './schema.ts'
 import { passed } from './nilai.ts'
 import { MagangBulkResult } from './service.ts'
@@ -216,6 +219,24 @@ function luluskanSkip(r: Named, l: Look, gaps: Awaited<ReturnType<typeof courseG
   return null
 }
 
+/**
+ * Buat kelas kuliah (kelas rows FOR UPDATE) and Pulihkan (the class row FOR UPDATE) add counted rows without the student's
+ * row lock. These key-share locks make them wait for Luluskan, or Luluskan for them, so no row lands between the mata
+ * kuliah check and Lulus: the kelas the entries are in, and the cancelled classes of the entries and their earlier ones.
+ * Each in id order, all at once, after the student rows, as a kelas move takes them (student, then kelas); neither writer
+ * waits for a student row while holding its own, so no cycle.
+ */
+async function lockClassWriters(tx: DbOrTx, profileIds: string[]) {
+  const ids = sql.join(profileIds.map((id) => sql`${id}::uuid`), sql`, `)
+  await tx.execute(sql`select c.id from ${cohorts} c where c.id in (
+    select m.cohort_id from ${cohortMemberships} m where m.student_profile_id in (${ids}) and m.ended_at is null) order by c.id for key share`)
+  await tx.execute(sql`with recursive chain(id) as (
+      select p.id from ${studentProfiles} p where p.id in (${ids})
+      union select p.previous_profile_id from ${studentProfiles} p join chain on p.id = chain.id where p.previous_profile_id is not null)
+    select o.id from ${classOfferings} o where o.id in (
+      select e.offering_id from ${enrollments} e where e.student_profile_id in (select id from chain) and e.left_reason = 'cancelled') order by o.id for key share`)
+}
+
 export const LuluskanResult = MagangBulkResult.extend({ kasirSyncedAt: KasirSyncedAt }).openapi('LuluskanResult')
 export type LuluskanResult = z.infer<typeof LuluskanResult>
 
@@ -231,8 +252,13 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
   try {
     return await db.transaction(async (tx) => {
       await lockRounds(tx)
+      // The mata kuliah are read below and Lulus written after: Mulai semester (class rows exclusive) waits, or goes first
+      await classRowsShared(tx)
       const rows = await targets(target, tx, true)
-      if (rows.length) await tx.select({ id: students.id }).from(students).where(inArray(students.id, rows.map((r) => r.studentId))).orderBy(asc(students.id)).for('share')
+      if (rows.length) {
+        await tx.select({ id: students.id }).from(students).where(inArray(students.id, rows.map((r) => r.studentId))).orderBy(asc(students.id)).for('share')
+        await lockClassWriters(tx, rows.map((r) => r.id))
+      }
       const skipped: Skip[] = []
       const changed: string[] = []
       for (const r of rows) {

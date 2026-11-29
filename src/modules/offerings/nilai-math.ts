@@ -22,7 +22,7 @@ export const passedSql: SQL<boolean> = sql`(${finalScoreSql}) > 0`
  * For each profile id `roots` selects: the latest counted class row (left_reason null or 'status') of every course that
  * entry or an earlier one in its chain (previous_profile_id, followed back) took, latest by term (academic year, then
  * genap after ganjil), with its final nilai. A later entry's classes never count (D9, D10), nor a semester not started yet,
- * which takes no nilai (D13; Lulus drops such rows). Columns: root, code, name, final.
+ * which takes no nilai (terms.started_at null, D13; Lulus drops such rows). Columns: root, code, name, final.
  */
 export const latestCourseNilai = (roots: SQL): SQL => sql`
   with recursive chain(root, id, depth) as (
@@ -34,7 +34,7 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join terms t on t.id = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
-  where (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and (t.is_active or t.closed_at is not null)
+  where (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and t.started_at is not null
   order by chain.root, ${enrollments.courseId}, t.academic_year * 2 + (t.kind = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
 
 // For tests and later callers: the final nilai and pass flag of one enrollment

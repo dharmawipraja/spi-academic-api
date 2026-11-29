@@ -1,11 +1,12 @@
-import { eq } from 'drizzle-orm'
+import { readFileSync } from 'node:fs'
+import { eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
-import { call, cookieFor, makeTerm } from './helpers.ts'
+import { call, cookieFor, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 const body = (academicYear: number, kind: 'ganjil' | 'genap') => ({ academicYear, kind, ...usualTermDates(academicYear, kind) })
@@ -167,4 +168,37 @@ test('activate after close works and still closes a skipped earlier term', async
   const rows = await db.select().from(terms)
   const by = (id: string) => rows.find((r) => r.id === id)!
   expect([by(skipped.id), by(running.id), by(next.id)].map((r) => [r.isActive, r.closedAt !== null])).toEqual([[false, true], [false, true], [true, false]])
+})
+
+// terms.started_at (nilai mata kuliah fix round 1): set by the first Mulai, kept by Nonaktifkan; the migration marks the terms
+// that already ran
+test('Mulai semester marks the term started once, and Nonaktifkan keeps it', async () => {
+  const cookie = await cookieFor(app)
+  const t = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  const startedAt = async () => (await db.select({ at: terms.startedAt }).from(terms).where(eq(terms.id, t.id)))[0].at
+  expect(await startedAt()).toBeNull()
+  expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(200)
+  const first = await startedAt()
+  expect(first).not.toBeNull()
+  expect((await call(app, 'POST', `/api/terms/${t.id}/deactivate`, { cookie })).status).toBe(200)
+  expect(await startedAt()).toEqual(first)
+  expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(200)
+  expect(await startedAt()).toEqual(first)
+})
+
+test('the started_at migration marks active, closed and once-activated terms, from their first activation', async () => {
+  const backfill = readFileSync('drizzle/0016_tiresome_freak.sql', 'utf8').split('--> statement-breakpoint').find((s) => s.includes('UPDATE "terms"'))!
+  const active = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const closed = await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })
+  const switchedOff = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+  const never = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const at = new Date('2026-08-01T00:00:00Z')
+  await db.insert(auditLogs).values({ action: 'term.activated', entityType: 'term', entityId: switchedOff.id, createdAt: at })
+  await ownerDb.execute(sql`update terms set started_at = null`)
+  await ownerDb.execute(sql.raw(backfill))
+  const rows = Object.fromEntries((await db.select({ id: terms.id, at: terms.startedAt }).from(terms)).map((r) => [r.id, r.at]))
+  expect(rows[active.id]).not.toBeNull()
+  expect(rows[closed.id]).not.toBeNull()
+  expect(rows[switchedOff.id]).toEqual(at)
+  expect(rows[never.id]).toBeNull()
 })

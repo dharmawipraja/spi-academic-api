@@ -1057,3 +1057,33 @@ test('Urungkan lulus brings the student back into the kelas\'s classes, this sem
   expect(byTerm(await rows())).toEqual({ now: null, next: null })
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
+
+// A semester switched off (Nonaktifkan) after it started may hold nilai: it still counts, and Lulus keeps its rows (fix round 1)
+test('a semester switched off after it started still counts, and Lulus keeps its scored rows', async () => {
+  fakeKasir.configured = false
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const zero = await ready('24FBS1001')
+  const z = await tookCourse(zero.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: 0 })
+  const s = await ready('24FBS1002')
+  const row = await tookCourse(s.profileId, { courseId: (await makeCourse('MK102')).id, termId: term.id, score: 70 })
+  expect((await post(`/api/terms/${term.id}/deactivate`, undefined)).status).toBe(200)
+  const res = await skippedBy([zero.profileId, s.profileId])
+  expect(res.changedIds).toEqual([s.profileId])
+  expect(res.skipped).toEqual([[zero.profileId, 'NILAI_MATA_KULIAH', expect.stringContaining('MK101 Mata Kuliah MK101 (0).')]])
+  expect(await db.select({ id: enrollments.id, ujian: enrollments.scoreUjian }).from(enrollments).where(inArray(enrollments.id, [row.enrollmentId, z.enrollmentId])).orderBy(enrollments.scoreUjian))
+    .toEqual([{ id: z.enrollmentId, ujian: '0.00' }, { id: row.enrollmentId, ujian: '70.00' }])
+})
+
+// Pulihkan after Lulus: the graduate's row of the restored class stays cancelled, out of the count (fix round 1, finding 4)
+test('Pulihkan keeps a Lulus student\'s row of the restored class cancelled', async () => {
+  fakeKasir.configured = false
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const s = await ready('24FBS1001')
+  const retake = await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: null, left: 'cancelled' })
+  await db.update(enrollments).set({ source: 'manual' }).where(eq(enrollments.id, retake.enrollmentId))
+  await db.execute(sql`update class_offerings set cancelled_at = now() where id = ${retake.offeringId}`)
+  expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
+  expect((await post(`/api/class-offerings/${retake.offeringId}/restore`, undefined)).status).toBe(200)
+  expect(await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, retake.enrollmentId))).toEqual([{ leftReason: 'cancelled' }])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
