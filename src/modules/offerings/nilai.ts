@@ -120,15 +120,15 @@ export async function getNilaiSheet(offeringId: string, viewer: SessionUser): Pr
 export async function saveNilaiSheet(offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<NilaiSheet> {
   return db.transaction(async (tx) => {
     await lockRounds(tx)
-    return applyNilaiSheet(tx, offeringId, input, viewer, actor)
+    return (await applyNilaiSheet(tx, offeringId, input, viewer, actor)).sheet
   })
 }
 
 /**
  * One Simpan nilai inside the caller's transaction, which already holds lockRounds. Locks the class row, then its rows;
- * every refusal comes before any write. A value equal to the stored one is no change: no write, no audit, no Lulus check.
+ * every refusal comes before any write. Returns the sheet and how many rows changed. A value equal to the stored one is no change: no write, no audit, no Lulus check.
  */
-export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<NilaiSheet> {
+export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<{ sheet: NilaiSheet; changed: number }> {
   const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt, weights: perComponent(weight) })
     .from(classOfferings).where(eq(classOfferings.id, offeringId)).for('update')
   if (!o) throw offeringNotFound()
@@ -163,7 +163,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
   if (lulus) {
     const [s] = await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
       .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, lulus.row.studentProfileId))
-    throw new AppError(409, 'NILAI_TERKUNCI', `${s.name} sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.`)
+    throw new AppError(409, 'NILAI_TERKUNCI', `${s.name} sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.`, { enrollmentId: lulus.row.id })
   }
 
   const now = new Date()
@@ -183,7 +183,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
       after: { rows: changes.map((ch) => ({ enrollmentId: ch.row.id, before: ch.before, after: ch.after })) }, ip: actor.ip,
     }, tx)
   }
-  return sheetOf(tx, offeringId, viewer)
+  return { sheet: await sheetOf(tx, offeringId, viewer), changed: changes.length }
 }
 
 /** Template and import columns of a kelas kuliah: NIM, Nama (ignored on upload), then one per component with weight above 0 */
@@ -238,15 +238,16 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], columns)
 
   const rollback = new Error('dry run')
+  let changed = 0
   try {
     await db.transaction(async (tx) => {
       await lockRounds(tx)
       try {
-        await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores })) }, viewer, actor)
+        changed = (await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores })) }, viewer, actor)).changed
       } catch (err) {
         // A Lulus student names the row; the other refusals concern the whole file and keep their own status
-        const lulus = err instanceof AppError && err.code === 'NILAI_TERKUNCI' ? sheet.rows.find((r) => err.message.startsWith(`${r.name} sudah Lulus`)) : undefined
-        const at = lulus && planned.find((p) => p.enrollmentId === lulus.enrollmentId)
+        const id = err instanceof AppError && err.code === 'NILAI_TERKUNCI' ? (err.details as { enrollmentId: string }).enrollmentId : undefined
+        const at = planned.find((p) => p.enrollmentId === id)
         if (at) throw importFailed([{ row: at.row, message: (err as AppError).message }], columns)
         throw err
       }
@@ -255,5 +256,5 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
   } catch (err) {
     if (err !== rollback) throw err
   }
-  return { imported: planned.length }
+  return { imported: changed }
 }

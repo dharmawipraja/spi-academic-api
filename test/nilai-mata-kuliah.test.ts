@@ -398,7 +398,7 @@ test('re-uploading the template untouched with a Lulus classmate goes through', 
   await db.update(enrollments).set({ scoreUjian: '70' }).where(inArray(enrollments.id, [e1, e2]))
   const file = new File([await (await call(app, 'GET', TEMPLATE(o.id), { cookie: staf })).arrayBuffer()], 'nilai.xlsx')
   const res = await upload(app, IMPORT(o.id), { cookie: staf, file })
-  expect([res.status, await audits()]).toEqual([200, 0])
+  expect([res.status, await res.json(), await audits()]).toEqual([200, { imported: 0 }, 0])
 })
 
 test('dry run writes nothing and returns the count', async () => {
