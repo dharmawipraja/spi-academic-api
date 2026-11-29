@@ -1,6 +1,5 @@
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { NILAI_LULUS } from '../modules/magang/schema.ts'
 import type { DbOrTx } from './client.ts'
 
 // The mahasiswa flow's rules, each a query for the rows that break it: zero rows is a pass. The random walk test checks
@@ -39,7 +38,7 @@ export const RULES: Rule[] = [
   { name: 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai tugas akhir', broken: sql`
     select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
     left join latest_magang lm on lm.student_profile_id = cp.student_profile_id left join magang m on m.id = lm.magang_id
-    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and (m.magang_score is null or m.magang_score < ${NILAI_LULUS} or m.tugas_akhir_score is null or m.tugas_akhir_score < ${NILAI_LULUS})` },
+    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and (m.magang_score is null or m.magang_score <= 0 or m.tugas_akhir_score is null or m.tugas_akhir_score <= 0)` },
   // Nilai magang for a magang the student came back from; nilai tugas akhir for its laporan, examined by a dosen penguji
   { name: 'a nilai magang on a magang that did not end Kembali', broken: sql`
     select id from magang where magang_score is not null and ended_as is distinct from 'kembali'` },

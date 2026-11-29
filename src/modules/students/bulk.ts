@@ -13,7 +13,7 @@ import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { wisudaRecords } from '../graduation/schema.ts'
 import { lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
-import { NILAI_LULUS, latestMagang } from '../magang/schema.ts'
+import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { addStep, statusRefusal } from './periods.ts'
@@ -77,7 +77,7 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
       magangEndedAs: latestMagang.endedAs,
       laporanIn: sql<boolean>`${latestMagang.laporanDriveId} is not null`,
       // Its nilai magang is below the pass mark: the student repeats magang, so Mulai magang is open again (owner, 2026-11-28)
-      magangFailed: sql<boolean>`coalesce((select m.magang_score < ${NILAI_LULUS} from magang m where m.id = ${latestMagang.magangId}), false)`,
+      magangFailed: sql<boolean>`coalesce((select m.magang_score <= 0 from magang m where m.id = ${latestMagang.magangId}), false)`,
       // The step that made a Lulus entry Lulus: the Urungkan that takes it back
       lulusVia: wisudaRecords.lulusVia,
       alumniStatus: studentProfiles.alumniStatus,

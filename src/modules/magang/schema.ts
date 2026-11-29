@@ -4,10 +4,6 @@ import { users } from '../auth/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
 
-// shortcut: code constant, SPI hasn't said its pass mark (spec §7.5 assumes "lulus minimal C", C from 55); move it to a
-// settings table if SPI starts changing it. Here, not in nilai.ts, so the students module can read it without an import cycle
-export const NILAI_LULUS = 55
-
 // How a magang ended: Kembali (back from the tempat magang) or Berhenti (Cuti or Keluar during it). A move is a new place, not an end.
 export const magangEndEnum = pgEnum('magang_end', ['kembali', 'berhenti'])
 

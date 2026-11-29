@@ -103,8 +103,8 @@ async function build(state: State): Promise<Ctx> {
   // Nilai: both passed (ready, and the Lulus states), passed while biaya kuliah still owes, the tugas akhir failed, or
   // only a failed nilai magang (back from magang, no laporan yet)
   if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas') await passBoth()
-  if (state === 'laporan_ta_gagal') await nilai({ magangScore: 80, examinerId: own.id, tugasAkhirScore: 40 })
-  if (state === 'magang_gagal') await nilai({ magangScore: 40 })
+  if (state === 'laporan_ta_gagal') await nilai({ magangScore: 80, examinerId: own.id, tugasAkhirScore: 0 })
+  if (state === 'magang_gagal') await nilai({ magangScore: 0 })
   if (state === 'menunggu_lunas_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state.startsWith('diluluskan')) await ok(call(app, 'POST', '/api/magang/luluskan', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'luluskan')
   if (state === 'menunggu_lunas_after_cuti') {

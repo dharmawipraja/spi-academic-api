@@ -122,13 +122,13 @@ test('a dosen sees the students they grade and gives only their own nilai: pembi
   expect([locked.status, (await locked.json()).error.code]).toEqual([409, 'NILAI_TERKUNCI'])
 })
 
-test('the Nilai filter finds students back from magang with a nilai missing, one below 55, or both passed, with its counts', async () => {
+test('the Nilai filter finds students back from magang with a nilai missing, one at 0, or both passed, with its counts', async () => {
   const missing = await withLaporan('24FBS1001')
   const failed = await withLaporan('24FBS1002')
   const passed = await withLaporan('24FBS1003')
   const penguji = (await makeDosen()).id
-  expect((await save(failed.profileId, { magangScore: 80, examinerId: penguji, tugasAkhirScore: 54 })).status).toBe(200)
-  expect((await save(passed.profileId, { magangScore: 80, examinerId: penguji, tugasAkhirScore: 55 })).status).toBe(200)
+  expect((await save(failed.profileId, { magangScore: 80, examinerId: penguji, tugasAkhirScore: 0 })).status).toBe(200)
+  expect((await save(passed.profileId, { magangScore: 30, examinerId: penguji, tugasAkhirScore: 30 })).status).toBe(200)
   expect((await save(missing.profileId, { magangScore: 90 })).status).toBe(200)
   const page = async (query: string) => (await call(app, 'GET', `/api/students?${query}`, { cookie: await cookieFor(app) })).json()
   const ids = async (query: string) => (await page(query)).items.map((i: { id: string }) => i.id)

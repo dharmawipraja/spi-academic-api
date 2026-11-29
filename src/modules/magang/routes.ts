@@ -180,7 +180,7 @@ const startRoute = createRoute({
   path: '/start',
   request: { body: { content: json(MagangStartBody), required: true } },
   responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang, Menunggu laporan atau Laporan diterima, kecuali nilai magangnya di bawah 55, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)' },
+    200: { content: json(MagangBulkResult), description: 'Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang, Menunggu laporan atau Laporan diterima, kecuali nilai magangnya 0, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)' },
     400: errors('Dosen pembimbing bukan dosen aktif (NOT_A_LECTURER)'),
     ...authErrors,
     404: errors('Mitra (tempat magang) tidak ditemukan'),

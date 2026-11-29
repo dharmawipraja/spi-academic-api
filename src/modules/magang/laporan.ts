@@ -27,7 +27,7 @@ import { STUDENT_STATUS_LABELS, statusPeriods, studentProfiles, students } from 
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../students/service.ts'
 import { magang, magangPlaces } from './schema.ts'
-import { NILAI_LULUS, passed } from './nilai.ts'
+import { passed } from './nilai.ts'
 import { MagangBulkResult } from './service.ts'
 
 // What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
@@ -199,9 +199,9 @@ function luluskanSkip(r: Named, l: Look): Skip | null {
   const magangScore = l.latest.magangScore === null ? null : Number(l.latest.magangScore)
   const tugasAkhirScore = l.latest.tugasAkhirScore === null ? null : Number(l.latest.tugasAkhirScore)
   if (magangScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
-  if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, di bawah ${NILAI_LULUS}. Ia mengulang magang: mulai magang lagi.`)
+  if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.`)
   if (tugasAkhirScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.')
-  if (!passed(tugasAkhirScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${tugasAkhirScore}, di bawah ${NILAI_LULUS}. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
+  if (!passed(tugasAkhirScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${tugasAkhirScore}, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
   if (!tuitionLunas(l)) {
     const sisa = l.totalFee === null || l.outstandingBalance === null ? 'Total bayar belum diisi di kasir' : `sisa ${rupiah(l.outstandingBalance)}`
     return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Luluskan setelah kasir mencatat lunas.`)

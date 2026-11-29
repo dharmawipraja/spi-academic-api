@@ -204,8 +204,8 @@ test('Luluskan makes a now-lunas student with both nilai Lulus today and skips t
   for (const s of [noNilai, noTa, failedMagang, failedTa]) expect((await send(s.profileId)).status).toBe(200)
   const penguji = (await makeDosen({ name: 'Bu Penguji' })).id
   expect((await nilai(noTa.profileId, { magangScore: 70 })).status).toBe(200)
-  expect((await nilai(failedMagang.profileId, { magangScore: 54.5, examinerId: penguji, tugasAkhirScore: 90 })).status).toBe(200)
-  expect((await nilai(failedTa.profileId, { magangScore: 55, examinerId: penguji, tugasAkhirScore: 40 })).status).toBe(200)
+  expect((await nilai(failedMagang.profileId, { magangScore: 0, examinerId: penguji, tugasAkhirScore: 90 })).status).toBe(200)
+  expect((await nilai(failedTa.profileId, { magangScore: 55, examinerId: penguji, tugasAkhirScore: 0 })).status).toBe(200)
   const again = await (await luluskanIds([a.profileId, inMagang.profileId, back.profileId, cuti.profileId, noNilai.profileId, noTa.profileId, failedMagang.profileId, failedTa.profileId])).json()
   expect(again.changed).toBe(0)
   const byId = (rows: string[][]) => rows.sort((x, y) => x[0].localeCompare(y[0]))
@@ -216,9 +216,24 @@ test('Luluskan makes a now-lunas student with both nilai Lulus today and skips t
     [cuti.profileId, 'BUKAN_IN_HOUSE', 'Statusnya Cuti. Ubah statusnya ke In house dulu, lalu luluskan.'],
     [noNilai.profileId, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.'],
     [noTa.profileId, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.'],
-    [failedMagang.profileId, 'NILAI_TIDAK_LULUS', 'Nilai magangnya 54.5, di bawah 55. Ia mengulang magang: mulai magang lagi.'],
-    [failedTa.profileId, 'NILAI_TIDAK_LULUS', 'Nilai tugas akhirnya 40, di bawah 55. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.'],
+    [failedMagang.profileId, 'NILAI_TIDAK_LULUS', 'Nilai magangnya 0, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.'],
+    [failedTa.profileId, 'NILAI_TIDAK_LULUS', 'Nilai tugas akhirnya 0, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.'],
   ]))
+})
+
+test('Luluskan passes a nilai of 0.5 and skips a 0', async () => {
+  await makeRound(OPEN)
+  fakeKasir.configured = false
+  const low = await returned({ nim: '24FBS1001' })
+  const zero = await returned({ nim: '24FBS1002' })
+  const penguji = (await makeDosen({ name: 'Bu Penguji' })).id
+  for (const [s, magangScore] of [[low, 0.5], [zero, 0]] as const) {
+    expect((await send(s.profileId)).status).toBe(200)
+    expect((await nilai(s.profileId, { magangScore, examinerId: penguji, tugasAkhirScore: 1 })).status).toBe(200)
+  }
+  const res = await (await luluskanIds([low.profileId, zero.profileId])).json()
+  expect(res.changedIds).toEqual([low.profileId])
+  expect(res.skipped).toMatchObject([{ id: zero.profileId, reason: 'NILAI_TIDAK_LULUS', message: expect.stringContaining('Nilai magangnya 0') }])
 })
 
 test('the laporan day decides the gelombang: laporan before Pendaftaran tutup, Luluskan after, joins this one', async () => {
@@ -741,7 +756,7 @@ test('a graduate made by seedGraduate looks like one made by the laporan, the ni
       candidate: { word: c.word, roundId: c.roundId, feePaidAt: c.feePaidAt, lulusVia: c.lulusVia },
       // The seed makes Lulus begin on the Kembali (no In house day between), which only a same-day upload made before
       lulus: (await periods(profileId))[0].startedOn,
-      magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn, passed: Number(m.magangScore) >= 55 && Number(m.tugasAkhirScore) >= 55 && !!m.examinerId },
+      magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn, passed: Number(m.magangScore) > 0 && Number(m.tugasAkhirScore) > 0 && !!m.examinerId },
     }
   }
   expect(await shape(uploaded.profileId)).toEqual({

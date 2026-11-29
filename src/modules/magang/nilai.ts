@@ -17,10 +17,9 @@ import { partners } from '../partners/schema.ts'
 import { currentPeriod } from '../students/periods.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { assertLecturer, hasDosenRole, mapPgError } from '../students/service.ts'
-import { NILAI_LULUS, latestMagang, magang } from './schema.ts'
+import { latestMagang, magang } from './schema.ts'
 
-export { NILAI_LULUS }
-export const passed = (score: number | null): boolean => score !== null && score >= NILAI_LULUS
+export const passed = (score: number | null): boolean => score !== null && score > 0
 
 // 0 to 100, at most two decimals (numeric(5,2))
 const Score = z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
@@ -207,7 +206,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
 export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'nim', header: 'NIM', example: '26FBS1001', text: true },
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
-  { key: 'magangScore', header: 'Nilai magang', example: '82', optional: true, note: `0 sampai 100; lulus bila ${NILAI_LULUS} atau lebih. Kosong: tidak diubah.` },
+  { key: 'magangScore', header: 'Nilai magang', example: '82', optional: true, note: '0 sampai 100; lulus bila lebih dari 0. Kosong: tidak diubah.' },
   { key: 'examiner', header: 'Dosen penguji', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai. Kosong: tidak diubah.' },
   { key: 'tugasAkhirScore', header: 'Nilai tugas akhir', example: '78', optional: true, note: 'Diisi setelah laporan akhir diterima, dengan dosen penguji. Kosong: tidak diubah.' },
 ]

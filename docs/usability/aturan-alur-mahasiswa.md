@@ -98,7 +98,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 77 | Lulus, gelombangnya sudah ditutup (Sudah diwisuda) | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti; tetap Sudah diwisuda | | |
 | 78 | Laporan diterima, biaya kuliah lunas, belum ada nilai; ada gelombang terbuka | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai magangnya belum diisi | | |
 | 79 | Laporan diterima, kedua nilai lulus, biaya kuliah lunas; ada gelombang terbuka | Luluskan | Staf Akademik | Menjadi Lulus hari ini; masuk gelombang itu sebagai Belum bayar karena laporannya diterima sebelum Pendaftaran tutup | | |
-| 80 | Laporan diterima, nilai tugas akhir 40, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai tugas akhirnya di bawah 55; unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru | | |
+| 80 | Laporan diterima, nilai tugas akhir 0, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai tugas akhirnya 0; unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru | | |
 | 81 | Laporan diterima, kedua nilai lulus, biaya kuliah masih belum lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil, dengan sisa biaya kuliahnya | | |
 | 82 | Menunggu laporan (sudah kembali dari tempat magang) | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: laporan akhirnya belum diterima | | |
 | 83 | Magang | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: unggah laporan akhir dulu | | |
@@ -147,13 +147,13 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 109 | Laporan diterima, nilai tugas akhir 40 | Unggah laporan akhir lagi (laporan yang sudah diperbaiki) | Staf Akademik | Laporan diganti, tanggal diterimanya tetap; nilai tugas akhir yang lama tetap sampai dosen penguji memberi nilai baru | | |
+| 109 | Laporan diterima, nilai tugas akhir 0 | Unggah laporan akhir lagi (laporan yang sudah diperbaiki) | Staf Akademik | Laporan diganti, tanggal diterimanya tetap; nilai tugas akhir yang lama tetap sampai dosen penguji memberi nilai baru | | |
 
 ## Magang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 110 | Kembali dari tempat magang, nilai magang 40 | Mulai magang di tempat lain | Staf Akademik | Mengulang magang: magang baru di Hotel B, menjadi Magang sejak Mulai; magang lama tetap dengan nilainya | | |
+| 110 | Kembali dari tempat magang, nilai magang 0 | Mulai magang di tempat lain | Staf Akademik | Mengulang magang: magang baru di Hotel B, menjadi Magang sejak Mulai; magang lama tetap dengan nilainya | | |
 
 ## Lulus (syarat lulus: laporan akhir, nilai magang dan nilai tugas akhir)
 
@@ -161,7 +161,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 |---|---|---|---|---|---|---|
 | 111 | Menunggu laporan (sudah kembali dari tempat magang) | Isi nilai magang 80 di portal dosen | Dosen pembimbingnya | Nilai magangnya tersimpan dan langsung dipakai untuk Luluskan | | |
 | 112 | Menunggu laporan (sudah kembali dari tempat magang) | Isi nilai magang di portal dosen | Dosen lain | Ditolak: mahasiswa ini bukan bimbingan atau ujiannya (tidak ditemukan) | | |
-| 113 | Laporan diterima, nilai tugas akhir 40 | Ubah nilai tugas akhir ke 70 di portal dosen | Dosen pengujinya | Nilai tugas akhirnya tersimpan | | |
+| 113 | Laporan diterima, nilai tugas akhir 0 | Ubah nilai tugas akhir ke 70 di portal dosen | Dosen pengujinya | Nilai tugas akhirnya tersimpan | | |
 | 114 | Laporan diterima, belum ada dosen penguji | Isi nilai tugas akhir di portal dosen | Dosen pembimbingnya | Ditolak: nilai tugas akhir hanya dari dosen pengujinya (tidak ditemukan) | | |
 | 115 | Lulus | Ubah nilai magang di portal dosen | Dosen pembimbingnya | Ditolak: nilai orang yang sudah Lulus tidak diubah | | |
 
@@ -169,7 +169,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 116 | Kembali dari tempat magang, nilai magang 40 | Urungkan kembali | Staf Akademik | Dilewati dan disebut di hasil: kosongkan nilai magangnya dulu | | |
+| 116 | Kembali dari tempat magang, nilai magang 0 | Urungkan kembali | Staf Akademik | Dilewati dan disebut di hasil: kosongkan nilai magangnya dulu | | |
 
 ## Status wisuda
 

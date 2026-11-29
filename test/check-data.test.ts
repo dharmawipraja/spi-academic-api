@@ -162,7 +162,7 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
   ['Lulus through Luluskan with a failed nilai tugas akhir', 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai tugas akhir', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
-    await ownerDb.execute(sql`update magang set tugas_akhir_score = 40 where student_profile_id = ${s.profileId}`)
+    await ownerDb.execute(sql`update magang set tugas_akhir_score = 0 where student_profile_id = ${s.profileId}`)
   }],
   ['a wisuda record on a student who is not Lulus', 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
