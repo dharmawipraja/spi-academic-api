@@ -18,6 +18,7 @@ import { kasirRoutes } from './modules/kasir/routes.ts'
 import { magangMeRoutes, magangRoutes } from './modules/magang/routes.ts'
 import { jurusanRoutes } from './modules/jurusan/routes.ts'
 import { roomRoutes } from './modules/rooms/routes.ts'
+import { overviewRoutes } from './modules/overview/routes.ts'
 import { partnerRoutes } from './modules/partners/routes.ts'
 import { employeeRoutes } from './modules/employees/routes.ts'
 import { studentMeRoutes, studentRoutes } from './modules/students/routes.ts'
@@ -74,6 +75,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.route('/me', graduationMeRoutes)
   app.route('/me', studentMeRoutes)
   app.route('/me', magangMeRoutes)
+  app.route('/overview', overviewRoutes)
   app.route('/partners', partnerRoutes)
   app.route('/students', studentRoutes)
   app.route('/terms', termRoutes)

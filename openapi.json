@@ -3878,6 +3878,199 @@
         ],
         "additionalProperties": false
       },
+      "Overview": {
+        "type": "object",
+        "properties": {
+          "students": {
+            "type": "object",
+            "properties": {
+              "inHouse": {
+                "type": "integer"
+              },
+              "training": {
+                "type": "integer"
+              },
+              "cuti": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "inHouse",
+              "training",
+              "cuti"
+            ]
+          },
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jurusan": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "name"
+                  ]
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "d1",
+                    "d2",
+                    "d3"
+                  ]
+                },
+                "inHouse": {
+                  "type": "integer"
+                },
+                "training": {
+                  "type": "integer"
+                },
+                "cuti": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "jurusan",
+                "level",
+                "inHouse",
+                "training",
+                "cuti"
+              ]
+            }
+          },
+          "angkatan": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "angkatan": {
+                  "type": "integer"
+                },
+                "masuk": {
+                  "type": "integer"
+                },
+                "studying": {
+                  "type": "integer"
+                },
+                "lulus": {
+                  "type": "integer"
+                },
+                "keluar": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "angkatan",
+                "masuk",
+                "studying",
+                "lulus",
+                "keluar"
+              ]
+            }
+          },
+          "keluar": {
+            "type": "object",
+            "properties": {
+              "year": {
+                "type": "integer"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "year",
+              "count"
+            ]
+          },
+          "term": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "academicYear": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ganjil",
+                  "genap"
+                ]
+              },
+              "closed": {
+                "type": "boolean"
+              },
+              "classes": {
+                "type": "integer"
+              },
+              "withoutDosen": {
+                "type": "integer"
+              },
+              "withoutJadwal": {
+                "type": "integer"
+              },
+              "meetingsHeld": {
+                "type": "integer"
+              },
+              "meetingsWithoutAbsensi": {
+                "type": "integer"
+              },
+              "absensi": {
+                "type": "object",
+                "properties": {
+                  "hadir": {
+                    "type": "integer"
+                  },
+                  "izin": {
+                    "type": "integer"
+                  },
+                  "sakit": {
+                    "type": "integer"
+                  },
+                  "alpa": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "hadir",
+                  "izin",
+                  "sakit",
+                  "alpa"
+                ]
+              }
+            },
+            "required": [
+              "academicYear",
+              "kind",
+              "closed",
+              "classes",
+              "withoutDosen",
+              "withoutJadwal",
+              "meetingsHeld",
+              "meetingsWithoutAbsensi",
+              "absensi"
+            ]
+          }
+        },
+        "required": [
+          "students",
+          "programs",
+          "angkatan",
+          "keluar",
+          "term"
+        ]
+      },
       "PartnerPage": {
         "type": "object",
         "properties": {
@@ -15154,6 +15347,50 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "tags": [
+          "overview"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ringkasan untuk Pimpinan: mahasiswa, angkatan dan perkuliahan semester aktif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
             "content": {
               "application/json": {
                 "schema": {
