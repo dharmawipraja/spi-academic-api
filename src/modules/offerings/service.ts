@@ -482,6 +482,8 @@ const alreadyEnrolled = () => new AppError(409, 'ALREADY_ENROLLED', 'Mahasiswa s
 export async function enrollStudent(offeringId: string, studentProfileId: string, actor: Actor): Promise<ClassOfferingDetail> {
   try {
     return await db.transaction(async (tx) => {
+      // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+      await classRowsShared(tx)
       const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
       if (!offering) throw offeringNotFound()
       await assertTermOpen(tx, offering.termId)
@@ -520,6 +522,8 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
 
 export async function removeEnrollment(offeringId: string, enrollmentId: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
+    // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+    await classRowsShared(tx)
     const [offering] = await tx.select({ termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
     if (!offering) throw offeringNotFound()
     await assertTermOpen(tx, offering.termId)
@@ -543,6 +547,8 @@ export async function offeringMeetings(id: string, viewer: SessionUser): Promise
 
 export async function setLecturers(id: string, userIds: string[], actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
+    // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+    await classRowsShared(tx)
     const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
@@ -625,6 +631,8 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
 
 export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
+    // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+    await classRowsShared(tx)
     const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
@@ -649,6 +657,8 @@ const cancelled = classCancelled
  */
 export async function cancelOffering(id: string, actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
+    // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+    await classRowsShared(tx)
     const [locked] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
@@ -667,6 +677,8 @@ export const RestoredOffering = ClassOffering.extend({ droppedLecturers: z.array
 
 export async function restoreOffering(id: string, actor: Actor): Promise<z.infer<typeof RestoredOffering>> {
   return db.transaction(async (tx) => {
+    // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+    await classRowsShared(tx)
     const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)

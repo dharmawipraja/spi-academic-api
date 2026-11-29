@@ -181,8 +181,7 @@ test('a closed term is history: no run, roster or schedule change there, and it 
   const [row] = await db.select().from(enrollments)
   expect(await code(await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${row.id}`, { cookie }))).toEqual([409, 'TERM_CLOSED'])
   expect(await code(await call(app, 'POST', `/api/class-offerings/${o.id}/enrollments`, { cookie, json: { studentProfileId: s1.profileId } }))).toEqual([409, 'TERM_CLOSED'])
-  // Switching the active term off and back on to an older one doesn't reopen anything
-  expect((await call(app, 'POST', `/api/terms/${genap.id}/deactivate`, { cookie })).status).toBe(200)
+  // Mulai of an older one doesn't reopen anything
   expect(await code(await call(app, 'POST', `/api/terms/${term.id}/activate`, { cookie }))).toEqual([409, 'TERM_CLOSED'])
   const fresh = await makeTerm({ academicYear: 2025, kind: 'ganjil' })
   expect(await code(await call(app, 'POST', `/api/terms/${fresh.id}/activate`, { cookie }))).toEqual([409, 'TERM_OLDER'])

@@ -252,9 +252,6 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [4, 'intake-year', async () => { const all = await students(); const grownFrom = all.filter((s) => all.some((o) => o.previous_profile_id === s.id))
         const s = pick(grownFrom.length && r() < 0.6 ? grownFrom : all); if (!s) return
         return patch(`/api/students/${s.id}`, { intakeYear: s.intake_year !== 2026 && r() < 0.7 ? 2026 : pick([2025, 2027])! }) }],
-      // Between semesters staff switch the old one off before the next is active; kelas moves and Buat kelas kuliah wait
-      [3, 'semester-off-on', async () => { const [t] = await q(sql`select is_active from terms where id = ${termNow.id}`)
-        return post(`/api/terms/${termNow.id}/${t.is_active ? 'deactivate' : 'activate'}`) }],
       [3, 'program-edit', async () => { const s = pick(await students()); if (!s) return
         return patch(`/api/students/${s.id}`, r() < 0.5 ? { level: pick([...LEVELS]) } : { jurusanId: pick([fbs, hk]) }) }],
       // A few rows through the Excel import, with the kelas, mitra and dosen of this seed by name
@@ -297,7 +294,6 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       from audit_logs where action = 'graduation.attendance_fixed'`)) reached.add(x.k)
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
-    if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')
     if ((await q(sql`select 1 from audit_logs where action = 'term.activated' and entity_id = ${termNext.id}::text limit 1`)).length) reached.add('next-semester-started')
     // Lulus through Luluskan on mata kuliah nilai (spec 2026-11-29 D9)
     if ((await q(sql`select 1 from enrollments e join current_periods cp on cp.student_profile_id = e.student_profile_id join wisuda_records w on w.student_profile_id = e.student_profile_id

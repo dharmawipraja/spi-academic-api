@@ -7,7 +7,7 @@ import { courses } from '../src/modules/courses/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm } from './helpers.ts'
 
 // The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
 const app = createApp()
@@ -111,7 +111,7 @@ test('activating a term brings the class lists in step with changes made while n
   const { term, kelas, cookie, gen } = await setup()
   const leaving = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
   expect((await gen()).status).toBe(200)
-  expect((await call(app, 'POST', `/api/terms/${term.id}/deactivate`, { cookie })).status).toBe(200)
+  await switchOffTerm(term.id)
   // With no active term, a status change and a new member wait
   await setStatus(leaving.profileId, 'cuti', 'Sakit')
   const joining = await makeStudent({ cohortId: kelas.id, nim: '26FBS3002' })

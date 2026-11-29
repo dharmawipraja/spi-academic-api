@@ -7,7 +7,7 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { heldRow } from '../src/modules/students/classes.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus, switchOffTerm } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohortId: string) =>
@@ -280,7 +280,7 @@ test('with no active semester, a student who holds classes keeps their kelas unt
   await setStatus(holder.profileId, 'training')
   await gen(cookie, term.id, c.id)
   const fresh = await makeStudent({ cohortId: a.id, nim: '26FBS2007' })
-  expect((await call(app, 'POST', `/api/terms/${term.id}/deactivate`, { cookie })).status).toBe(200)
+  await switchOffTerm(term.id)
 
   const res = await move(cookie, sA.profileId, c.id)
   expect(res.status).toBe(409)

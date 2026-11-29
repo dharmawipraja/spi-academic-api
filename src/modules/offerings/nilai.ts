@@ -62,13 +62,11 @@ const num = (v: string | null): number | null => (v === null ? null : Number(v))
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
 
 /** Why nilai can't be written now (D6, D13), in this order; null when it can */
-export function nilaiWriteRefusal(f: { termActive: boolean; termClosed: boolean; termStarted: boolean; cancelled: boolean }, staff: boolean): string | null {
+export function nilaiWriteRefusal(f: { termClosed: boolean; termStarted: boolean; cancelled: boolean }, staff: boolean): string | null {
   if (f.cancelled) return 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi nilainya.'
   // A term never started still loses rows when a student leaves (leaveClasses, syncActiveTerm, Lulus)
   if (!f.termStarted) return 'Semester ini belum dimulai, jadi nilainya belum bisa diisi.'
   if (f.termClosed && !staff) return 'Semester ini sudah ditutup. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
-  // Started, then switched off (Nonaktifkan): its nilai stay, and only Staf Akademik corrects them
-  if (!f.termActive && !f.termClosed && !staff) return 'Semester ini sedang tidak berjalan. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
   return null
 }
 
@@ -101,7 +99,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     .innerJoin(users, eq(users.id, students.userId))
     .where(and(eq(enrollments.offeringId, offeringId), heldRow))
     .orderBy(asc(users.name), asc(students.nim))
-  const reason = nilaiWriteRefusal({ termActive: o.termActive, termClosed: o.closedAt !== null, termStarted: termStarted({ startedAt: o.startedAt, isActive: o.termActive, closedAt: o.closedAt }), cancelled: o.cancelledAt !== null }, isStaff(viewer))
+  const reason = nilaiWriteRefusal({ termClosed: o.closedAt !== null, termStarted: termStarted({ startedAt: o.startedAt, isActive: o.termActive, closedAt: o.closedAt }), cancelled: o.cancelledAt !== null }, isStaff(viewer))
   return {
     offeringId,
     weights: perComponent((c) => o.weights[c] ?? 0),
@@ -141,7 +139,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
   await assertTeaches(tx, offeringId, viewer)
   // Read, not locked: updateTermDates locks the term before class rows, so locking it here could deadlock
   const [t] = await tx.select({ isActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt }).from(terms).where(eq(terms.id, o.termId))
-  const refused = nilaiWriteRefusal({ termActive: t.isActive, termClosed: t.closedAt !== null, termStarted: termStarted(t), cancelled: o.cancelledAt !== null }, isStaff(viewer))
+  const refused = nilaiWriteRefusal({ termClosed: t.closedAt !== null, termStarted: termStarted(t), cancelled: o.cancelledAt !== null }, isStaff(viewer))
   if (refused) throw new AppError(409, 'NILAI_DITUTUP', refused)
 
   const held = await tx.select({ id: enrollments.id, studentProfileId: enrollments.studentProfileId, scores: perComponent(score) })

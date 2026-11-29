@@ -7,7 +7,7 @@ import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse, switchOffTerm } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
@@ -126,7 +126,7 @@ async function build(state: State): Promise<Ctx> {
       for (const k of [kelas.a, kelas.b]) await gen(k.id)
       await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Sakit' } }), 'cuti')
     }
-    if (state.endsWith('_no_term')) await ok(call(app, 'POST', `/api/terms/${kelas.term.id}/deactivate`, { cookie: staf }), 'nonaktifkan')
+    if (state.endsWith('_no_term')) await switchOffTerm(kelas.term.id)
   }
   // Upgraded the way staff do it: Lanjut program on the In house D1
   if (state.startsWith('naik')) ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id

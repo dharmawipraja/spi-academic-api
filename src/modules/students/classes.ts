@@ -16,7 +16,7 @@ import type { StudentStatus } from './schema.ts'
 // later term hasn't started, so its rows simply go. With no active term nobody knows which terms are still to come, and
 // nothing moves, except that Lulus drops its rows in every semester never started (followStatus).
 
-// Only rows that can never hold nilai are deleted: in a term not started (a started one switched off may hold nilai), with no score
+// Only rows that can never hold nilai are deleted: in a term not started, with no score
 export const deletable = and(
   inArray(enrollments.termId, sql`(select ${terms.id} from ${terms} where not ${termStartedSql})`),
   isNull(enrollments.scoreKehadiran), isNull(enrollments.scoreTugas), isNull(enrollments.scoreSikap), isNull(enrollments.scorePraktik), isNull(enrollments.scoreUjian),

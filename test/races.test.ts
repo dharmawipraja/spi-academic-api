@@ -200,7 +200,7 @@ async function dosenClass(i: number, term: { id: string }) {
   await db.insert(offeringLecturers).values({ offeringId: o.id, userId: d.id })
   const dosen = await loginAs(app, d)
   const save = () => call(app, 'PUT', `/api/class-offerings/${o.id}/nilai`, { cookie: dosen, json: { rows: [{ enrollmentId: e.id, scores: { ujian: 70 } }] } })
-  return { enrollmentId: e.id, save }
+  return { enrollmentId: e.id, offeringId: o.id, save }
 }
 
 test('Simpan nilai waits while Tutup semester holds the class rows, then reads the closed term', async () => {
@@ -218,6 +218,27 @@ test('Simpan nilai waits while Tutup semester holds the class rows, then reads t
   const res = await pending!
   expect([res.status, (await res.json()).error?.code]).toEqual([409, 'NILAI_DITUTUP'])
   expect((await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0].ujian).toBeNull()
+  await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+})
+
+// Every class change (here: taking a student out) takes the class-rows lock shared before it checks the semester, so it
+// waits while Tutup semester holds it and then reads the closed term; never a change after closed_at
+test('a class change waits while Tutup semester holds the class rows, then reads the closed term', async () => {
+  const term = await makeTerm({ academicYear: 2041, kind: 'ganjil', isActive: true })
+  const { enrollmentId, offeringId } = await dosenClass(98, term)
+  const staff = await cookieFor(app)
+  let pending: Promise<Response> | undefined
+  let settled = false
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(7101947)`)
+    pending = call(app, 'DELETE', `/api/class-offerings/${offeringId}/enrollments/${enrollmentId}`, { cookie: staff }).finally(() => { settled = true })
+    await new Promise((done) => setTimeout(done, 300))
+    expect(settled).toBe(false)
+    await tx.execute(sql`update terms set closed_at = now() where id = ${term.id}`)
+  })
+  const res = await pending!
+  expect([res.status, (await res.json()).error?.code]).toEqual([409, 'TERM_CLOSED'])
+  expect((await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0].leftReason).toBeNull()
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
 

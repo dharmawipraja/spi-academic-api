@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi'
 import { and, asc, eq } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
+import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -100,6 +101,8 @@ export async function getAttendance(meetingId: string, viewer: SessionUser): Pro
  */
 export async function saveAttendance(meetingId: string, input: AttendanceInput, viewer: SessionUser, actor: Actor): Promise<AttendanceView> {
   return db.transaction(async (tx) => {
+    // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+    await classRowsShared(tx)
     const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, meetingId))
     if (!found) throw meetingNotFound()
     await assertCanSee(tx, meetingId, viewer)

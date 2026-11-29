@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi'
 import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
+import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -293,6 +294,8 @@ export async function meetingWithOffering(tx: DbOrTx, meetingId: string): Promis
 // kuliah row first, as every class write does, so a rebuild running for it waits or goes first.
 
 async function lockMeeting(tx: DbOrTx, id: string) {
+  // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
+  await classRowsShared(tx)
   const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, id))
   if (!found) throw meetingNotFound()
   const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update')

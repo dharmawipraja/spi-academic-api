@@ -202,20 +202,6 @@ test('not started semester is read-only for staff too', async () => {
   expect(await refusal(await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_BELUM])
 })
 
-// A semester switched off (Nonaktifkan) after it started may already hold nilai: Staf Akademik still corrects them, a dosen can't
-const MSG_NONAKTIF = 'Semester ini sedang tidak berjalan. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
-test('a semester switched off after it started: staff only, a dosen is refused', async () => {
-  const { cohort, term, o, staf } = await sheetClass()
-  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
-  const e = await enroll(o.id, s.profileId)
-  const d = await teacher(o.id)
-  expect((await call(app, 'POST', `/api/terms/${term.id}/deactivate`, { cookie: staf })).status).toBe(200)
-  expect(await refusal(await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_NONAKTIF])
-  expect(await (await readSheet(d.cookie, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_NONAKTIF })
-  expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: true, readOnlyReason: null })
-  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
-})
-
 test('cancelled class read-only, scores back after Pulihkan', async () => {
   const { cohort, o, staf } = await sheetClass()
   const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })

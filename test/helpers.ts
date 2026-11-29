@@ -204,6 +204,12 @@ export async function makeStudent(opts: {
   return { userId: user.id, studentId, profileId: profile.id, email: user.email, password: user.password }
 }
 
+/**
+ * The running term switched off without closing, as Nonaktifkan semester (removed 2026-11-29) left it. Only data from before
+ * that, or a rollback to v1.2.1, can hold it: classes exist with no active term, nothing moves, and Mulai catches up.
+ */
+export const switchOffTerm = (termId: string) => db.update(terms).set({ isActive: false }).where(eq(terms.id, termId))
+
 export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 'genap'; isActive?: boolean; closed?: boolean } = {}): Promise<{ id: string }> {
   const academicYear = opts.academicYear ?? 2027
   const kind = opts.kind ?? 'ganjil'

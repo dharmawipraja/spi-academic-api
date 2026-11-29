@@ -60,7 +60,7 @@ export const termView = (r: typeof terms.$inferSelect): Term => ({
 
 const nameOf = (r: { academicYear: number; kind: string }) => termView({ ...r, kind: r.kind as 'ganjil' | 'genap' } as typeof terms.$inferSelect).name
 
-/** Refuses a change to the classes of a closed semester (the owner, 2026-11-20: no corrections to past rosters for now) */
+/** Refuses a change to the classes of a closed semester (the owner, 2026-11-20: no corrections to past rosters for now). The caller holds classRowsShared (or the term row) first, so Tutup semester cannot commit between this read and its write. */
 export async function assertTermOpen(tx: DbOrTx, termId: string): Promise<void> {
   const [t] = await tx.select({ academicYear: terms.academicYear, kind: terms.kind, closedAt: terms.closedAt }).from(terms).where(eq(terms.id, termId))
   if (t?.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${nameOf(t)} sudah lewat, jadi kelas kuliah dan mahasiswanya tidak bisa diubah lagi.`)
@@ -124,7 +124,7 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     if (target.isActive) return termView(target)
     // Time only moves forward: a term older than the active one or one already closed is history (closed first, it names the reason)
     if (target.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${termView(target).name} sudah lewat dan tidak bisa dimulai lagi.`)
-    // A started term (one switched off may hold nilai) never ranks after the active one: students/classes.ts treats later terms as not started
+    // A started term (it may hold nilai) never ranks after the active one: students/classes.ts treats later terms as not started
     if (all.some((t) => termStarted(t) && termRank(t) > termRank(target))) {
       throw new AppError(409, 'TERM_OLDER', `Semester ${termView(target).name} lebih lama dari semester yang sudah berjalan, jadi tidak bisa dimulai.`)
     }
@@ -137,7 +137,7 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     const skipped = all.filter((t) => earlier.includes(t.id) && !t.isActive && t.startedAt === null).map((t) => t.id)
     const dropped = skipped.length ? (await tx.delete(enrollments).where(and(inArray(enrollments.termId, skipped), deletable)).returning({ id: enrollments.id })).length : 0
     for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
-    // started_at: the first Mulai only; Nonaktifkan and a later Mulai keep it (a started term may hold nilai)
+    // started_at: the first Mulai only (a started term may hold nilai)
     const [row] = await tx.update(terms).set({ isActive: true, startedAt: target.startedAt ?? new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
     const synced = await syncActiveTerm(tx)
@@ -157,18 +157,6 @@ export async function closeTerm(id: string, actor: Actor): Promise<Term> {
     if (target.closedAt) return termView(target)
     const [row] = await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.closed', entityType: 'term', entityId: id, before: { closedAt: null }, after: { closedAt: row.closedAt }, ip: actor.ip }, tx)
-    return termView(row)
-  })
-}
-
-// Leaves no active term; KRS and Mengajar already show nothing then, as on a fresh install
-export async function deactivateTerm(id: string, actor: Actor): Promise<Term> {
-  return db.transaction(async (tx) => {
-    const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
-    if (!target) throw notFound()
-    if (!target.isActive) return termView(target)
-    const [row] = await tx.update(terms).set({ isActive: false, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
-    await recordAudit({ actorId: actor.id, action: 'term.deactivated', entityType: 'term', entityId: id, before: { activeTermId: id }, after: { activeTermId: null }, ip: actor.ip }, tx)
     return termView(row)
   })
 }
