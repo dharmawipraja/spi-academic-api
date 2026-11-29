@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -9,7 +9,7 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
 import { finalOf } from '../src/modules/offerings/nilai-math.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 import type { SessionUser } from '../src/types.ts'
 
 const app = createApp()
@@ -287,4 +287,63 @@ test('audit row has before and after', async () => {
   expect(logs).toHaveLength(1)
   expect([logs[0].entityType, logs[0].entityId]).toEqual(['class_offering', o.id])
   expect(logs[0].after).toEqual({ rows: [{ enrollmentId: e, before: { ujian: null }, after: { ujian: 80 } }] })
+})
+
+// ---- Scores follow a mid-semester move (Task 6) ----
+
+async function twoKelas() {
+  const { cohort: a, course, term, cookie } = await setup()
+  const b = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'B', currentSemester: 1 })
+  await makeStudent({ cohortId: b.id, nim: '26FBS2003' })
+  const s = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })
+  const profileId = s.profileId
+  expect((await generate(cookie, term.id, a.id)).status).toBe(200)
+  expect((await generate(cookie, term.id, b.id)).status).toBe(200)
+  const rowIn = async (kelas: string) => (await db.select({ e: enrollments }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .where(and(eq(classOfferings.cohortId, kelas), eq(enrollments.studentProfileId, profileId))))[0].e
+  const moveTo = async (kelas: string) => expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: kelas } })).status).toBe(200)
+  const score = (kelas: string, v: number) => rowIn(kelas).then((e) => db.update(enrollments).set({ scoreKehadiran: String(v), scoredAt: new Date() }).where(eq(enrollments.id, e.id)))
+  return { a, b, term, rowIn, moveTo, score, profileId: s.profileId }
+}
+
+test('move copies scores to the new kelas class', async () => {
+  const { a, b, rowIn, moveTo, score } = await twoKelas()
+  await score(a.id, 50)
+  await moveTo(b.id)
+  const [from, to] = [await rowIn(a.id), await rowIn(b.id)]
+  expect([from.leftReason, to.leftReason, to.scoreKehadiran]).toEqual(['moved', null, '50.00'])
+  expect(to.scoredAt).toEqual(from.scoredAt)
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))
+  expect(JSON.stringify(log.after)).toContain(`"toEnrollmentId":"${to.id}"`)
+})
+
+test('move back revives with the scores of the row left', async () => {
+  const { a, b, rowIn, moveTo, score } = await twoKelas()
+  await score(a.id, 50)
+  await moveTo(b.id)
+  await score(b.id, 90)
+  await moveTo(a.id)
+  expect([(await rowIn(a.id)).leftReason, (await rowIn(a.id)).scoreKehadiran]).toEqual([null, '90.00'])
+})
+
+test('move with no scores leaves the target as it is', async () => {
+  const { a, b, rowIn, moveTo, score } = await twoKelas()
+  await score(a.id, 50)
+  await moveTo(b.id)
+  await db.update(enrollments).set({ scoreKehadiran: null, scoredAt: null }).where(eq(enrollments.id, (await rowIn(a.id)).id))
+  await score(b.id, 70)
+  await moveTo(a.id) // left row b has 70: copies
+  await db.update(enrollments).set({ scoreKehadiran: null, scoredAt: null }).where(eq(enrollments.id, (await rowIn(a.id)).id))
+  await score(b.id, 80)
+  await moveTo(b.id) // left row a has none: b keeps 80
+  expect((await rowIn(b.id)).scoreKehadiran).toBe('80.00')
+})
+
+test('no copy into a closed term', async () => {
+  const { a, b, rowIn, moveTo, score, profileId } = await twoKelas()
+  await score(a.id, 50)
+  await ownerDb.execute(sql`update terms set closed_at = now() where is_active`)
+  await moveTo(b.id)
+  expect((await rowIn(a.id)).leftReason).toBeNull()
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, profileId))).toHaveLength(1)
 })

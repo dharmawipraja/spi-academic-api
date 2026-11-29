@@ -114,10 +114,27 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
   return [...reviveClasses, ...add.map((a) => a.offeringId)]
 }
 
-/** A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's */
-export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number }> {
-  const left = from ? (await leaveClasses(tx, profileId, 'moved', from)).length : 0
-  return { left, joined: to ? (await joinClasses(tx, profileId, to)).length : 0 }
+/**
+ * A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's. Scores entered so far
+ * follow them (D11a): for each course of the active, open term, the row left is the truth, so if it has any score its five
+ * scores and scored_by/at overwrite the row joined. Only the target rows are updated: no new locks.
+ */
+export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number; scoresMoved: { fromEnrollmentId: string; toEnrollmentId: string }[] }> {
+  const leftIds = from ? await leaveClasses(tx, profileId, 'moved', from) : []
+  const joinedIds = to ? await joinClasses(tx, profileId, to) : []
+  const scoresMoved: { fromEnrollmentId: string; toEnrollmentId: string }[] = []
+  const active = leftIds.length && joinedIds.length ? (await openTerms(tx))?.active : null
+  if (active) {
+    const rows = await tx.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, active), inArray(enrollments.offeringId, [...leftIds, ...joinedIds])))
+    const hasScore = (r: (typeof rows)[number]) => [r.scoreKehadiran, r.scoreTugas, r.scoreSikap, r.scorePraktik, r.scoreUjian].some((v) => v !== null)
+    for (const src of rows.filter((r) => leftIds.includes(r.offeringId) && r.leftReason === 'moved' && hasScore(r))) {
+      const dst = rows.find((r) => r.courseId === src.courseId && joinedIds.includes(r.offeringId) && r.leftReason === null)
+      if (!dst) continue
+      await tx.update(enrollments).set({ scoreKehadiran: src.scoreKehadiran, scoreTugas: src.scoreTugas, scoreSikap: src.scoreSikap, scorePraktik: src.scorePraktik, scoreUjian: src.scoreUjian, scoredById: src.scoredById, scoredAt: src.scoredAt }).where(eq(enrollments.id, dst.id))
+      scoresMoved.push({ fromEnrollmentId: src.id, toEnrollmentId: dst.id })
+    }
+  }
+  return { left: leftIds.length, joined: joinedIds.length, scoresMoved }
 }
 
 /**

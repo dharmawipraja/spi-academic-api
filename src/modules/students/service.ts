@@ -615,14 +615,14 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
       const back = restore ? (await removeLatestPeriod(tx, earlier.id, actor)).current : was
       const { status, startedOn: statusSince } = back
-      let moved = { left: 0, joined: 0 }
+      let moved: { left: number; joined: number; scoresMoved: unknown[] } = { left: 0, joined: 0, scoresMoved: [] }
       if (kelas) {
         await tx.insert(cohortMemberships).values({ studentProfileId: earlier.id, cohortId: kelas })
         moved = await moveClasses(tx, earlier.id, null, status === 'in_house' ? kelas : null)
       }
       await recordAudit({
         actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
-        before: { profileId: id, level: newer.level }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }) }, ip: actor.ip,
+        before: { profileId: id, level: newer.level }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }), ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) }, ip: actor.ip,
       }, tx)
       return (await load(earlier.id, tx))!
     })
@@ -794,7 +794,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       // Written before classes follow, so joining a kelas's classes reads the new program's kurikulum (students/classes.ts)
       const profileKeys = keys.filter((k) => !(PERIOD_KEYS as readonly string[]).includes(k) && k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
       if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
-      let moved: { left: number; joined: number } | undefined
+      let moved: { left: number; joined: number; scoresMoved: unknown[] } | undefined
       if (membershipChanged) {
         await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
         if (next.cohortId) await tx.insert(cohortMemberships).values({ studentProfileId: id, cohortId: next.cohortId })
@@ -821,7 +821,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
+      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
