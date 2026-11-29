@@ -211,9 +211,9 @@ export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'tugasAkhirScore', header: 'Nilai tugas akhir', example: '78', optional: true, note: 'Diisi setelah laporan akhir diterima, dengan dosen penguji. Kosong: tidak diubah.' },
 ]
 
-const SCORE_MESSAGE = 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma'
+export const SCORE_MESSAGE = 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma'
 // A comma is read as the decimal point, as staff type it in Excel ("54,5")
-const ScoreCell = z.string().trim().transform((v) => Number(v.replace(',', '.')))
+export const ScoreCell = z.string().trim().transform((v) => Number(v.replace(',', '.')))
   .refine((v) => Number.isFinite(v) && v >= 0 && v <= 100 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, SCORE_MESSAGE).optional()
 const NilaiRow = z.object({
   nim: z.string().trim().min(1),

@@ -1,7 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { createRouter } from '../../lib/errors.ts'
-import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
+import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
@@ -12,7 +12,11 @@ import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, penggantiMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
-import { NilaiSheet, NilaiSheetInput, getNilaiSheet, saveNilaiSheet } from './nilai.ts'
+import { NilaiSheet, NilaiSheetInput, getNilaiSheet, importNilaiSheet, nilaiImportColumns, nilaiTemplate, saveNilaiSheet } from './nilai.ts'
+import { ImportSummary, uploadLimit } from '../../lib/import-routes.ts'
+import { pgError } from '../../lib/db-errors.ts'
+import { readSheet, xlsxResponse } from '../../lib/spreadsheet.ts'
+import { AppError } from '../../lib/errors.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
@@ -169,6 +173,34 @@ const saveNilaiRoute = createRoute({
   },
 })
 
+const nilaiTemplateRoute = createRoute({
+  ...nilai,
+  method: 'get',
+  path: '/{id}/nilai/template',
+  request: { params: IdParam },
+  responses: { 200: { content: xlsxContent, description: 'Templat nilai kelas kuliah (.xlsx), berisi mahasiswanya dan nilai yang ada' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'), 422: errors('Data tidak valid') },
+})
+const importNilaiRoute = createRoute({
+  ...nilai,
+  middleware: [...nilai.middleware, uploadLimit],
+  method: 'post',
+  path: '/{id}/nilai/import',
+  request: {
+    params: IdParam,
+    query: z.object({ dryRun: z.literal('1').optional() }),
+    body: { content: { 'multipart/form-data': { schema: z.object({ file: z.instanceof(File).openapi({ type: 'string', format: 'binary' }) }) } }, required: true },
+  },
+  responses: {
+    200: { content: json(ImportSummary), description: 'Jumlah baris yang diimpor; dengan dryRun=1, jumlah baris yang akan diimpor dan belum ada yang disimpan' },
+    ...authErrors,
+    404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'),
+    409: errors('Nilai tidak bisa diisi sekarang (NILAI_DITUTUP), atau data berubah saat impor berlangsung (IMPORT_CONFLICT)'),
+    413: errors('File terlalu besar'),
+    415: errors('Jenis file tidak diizinkan'),
+    422: errors('File tidak valid; tidak ada baris yang diimpor'),
+  },
+})
+
 const krsRoute = createRoute({
   tags: ['me'], security, middleware: allow('mahasiswa'),
   method: 'get',
@@ -222,6 +254,20 @@ export const offeringRoutes = createRouter()
   .openapi(restoreRoute, async (c) => c.json(await restoreOffering(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(getNilaiRoute, async (c) => c.json(await getNilaiSheet(c.req.valid('param').id, c.get('user')), 200))
   .openapi(saveNilaiRoute, async (c) => c.json(await saveNilaiSheet(c.req.valid('param').id, c.req.valid('json'), c.get('user'), actorOf(c)), 200))
+  .openapi(nilaiTemplateRoute, async (c) => {
+    const { file, filename } = await nilaiTemplate(c.req.valid('param').id, c.get('user'))
+    return xlsxResponse(c, file, filename) as never
+  })
+  .openapi(importNilaiRoute, async (c) => {
+    const { id } = c.req.valid('param')
+    const user = c.get('user')
+    const rows = await readSheet(c.req.valid('form').file, await nilaiImportColumns(id, user))
+    const outcome = await importNilaiSheet(id, rows, user, actorOf(c), c.req.valid('query').dryRun === '1').catch((err) => {
+      const { code } = pgError(err)
+      throw code === '23505' || code === '23503' || code === '40P01' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err
+    })
+    return c.json({ imported: outcome.imported }, 200)
+  })
 
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
 

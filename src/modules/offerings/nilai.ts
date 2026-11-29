@@ -3,13 +3,18 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import type { ImportOutcome } from '../../lib/import-routes.ts'
+import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
+import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { Actor, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
-import { Score } from '../magang/nilai.ts'
+import { Score, ScoreCell } from '../magang/nilai.ts'
 import { heldRow } from '../students/classes.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
+import { cohorts } from '../cohorts/schema.ts'
+import { courses } from '../courses/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { offeringNotFound } from './meetings.ts'
 import { COMPONENTS, finalScoreSql, score, scoreKey, weight } from './nilai-math.ts'
@@ -179,4 +184,76 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
     }, tx)
   }
   return sheetOf(tx, offeringId, viewer)
+}
+
+/** Template and import columns of a kelas kuliah: NIM, Nama (ignored on upload), then one per component with weight above 0 */
+export function nilaiColumns(weights: Record<Component, number>): Column[] {
+  return [
+    { key: 'nim', header: 'NIM', example: '', text: true },
+    { key: 'name', header: 'Nama', example: '', optional: true },
+    ...COMPONENTS.filter((c) => weights[c] > 0).map((c) => ({ key: c, header: `${LABEL[c]} (${weights[c]}%)`, example: '', note: '0 sampai 100. Kosong: tidak diubah.' })),
+  ]
+}
+
+/** The columns an upload to this kelas kuliah must have; 404 for a dosen who doesn't teach it */
+export async function nilaiImportColumns(offeringId: string, viewer: SessionUser): Promise<Column[]> {
+  return nilaiColumns((await getNilaiSheet(offeringId, viewer)).weights)
+}
+
+/** The sheet as an Excel file, pre-filled with the current scores, so a dosen fills it in and uploads it back */
+export async function nilaiTemplate(offeringId: string, viewer: SessionUser): Promise<{ file: Uint8Array; filename: string }> {
+  const sheet = await getNilaiSheet(offeringId, viewer)
+  const [k] = await db.select({ code: courses.code, kelas: cohorts.label }).from(classOfferings)
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
+  const rows = sheet.rows.map((r) => ({ nim: r.nim, name: r.name, ...Object.fromEntries(COMPONENTS.map((c) => [c, r.scores[c] ?? ''])) }))
+  return { file: await writeSheet(nilaiColumns(sheet.weights), rows), filename: `nilai-${k.code}-${k.kelas}.xlsx`.replace(/[^\w.-]+/g, '-') }
+}
+
+/**
+ * Impor nilai of one kelas kuliah: every row checked, then all go in as one Simpan nilai (one audit row) or none. An empty
+ * cell leaves the score; a dry run does everything and rolls back.
+ */
+export async function importNilaiSheet(offeringId: string, rows: SheetRow[], viewer: SessionUser, actor: Actor, dryRun = false): Promise<ImportOutcome> {
+  const sheet = await getNilaiSheet(offeringId, viewer)
+  const columns = nilaiColumns(sheet.weights)
+  const weighted = COMPONENTS.filter((c) => sheet.weights[c] > 0)
+  const schema = z.object({ nim: z.string().trim().min(1), name: z.string().optional(), ...Object.fromEntries(weighted.map((c) => [c, ScoreCell])) })
+  const { valid, errors } = parseRows(rows, columns, schema)
+  const header = (key: string) => columns.find((c) => c.key === key)!.header
+  const byNim = new Map(sheet.rows.map((r) => [r.nim.toUpperCase(), r]))
+  const extra: ImportError[] = []
+  const seen = new Set<string>()
+  const planned: { row: number; enrollmentId: string; scores: Partial<Record<Component, number>> }[] = []
+  for (const { row, data } of valid) {
+    const nim = data.nim.toUpperCase()
+    const got = data as Record<string, unknown>
+    const scores = Object.fromEntries(weighted.filter((c) => got[c] !== undefined).map((c) => [c, got[c]])) as Partial<Record<Component, number>>
+    if (seen.has(nim)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} muncul lebih dari sekali` })
+    seen.add(nim)
+    if (!Object.keys(scores).length) extra.push({ row, column: weighted.length ? header(weighted[0]) : header('nim'), message: 'Baris ini tidak berisi nilai' })
+    const on = byNim.get(nim)
+    if (!on) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} tidak ada di kelas kuliah ini` })
+    else planned.push({ row, enrollmentId: on.enrollmentId, scores })
+  }
+  if (errors.length || extra.length) throw importFailed([...errors, ...extra], columns)
+
+  const rollback = new Error('dry run')
+  try {
+    await db.transaction(async (tx) => {
+      await lockRounds(tx)
+      try {
+        await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores })) }, viewer, actor)
+      } catch (err) {
+        // A Lulus student names the row; the other refusals concern the whole file and keep their own status
+        const lulus = err instanceof AppError && err.code === 'NILAI_TERKUNCI' ? sheet.rows.find((r) => err.message.startsWith(`${r.name} sudah Lulus`)) : undefined
+        const at = lulus && planned.find((p) => p.enrollmentId === lulus.enrollmentId)
+        if (at) throw importFailed([{ row: at.row, message: (err as AppError).message }], columns)
+        throw err
+      }
+      if (dryRun) throw rollback
+    })
+  } catch (err) {
+    if (err !== rollback) throw err
+  }
+  return { imported: planned.length }
 }

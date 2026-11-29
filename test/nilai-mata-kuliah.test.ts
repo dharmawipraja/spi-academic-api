@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import type ExcelJS from 'exceljs'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -9,7 +10,8 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
 import { finalOf } from '../src/modules/offerings/nilai-math.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, sheetFile, upload } from './helpers.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import type { SessionUser } from '../src/types.ts'
 
 const app = createApp()
@@ -346,4 +348,117 @@ test('no copy into a closed term', async () => {
   await moveTo(b.id)
   expect((await rowIn(a.id)).leftReason).toBeNull()
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, profileId))).toHaveLength(1)
+})
+
+// ---- Nilai Excel template and import (Task 7) ----
+
+const TEMPLATE = (id: string) => `${ROUTE(id)}/template`
+const IMPORT = (id: string, dry = false) => `${ROUTE(id)}/import${dry ? '?dryRun=1' : ''}`
+const HEAD7 = ['NIM', 'Nama', 'Kehadiran (20%)', 'Tugas (10%)', 'Sikap (10%)', 'Praktik (35%)', 'Ujian (25%)']
+const importSheet = (cookie: string, id: string, rows: ExcelJS.CellValue[][], dry = false) =>
+  sheetFile([HEAD7, ...rows]).then((file) => upload(app, IMPORT(id, dry), { cookie, file }))
+const scoresOf = async (id: string) => (await db.select().from(enrollments).where(eq(enrollments.id, id)))[0]
+const audits = async () => (await db.select().from(auditLogs).where(eq(auditLogs.action, 'enrollment.nilai_saved'))).length
+
+async function twoStudents() {
+  const c = await sheetClass()
+  const a = await makeStudent({ cohortId: c.cohort.id, nim: '26FBS2001', name: 'Ayu' })
+  const b = await makeStudent({ cohortId: c.cohort.id, nim: '26FBS2002', name: 'Budi' })
+  return { ...c, a, b, ea: await enroll(c.o.id, a.profileId), eb: await enroll(c.o.id, b.profileId) }
+}
+
+test('template has the weighted columns and current scores', async () => {
+  const { o, staf, ea } = await twoStudents()
+  await db.update(enrollments).set({ scoreUjian: '75' }).where(eq(enrollments.id, ea))
+  const res = await call(app, 'GET', TEMPLATE(o.id), { cookie: staf })
+  expect(res.headers.get('content-disposition')).toBe('attachment; filename="nilai-MK201-FBS2-26A.xlsx"')
+  expect(await readXlsx(res)).toEqual([HEAD7, ['26FBS2001', 'Ayu', '', '', '', '', '75'], ['26FBS2002', 'Budi', '', '', '', '', '']])
+})
+
+test('template shows only weighted components', async () => {
+  const z = await sheetClass({ weights: [0, 0, 0, 50, 50] })
+  expect((await readXlsx(await call(app, 'GET', TEMPLATE(z.o.id), { cookie: z.staf })))[0]).toEqual(['NIM', 'Nama', 'Praktik (50%)', 'Ujian (50%)'])
+})
+
+test('import saves all rows', async () => {
+  const { o, staf, ea, eb } = await twoStudents()
+  const res = await importSheet(staf, o.id, [['26fbs2001', 'ignored', 80, 70, 90, 60, 75], ['26FBS2002', '', null, null, null, null, 50]])
+  expect([res.status, await res.json()]).toEqual([200, { imported: 2 }])
+  expect((await scoresOf(ea)).scoreUjian).toBe('75.00')
+  expect([(await scoresOf(eb)).scoreUjian, (await scoresOf(eb)).scoreTugas]).toEqual(['50.00', null])
+  expect(await audits()).toBe(1)
+})
+
+test('re-uploading the template untouched with a Lulus classmate goes through', async () => {
+  const { o, staf, cohort } = await sheetClass()
+  const lulus = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001', name: 'Ayu', status: 'lulus' })
+  const other = await makeStudent({ cohortId: cohort.id, nim: '26FBS2002', name: 'Budi' })
+  const e1 = await enroll(o.id, lulus.profileId)
+  const e2 = await enroll(o.id, other.profileId)
+  await db.update(enrollments).set({ scoreUjian: '70' }).where(inArray(enrollments.id, [e1, e2]))
+  const file = new File([await (await call(app, 'GET', TEMPLATE(o.id), { cookie: staf })).arrayBuffer()], 'nilai.xlsx')
+  const res = await upload(app, IMPORT(o.id), { cookie: staf, file })
+  expect([res.status, await audits()]).toEqual([200, 0])
+})
+
+test('dry run writes nothing and returns the count', async () => {
+  const { o, staf, ea } = await twoStudents()
+  const res = await importSheet(staf, o.id, [['26FBS2001', '', 1, 2, 3, 4, 5]], true)
+  expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
+  expect([(await scoresOf(ea)).scoreUjian, await audits()]).toEqual([null, 0])
+})
+
+test('import reads comma decimals and refuses three decimals', async () => {
+  const { o, staf, ea } = await twoStudents()
+  expect((await importSheet(staf, o.id, [['26FBS2001', '', '54,5', null, null, null, null]])).status).toBe(200)
+  expect((await scoresOf(ea)).scoreKehadiran).toBe('54.50')
+  const MSG = 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma'
+  const res = await importSheet(staf, o.id, [['26FBS2001', '', '54,555', 101, null, null, null]])
+  expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [
+    { row: 2, column: 'Kehadiran (20%)', message: MSG }, { row: 2, column: 'Tugas (10%)', message: MSG },
+  ]])
+})
+
+test('import accepts left students and refuses removed ones', async () => {
+  const { o, staf, ea, eb } = await twoStudents()
+  await db.update(enrollments).set({ leftAt: new Date(), leftReason: 'status' }).where(eq(enrollments.id, ea))
+  expect((await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${eb}`, { cookie: staf })).status).toBe(204)
+  expect((await importSheet(staf, o.id, [['26FBS2001', '', null, null, null, null, 60]])).status).toBe(200)
+  const res = await importSheet(staf, o.id, [['26FBS2002', '', null, null, null, null, 60]])
+  expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [{ row: 2, column: 'NIM', message: 'NIM 26FBS2002 tidak ada di kelas kuliah ini' }]])
+})
+
+test('one bad row writes nothing', async () => {
+  const { o, staf, ea } = await twoStudents()
+  const res = await importSheet(staf, o.id, [['26FBS2001', '', null, null, null, null, 60], ['26FBS2002', '', null, null, null, null, null], ['26FBS2001', '', null, null, null, null, 70]])
+  expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [
+    { row: 3, column: 'Kehadiran (20%)', message: 'Baris ini tidak berisi nilai' },
+    { row: 4, column: 'NIM', message: 'NIM 26FBS2001 muncul lebih dari sekali' },
+  ]])
+  expect([(await scoresOf(ea)).scoreUjian, await audits()]).toEqual([null, 0])
+})
+
+test('import into a Lulus student names the row and writes nothing', async () => {
+  const { o, staf, cohort } = await sheetClass()
+  const ok = await makeStudent({ cohortId: cohort.id, nim: '26FBS2002', name: 'Budi' })
+  const lulus = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001', name: 'Ayu', status: 'lulus' })
+  const eo = await enroll(o.id, ok.profileId)
+  await enroll(o.id, lulus.profileId)
+  const res = await importSheet(staf, o.id, [['26FBS2002', '', null, null, null, null, 60], ['26FBS2001', '', null, null, null, null, 60]])
+  expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [{ row: 3, message: MSG_LULUS.replace('Ayu Lestari', 'Ayu') }]])
+  expect((await scoresOf(eo)).scoreUjian).toBeNull()
+})
+
+test('dosen of another class gets 404, template and import', async () => {
+  const { o } = await twoStudents()
+  const d = { cookie: await loginAs(app, await makeDosen({ name: 'Bu Lain' })) }
+  expect((await call(app, 'GET', TEMPLATE(o.id), { cookie: d.cookie })).status).toBe(404)
+  expect((await importSheet(d.cookie, o.id, [['26FBS2001', '', null, null, null, null, 60]])).status).toBe(404)
+})
+
+test('dosen refused after close, staff allowed', async () => {
+  const { o, staf } = await twoStudents().then(async (x) => { await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, x.term.id)); return x })
+  const d = await teacher(o.id)
+  expect(await refusal(await importSheet(d.cookie, o.id, [['26FBS2001', '', null, null, null, null, 60]]))).toEqual([409, 'NILAI_DITUTUP', MSG_TUTUP])
+  expect((await importSheet(staf, o.id, [['26FBS2001', '', null, null, null, null, 60]])).status).toBe(200)
 })
