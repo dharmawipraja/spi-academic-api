@@ -37,7 +37,7 @@ cd ../academic-web && pnpm dev:latihan     # terminal 2: the practice web on :51
 
 Magang and Wisuda were rebuilt on 2026-11-18, so the tasks below were rewritten for the new screens. Here is what has been run.
 - Run in a browser on the practice copy on 2026-11-18: tasks 2, 4b, 7 and 8, and the refusal in task 6 (Luluskan on a student who owes biaya kuliah, tried on Wulan Sari, who is already in Menunggu lunas).
-- On 2026-11-28 the upload stopped making Lulus: Luluskan now also needs the nilai magang and nilai tugas akhir, both 55 or more. Tasks 4, 5 and 6 were rewritten for that and haven't been run since.
+- On 2026-11-28 the upload stopped making Lulus: Luluskan now also needs the nilai magang and nilai tugas akhir, both above 0. Tasks 4, 5 and 6 were rewritten for that and haven't been run since.
 - Not run on the practice copy yet:
   - tasks 4, 5 and the upload in task 6, because Google Drive was unreachable (see above);
   - tasks 1, 3 and 9 to 12, which were not re-run on the practice copy after the rebuild. They were last clicked through on 2026-11-16, before it, and tasks 3 and 12 have changed since (status periods, "Urungkan lanjut program").
@@ -111,7 +111,7 @@ Cut these out, one card per task, in this order. Task 5 needs task 4, and task 8
 
 > **Tugas 12.** Gede Surya Pratama (NIM 26FBS1006) tidak jadi lulus D1; dia langsung melanjutkan ke D2 F&B Service, masuk 2026, angkatan 26, kelas A. Catat. Lalu ternyata keputusan itu salah, dan dia tetap di D1. Kembalikan.
 
-The last four are about the semester and its kelas kuliah (the timetable side). Run them last and in order. Mulai semester in Tugas 13 closes Ganjil for good on that copy, and tasks 14 to 16 use Ganjil. If a participant tries it, stop them at the confirm dialog (it warns "Terlalu cepat … hari"; press Batal) and note that they tried. Mulai semester is only on the Siapkan page (step 4), not in the Semester list. In Tugas 13, Buat kelas kuliah makes the classes of all four kelas that can get them, not only the two on the card; the participant fills in only the six on the card.
+The last four are about the semester and its kelas kuliah (the timetable side). Run them last and in order. Tutup semester (needed before Mulai semester) in Tugas 13 closes Ganjil for good on that copy, and tasks 14 to 16 use Ganjil. If a participant tries it, stop them at the confirm dialog (it warns "Terlalu cepat … hari"; press Batal) and note that they tried. Mulai semester is only on the Siapkan page (step 4), not in the Semester list. In Tugas 13, Buat kelas kuliah makes the classes of all four kelas that can get them, not only the two on the card; the participant fills in only the six on the card.
 
 > **Tugas 13.** Semester Ganjil 2026/2027 masih berjalan. Siapkan semester berikutnya, Genap 2026/2027, untuk kelas FBS1-26A dan FBP1-26A saja. Buat kelas kuliahnya, lalu isi dosen dan jadwalnya sesuai tabel di bawah. Jangan mulai semesternya dulu.
 >
