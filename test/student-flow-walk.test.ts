@@ -34,10 +34,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   const fbs = await jurusanId('FBS')
   const hk = await jurusanId('HK')
   const LEVELS = ['d1', 'd2', 'd3'] as const
-  // One semester under way, one already over and one made ahead; every program has a paket for semester 1
-  const termNow = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
-  const termPast = await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })
-  const termNext = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  // Every program has a paket for semester 1
   const courseIds = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
   for (const jurusan of ['FBS', 'HK']) for (const level of LEVELS) await makePackage({ jurusan, level, semester: 1, courseIds })
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
@@ -48,6 +45,12 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   fakeKasir.accounts = [{ nim: 'KASIR-LAIN', name: 'Bukan mahasiswa', totalFee: 1000, paidAmount: 0 }]
   for (let seed = 1; seed <= SEEDS; seed++) {
     const r = rng(seed)
+    // Each seed: one semester under way, one already over and one made ahead, later than the seed before's (a walk may
+    // Tutup and Mulai semester, so the seeds don't share them); the one before is closed past the API
+    await ownerDb.execute(sql`update terms set is_active = false, closed_at = coalesce(closed_at, now()) where is_active`)
+    const termPast = await makeTerm({ academicYear: 2024 + 2 * seed, kind: 'genap', closed: true })
+    const termNow = await makeTerm({ academicYear: 2025 + 2 * seed, kind: 'ganjil', isActive: true })
+    const termNext = await makeTerm({ academicYear: 2025 + 2 * seed, kind: 'genap' })
     const int = (n: number) => Math.floor(r() * n)
     const pick = <T>(xs: T[]): T | undefined => xs[int(xs.length)]
     const some = <T>(xs: T[]): T[] => xs.filter(() => r() < 0.3).slice(0, 5)
@@ -68,6 +71,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     let n = 0
     const students = () => q(sql`select p.id, s.nim, cp.status, p.level, p.jurusan_id, p.previous_profile_id, p.intake_year, s.total_fee from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
     const cands = () => q(sql`select w.record_id as id, w.word, w.student_profile_id, w.round_id from wisuda_status w join student_profiles p on p.id = w.student_profile_id join students s on s.id = p.student_id join users u on u.id = s.user_id where u.name like ${`W${seed}-%`}`)
+    // Entries whose latest magang has its laporan akhir in
+    const withLaporan = async () => new Set((await q(sql`select lm.student_profile_id as id from latest_magang lm join magang m on m.id = lm.magang_id where m.laporan_drive_id is not null`)).map((x) => x.id as string))
     // The audit rows the latest wisuda action returned, for its Urungkan
     let lastUndo: string[] = []
     const openRound = async () => (await q(sql`select id from graduation_rounds where closed_at is null`))[0]
@@ -164,10 +169,26 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         if (r() < 0.3) body.set('returnedOn', pick(['2026-02-01', '2026-03-01'])!)
         return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
       // Simpan nilai: mostly both passed with a penguji, now and then a failing one (0 fails, anything above passes) or one emptied
-      [10, 'nilai', async () => { const all = await students(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house') : all); if (!s) return
+      [10, 'nilai', async () => { const all = await students(); const laporan = await withLaporan(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
         const score = () => (r() < 0.85 ? 80 : r() < 0.5 ? 0 : null)
         return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, magangScore: score(), examinerId: pick([dosen1, dosen2])!.id, tugasAkhirScore: score() } }) }],
-      [5, 'luluskan', async () => { const ids = some(await students()).map((s) => s.id); if (!ids.length) return
+      // Isi nilai semua mata kuliah (spec 2026-11-29): every class a student holds, mostly one whose laporan is in, each
+      // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet is refused
+      [8, 'nilai-mata-kuliah', async () => { const all = await students()
+        const laporan = await withLaporan()
+        const s = pick(r() < 0.8 ? all.filter((x) => laporan.has(x.id)) : all); if (!s) return
+        let res: Response | undefined
+        for (const e of await q(sql`select id, offering_id from enrollments where student_profile_id = ${s.id} and (left_reason is null or left_reason = 'status')`)) {
+          const v = r() < 0.85 ? 80 : 0
+          res = await call(app, 'PUT', `/api/class-offerings/${e.offering_id}/nilai`, { cookie, json: { rows: [{ enrollmentId: e.id, scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } }] } })
+          if (res.status !== 200) break
+        }
+        return res }],
+      // Tutup semester of the running one, then Mulai semester of the next (refused while the running one is open)
+      [2, 'tutup-semester', async () => { const [t] = await q(sql`select id from terms where is_active`); if (!t) return; return post(`/api/terms/${t.id}/close`) }],
+      [1, 'mulai-semester', async () => post(`/api/terms/${termNext.id}/activate`)],
+      // Mostly students whose laporan is in, as on the Laporan diterima list
+      [5, 'luluskan', async () => { const all = await students(); const laporan = await withLaporan(); const ids = some(r() < 0.8 ? all.filter((x) => laporan.has(x.id)) : all).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/luluskan', { target: { ids } }) }],
       // Mostly a Lulus or In house student, so every way back (Training with the magang reopened, In house, Menunggu lunas) is
       // reached; now and then with a replacement dosen for a magang that reopens under one switched off
@@ -277,6 +298,10 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
     if ((await q(sql`select 1 from audit_logs where action = 'term.deactivated' limit 1`)).length) reached.add('semester-switched-off')
+    if ((await q(sql`select 1 from audit_logs where action = 'term.activated' and entity_id = ${termNext.id}::text limit 1`)).length) reached.add('next-semester-started')
+    // Lulus through Luluskan on mata kuliah nilai (spec 2026-11-29 D9)
+    if ((await q(sql`select 1 from enrollments e join current_periods cp on cp.student_profile_id = e.student_profile_id join wisuda_records w on w.student_profile_id = e.student_profile_id
+      where cp.status = 'lulus' and w.lulus_via = 'luluskan' and e.scored_at is not null limit 1`)).length) reached.add('lulus-with-course-nilai')
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
     // An imported row that came back from its magang: In house with a Kembali from its first period
     if ((await q(sql`select 1 from magang m join student_profiles p on p.id = m.student_profile_id where m.from_import and m.ended_as = 'kembali' limit 1`)).length) reached.add('imported-back-from-magang')

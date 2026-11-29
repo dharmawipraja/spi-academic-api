@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
-import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, graduateWithNilai } from './helpers.ts'
+import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, graduateWithNilai, tookCourse } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -163,6 +163,12 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
     await ownerDb.execute(sql`update magang set tugas_akhir_score = 0 where student_profile_id = ${s.profileId}`)
+  }],
+  ['Lulus through Luluskan with a mata kuliah set to 0', 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+    const row = await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 80 })
+    await ownerDb.execute(sql`update enrollments set score_kehadiran = 0, score_tugas = 0, score_sikap = 0, score_praktik = 0, score_ujian = 0 where id = ${row.enrollmentId}`)
   }],
   ['a wisuda record on a student who is not Lulus', 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -410,6 +416,24 @@ const HELD: [string, string, string, () => Promise<unknown>][] = [
   }],
 ]
 const COVERED = () => new Set([...WISUDA_BREAKS, ...MAGANG_BREAKS, ...OTHER_BREAKS, ...HELD].map(([, name]) => name))
+
+test('a D1 Lulus whose later D2 classes have no nilai yet, and a Lulus the upload made, are not reported for mata kuliah', async () => {
+  const rule = RULES.filter((r) => r.name === 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0')
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', closed: true })
+  const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: d1.profileId, laporanOn: '2026-10-05' })
+  const [mk101, mk102] = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
+  await tookCourse(d1.profileId, { courseId: mk101, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 80 })
+  const d2 = await makeStudent({ nim: '24FBS1001', userId: d1.userId, jurusan: 'FBS', level: 'd2', intakeYear: 2027, statusSince: '2027-01-01' })
+  await ownerDb.execute(sql`update student_profiles set previous_profile_id = ${d1.profileId} where id = ${d2.profileId}`)
+  // The same course again and another one, no nilai yet
+  for (const courseId of [mk101, mk102]) await tookCourse(d2.profileId, { courseId, termId: term.id, score: null })
+  // Lulus by the upload before nilai existed: left out, like the nilai magang rule
+  const old = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: old.profileId, laporanOn: '2026-10-05', via: 'unggah' })
+  await tookCourse(old.profileId, { courseId: (await makeCourse('MK103')).id, termId: term.id, score: null })
+  expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
+})
 
 test('every rule in RULES has a broken case', () => {
   expect(RULES.filter((r) => !COVERED().has(r.name)).map((r) => r.name)).toEqual([])

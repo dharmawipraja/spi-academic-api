@@ -7,7 +7,7 @@ import { checkData } from '../src/db/invariants.ts'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
@@ -268,6 +268,38 @@ test(`Luluskan and Simpan nilai failing the tugas akhir on one student: never Lu
     } else {
       // The nilai first: Luluskan names it
       expect([nilai.status, skipped.map((x) => x.reason)], answers).toEqual([200, ['NILAI_TIDAK_LULUS']])
+      expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
+    }
+    expect(await broken()).toEqual([])
+  }
+}, TIMEOUT)
+
+// Simpan nilai mata kuliah takes the rounds lock first, as Luluskan does (spec 2026-11-29 D14)
+test(`Luluskan and Simpan nilai mata kuliah setting a final of 0 on one student: never Lulus on a 0 (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  // A closed past term: Staf Akademik still corrects its nilai
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const zero = { kehadiran: 0, tugas: 0, sikap: 0, praktik: 0, ujian: 0 }
+  for (let i = 0; i < N; i++) {
+    const s = await makeStudent({ nim: `26FBS7${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...placed })
+    expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
+    await passNilai(s.profileId)
+    const row = await tookCourse(s.profileId, { courseId: (await makeCourse(`RC${i}`)).id, termId: term.id, score: 80 })
+    const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
+    const fail = () => call(app, 'PUT', `/api/class-offerings/${row.offeringId}/nilai`, { cookie: two, json: { rows: [{ enrollmentId: row.enrollmentId, scores: zero }] } })
+    // Odd rounds hold Luluskan back, even rounds the nilai, so each gets to lock first
+    const [lulus, nilai] = await Promise.all(i % 2 ? [after(i, press), fail()] : [press(), after(i, fail)])
+    const answers = `${await lulus.clone().text()} ${await nilai.clone().text()}`
+    expect(lulus.status, answers).toBe(200)
+    const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
+    if (changed === 1) {
+      // Luluskan first: the nilai is locked once Lulus
+      expect([nilai.status, (await nilai.json()).error.code], answers).toEqual([409, 'NILAI_TERKUNCI'])
+    } else {
+      // The nilai first: Luluskan names the mata kuliah
+      expect([nilai.status, skipped.map((x) => x.reason)], answers).toEqual([200, ['NILAI_MATA_KULIAH']])
       expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
     }
     expect(await broken()).toEqual([])

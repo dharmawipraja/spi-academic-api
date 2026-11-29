@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { OpenAPIHono } from '@hono/zod-openapi'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
 import { db } from '../src/db/client.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from '../src/modules/courses/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { kelasCode } from '../src/modules/cohorts/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
@@ -244,4 +245,27 @@ export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: str
   const res = await call(app, 'POST', '/api/magang/luluskan', { cookie, json: { target: { ids: [profileId] } } })
   const body = await res.json()
   if (res.status !== 200 || body.changed !== 1) throw new Error(`Luluskan: ${res.status} ${JSON.stringify(body)}`)
+}
+
+/**
+ * A class row on the entry: `courseId` in a class of a kelas of its own, made here, in `termId` (best a closed past term,
+ * so no rule on the term under way applies), scored `score` on every component (null: nothing entered yet) and left for
+ * `left` when given
+ */
+export async function tookCourse(profileId: string, o: { courseId: string; termId: string; score: number | null; left?: 'status' | 'moved' | 'removed' | 'cancelled' }): Promise<{ enrollmentId: string; offeringId: string }> {
+  const cohortId = (await makeCohort({ code: `K${randomUUID().slice(0, 8).toUpperCase()}` })).id
+  const [offering] = await db.insert(classOfferings).values({ termId: o.termId, cohortId, courseId: o.courseId, semester: 1 }).returning({ id: classOfferings.id })
+  const s = o.score === null ? null : String(o.score)
+  const [row] = await db.insert(enrollments).values({
+    studentProfileId: profileId, offeringId: offering.id, scoreKehadiran: s, scoreTugas: s, scoreSikap: s, scorePraktik: s, scoreUjian: s,
+    ...(o.left && { leftAt: new Date(), leftReason: o.left }),
+  }).returning({ id: enrollments.id })
+  return { enrollmentId: row.id, offeringId: offering.id }
+}
+
+// Every class row of the entry and of its earlier entries scored 80 on every component: a passed final in each mata kuliah, as Luluskan needs
+export async function passCourses(profileId: string): Promise<void> {
+  await db.execute(sql`with recursive chain(id) as (
+    select ${profileId}::uuid union all select p.previous_profile_id from student_profiles p join chain on p.id = chain.id where p.previous_profile_id is not null)
+    update enrollments set score_kehadiran = 80, score_tugas = 80, score_sikap = 80, score_praktik = 80, score_ujian = 80 where student_profile_id in (select id from chain)`)
 }

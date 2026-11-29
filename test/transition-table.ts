@@ -65,8 +65,8 @@ export type State =
   // The nilai (the owner, 2026-11-28; menunggu_lunas and menunggu_lunas_paid have none yet): siap_luluskan is
   // menunggu_lunas_paid with both nilai passed; laporan_nilai_belum_lunas is menunggu_lunas with both passed;
   // laporan_ta_gagal is menunggu_lunas_paid with nilai magang passed and nilai tugas akhir 0; magang_gagal is returned
-  // (no laporan) with nilai magang 0
-  | 'siap_luluskan' | 'laporan_nilai_belum_lunas' | 'laporan_ta_gagal' | 'magang_gagal'
+  // (no laporan) with nilai magang 0; laporan_mk_gagal is siap_luluskan with a mata kuliah of a past semester at a final of 0
+  | 'siap_luluskan' | 'laporan_nilai_belum_lunas' | 'laporan_ta_gagal' | 'magang_gagal' | 'laporan_mk_gagal'
   // menunggu_lunas_dosen_off: menunggu_lunas, then Admin Sistem switched the dosen pembimbing off
   | 'menunggu_lunas_dosen_off'
 
@@ -207,6 +207,7 @@ export const ROWS: Row[] = [
   { situasi: 'Laporan diterima, biaya kuliah lunas, belum ada nilai; ada gelombang terbuka', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: nilai magangnya belum diisi', source: 'the owner on 2026-11-28', state: 'menunggu_lunas_paid', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:NILAI_BELUM_ADA' },
   { situasi: 'Laporan diterima, kedua nilai lulus, biaya kuliah lunas; ada gelombang terbuka', aksi: 'Luluskan', oleh: STAF, hasil: 'Menjadi Lulus hari ini; masuk gelombang itu sebagai Belum bayar karena laporannya diterima sebelum Pendaftaran tutup', source: 'V2§5.2, V2§6.3 (the owner, 2026-11-18), the owner on 2026-11-28', state: 'siap_luluskan', action: { do: 'luluskan' }, allowed: true, to: { study: 'lulus', wisuda: 'belum_bayar', inRound: true, laporan: true, nilai: '80/80' } },
   { situasi: 'Laporan diterima, nilai tugas akhir 0, biaya kuliah lunas', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: nilai tugas akhirnya 0; unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru', source: 'the owner on 2026-11-28', state: 'laporan_ta_gagal', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:NILAI_TIDAK_LULUS' },
+  { situasi: 'Laporan diterima, kedua nilai lulus, biaya kuliah lunas, satu mata kuliah nilai akhirnya 0', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil, dengan mata kuliah yang nilainya belum lengkap atau 0; isi atau perbaiki nilainya dulu (setiap mata kuliah yang pernah diambil, nilai terakhirnya harus di atas 0)', source: 'the owner on 2026-11-29 (D9, D10)', state: 'laporan_mk_gagal', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:NILAI_MATA_KULIAH' },
   { situasi: 'Laporan diterima, kedua nilai lulus, biaya kuliah masih belum lunas', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil, dengan sisa biaya kuliahnya', source: 'V2§5.2', state: 'laporan_nilai_belum_lunas', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:BIAYA_KULIAH_BELUM_LUNAS' },
   { situasi: 'Menunggu laporan (sudah kembali dari tempat magang)', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: laporan akhirnya belum diterima', source: 'V2§5.2', state: 'returned', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:LAPORAN_BELUM_ADA' },
   { situasi: 'Magang', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: unggah laporan akhir dulu', source: 'V2§5.2', state: 'training', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:LAPORAN_BELUM_ADA' },

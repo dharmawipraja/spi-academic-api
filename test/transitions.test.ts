@@ -7,7 +7,7 @@ import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
@@ -96,13 +96,15 @@ async function build(state: State): Promise<Ctx> {
     await ownerDb.execute(sql`update magang set ended_on = '2026-10-15', laporan_received_on = '2026-10-20', laporan_received_at = '2026-10-20T03:00:00Z' where student_profile_id = ${s.profileId}`)
     await ownerDb.execute(sql`update status_periods set started_on = '2026-10-15' where student_profile_id = ${s.profileId} and current`)
   }
-  if (state === 'menunggu_lunas_paid' || state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_ta_gagal') {
+  if (state === 'menunggu_lunas_paid' || state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_ta_gagal' || state === 'laporan_mk_gagal') {
     await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
     ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
   }
   // Nilai: both passed (ready, and the Lulus states), passed while biaya kuliah still owes, the tugas akhir failed, or
   // only a failed nilai magang (back from magang, no laporan yet)
-  if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas') await passBoth()
+  if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas' || state === 'laporan_mk_gagal') await passBoth()
+  // A mata kuliah of a semester already closed, its final 0
+  if (state === 'laporan_mk_gagal') await tookCourse(s.profileId, { courseId: (await makeCourse('MK901')).id, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 0 })
   if (state === 'laporan_ta_gagal') await nilai({ magangScore: 80, examinerId: own.id, tugasAkhirScore: 0 })
   if (state === 'magang_gagal') await nilai({ magangScore: 0 })
   if (state === 'menunggu_lunas_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')

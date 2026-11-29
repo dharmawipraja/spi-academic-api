@@ -17,7 +17,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { offeringNotFound } from './meetings.ts'
-import { COMPONENTS, finalScoreSql, score, scoreKey, weight } from './nilai-math.ts'
+import { COMPONENTS, finalScoreSql, latestCourseNilai, score, scoreKey, weight } from './nilai-math.ts'
 import type { Component } from './nilai-math.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { assertTeaches } from './service.ts'
@@ -82,6 +82,16 @@ export async function lockedByLulus(tx: DbOrTx, profileIds: string[]): Promise<S
     )
     select distinct chain.root from chain join ${currentPeriods} cp on cp.student_profile_id = chain.id where cp.status = 'lulus'`)
   return new Set([...rows].map((r) => r.root))
+}
+
+/**
+ * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took whose latest counted
+ * final is missing (null) or 0, by course code
+ */
+export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code: string; name: string; final: number | null }[]> {
+  const rows = await tx.execute<{ code: string; name: string; final: string | null }>(sql`
+    select code, name, final from (${latestCourseNilai(sql`select ${profileId}::uuid`)}) x where final is null or final <= 0 order by code`)
+  return [...rows].map((r) => ({ code: r.code, name: r.name, final: num(r.final) }))
 }
 
 async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Promise<NilaiSheet> {

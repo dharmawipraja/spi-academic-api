@@ -11,12 +11,13 @@ import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { luluskan, undoLaporan, uploadLaporan } from '../src/modules/magang/laporan.ts'
+import { courseGaps } from '../src/modules/offerings/nilai.ts'
 import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
 import { addStep } from '../src/modules/students/periods.ts'
-import { statusPeriods, students } from '../src/modules/students/schema.ts'
+import { statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { seedGraduate } from '../src/scripts/seed-graduate.ts'
-import { call, cookieFor, createUser, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf } from './helpers.ts'
+import { call, cookieFor, createUser, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, tookCourse } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { closeAllHadir, makeRound, passNilai } from './graduation-helpers.ts'
@@ -45,9 +46,10 @@ const luluskanIds = (ids: string[]) => post('/api/magang/luluskan', { target: { 
 const undoUpload = (studentProfileId: string) => post('/api/magang/laporan/undo', { studentProfileId })
 const undoLulus = (studentProfileId: string) => post('/api/magang/lulus/undo', { ids: [studentProfileId] })
 const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, ...json } })
-// Both nilai passed, then Luluskan: the one way to Lulus since 2026-11-28
+// Both nilai passed and every mata kuliah taken passed, then Luluskan: the one way to Lulus since 2026-11-28
 const lulusNow = async (profileId: string) => {
   await passNilai(profileId)
+  await passCourses(profileId)
   expect(await (await luluskanIds([profileId])).json()).toMatchObject({ changed: 1 })
 }
 // A Lulus the upload made before 2026-11-28, as it still sits in the data: no nilai, lulus_via 'unggah'
@@ -854,4 +856,146 @@ test('Lulus, by Luluskan or by an old upload, leaves the kelas; each Urungkan pu
   expect((await undoLulus(c.profileId)).status).toBe(200)
   expect((await kelasOf(c.profileId)).cohort).toBeNull()
   expect(await broken()).toEqual([])
+})
+
+// Nilai mata kuliah (spec 2026-11-29 D9, D10): Luluskan needs a passed final in every mata kuliah the student took in the system
+// Back with the laporan in, both nilai passed and lunas: ready for Luluskan but for the mata kuliah
+async function ready(nim: string) {
+  const s = await returned({ nim })
+  expect((await send(s.profileId)).status).toBe(200)
+  await passNilai(s.profileId)
+  return s
+}
+const skippedBy = async (ids: string[]) => {
+  const res = await (await luluskanIds(ids)).json() as { changedIds: string[]; skipped: { id: string; reason: string; message: string }[] }
+  // By message, which names the courses: the order students come in is not the point
+  return { changedIds: res.changedIds, skipped: res.skipped.map((x) => [x.id, x.reason, x.message]).sort((x, y) => x[2].localeCompare(y[2])) }
+}
+const pastTerm = (academicYear: number, kind: 'ganjil' | 'genap') => makeTerm({ academicYear, kind, closed: true })
+
+test('luluskan skips a student with a missing course nilai and names it', async () => {
+  fakeKasir.configured = false
+  const term = await pastTerm(2026, 'ganjil')
+  const a = await ready('24FBS1001')
+  await tookCourse(a.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: null })
+  await tookCourse(a.profileId, { courseId: (await makeCourse('MK102')).id, termId: term.id, score: 80 })
+  // One component still empty is belum lengkap too
+  const partial = await tookCourse(a.profileId, { courseId: (await makeCourse('MK103')).id, termId: term.id, score: 80 })
+  await db.execute(sql`update enrollments set score_ujian = null where id = ${partial.enrollmentId}`)
+  // At most five are named, by code, then how many more
+  const b = await ready('24FBS1002')
+  for (const code of ['MK207', 'MK201', 'MK206', 'MK202', 'MK205', 'MK203', 'MK204']) await tookCourse(b.profileId, { courseId: (await makeCourse(code)).id, termId: term.id, score: code === 'MK203' ? 0 : null })
+  expect(await skippedBy([a.profileId, b.profileId])).toEqual({ changedIds: [], skipped: [
+    [a.profileId, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (belum lengkap), MK103 Mata Kuliah MK103 (belum lengkap). Isi atau perbaiki nilainya dulu, lalu luluskan.'],
+    [b.profileId, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK201 Mata Kuliah MK201 (belum lengkap), MK202 Mata Kuliah MK202 (belum lengkap), MK203 Mata Kuliah MK203 (0), MK204 Mata Kuliah MK204 (belum lengkap), MK205 Mata Kuliah MK205 (belum lengkap) dan 2 lainnya. Isi atau perbaiki nilainya dulu, lalu luluskan.'],
+  ] })
+  expect(await profileOf(a.profileId)).toMatchObject({ status: 'in_house' })
+})
+
+test('luluskan skips a final of 0', async () => {
+  fakeKasir.configured = false
+  const term = await pastTerm(2026, 'ganjil')
+  const zero = await ready('24FBS1001')
+  await tookCourse(zero.profileId, { courseId: (await makeCourse('MK101')).id, termId: term.id, score: 0 })
+  // The nilai magang and tugas akhir come first, biaya kuliah after
+  const owes = await ready('24FBS1002')
+  await db.update(students).set({ totalFee: 1_000, paidAmount: 0 }).where(eq(students.id, owes.studentId))
+  await tookCourse(owes.profileId, { courseId: (await makeCourse('MK102')).id, termId: term.id, score: 0 })
+  // A final of 0.5 passes: above 0, never a fixed pass mark
+  const low = await ready('24FBS1003')
+  await tookCourse(low.profileId, { courseId: (await makeCourse('MK103')).id, termId: term.id, score: 0.5 })
+  const res = await skippedBy([zero.profileId, owes.profileId, low.profileId])
+  expect(res.changedIds).toEqual([low.profileId])
+  expect(res.skipped).toEqual([
+    [zero.profileId, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.'],
+    [owes.profileId, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK102 Mata Kuliah MK102 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.'],
+  ])
+})
+
+test('latest retake counts', async () => {
+  fakeKasir.configured = false
+  const [genap25, ganjil26, genap26] = [await pastTerm(2025, 'genap'), await pastTerm(2026, 'ganjil'), await pastTerm(2026, 'genap')]
+  const course = (await makeCourse('MK101')).id
+  // 0 in Ganjil, 40 in a later Genap: passes
+  const retook = await ready('24FBS1001')
+  await tookCourse(retook.profileId, { courseId: course, termId: genap26.id, score: 40 })
+  await tookCourse(retook.profileId, { courseId: course, termId: ganjil26.id, score: 0 })
+  // 80 in Genap 2025, 0 in Ganjil 2026: the year comes before the kind, so the 0 is the latest
+  const fell = await ready('24FBS1002')
+  await tookCourse(fell.profileId, { courseId: course, termId: genap25.id, score: 80 })
+  await tookCourse(fell.profileId, { courseId: course, termId: ganjil26.id, score: 0 })
+  const res = await skippedBy([retook.profileId, fell.profileId])
+  expect(res.changedIds).toEqual([retook.profileId])
+  expect(res.skipped).toEqual([[fell.profileId, 'NILAI_MATA_KULIAH', expect.stringContaining('MK101 Mata Kuliah MK101 (0).')]])
+})
+
+test('removed and cancelled enrollments don\'t count', async () => {
+  fakeKasir.configured = false
+  const term = await pastTerm(2026, 'ganjil')
+  const later = await pastTerm(2026, 'genap')
+  const gone = await ready('24FBS1001')
+  for (const [code, left] of [['MK101', 'removed'], ['MK102', 'cancelled'], ['MK103', 'moved']] as const) await tookCourse(gone.profileId, { courseId: (await makeCourse(code)).id, termId: term.id, score: null, left })
+  // A later class of a course passed earlier, then taken out by hand: the earlier pass is the latest counted
+  const mk104 = (await makeCourse('MK104')).id
+  await tookCourse(gone.profileId, { courseId: mk104, termId: term.id, score: 70 })
+  await tookCourse(gone.profileId, { courseId: mk104, termId: later.id, score: 0, left: 'removed' })
+  // Left In house mid-term (magang, Cuti) still counts: on the sheet, marked, and can be graded
+  const left = await ready('24FBS1002')
+  await tookCourse(left.profileId, { courseId: (await makeCourse('MK105')).id, termId: term.id, score: null, left: 'status' })
+  const res = await skippedBy([gone.profileId, left.profileId])
+  expect(res.changedIds).toEqual([gone.profileId])
+  expect(res.skipped).toEqual([[left.profileId, 'NILAI_MATA_KULIAH', expect.stringContaining('MK105 Mata Kuliah MK105 (belum lengkap).')]])
+})
+
+// The D2 entry Lanjut program made from this In house D1 one (which becomes Naik program), magang done and laporan in, ready for Luluskan
+async function upgraded(d1: { profileId: string }) {
+  expect((await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  const [d2] = await db.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, d1.profileId))
+  expect((await (await post('/api/magang/start', { target: { ids: [d2.id] }, ...(await placement()), since: TODAY })).json()).changed).toBe(1)
+  await kembali(d2.id, TODAY)
+  expect((await send(d2.id)).status).toBe(200)
+  await passNilai(d2.id)
+  return d2.id
+}
+
+test('upgrader\'s D1 course at 0 blocks D2 Lulus', async () => {
+  fakeKasir.configured = false
+  const [d1Term, d2Term] = [await pastTerm(2026, 'ganjil'), await pastTerm(2026, 'genap')]
+  // Lanjut program from an entry with classes needs a running semester (its classes from then on follow the new kelas)
+  await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const course = (await makeCourse('MK101')).id
+  const d1 = await returned({ nim: '24FBS1001' })
+  await tookCourse(d1.profileId, { courseId: course, termId: d1Term.id, score: 0 })
+  const d2 = await upgraded(d1)
+  expect(await skippedBy([d2])).toEqual({ changedIds: [], skipped: [[d2, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.']] })
+  // Retaken in D2 and passed: the latest counts across the chain
+  await tookCourse(d2, { courseId: course, termId: d2Term.id, score: 60 })
+  expect((await skippedBy([d2])).changedIds).toEqual([d2])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+test('D1 Lulus is not blocked by later D2 classes', async () => {
+  fakeKasir.configured = false
+  const [d1Term, d2Term] = [await pastTerm(2026, 'ganjil'), await pastTerm(2027, 'ganjil')]
+  const [mk1, mk2] = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
+  const d1 = await ready('24FBS1001')
+  await tookCourse(d1.profileId, { courseId: mk1, termId: d1Term.id, score: 80 })
+  expect((await skippedBy([d1.profileId])).changedIds).toEqual([d1.profileId])
+  expect((await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  const [d2] = await db.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, d1.profileId))
+  // D2 takes the same course again and another one, no nilai yet: D1's Lulus stands on D1's own classes only
+  await tookCourse(d2.id, { courseId: mk1, termId: d2Term.id, score: null })
+  await tookCourse(d2.id, { courseId: mk2, termId: d2Term.id, score: null })
+  expect(await db.transaction((tx) => courseGaps(tx, d1.profileId))).toEqual([])
+  expect(await db.transaction((tx) => courseGaps(tx, d2.id))).toEqual([
+    { code: 'MK101', name: 'Mata Kuliah MK101', final: null }, { code: 'MK102', name: 'Mata Kuliah MK102', final: null },
+  ])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+test('a student with no classes is not blocked by courses', async () => {
+  fakeKasir.configured = false
+  const s = await ready('24FBS1001')
+  expect(await courseGaps(db, s.profileId)).toEqual([])
+  expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
 })

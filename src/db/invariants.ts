@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { DbOrTx } from './client.ts'
+import { latestCourseNilai } from '../modules/offerings/nilai-math.ts'
 
 // The mahasiswa flow's rules, each a query for the rows that break it: zero rows is a pass. The random walk test checks
 // them after every step, and src/scripts/check-data.ts runs them every night on production. A rule that only holds
@@ -39,6 +40,12 @@ export const RULES: Rule[] = [
     select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
     left join latest_magang lm on lm.student_profile_id = cp.student_profile_id left join magang m on m.id = lm.magang_id
     where cp.status = 'lulus' and r.lulus_via <> 'unggah' and (m.magang_score is null or m.magang_score <= 0 or m.tugas_akhir_score is null or m.tugas_akhir_score <= 0)` },
+  // ...and a passed final in every mata kuliah the entry or an earlier one in its chain took (spec 2026-11-29 D9, D14):
+  // nilai are locked once Lulus, so none changes under it. A later entry's classes (D2 after D1 Lulus) never count.
+  { name: 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0', broken: sql`
+    select root as student_profile_id, code from (${latestCourseNilai(sql`
+      select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
+      where cp.status = 'lulus' and r.lulus_via <> 'unggah'`)}) x where final is null or final <= 0` },
   // Nilai magang for a magang the student came back from; nilai tugas akhir for its laporan, examined by a dosen penguji
   { name: 'a nilai magang on a magang that did not end Kembali', broken: sql`
     select id from magang where magang_score is not null and ended_as is distinct from 'kembali'` },

@@ -26,6 +26,7 @@ import type { Period } from '../students/periods.ts'
 import { STUDENT_STATUS_LABELS, statusPeriods, studentProfiles, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../students/service.ts'
+import { courseGaps } from '../offerings/nilai.ts'
 import { magang, magangPlaces } from './schema.ts'
 import { passed } from './nilai.ts'
 import { MagangBulkResult } from './service.ts'
@@ -187,8 +188,9 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   return saved.result
 }
 
-// Why Luluskan leaves this student as they are, or null when it fits: In house with a complete magang, both nilai passed and biaya kuliah lunas
-function luluskanSkip(r: Named, l: Look): Skip | null {
+// Why Luluskan leaves this student as they are, or null when it fits: In house with a complete magang, both nilai passed,
+// a passed final in every mata kuliah taken (`gaps`: courseGaps) and biaya kuliah lunas
+function luluskanSkip(r: Named, l: Look, gaps: Awaited<ReturnType<typeof courseGaps>>): Skip | null {
   const { status } = l.period
   if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
   if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Laporan diterima.')
@@ -202,6 +204,11 @@ function luluskanSkip(r: Named, l: Look): Skip | null {
   if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.`)
   if (tugasAkhirScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.')
   if (!passed(tugasAkhirScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${tugasAkhirScore}, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
+  if (gaps.length) {
+    const named = gaps.slice(0, 5).map((g) => `${g.code} ${g.name} (${g.final === null ? 'belum lengkap' : g.final})`).join(', ')
+    const more = gaps.length > 5 ? ` dan ${gaps.length - 5} lainnya` : ''
+    return skipOf(r, 'NILAI_MATA_KULIAH', `Nilai mata kuliah belum lengkap atau tidak lulus: ${named}${more}. Isi atau perbaiki nilainya dulu, lalu luluskan.`)
+  }
   if (!tuitionLunas(l)) {
     const sisa = l.totalFee === null || l.outstandingBalance === null ? 'Total bayar belum diisi di kasir' : `sisa ${rupiah(l.outstandingBalance)}`
     return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Luluskan setelah kasir mencatat lunas.`)
@@ -213,9 +220,9 @@ export const LuluskanResult = MagangBulkResult.extend({ kasirSyncedAt: KasirSync
 export type LuluskanResult = z.infer<typeof LuluskanResult>
 
 /**
- * Luluskan, the only way to Lulus: each student back from magang with the laporan in, both nilai passed and biaya kuliah
- * lunas now (kasir is read again first) becomes Lulus today and joins wisuda; anyone else is skipped and named with what
- * is missing. A person presses it, so every Lulus has an actor.
+ * Luluskan, the only way to Lulus: each student back from magang with the laporan in, both nilai passed, every mata
+ * kuliah taken passed, and biaya kuliah lunas now (kasir is read again first) becomes Lulus today and joins wisuda;
+ * anyone else is skipped and named with what is missing. A person presses it, so every Lulus has an actor.
  */
 export async function luluskan(target: BulkTarget, actor: Actor, now = new Date()): Promise<LuluskanResult> {
   // Outside the transaction, which share-locks the student rows the sync updates; when kasir can't be reached, the copy decides
@@ -230,7 +237,7 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
       const changed: string[] = []
       for (const r of rows) {
         const look = await lookAt(tx, r.id)
-        const skip = luluskanSkip(r, look)
+        const skip = luluskanSkip(r, look, await courseGaps(tx, r.id))
         if (skip) {
           skipped.push(skip)
           continue
