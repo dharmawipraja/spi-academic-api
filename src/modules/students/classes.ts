@@ -7,7 +7,7 @@ import { recordAudit } from '../audit/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
-import { terms } from '../terms/schema.ts'
+import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 
@@ -15,6 +15,12 @@ import type { StudentStatus } from './schema.ts'
 // so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
 // later term hasn't started, so its rows simply go. With no active term nobody knows which terms are still to come, and
 // nothing moves, except that Lulus drops its rows in every semester never started (followStatus).
+
+// Only rows that can never hold nilai are deleted: in a term not started (a started one switched off may hold nilai), with no score
+const deletable = and(
+  inArray(enrollments.termId, sql`(select ${terms.id} from ${terms} where not ${termStartedSql})`),
+  isNull(enrollments.scoreKehadiran), isNull(enrollments.scoreTugas), isNull(enrollments.scoreSikap), isNull(enrollments.scorePraktik), isNull(enrollments.scoreUjian),
+)
 
 /** A row the student still counts in: in the class, or left In house mid-term and kept on its list, marked */
 export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
@@ -73,7 +79,7 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
     kelas ? inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))) : undefined,
   )
   const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId }) : []
-  const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, inArray(enrollments.termId, t.later))).returning({ offeringId: enrollments.offeringId }) : []
+  const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, inArray(enrollments.termId, t.later), deletable)).returning({ offeringId: enrollments.offeringId }) : []
   return [...marked, ...gone].map((r) => r.offeringId)
 }
 
@@ -167,14 +173,11 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
       .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
     if (open) joined = [...new Set([...joined, ...(await joinClasses(tx, profileId, open.cohortId))])]
   }
-  // A Lulus entry's rows in every semester never started (terms.started_at null) go, also while no semester is active
-  // (leaveClasses then moves nothing): they can never take nilai, and Mulai of that semester would mark them left and
-  // counted for Luluskan. A row with any score stays, whatever its term.
+  // A Lulus entry's rows in every semester never started go, also while no semester is active (leaveClasses then moves
+  // nothing): they can never take nilai, and Mulai of that semester would mark them left and counted for Luluskan
   if (to === 'lulus') {
     await classRowsShared(tx)
-    const neverStarted = tx.select({ id: terms.id }).from(terms).where(isNull(terms.startedAt))
-    const unscored = and(isNull(enrollments.scoreKehadiran), isNull(enrollments.scoreTugas), isNull(enrollments.scoreSikap), isNull(enrollments.scorePraktik), isNull(enrollments.scoreUjian))
-    const gone = await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, neverStarted), unscored)).returning({ offeringId: enrollments.offeringId })
+    const gone = await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, profileId), deletable)).returning({ offeringId: enrollments.offeringId })
     left = [...new Set([...left, ...gone.map((r) => r.offeringId)])]
   }
   if (left.length || joined.length) {
@@ -192,7 +195,7 @@ export async function syncActiveTerm(tx: DbOrTx): Promise<{ classesLeft: number;
   if (!t) return { classesLeft: 0, classesJoined: 0 }
   const notInHouse = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) <> 'in_house'`
   const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id }) : []
-  const gone = t.later.length ? await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse)).returning({ id: enrollments.id }) : []
+  const gone = t.later.length ? await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse, deletable)).returning({ id: enrollments.id }) : []
   const members = await tx.select({ profileId: cohortMemberships.studentProfileId, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
     .where(and(isNull(cohortMemberships.endedAt), eq(currentPeriods.status, 'in_house')))

@@ -15,7 +15,7 @@ import { heldRow } from '../students/classes.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { terms } from '../terms/schema.ts'
+import { termStarted, terms } from '../terms/schema.ts'
 import { offeringNotFound } from './meetings.ts'
 import { COMPONENTS, finalScoreSql, latestCourseNilai, score, scoreKey, weight } from './nilai-math.ts'
 import type { Component } from './nilai-math.ts'
@@ -109,7 +109,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     .innerJoin(users, eq(users.id, students.userId))
     .where(and(eq(enrollments.offeringId, offeringId), heldRow))
     .orderBy(asc(users.name), asc(students.nim))
-  const reason = nilaiWriteRefusal({ termActive: o.termActive, termClosed: o.closedAt !== null, termStarted: o.startedAt !== null, cancelled: o.cancelledAt !== null }, isStaff(viewer))
+  const reason = nilaiWriteRefusal({ termActive: o.termActive, termClosed: o.closedAt !== null, termStarted: termStarted({ startedAt: o.startedAt, isActive: o.termActive, closedAt: o.closedAt }), cancelled: o.cancelledAt !== null }, isStaff(viewer))
   return {
     offeringId,
     weights: perComponent((c) => o.weights[c] ?? 0),
@@ -147,7 +147,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
   await assertTeaches(tx, offeringId, viewer)
   // Read, not locked: updateTermDates locks the term before class rows, so locking it here could deadlock
   const [t] = await tx.select({ isActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt }).from(terms).where(eq(terms.id, o.termId))
-  const refused = nilaiWriteRefusal({ termActive: t.isActive, termClosed: t.closedAt !== null, termStarted: t.startedAt !== null, cancelled: o.cancelledAt !== null }, isStaff(viewer))
+  const refused = nilaiWriteRefusal({ termActive: t.isActive, termClosed: t.closedAt !== null, termStarted: termStarted(t), cancelled: o.cancelledAt !== null }, isStaff(viewer))
   if (refused) throw new AppError(409, 'NILAI_DITUTUP', refused)
 
   const held = await tx.select({ id: enrollments.id, studentProfileId: enrollments.studentProfileId, scores: perComponent(score) })

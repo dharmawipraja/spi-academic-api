@@ -9,7 +9,7 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
 import { syncActiveTerm } from '../students/classes.ts'
-import { terms } from './schema.ts'
+import { termStarted, terms } from './schema.ts'
 import { classOfferings } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
 
@@ -124,7 +124,8 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     if (target.isActive) return termView(target)
     // Time only moves forward: a term older than the active one or one already closed is history (closed first, it names the reason)
     if (target.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${termView(target).name} sudah lewat dan tidak bisa dimulai lagi.`)
-    if (all.some((t) => (t.isActive || t.closedAt) && termRank(t) > termRank(target))) {
+    // A started term (one switched off may hold nilai) never ranks after the active one: students/classes.ts treats later terms as not started
+    if (all.some((t) => termStarted(t) && termRank(t) > termRank(target))) {
       throw new AppError(409, 'TERM_OLDER', `Semester ${termView(target).name} lebih lama dari semester yang sudah berjalan, jadi tidak bisa dimulai.`)
     }
     if (active && !active.closedAt) throw new AppError(409, 'TERM_NOT_CLOSED', `Semester ${termView(active).name} masih berjalan. Tutup semester itu dulu, lalu mulai semester baru.`)

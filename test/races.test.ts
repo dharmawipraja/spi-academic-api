@@ -316,7 +316,7 @@ async function readyInKelas(cookie: string, nim: string, kelasId: string, placed
   return s
 }
 const kelasCode = (prefix: string, i: number) => `${prefix}${String(i).padStart(3, '0')}`
-const outcome = async (lulus: Response, other: Response, otherOk: number[], profileId: string) => {
+const outcome = async (lulus: Response, other: Response, otherOk: number[]) => {
   const answers = `${await lulus.clone().text()} ${await other.clone().text()}`
   expect(lulus.status, answers).toBe(200)
   expect(otherOk, answers).toContain(other.status)
@@ -341,7 +341,7 @@ test(`Luluskan and Mulai semester of a semester where the student has an unscore
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
     const mulai = () => call(app, 'POST', `/api/terms/${term.id}/activate`, { cookie: two })
     const [lulus, started] = await Promise.all(i % 2 ? [after(i, press), mulai()] : [press(), after(i, mulai)])
-    await outcome(lulus, started, [200], s.profileId)
+    await outcome(lulus, started, [200])
   }
 }, TIMEOUT)
 
@@ -357,7 +357,7 @@ test(`Luluskan and Buat kelas kuliah for the student's kelas: never Lulus beside
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
     const generate = () => call(app, 'POST', '/api/class-offerings/generate', { cookie: two, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
     const [lulus, made] = await Promise.all(i % 2 ? [after(i, press), generate()] : [press(), after(i, generate)])
-    await outcome(lulus, made, [200], s.profileId)
+    await outcome(lulus, made, [200])
   }
 }, TIMEOUT)
 
@@ -377,7 +377,7 @@ test(`Luluskan and Pulihkan of a cancelled class the student was in: never Lulus
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
     const restore = () => call(app, 'POST', `/api/class-offerings/${row.offeringId}/restore`, { cookie: two })
     const [lulus, restored] = await Promise.all(i % 2 ? [after(i, press), restore()] : [press(), after(i, restore)])
-    await outcome(lulus, restored, [200], s.profileId)
+    await outcome(lulus, restored, [200])
   }
 }, TIMEOUT)
 

@@ -8,7 +8,7 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { kelasCode } from '../src/modules/cohorts/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { terms } from '../src/modules/terms/schema.ts'
+import { termStartedSql, terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
@@ -265,9 +265,11 @@ export async function tookCourse(profileId: string, o: { courseId: string; termI
   return { enrollmentId: row.id, offeringId: offering.id }
 }
 
-// Every class row of the entry and of its earlier entries scored 80 on every component: a passed final in each mata kuliah, as Luluskan needs
+// Every class row of the entry and of its earlier entries in a started semester (only those take nilai) scored 80 on every
+// component: a passed final in each mata kuliah, as Luluskan needs
 export async function passCourses(profileId: string): Promise<void> {
   await db.execute(sql`with recursive chain(id) as (
     select ${profileId}::uuid union all select p.previous_profile_id from student_profiles p join chain on p.id = chain.id where p.previous_profile_id is not null)
-    update enrollments set score_kehadiran = 80, score_tugas = 80, score_sikap = 80, score_praktik = 80, score_ujian = 80 where student_profile_id in (select id from chain)`)
+    update enrollments set score_kehadiran = 80, score_tugas = 80, score_sikap = 80, score_praktik = 80, score_ujian = 80 where student_profile_id in (select id from chain)
+    and term_id in (select ${terms.id} from ${terms} where ${termStartedSql})`)
 }

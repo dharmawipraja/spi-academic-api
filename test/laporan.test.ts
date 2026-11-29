@@ -1087,3 +1087,47 @@ test('Pulihkan keeps a Lulus student\'s row of the restored class cancelled', as
   expect(await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, retake.enrollmentId))).toEqual([{ leftReason: 'cancelled' }])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
+
+// Belt and braces (fix round 2): a started semester ranking after the active one (data from before Mulai refused that, or the
+// previous release) keeps its scored rows when the student leaves In house
+test('Lulus keeps a scored row of a started semester that ranks after the active one', async () => {
+  fakeKasir.configured = false
+  const b = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  await ownerDb.execute(sql`update terms set started_at = now() where id = ${b.id}`)
+  await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const s = await ready('24FBS1001')
+  const row = await tookCourse(s.profileId, { courseId: (await makeCourse('MK201')).id, termId: b.id, score: 75 })
+  expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
+  expect(await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, row.enrollmentId))).toEqual([{ ujian: '75.00' }])
+})
+
+// A term the previous release started (rollback window) is active or closed with started_at null: it has started all the same
+test('a closed or active semester with no started_at still counts as started', async () => {
+  fakeKasir.configured = false
+  const closed = await pastTerm(2026, 'ganjil')
+  await ownerDb.execute(sql`update terms set started_at = null`)
+  const s = await ready('24FBS1001')
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: closed.id, score: 0 })
+  expect((await skippedBy([s.profileId])).skipped).toEqual([[s.profileId, 'NILAI_MATA_KULIAH', expect.stringContaining('MK101 Mata Kuliah MK101 (0).')]])
+})
+
+// Pulihkan keeps only a hand-added retake of a Lulus student out; a row from the kelas comes back moved, as before, so
+// Urungkan lulus puts the student back in that class (fix round 2)
+test('Pulihkan brings a Lulus student\'s kelas row back moved, and Urungkan lulus rejoins it', async () => {
+  fakeKasir.configured = false
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, code: 'FBS-26A' })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const s = await returned({ nim: '26FBS1001', cohortId: kelas.id })
+  expect((await send(s.profileId)).status).toBe(200)
+  expect((await post('/api/class-offerings/generate', { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] })).status).toBe(200)
+  const [row] = await db.select({ id: enrollments.id, offeringId: enrollments.offeringId }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))
+  expect((await post(`/api/class-offerings/${row.offeringId}/cancel`, undefined)).status).toBe(200)
+  await lulusNow(s.profileId)
+  expect((await post(`/api/class-offerings/${row.offeringId}/restore`, undefined)).status).toBe(200)
+  const reason = async () => (await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, row.id)))[0].leftReason
+  expect(await reason()).toBe('moved')
+  expect((await undoLulus(s.profileId)).status).toBe(200)
+  expect(await reason()).toBeNull()
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})

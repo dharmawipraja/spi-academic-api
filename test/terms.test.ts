@@ -202,3 +202,20 @@ test('the started_at migration marks active, closed and once-activated terms, fr
   expect(rows[switchedOff.id]).toEqual(at)
   expect(rows[never.id]).toBeNull()
 })
+
+// A started term never ranks after the active one (fix round 2): a switched-off Genap that ran may hold nilai, and an
+// earlier Ganjil made active would treat it as a later term whose rows go
+test('Mulai of an earlier semester is refused once a later one has started, even switched off', async () => {
+  const cookie = await cookieFor(app)
+  const a = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  const b = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  expect((await call(app, 'POST', `/api/terms/${b.id}/activate`, { cookie })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${b.id}/deactivate`, { cookie })).status).toBe(200)
+  // Mulai of B closed A already
+  const closed = await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  expect([closed.status, (await closed.json()).error.code]).toEqual([409, 'TERM_CLOSED'])
+  // A left open (as data from before could): B has started, so A is older all the same
+  await ownerDb.execute(sql`update terms set closed_at = null where id = ${a.id}`)
+  const res = await call(app, 'POST', `/api/terms/${a.id}/activate`, { cookie })
+  expect([res.status, (await res.json()).error]).toEqual([409, { code: 'TERM_OLDER', message: 'Semester Ganjil 2027/2028 lebih lama dari semester yang sudah berjalan, jadi tidak bisa dimulai.' }])
+})

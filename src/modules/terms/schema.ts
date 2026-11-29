@@ -24,3 +24,8 @@ export const terms = pgTable('terms', {
   uniqueIndex('terms_one_active').on(t.isActive).where(sql`${t.isActive}`),
   check('terms_dates_order', sql`${t.endsOn} > ${t.startsOn}`),
 ])
+
+// A term has started: Mulai set started_at, or it is active or closed (one the previous release started has no started_at).
+// The one test of "started", in SQL over the unaliased terms table and in TS; a started term may hold nilai.
+export const termStartedSql = sql`(${terms.startedAt} is not null or ${terms.isActive} or ${terms.closedAt} is not null)`
+export const termStarted = (t: { startedAt: Date | null; isActive: boolean; closedAt: Date | null }): boolean => t.startedAt !== null || t.isActive || t.closedAt !== null
