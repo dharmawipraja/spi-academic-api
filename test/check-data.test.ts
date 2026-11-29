@@ -417,7 +417,7 @@ const HELD: [string, string, string, () => Promise<unknown>][] = [
 ]
 const COVERED = () => new Set([...WISUDA_BREAKS, ...MAGANG_BREAKS, ...OTHER_BREAKS, ...HELD].map(([, name]) => name))
 
-test('a D1 Lulus whose later D2 classes have no nilai yet, and a Lulus the upload made, are not reported for mata kuliah', async () => {
+test('a D1 Lulus whose later D2 classes have no nilai yet, a Lulus the upload made, and a semester not started are not reported for mata kuliah', async () => {
   const rule = RULES.filter((r) => r.name === 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0')
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', closed: true })
   const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -432,6 +432,8 @@ test('a D1 Lulus whose later D2 classes have no nilai yet, and a Lulus the uploa
   const old = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
   await makeCandidate({ profileId: old.profileId, laporanOn: '2026-10-05', via: 'unggah' })
   await tookCourse(old.profileId, { courseId: (await makeCourse('MK103')).id, termId: term.id, score: null })
+  // A semester not started yet takes no nilai, so its row is left out too
+  await tookCourse(d1.profileId, { courseId: (await makeCourse('MK104')).id, termId: (await makeTerm({ academicYear: 2028, kind: 'ganjil' })).id, score: null })
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 

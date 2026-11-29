@@ -85,8 +85,8 @@ export async function lockedByLulus(tx: DbOrTx, profileIds: string[]): Promise<S
 }
 
 /**
- * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took whose latest counted
- * final is missing (null) or 0, by course code
+ * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took, in a semester
+ * already started, whose latest counted final is missing (null) or 0, by course code
  */
 export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code: string; name: string; final: number | null }[]> {
   const rows = await tx.execute<{ code: string; name: string; final: string | null }>(sql`

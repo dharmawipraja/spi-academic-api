@@ -12,6 +12,7 @@ import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { luluskan, undoLaporan, uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { courseGaps } from '../src/modules/offerings/nilai.ts'
+import { enrollments } from '../src/modules/offerings/schema.ts'
 import { magang, magangPlaces } from '../src/modules/magang/schema.ts'
 import { undoStepOf } from '../src/modules/magang/service.ts'
 import { addStep } from '../src/modules/students/periods.ts'
@@ -998,4 +999,27 @@ test('a student with no classes is not blocked by courses', async () => {
   const s = await ready('24FBS1001')
   expect(await courseGaps(db, s.profileId)).toEqual([])
   expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
+})
+
+// A semester not started yet takes no nilai (D13), so its rows don't count; Lulus drops them (students/classes.ts leaveClasses)
+test('a row in a semester not started yet does not block Luluskan and goes with the Lulus', async () => {
+  fakeKasir.configured = false
+  await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const prepared = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const s = await ready('24FBS1001')
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: (await pastTerm(2026, 'genap')).id, score: 80 })
+  const later = await tookCourse(s.profileId, { courseId: (await makeCourse('MK201')).id, termId: prepared.id, score: null })
+  expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
+  expect(await db.select().from(enrollments).where(eq(enrollments.id, later.enrollmentId))).toEqual([])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+test('a row in a semester not started yet is not named when Luluskan skips', async () => {
+  fakeKasir.configured = false
+  const s = await ready('24FBS1001')
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: (await pastTerm(2026, 'genap')).id, score: 0 })
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK201')).id, termId: (await makeTerm({ academicYear: 2027, kind: 'ganjil' })).id, score: null })
+  expect(await skippedBy([s.profileId])).toEqual({ changedIds: [], skipped: [
+    [s.profileId, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.'],
+  ] })
 })
