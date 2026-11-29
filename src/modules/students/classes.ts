@@ -14,7 +14,7 @@ import type { StudentStatus } from './schema.ts'
 // How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
 // so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
 // later term hasn't started, so its rows simply go. With no active term nobody knows which terms are still to come, and
-// nothing moves.
+// nothing moves, except that Lulus drops every not-started semester's rows (followStatus).
 
 /** A row the student still counts in: in the class, or left In house mid-term and kept on its list, marked */
 export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
@@ -158,6 +158,14 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
   let left: string[] = []
   let joined: string[] = []
   if (from === 'in_house') left = await leaveClasses(tx, profileId, 'status')
+  // A Lulus entry's rows in every semester not started yet go, also while no semester is active (leaveClasses then moves
+  // nothing): they can never take nilai, and Mulai of that semester would mark them left and counted for Luluskan
+  if (to === 'lulus') {
+    await classRowsShared(tx)
+    const notStarted = tx.select({ id: terms.id }).from(terms).where(and(eq(terms.isActive, false), isNull(terms.closedAt)))
+    const gone = await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, notStarted))).returning({ offeringId: enrollments.offeringId })
+    left = [...new Set([...left, ...gone.map((r) => r.offeringId)])]
+  }
   else if (to === 'in_house') {
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
     // A retake by hand in another kelas's class comes back too; it was left only because of the status

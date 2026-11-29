@@ -1023,3 +1023,37 @@ test('a row in a semester not started yet is not named when Luluskan skips', asy
     [s.profileId, 'NILAI_MATA_KULIAH', 'Nilai mata kuliah belum lengkap atau tidak lulus: MK101 Mata Kuliah MK101 (0). Isi atau perbaiki nilainya dulu, lalu luluskan.'],
   ] })
 })
+
+// Lulus drops the entry's rows in every semester not started yet, also while no semester is active: they can never take
+// nilai, and Mulai of that semester would otherwise mark them left and counted (controller ruling 2026-11-29)
+test('with no semester active, Lulus drops a not-started semester\'s row, and Mulai of that semester keeps every rule', async () => {
+  fakeKasir.configured = false
+  const s = await ready('24FBS1001')
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  const row = await tookCourse(s.profileId, { courseId: (await makeCourse('MK201')).id, termId: term.id, score: null })
+  expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
+  expect(await db.select().from(enrollments).where(eq(enrollments.id, row.enrollmentId))).toEqual([])
+  expect((await post(`/api/terms/${term.id}/activate`, undefined)).status).toBe(200)
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+test('Urungkan lulus brings the student back into the kelas\'s classes, this semester\'s and the prepared one\'s', async () => {
+  fakeKasir.configured = false
+  const now = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, code: 'FBS-26A' })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  await makePackage({ level: 'd1', semester: 2, courseIds: [(await makeCourse('MK201')).id] })
+  const s = await returned({ nim: '26FBS1001', cohortId: kelas.id })
+  expect((await send(s.profileId)).status).toBe(200)
+  for (const [termId, semester] of [[now.id, 1], [next.id, 2]] as const) expect((await post('/api/class-offerings/generate', { termId, cohorts: [{ cohortId: kelas.id, semester }] })).status).toBe(200)
+  const rows = () => db.select({ termId: enrollments.termId, leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId)).orderBy(enrollments.termId)
+  const byTerm = (r: { termId: string | null; leftReason: string | null }[]) => Object.fromEntries(r.map((x) => [x.termId === now.id ? 'now' : 'next', x.leftReason]))
+  expect(byTerm(await rows())).toEqual({ now: null, next: null })
+  await lulusNow(s.profileId)
+  // This semester's row stays on its list, marked; the prepared semester's goes
+  expect(byTerm(await rows())).toEqual({ now: 'status' })
+  expect((await undoLulus(s.profileId)).status).toBe(200)
+  expect(byTerm(await rows())).toEqual({ now: null, next: null })
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
