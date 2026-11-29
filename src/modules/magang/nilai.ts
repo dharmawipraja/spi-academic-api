@@ -22,7 +22,7 @@ import { latestMagang, magang } from './schema.ts'
 export const passed = (score: number | null): boolean => score !== null && score > 0
 
 // 0 to 100, at most two decimals (numeric(5,2))
-const Score = z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
+export const Score = z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
   .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, 'Nilai paling banyak dua angka di belakang koma')
 
 // Only the fields sent change; null clears one

@@ -1000,6 +1000,213 @@
           }
         ]
       },
+      "NilaiSheet": {
+        "type": "object",
+        "properties": {
+          "offeringId": {
+            "type": "string"
+          },
+          "weights": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": "integer"
+              },
+              "tugas": {
+                "type": "integer"
+              },
+              "sikap": {
+                "type": "integer"
+              },
+              "praktik": {
+                "type": "integer"
+              },
+              "ujian": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "readOnlyReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NilaiSheetRow"
+            }
+          }
+        },
+        "required": [
+          "offeringId",
+          "weights",
+          "editable",
+          "readOnlyReason",
+          "rows"
+        ]
+      },
+      "NilaiSheetRow": {
+        "type": "object",
+        "properties": {
+          "enrollmentId": {
+            "type": "string"
+          },
+          "studentProfileId": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "left": {
+            "type": "boolean"
+          },
+          "scores": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "tugas": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sikap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "praktik": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ujian": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
+            ]
+          },
+          "final": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enrollmentId",
+          "studentProfileId",
+          "nim",
+          "name",
+          "left",
+          "scores",
+          "final"
+        ]
+      },
+      "NilaiSheetInput": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "enrollmentId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "scores": {
+                  "type": "object",
+                  "properties": {
+                    "kehadiran": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "tugas": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "sikap": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "praktik": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ujian": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "enrollmentId",
+                "scores"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 500
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "additionalProperties": false
+      },
       "CoursePage": {
         "type": "object",
         "properties": {
@@ -7791,6 +7998,184 @@
           },
           "409": {
             "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/class-offerings/{id}/nilai": {
+      "get": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lembar nilai kelas kuliah: bobot, mahasiswanya dengan nilai per komponen dan nilai akhir, dan apakah bisa diisi sekarang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NilaiSheet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "class-offerings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NilaiSheetInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nilai disimpan; komponen yang tidak dikirim tetap, null mengosongkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NilaiSheet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ada mahasiswa yang tidak terdaftar di kelas kuliah ini (NOT_ON_LIST), atau komponennya berbobot 0 (KOMPONEN_TIDAK_DINILAI)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai atau sudah ditutup (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)",
             "content": {
               "application/json": {
                 "schema": {

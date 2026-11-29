@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, ilike, inArray, isNull, lte, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { employeeCourses } from '../employees/schema.ts'
@@ -29,6 +29,7 @@ import { heldRow, inOwnKurikulum } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
+import { COMPONENTS, score } from './nilai-math.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
 export const STUDYING_STATUSES: StudentStatus[] = ['in_house']
@@ -236,6 +237,13 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
           .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId))).limit(1)
         if (filled.length) {
           skip(`Kelas kuliah di kelas ini yang dibatalkan sudah ada absensinya, jadi tidak bisa diganti ke semester ke-${semester}.`)
+          continue
+        }
+        // Nilai too: any row of those classes, whatever its left_reason (cancelled ones are all marked), would go with the delete
+        const scored = await tx.select({ id: enrollments.id }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId), or(...COMPONENTS.map((k) => isNotNull(score(k)))))).limit(1)
+        if (scored.length) {
+          skip(`Kelas kuliah di kelas ini yang dibatalkan sudah ada nilainya, jadi tidak bisa diganti ke semester ke-${semester}.`)
           continue
         }
         await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))

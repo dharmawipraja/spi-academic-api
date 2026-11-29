@@ -68,6 +68,7 @@ export type AuditAction =
   | 'room.deleted'
   | 'enrollment.created'
   | 'enrollment.deleted'
+  | 'enrollment.nilai_saved'
   | 'graduation.round_created'
   | 'graduation.round_updated'
   | 'graduation.round_closed'

@@ -12,6 +12,7 @@ import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, penggantiMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
+import { NilaiSheet, NilaiSheetInput, getNilaiSheet, saveNilaiSheet } from './nilai.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
@@ -144,6 +145,30 @@ const unenrollRoute = createRoute({
   responses: { 204: { description: 'Mahasiswa dikeluarkan dari mata kuliah' }, ...authErrors, ...closed, 404: errors('Data KRS tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
+// Nilai: Staf Akademik on any kelas kuliah, a dosen on one they teach (404 otherwise)
+const nilai = { ...common, middleware: allow('staf_akademik', 'dosen') }
+const getNilaiRoute = createRoute({
+  ...nilai,
+  method: 'get',
+  path: '/{id}/nilai',
+  request: { params: IdParam },
+  responses: { 200: { content: json(NilaiSheet), description: 'Lembar nilai kelas kuliah: bobot, mahasiswanya dengan nilai per komponen dan nilai akhir, dan apakah bisa diisi sekarang' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'), 422: errors('Data tidak valid') },
+})
+const saveNilaiRoute = createRoute({
+  ...nilai,
+  method: 'put',
+  path: '/{id}/nilai',
+  request: { params: IdParam, body: { content: json(NilaiSheetInput), required: true } },
+  responses: {
+    200: { content: json(NilaiSheet), description: 'Nilai disimpan; komponen yang tidak dikirim tetap, null mengosongkan' },
+    ...authErrors,
+    400: errors('Ada mahasiswa yang tidak terdaftar di kelas kuliah ini (NOT_ON_LIST), atau komponennya berbobot 0 (KOMPONEN_TIDAK_DINILAI)'),
+    404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'),
+    409: errors('Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai atau sudah ditutup (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const krsRoute = createRoute({
   tags: ['me'], security, middleware: allow('mahasiswa'),
   method: 'get',
@@ -195,6 +220,8 @@ export const offeringRoutes = createRouter()
   .openapi(summaryRoute, async (c) => c.json({ items: await attendanceSummary(c.req.valid('param').id) }, 200))
   .openapi(cancelRoute, async (c) => c.json(await cancelOffering(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(restoreRoute, async (c) => c.json(await restoreOffering(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(getNilaiRoute, async (c) => c.json(await getNilaiSheet(c.req.valid('param').id, c.get('user')), 200))
+  .openapi(saveNilaiRoute, async (c) => c.json(await saveNilaiSheet(c.req.valid('param').id, c.req.valid('json'), c.get('user'), actorOf(c)), 200))
 
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
 

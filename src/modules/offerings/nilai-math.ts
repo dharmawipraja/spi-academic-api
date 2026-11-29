@@ -7,8 +7,9 @@ export const COMPONENTS = ['kehadiran', 'tugas', 'sikap', 'praktik', 'ujian'] as
 export type Component = (typeof COMPONENTS)[number]
 
 const cap = (c: Component) => c[0].toUpperCase() + c.slice(1)
-const score = (c: Component) => enrollments[`score${cap(c)}` as 'scoreUjian']
-const weight = (c: Component) => classOfferings[`weight${cap(c)}` as 'weightUjian']
+export const scoreKey = (c: Component) => `score${cap(c)}` as 'scoreUjian'
+export const score = (c: Component) => enrollments[scoreKey(c)]
+export const weight = (c: Component) => classOfferings[`weight${cap(c)}` as 'weightUjian']
 
 // Final nilai (spec D3) over enrollments joined to class_offerings: null while any component with weight > 0 is not entered,
 // else the weighted mean rounded to 2 decimals (numeric round goes half away from zero)

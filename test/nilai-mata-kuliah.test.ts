@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { courses } from '../src/modules/courses/schema.ts'
-import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
 import { finalOf } from '../src/modules/offerings/nilai-math.ts'
-import { call, cookieFor, createUser, makeCohort, makeCourse, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
 import type { SessionUser } from '../src/types.ts'
 
 const app = createApp()
@@ -71,4 +74,217 @@ test('assertTeaches: staff pass, a dosen only of their own class', async () => {
   const dosen = { id: (await createUser({ email: 'd@x.id', roles: ['dosen'] })).id, roles: ['dosen'] } as unknown as SessionUser
   await expect(assertTeaches(db, o.id, dosen)).rejects.toMatchObject({ code: 'CLASS_OFFERING_NOT_FOUND' })
   await expect(assertTeaches(db, o.id, { id: dosen.id, roles: ['staf_akademik'] } as unknown as SessionUser)).resolves.toBeUndefined()
+})
+
+// ---- Nilai sheet (Task 5) ----
+
+const ROUTE = (id: string) => `/api/class-offerings/${id}/nilai`
+const MSG_TUTUP = 'Semester ini sudah ditutup. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
+const MSG_BELUM = 'Semester ini belum dimulai, jadi nilainya belum bisa diisi.'
+const MSG_BATAL = 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi nilainya.'
+type Scores = Partial<Record<'kehadiran' | 'tugas' | 'sikap' | 'praktik' | 'ujian', number | null>>
+type SheetRow = { enrollmentId: string; studentProfileId: string; nim: string; name: string; left: boolean; scores: Required<Scores>; final: number | null }
+
+async function sheetClass(opts: { isActive?: boolean; closed?: boolean; weights?: W } = {}) {
+  const cohort = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A', currentSemester: 1 })
+  const course = await makeCourse('MK201')
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: opts.isActive ?? true, closed: opts.closed })
+  const w = opts.weights
+  const [o] = await db.insert(classOfferings).values({
+    termId: term.id, cohortId: cohort.id, courseId: course.id, semester: 1,
+    ...(w && { weightKehadiran: w[0], weightTugas: w[1], weightSikap: w[2], weightPraktik: w[3], weightUjian: w[4] }),
+  }).returning({ id: classOfferings.id })
+  return { cohort, term, o, staf: await cookieFor(app) }
+}
+const enroll = async (offeringId: string, studentProfileId: string) =>
+  (await db.insert(enrollments).values({ studentProfileId, offeringId }).returning({ id: enrollments.id }))[0].id
+const readSheet = (cookie: string, id: string) => call(app, 'GET', ROUTE(id), { cookie })
+const save = (cookie: string, id: string, rows: { enrollmentId: string; scores: Scores }[]) => call(app, 'PUT', ROUTE(id), { cookie, json: { rows } })
+const refusal = async (res: Response) => { const b = await res.json(); return [res.status, b.error?.code, b.error?.message] }
+const teacher = async (offeringId: string) => {
+  const d = await makeDosen({ name: 'Pak Dosen' })
+  await db.insert(offeringLecturers).values({ offeringId, userId: d.id })
+  return { ...d, cookie: await loginAs(app, d) }
+}
+const FULL = { kehadiran: 80, tugas: 70, sikap: 90, praktik: 60, ujian: 75 }
+
+test('generate does not replace cancelled classes that have nilai', async () => {
+  const { cohort, course, term, student, cookie } = await setup()
+  expect((await generate(cookie, term.id, cohort.id)).status).toBe(200)
+  const [o] = await db.select().from(classOfferings)
+  await db.update(enrollments).set({ scoreUjian: '70' }).where(eq(enrollments.studentProfileId, student.profileId))
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
+  await makePackage({ semester: 2, courseIds: [course.id] })
+  const res = await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: cohort.id, semester: 2 }] } })
+  expect(res.status).toBe(200)
+  expect((await res.json()).items[0].skipped).toBe('Kelas kuliah di kelas ini yang dibatalkan sudah ada nilainya, jadi tidak bisa diganti ke semester ke-2.')
+  expect(await db.select().from(classOfferings).where(eq(classOfferings.id, o.id))).toHaveLength(1)
+})
+
+test('staff saves and reads a sheet with the final', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001', name: 'Ayu' })
+  const e = await enroll(o.id, s.profileId)
+  const res = await save(staf, o.id, [{ enrollmentId: e, scores: FULL }])
+  expect(res.status, await res.clone().text()).toBe(200)
+  const body = await (await readSheet(staf, o.id)).json()
+  expect(body).toEqual({
+    offeringId: o.id, weights: { kehadiran: 20, tugas: 10, sikap: 10, praktik: 35, ujian: 25 }, editable: true, readOnlyReason: null,
+    rows: [{ enrollmentId: e, studentProfileId: s.profileId, nim: '26FBS2001', name: 'Ayu', left: false, scores: FULL, final: 71.75 }],
+  })
+  expect(await res.json()).toEqual(body)
+})
+
+test('only sent keys change and null empties one', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  await save(staf, o.id, [{ enrollmentId: e, scores: FULL }])
+  const res = await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: null, ujian: 0 } }])
+  expect(res.status).toBe(200)
+  const [row] = (await res.json()).rows as SheetRow[]
+  expect(row.scores).toEqual({ ...FULL, tugas: null, ujian: 0 })
+  expect(row.final).toBeNull()
+  const [mid] = await db.select().from(enrollments).where(eq(enrollments.id, e))
+  expect(mid.scoredById).not.toBeNull()
+  expect(mid.scoredAt).not.toBeNull()
+  await save(staf, o.id, [{ enrollmentId: e, scores: { kehadiran: null, sikap: null, praktik: null, ujian: null } }])
+  const [cleared] = await db.select().from(enrollments).where(eq(enrollments.id, e))
+  expect([cleared.scoredById, cleared.scoredAt]).toEqual([null, null])
+})
+
+test('dosen of the class can save, another dosen gets 404', async () => {
+  const { cohort, o } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  const d = await teacher(o.id)
+  expect((await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.id, e))
+  expect(row.scoredById).toBe(d.id)
+  const other = await cookieFor(app, 'dosen')
+  expect((await refusal(await readSheet(other, o.id))).slice(0, 2)).toEqual([404, 'CLASS_OFFERING_NOT_FOUND'])
+  expect((await refusal(await save(other, o.id, [{ enrollmentId: e, scores: { ujian: 10 } }]))).slice(0, 2)).toEqual([404, 'CLASS_OFFERING_NOT_FOUND'])
+})
+
+test('dosen removed from class loses access, scores stay', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  const d = await teacher(o.id)
+  expect((await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie: staf, json: { userIds: [] } })).status).toBe(200)
+  expect((await readSheet(d.cookie, o.id)).status).toBe(404)
+  expect((await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 10 } }])).status).toBe(404)
+  expect((await (await readSheet(staf, o.id)).json()).rows[0].scores.ujian).toBe(80)
+})
+
+test('dosen refused after close, staff allowed', async () => {
+  const { cohort, term, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  const d = await teacher(o.id)
+  expect((await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie: staf })).status).toBe(200)
+  expect(await refusal(await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_TUTUP])
+  expect(await (await readSheet(d.cookie, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_TUTUP })
+  expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: true, readOnlyReason: null })
+  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
+})
+
+test('not started semester is read-only for staff too', async () => {
+  const { cohort, o, staf } = await sheetClass({ isActive: false })
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_BELUM })
+  expect(await refusal(await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_BELUM])
+})
+
+test('cancelled class read-only, scores back after Pulihkan', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie: staf })).status).toBe(200)
+  expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_BATAL, rows: [] })
+  expect(await refusal(await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 90 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_BATAL])
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie: staf })).status).toBe(200)
+  const back = await (await readSheet(staf, o.id)).json()
+  expect(back.editable).toBe(true)
+  expect(back.rows.map((r: SheetRow) => [r.enrollmentId, r.scores.ujian])).toEqual([[e, 80]])
+})
+
+test('left student stays on the sheet and can be graded, removed student is gone', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const left = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001', name: 'Ayu' })
+  const gone = await makeStudent({ cohortId: cohort.id, nim: '26FBS2002', name: 'Budi' })
+  const eLeft = await enroll(o.id, left.profileId)
+  const eGone = await enroll(o.id, gone.profileId)
+  await db.update(enrollments).set({ leftAt: new Date(), leftReason: 'status' }).where(eq(enrollments.id, eLeft))
+  expect((await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${eGone}`, { cookie: staf })).status).toBe(204)
+  const body = await (await readSheet(staf, o.id)).json()
+  expect(body.rows.map((r: SheetRow) => [r.name, r.left])).toEqual([['Ayu', true]])
+  expect((await save(staf, o.id, [{ enrollmentId: eLeft, scores: { ujian: 70 } }])).status).toBe(200)
+  expect((await refusal(await save(staf, o.id, [{ enrollmentId: eGone, scores: { ujian: 70 } }]))).slice(0, 2)).toEqual([400, 'NOT_ON_LIST'])
+})
+
+test('weight-0 component refused', async () => {
+  const { cohort, o, staf } = await sheetClass({ weights: [0, 0, 0, 50, 50] })
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  expect((await refusal(await save(staf, o.id, [{ enrollmentId: e, scores: { kehadiran: 50 } }]))).slice(0, 2)).toEqual([400, 'KOMPONEN_TIDAK_DINILAI'])
+  const res = await save(staf, o.id, [{ enrollmentId: e, scores: { praktik: 60, ujian: 70 } }])
+  expect((await res.json()).rows[0].final).toBe(65)
+})
+
+// One person, two program entries in one class: D1 (earlier) and D2 (later, previous_profile_id → D1)
+async function chain(d1Status: 'naik_program' | 'lulus', d2Status: 'in_house' | 'lulus') {
+  const { o, staf } = await sheetClass()
+  const d1 = await makeStudent({ nim: '25FBS1001', name: 'Ayu Lestari', jurusan: 'FBS', level: 'd1', status: d1Status, intakeYear: 2025 })
+  const d2 = await makeStudent({ nim: '25FBS1001', userId: d1.userId, jurusan: 'FBS', level: 'd2', status: d2Status, intakeYear: 2026 })
+  await db.update(studentProfiles).set({ previousProfileId: d1.profileId }).where(eq(studentProfiles.id, d2.profileId))
+  const e1 = await enroll(o.id, d1.profileId)
+  const e2 = await enroll(o.id, d2.profileId)
+  await db.update(enrollments).set({ scoreUjian: '70' }).where(eq(enrollments.offeringId, o.id))
+  return { o, staf, e1, e2 }
+}
+const MSG_LULUS = 'Ayu Lestari sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.'
+
+test('Lulus locks its own and earlier entries', async () => {
+  const { o, staf, e1, e2 } = await chain('naik_program', 'lulus')
+  expect(await refusal(await save(staf, o.id, [{ enrollmentId: e1, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_TERKUNCI', MSG_LULUS])
+  expect(await refusal(await save(staf, o.id, [{ enrollmentId: e2, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_TERKUNCI', MSG_LULUS])
+  expect((await db.select().from(enrollments)).map((r) => r.scoreUjian)).toEqual(['70.00', '70.00'])
+})
+
+test('D1 graduate continuing to D2 still gets D2 nilai', async () => {
+  const { o, staf, e1, e2 } = await chain('lulus', 'in_house')
+  expect((await save(staf, o.id, [{ enrollmentId: e2, scores: { ujian: 80 } }])).status).toBe(200)
+  expect(await refusal(await save(staf, o.id, [{ enrollmentId: e1, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_TERKUNCI', MSG_LULUS])
+})
+
+test('unchanged value of a Lulus student is a no-op', async () => {
+  const { o, staf, e1 } = await chain('lulus', 'in_house')
+  const res = await save(staf, o.id, [{ enrollmentId: e1, scores: { ujian: 70 } }])
+  expect(res.status).toBe(200)
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.id, e1))
+  expect([row.scoreUjian, row.scoredById]).toEqual(['70.00', null])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'enrollment.nilai_saved'))).toHaveLength(0)
+})
+
+test('enrollment not on the sheet is NOT_ON_LIST', async () => {
+  const { o, staf } = await sheetClass()
+  expect(await refusal(await save(staf, o.id, [{ enrollmentId: randomUUID(), scores: { ujian: 70 } }])))
+    .toEqual([400, 'NOT_ON_LIST', 'Ada mahasiswa yang tidak terdaftar di kelas kuliah ini. Muat ulang halaman.'])
+})
+
+test('audit row has before and after', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  await db.update(enrollments).set({ scoreTugas: '50' }).where(eq(enrollments.id, e))
+  // tugas sent unchanged: not in the audit
+  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 50, ujian: 80, sikap: null } }])).status).toBe(200)
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'enrollment.nilai_saved'))
+  expect(logs).toHaveLength(1)
+  expect([logs[0].entityType, logs[0].entityId]).toEqual(['class_offering', o.id])
+  expect(logs[0].after).toEqual({ rows: [{ enrollmentId: e, before: { ujian: null }, after: { ujian: 80 } }] })
 })
