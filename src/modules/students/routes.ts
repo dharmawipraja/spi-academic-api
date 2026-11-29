@@ -8,6 +8,7 @@ import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { INTAKE_WAVES, LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
+import { StudentCourseNilai, studentCourseNilai } from '../offerings/nilai.ts'
 import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
@@ -194,6 +195,15 @@ const getRoute = createRoute({
   },
 })
 
+const courseNilaiRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/{id}/course-nilai',
+  request: { params: IdParam },
+  responses: { 200: { content: json(StudentCourseNilai), description: 'Nilai mata kuliah mahasiswa per semester, semester terlama dulu' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
+})
+
 const updateRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -285,6 +295,7 @@ export const studentRoutes = createRouter()
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
+  .openapi(courseNilaiRoute, async (c) => c.json(await studentCourseNilai(c.req.valid('param').id), 200))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(fixPeriodRoute, async (c) => c.json(await fixStudentPeriod(c.req.valid('param').id, c.req.valid('param').periodId, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))

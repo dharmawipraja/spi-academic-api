@@ -634,6 +634,12 @@
           "leftCount": {
             "type": "integer"
           },
+          "nilaiComplete": {
+            "type": "integer"
+          },
+          "nilaiTotal": {
+            "type": "integer"
+          },
           "cancelled": {
             "type": "boolean"
           },
@@ -651,6 +657,8 @@
           "slots",
           "studentCount",
           "leftCount",
+          "nilaiComplete",
+          "nilaiTotal",
           "cancelled",
           "termClosed"
         ]
@@ -4987,6 +4995,74 @@
         ],
         "additionalProperties": false
       },
+      "StudentCourseNilai": {
+        "type": "object",
+        "properties": {
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "termId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "semester": {
+                  "type": "integer"
+                },
+                "courses": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "enrollmentId": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "sks": {
+                        "type": "integer"
+                      },
+                      "final": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "counts": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "enrollmentId",
+                      "code",
+                      "name",
+                      "sks",
+                      "final",
+                      "counts"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "termId",
+                "name",
+                "semester",
+                "courses"
+              ]
+            }
+          }
+        },
+        "required": [
+          "terms"
+        ]
+      },
       "FixPeriodBody": {
         "type": "object",
         "properties": {
@@ -5641,6 +5717,40 @@
           "page",
           "pageSize",
           "total"
+        ]
+      },
+      "ClosePreview": {
+        "type": "object",
+        "properties": {
+          "incomplete": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "offeringId": {
+                  "type": "string"
+                },
+                "course": {
+                  "type": "string"
+                },
+                "kelas": {
+                  "type": "string"
+                },
+                "missing": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "offeringId",
+                "course",
+                "kelas",
+                "missing"
+              ]
+            }
+          }
+        },
+        "required": [
+          "incomplete"
         ]
       },
       "UserPage": {
@@ -16787,6 +16897,81 @@
         }
       }
     },
+    "/api/students/{id}/course-nilai": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nilai mata kuliah mahasiswa per semester, semester terlama dulu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentCourseNilai"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/students/{id}": {
       "patch": {
         "tags": [
@@ -18069,6 +18254,81 @@
           },
           "409": {
             "description": "Bukan semester yang sedang berjalan (TERM_NOT_ACTIVE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terms/{id}/close-preview": {
+      "get": {
+        "tags": [
+          "terms"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kelas kuliah semester ini yang nilainya belum lengkap, per kelas lalu mata kuliah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Semester tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {

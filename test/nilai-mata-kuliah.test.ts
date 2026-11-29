@@ -488,3 +488,80 @@ test('template of a partly graded class uploads: empty rows are skipped, only th
   const none = await importSheet(staf, o.id, [['26FBS2002', '', null, null, null, null, null]], true)
   expect([none.status, await none.json()]).toEqual([200, { imported: 0 }])
 })
+
+// Progress counts, close preview and the student's nilai per semester
+const allScores = (offeringId: string, v: string | null) => db.update(enrollments).set({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v }).where(eq(enrollments.offeringId, offeringId))
+
+async function twoStudentClass() {
+  const { cohort, term, o, staf } = await sheetClass()
+  const a = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001', name: 'Ayu' })
+  const b = await makeStudent({ cohortId: cohort.id, nim: '26FBS2002', name: 'Budi' })
+  const ea = await enroll(o.id, a.profileId)
+  await enroll(o.id, b.profileId)
+  await db.update(enrollments).set({ scoreKehadiran: '80', scoreTugas: '70', scoreSikap: '90', scorePraktik: '60', scoreUjian: '75' }).where(eq(enrollments.id, ea))
+  return { cohort, term, o, staf }
+}
+
+test('offering list shows nilai 1/2 lengkap', async () => {
+  const { term, o, staf } = await twoStudentClass()
+  const body = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}`, { cookie: staf })).json()
+  expect(body.items.find((i: { id: string }) => i.id === o.id)).toMatchObject({ nilaiComplete: 1, nilaiTotal: 2 })
+})
+
+test('dosen teaching list has the same counts', async () => {
+  const { o } = await twoStudentClass()
+  const d = await teacher(o.id)
+  const body = await (await call(app, 'GET', '/api/me/teaching', { cookie: d.cookie })).json()
+  expect(body.items[0]).toMatchObject({ id: o.id, nilaiComplete: 1, nilaiTotal: 2 })
+})
+
+test('close preview lists only classes with missing nilai', async () => {
+  const { cohort, term, o, staf } = await twoStudentClass()
+  const done = await makeCourse('MK202')
+  const [full] = await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: done.id, semester: 1 }).returning({ id: classOfferings.id })
+  const [gone] = await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: (await makeCourse('MK203')).id, semester: 1, cancelledAt: new Date() }).returning({ id: classOfferings.id })
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2003' })
+  await enroll(full.id, s.profileId)
+  await allScores(full.id, '70')
+  await enroll(gone.id, s.profileId)
+  const res = await call(app, 'GET', `/api/terms/${term.id}/close-preview`, { cookie: staf })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({ incomplete: [{ offeringId: o.id, course: 'Mata Kuliah MK201', kelas: 'FBS2-26A', missing: 1 }] })
+})
+
+test('student course nilai groups by semester and marks the retake that counts', async () => {
+  const { cohort, term, o, staf } = await sheetClass()
+  const past = await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })
+  const future = await makeTerm({ academicYear: 2028, kind: 'ganjil' })
+  const [first] = await db.insert(classOfferings).values({ termId: past.id, cohortId: cohort.id, courseId: (await db.select().from(classOfferings).where(eq(classOfferings.id, o.id)))[0].courseId, semester: 1 }).returning({ id: classOfferings.id })
+  const other = await makeCourse('MK202')
+  const [later] = await db.insert(classOfferings).values({ termId: future.id, cohortId: cohort.id, courseId: other.id, semester: 2 }).returning({ id: classOfferings.id })
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e1 = await enroll(first.id, s.profileId)
+  const e2 = await enroll(o.id, s.profileId)
+  const e3 = await enroll(later.id, s.profileId)
+  await allScores(first.id, '40')
+  await allScores(o.id, '80')
+  const res = await call(app, 'GET', `/api/students/${s.profileId}/course-nilai`, { cookie: staf })
+  expect(res.status).toBe(200)
+  const { terms: t } = await res.json()
+  expect(t.map((x: { termId: string; semester: number }) => [x.termId, x.semester])).toEqual([[past.id, 1], [term.id, 1], [future.id, 2]])
+  expect(t.map((x: { courses: unknown[] }) => x.courses)).toEqual([
+    [{ enrollmentId: e1, code: 'MK201', name: expect.any(String), sks: expect.any(Number), final: 40, counts: false }],
+    [{ enrollmentId: e2, code: 'MK201', name: expect.any(String), sks: expect.any(Number), final: 80, counts: true }],
+    [{ enrollmentId: e3, code: 'MK202', name: expect.any(String), sks: expect.any(Number), final: null, counts: false }],
+  ])
+})
+
+test('unknown profile id is 404', async () => {
+  const staf = await cookieFor(app)
+  expect((await call(app, 'GET', `/api/students/${randomUUID()}/course-nilai`, { cookie: staf })).status).toBe(404)
+  expect((await call(app, 'GET', `/api/terms/${randomUUID()}/close-preview`, { cookie: staf })).status).toBe(404)
+})
+
+test('course-nilai and close-preview are staff only', async () => {
+  const { term, student } = await setup()
+  const dosen = await cookieFor(app, 'dosen')
+  expect((await call(app, 'GET', `/api/students/${student.profileId}/course-nilai`, { cookie: dosen })).status).toBe(403)
+  expect((await call(app, 'GET', `/api/terms/${term.id}/close-preview`, { cookie: dosen })).status).toBe(403)
+})

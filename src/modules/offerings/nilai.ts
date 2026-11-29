@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -15,7 +15,8 @@ import { heldRow } from '../students/classes.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { termStarted, terms } from '../terms/schema.ts'
+import { termStarted, termStartedSql, terms } from '../terms/schema.ts'
+import { termView } from '../terms/service.ts'
 import { offeringNotFound } from './meetings.ts'
 import { COMPONENTS, finalScoreSql, latestCourseNilai, score, scoreKey, weight } from './nilai-math.ts'
 import type { Component } from './nilai-math.ts'
@@ -269,4 +270,69 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
     if (err !== rollback) throw err
   }
   return { imported: changed }
+}
+
+export const ClosePreview = z.object({
+  incomplete: z.array(z.object({ offeringId: z.string(), course: z.string(), kelas: z.string(), missing: z.number().int() })),
+}).openapi('ClosePreview')
+export type ClosePreview = z.infer<typeof ClosePreview>
+
+/** Classes of the term, not cancelled, with sheet rows still lacking a final nilai: what Tutup semester warns about */
+export async function closePreview(termId: string): Promise<ClosePreview> {
+  const [t] = await db.select({ id: terms.id }).from(terms).where(eq(terms.id, termId))
+  if (!t) throw new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
+  const missing = sql<number>`count(*) filter (where ${finalScoreSql} is null)`.mapWith(Number)
+  const rows = await db
+    .select({ offeringId: classOfferings.id, course: courses.name, kelas: cohorts.label, missing })
+    .from(enrollments)
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId))
+    .where(and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt), heldRow))
+    .groupBy(classOfferings.id, courses.code, courses.name, cohorts.label)
+    .having(gt(missing, 0))
+    .orderBy(asc(cohorts.label), asc(courses.code), asc(classOfferings.id))
+  return { incomplete: rows }
+}
+
+export const StudentCourseNilai = z.object({
+  terms: z.array(z.object({
+    termId: z.string(),
+    name: z.string(),
+    semester: z.number().int(),
+    courses: z.array(z.object({
+      enrollmentId: z.string(), code: z.string(), name: z.string(), sks: z.number().int(),
+      final: z.number().nullable(),
+      // The attempt Luluskan reads (courseGaps): not replaced by a later attempt of the course, and its semester has started
+      counts: z.boolean(),
+    })),
+  })),
+}).openapi('StudentCourseNilai')
+export type StudentCourseNilai = z.infer<typeof StudentCourseNilai>
+
+/** A student's nilai per semester, over every program entry of the person (earlier and later), oldest semester first */
+export async function studentCourseNilai(profileId: string): Promise<StudentCourseNilai> {
+  const [p] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
+  if (!p) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+  // Same ordering as latestCourseNilai: the latest term wins, the newest row within it; unstarted semesters rank apart and never count
+  const rows = await db
+    .select({
+      enrollmentId: enrollments.id, term: terms, semester: classOfferings.semester, code: courses.code, name: courses.name,
+      sks: sql<number>`coalesce(${classOfferings.sks}, ${courses.sks})`.mapWith(Number), final: finalScoreSql,
+      counts: sql<boolean>`${termStartedSql} and row_number() over (partition by ${enrollments.courseId}, ${termStartedSql} order by ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, ${enrollments.createdAt} desc) = 1`,
+    })
+    .from(enrollments)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId))
+    .where(and(eq(studentProfiles.studentId, p.studentId), heldRow))
+    .orderBy(asc(sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int`), asc(courses.code))
+  const out: StudentCourseNilai['terms'] = []
+  for (const r of rows) {
+    let t = out.find((x) => x.termId === r.term.id)
+    if (!t) out.push(t = { termId: r.term.id, name: termView(r.term).name, semester: r.semester, courses: [] })
+    t.courses.push({ enrollmentId: r.enrollmentId, code: r.code, name: r.name, sks: r.sks, final: num(r.final), counts: r.counts })
+  }
+  return { terms: out }
 }

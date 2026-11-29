@@ -5,6 +5,7 @@ import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
+import { ClosePreview, closePreview } from '../offerings/nilai.ts'
 import { TERM_SORTS, Term, activateTerm, closeTerm, createTerm, deactivateTerm, deleteTerm, listTerms, updateTermDates } from './service.ts'
 
 const common = { tags: ['terms'], security }
@@ -43,6 +44,15 @@ const closeRoute = createRoute({
   path: '/{id}/close',
   request: { params: IdParam },
   responses: { 200: { content: json(Term), description: 'Semester ditutup; kelas kuliah dan mahasiswanya terkunci' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 409: errors('Bukan semester yang sedang berjalan (TERM_NOT_ACTIVE)'), 422: errors('Data tidak valid') },
+})
+
+const closePreviewRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/{id}/close-preview',
+  request: { params: IdParam },
+  responses: { 200: { content: json(ClosePreview), description: 'Kelas kuliah semester ini yang nilainya belum lengkap, per kelas lalu mata kuliah' }, ...authErrors, 404: errors('Semester tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const deactivateRoute = createRoute({
@@ -84,6 +94,7 @@ export const termRoutes = createRouter()
   .openapi(createTermRoute, async (c) => c.json(await createTerm(c.req.valid('json'), actorOf(c)), 201))
   .openapi(activateRoute, async (c) => c.json(await activateTerm(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(closeRoute, async (c) => c.json(await closeTerm(c.req.valid('param').id, actorOf(c)), 200))
+  .openapi(closePreviewRoute, async (c) => c.json(await closePreview(c.req.valid('param').id), 200))
   .openapi(deactivateRoute, async (c) => c.json(await deactivateTerm(c.req.valid('param').id, actorOf(c)), 200))
   .openapi(updateDatesRoute, async (c) => c.json(await updateTermDates(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(deleteRoute, async (c) => {
