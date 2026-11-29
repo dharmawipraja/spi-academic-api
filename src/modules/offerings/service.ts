@@ -5,6 +5,7 @@ import { employeeCourses } from '../employees/schema.ts'
 import { alias } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
@@ -260,7 +261,10 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
             .select({
               id: sql<string>`gen_random_uuid()`.as('id'), studentProfileId: studentProfiles.id, offeringId: classOfferings.id,
               termId: classOfferings.termId, courseId: classOfferings.courseId, source: sql<'generated'>`'generated'::enrollment_source`.as('source'),
-              leftAt: sql<null>`null::timestamptz`.as('left_at'), leftReason: sql<null>`null::enrollment_left`.as('left_reason'), createdAt: sql<Date>`now()`.as('created_at'),
+              leftAt: sql<null>`null::timestamptz`.as('left_at'), leftReason: sql<null>`null::enrollment_left`.as('left_reason'),
+              scoreKehadiran: sql<null>`null::numeric`.as('score_kehadiran'), scoreTugas: sql<null>`null::numeric`.as('score_tugas'), scoreSikap: sql<null>`null::numeric`.as('score_sikap'),
+              scorePraktik: sql<null>`null::numeric`.as('score_praktik'), scoreUjian: sql<null>`null::numeric`.as('score_ujian'),
+              scoredById: sql<null>`null::uuid`.as('scored_by_id'), scoredAt: sql<null>`null::timestamptz`.as('scored_at'), createdAt: sql<Date>`now()`.as('created_at'),
             })
             .from(studentProfiles)
             .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), eq(cohortMemberships.cohortId, cohortId), isNull(cohortMemberships.endedAt)))
@@ -442,11 +446,17 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   }
 }
 
+// Staf Akademik pass; a dosen must teach the class. Not theirs looks the same as missing, so existence isn't leaked
+export async function assertTeaches(tx: DbOrTx, offeringId: string, viewer: SessionUser): Promise<void> {
+  if (viewer.roles.includes('staf_akademik')) return
+  const mine = await tx.select({ id: offeringLecturers.userId }).from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, offeringId), eq(offeringLecturers.userId, viewer.id)))
+  if (!mine.length) throw offeringNotFound()
+}
+
 export async function getOffering(id: string, viewer: SessionUser): Promise<ClassOfferingDetail> {
-  const staff = viewer.roles.includes('staf_akademik')
   const detail = await loadDetail(db, id)
-  // Not theirs looks the same as missing, so existence isn't leaked
-  if (!detail || (!staff && !detail.lecturers.some((l) => l.id === viewer.id))) throw offeringNotFound()
+  if (!detail) throw offeringNotFound()
+  await assertTeaches(db, id, viewer)
   return detail
 }
 
@@ -505,10 +515,7 @@ export async function removeEnrollment(offeringId: string, enrollmentId: string,
 export async function offeringMeetings(id: string, viewer: SessionUser): Promise<Meeting[]> {
   const [o] = await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id))
   if (!o) throw offeringNotFound()
-  if (!viewer.roles.includes('staf_akademik')) {
-    const mine = await db.select({ id: offeringLecturers.userId }).from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, id), eq(offeringLecturers.userId, viewer.id)))
-    if (!mine.length) throw offeringNotFound()
-  }
+  await assertTeaches(db, id, viewer)
   return listMeetings(db, id)
 }
 

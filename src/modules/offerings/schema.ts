@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, date, index, integer, pgEnum, pgTable, primaryKey, text, time, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, primaryKey, text, time, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
@@ -23,6 +23,12 @@ export const classOfferings = pgTable('class_offerings', {
   // The course's SKS when the class was made, so a later edit of the course doesn't rewrite past KRS and IPS. A trigger fills
   // it from the course when an insert leaves it out (the previous release does)
   sks: integer(),
+  // The course's five weights when the class was made, frozen the same way; a trigger fills any left out (nilai-math.ts)
+  weightKehadiran: integer(),
+  weightTugas: integer(),
+  weightSikap: integer(),
+  weightPraktik: integer(),
+  weightUjian: integer(),
   // A cancelled class stays, so Buat kelas kuliah doesn't make it again; it is gone from every list and KRS
   cancelledAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -31,6 +37,7 @@ export const classOfferings = pgTable('class_offerings', {
   unique('class_offerings_term_cohort_course_key').on(t.termId, t.cohortId, t.courseId),
   check('class_offerings_semester_min', sql`${t.semester} >= 1`),
   check('class_offerings_sks_range', sql`${t.sks} between 1 and 20`),
+  check('class_offerings_weights_range', sql`${t.weightKehadiran} between 0 and 100 and ${t.weightTugas} between 0 and 100 and ${t.weightSikap} between 0 and 100 and ${t.weightPraktik} between 0 and 100 and ${t.weightUjian} between 0 and 100`),
   // One semester number per kelas per term: an exclusion constraint, written by hand in its migration (btree_gist)
 ])
 
@@ -65,10 +72,19 @@ export const enrollments = pgTable('enrollments', {
   source: enrollmentSourceEnum().notNull().default('generated'),
   leftAt: timestamp({ withTimezone: true }),
   leftReason: enrollmentLeftEnum(),
+  // Nilai per component, 0-100; null = not entered, 0 is a real score
+  scoreKehadiran: numeric({ precision: 5, scale: 2 }),
+  scoreTugas: numeric({ precision: 5, scale: 2 }),
+  scoreSikap: numeric({ precision: 5, scale: 2 }),
+  scorePraktik: numeric({ precision: 5, scale: 2 }),
+  scoreUjian: numeric({ precision: 5, scale: 2 }),
+  scoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  scoredAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   unique('enrollments_student_offering_key').on(t.studentProfileId, t.offeringId),
   index('enrollments_offering_idx').on(t.offeringId),
+  check('enrollments_scores_range', sql`${t.scoreKehadiran} between 0 and 100 and ${t.scoreTugas} between 0 and 100 and ${t.scoreSikap} between 0 and 100 and ${t.scorePraktik} between 0 and 100 and ${t.scoreUjian} between 0 and 100`),
   check('enrollments_left_with_reason', sql`(${t.leftAt} is null) = (${t.leftReason} is null)`),
   // A student holds a course once per term: still in the class, or left In house mid-term and marked on its list
   uniqueIndex('enrollments_one_course_per_term').on(t.studentProfileId, t.termId, t.courseId).where(sql`${t.leftReason} is null or ${t.leftReason} = 'status'`),
