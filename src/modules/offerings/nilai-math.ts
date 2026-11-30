@@ -24,7 +24,8 @@ export const passedSql: SQL<boolean> = sql`(${finalScoreSql}) > 0`
  * For each profile id `roots` selects: the latest counted class row (left_reason null or 'status') of every course that
  * entry or an earlier one in its chain (previous_profile_id, followed back) took, latest by term (academic year, then
  * genap after ganjil), with its final nilai. A later entry's classes never count (D9, D10), nor a semester not started yet,
- * which takes no nilai (termStartedSql, D13; Lulus drops such rows). Columns: root, code, name, final.
+ * which takes no nilai (termStartedSql, D13; Lulus drops such rows). Columns: root, code, name, final, and for the
+ * transkrip sks, semester and term_id.
  */
 export const latestCourseNilai = (roots: SQL): SQL => sql`
   with recursive chain(root, id, depth) as (
@@ -32,7 +33,8 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
     union all
     select chain.root, p.previous_profile_id, chain.depth + 1 from chain join student_profiles p on p.id = chain.id where p.previous_profile_id is not null
   )
-  select distinct on (chain.root, ${enrollments.courseId}) chain.root, c.code, c.name, ${finalScoreSql} as final
+  select distinct on (chain.root, ${enrollments.courseId}) chain.root, c.code, c.name, ${finalScoreSql} as final,
+    coalesce(${classOfferings.sks}, c.sks) as sks, ${classOfferings.semester} as semester, ${terms.id} as term_id
   from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}

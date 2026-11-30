@@ -62,7 +62,8 @@ Library versions are whatever is latest stable when a repo is scaffolded, and `p
 | Request ID | `hono/request-id` (built in) | Put on every log line and Sentry event. |
 | Logging | `pino`, `pino-roll` for the daily log files, plus `pino-pretty` in dev only | See section 8.3. `pino-roll` rolls the files by day and size and deletes old ones, which would take well over 20 lines by hand. |
 | Error tracking | `@sentry/node` | Only when `SENTRY_DSN` is set. See section 8.4. |
-| PDF output | `pdfmake` | KHS, Transkrip and letters, generated server-side from data. |
+| PDF output | `pdfmake` | Transkrip, certificates and later KHS and letters, generated server-side from data (`src/lib/documents.ts`), with its own Roboto font and no file or URL access beyond it. |
+| Word output | `docx` | The same transkrip and certificates as .docx, so staff can touch them up before printing. No template engine until SPI sends its templates. |
 | Excel and CSV | `exceljs` | Imports and report exports. |
 | Email | written by hand (`src/lib/gmail.ts`) | Plain fetch to the Gmail API as SPI's Gmail, scope `gmail.send` only. It builds the MIME message itself, so no mail library is needed for one API call. |
 | Zip reading | `jszip` | The zip reader inside `exceljs`, used to cap how much an uploaded .xlsx unzips to before `exceljs` loads it, so the check and the loader read the file the same way. |

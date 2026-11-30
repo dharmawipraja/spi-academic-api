@@ -2,7 +2,7 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
 import { Angkatan, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
-import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
+import { IdParam, authErrors, docxPdfContent, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
@@ -18,6 +18,7 @@ import { StudentChangePage, studentChanges } from './changes.ts'
 import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { fixStudentPeriod } from './periods.ts'
+import { DOCUMENTS, FORMATS, studentDocument } from './documents.ts'
 import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
@@ -207,6 +208,22 @@ const courseNilaiRoute = createRoute({
   responses: { 200: { content: json(StudentCourseNilai), description: 'Nilai mata kuliah mahasiswa per semester, semester terlama dulu' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
 })
 
+// Dokumen kelulusan of a Lulus program (owner, 2026-12-01): Staf Akademik only, like the Excel downloads
+const documentRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'get',
+  path: '/{id}/documents/{document}',
+  request: { params: IdParam.extend({ document: z.enum(DOCUMENTS) }), query: z.object({ format: z.enum(FORMATS) }) },
+  responses: {
+    200: { content: docxPdfContent, description: 'Transkrip nilai, sertifikat kelulusan atau sertifikat Cambridge sebagai Word atau PDF, dibuat dari data saat ini; dinamai <dokumen>-<NIM>.<docx|pdf>' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Program ini belum Lulus (BELUM_LULUS)'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const updateRoute = createRoute({
   ...common,
   middleware: allow('staf_akademik'),
@@ -293,6 +310,11 @@ export const studentRoutes = createRouter()
   .openapi(exportRoute, async (c) => {
     const { file, filename } = await exportStudents(c.req.valid('query'), actorOf(c))
     return xlsxResponse(c, file, filename) as never
+  })
+  .openapi(documentRoute, async (c) => {
+    const { id, document } = c.req.valid('param')
+    const { file, filename, mime } = await studentDocument(id, document, c.req.valid('query').format, actorOf(c))
+    return c.body(file as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': mime, 'Content-Disposition': `attachment; filename="${filename}"`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' }) as never
   })
   .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))

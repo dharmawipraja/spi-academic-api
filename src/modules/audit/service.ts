@@ -44,6 +44,7 @@ export type AuditAction =
   | 'student.period_fixed'
   | 'student.classes_added'
   | 'student.exported'
+  | 'student.document_downloaded'
   | 'employee.updated'
   | 'employee.courses_set'
   | 'employee.imported'
