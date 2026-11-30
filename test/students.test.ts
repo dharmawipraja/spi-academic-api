@@ -178,9 +178,14 @@ test('a sync that matches the student while the NIM edit waits makes the edit re
   expect((await studentRow(s.profileId)).nim).toBe('26FBS1001')
 })
 
-test('only Staf Akademik sees and edits the students', async () => {
+test('only Staf Akademik sees and edits the students; Pimpinan only sees them', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 20000000 })
-  for (const role of ['admin_sistem', 'pimpinan', 'dosen'] as const) {
+  const pimpinan = await cookieFor(app, 'pimpinan')
+  expect((await call(app, 'GET', '/api/students', { cookie: pimpinan })).status).toBe(200)
+  expect((await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: pimpinan })).status).toBe(200)
+  expect((await patch(pimpinan, s.profileId, { name: 'X' })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/students/export', { cookie: pimpinan })).status).toBe(403)
+  for (const role of ['admin_sistem', 'dosen'] as const) {
     const cookie = await cookieFor(app, role)
     expect((await call(app, 'GET', '/api/students', { cookie })).status).toBe(403)
     expect((await call(app, 'GET', `/api/students/${s.profileId}`, { cookie })).status).toBe(403)

@@ -21,6 +21,9 @@ import { fixStudentPeriod } from './periods.ts'
 import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
 
 const common = { tags: ['students'], security }
+// Who reads the Mahasiswa list and one student's page: Pimpinan only reads (owner, 2026-11-30); every change and the Excel
+// download stay with Staf Akademik
+const STUDENT_READERS = ['staf_akademik', 'pimpinan'] as const
 const Status = z.enum(MANUAL_STATUSES)
 
 const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
@@ -28,7 +31,7 @@ const Sorting = { sort: StudentSort.optional(), dir: SortDir.optional() }
 // Students are Staf Akademik's work; the two amounts (Total bayar, Sudah dibayar) are kasir's, shown as they were last copied
 const listRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik'),
+  middleware: allow(...STUDENT_READERS),
   method: 'get',
   path: '/',
   request: {
@@ -156,7 +159,7 @@ const createStudentRoute = createRoute({
 
 const historyRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik'),
+  middleware: allow(...STUDENT_READERS),
   method: 'get',
   path: '/{id}/history',
   request: { params: IdParam },
@@ -170,7 +173,7 @@ const historyRoute = createRoute({
 // Riwayat perubahan: who changed what on the student, newest first (the box asks for the last 3)
 const changesRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik'),
+  middleware: allow(...STUDENT_READERS),
   method: 'get',
   path: '/{id}/changes',
   request: { params: IdParam, query: PaginationQuery },
@@ -184,7 +187,7 @@ const changesRoute = createRoute({
 
 const getRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik'),
+  middleware: allow(...STUDENT_READERS),
   method: 'get',
   path: '/{id}',
   request: { params: IdParam },
@@ -197,7 +200,7 @@ const getRoute = createRoute({
 
 const courseNilaiRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik'),
+  middleware: allow(...STUDENT_READERS),
   method: 'get',
   path: '/{id}/course-nilai',
   request: { params: IdParam },

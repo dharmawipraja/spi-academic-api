@@ -143,16 +143,24 @@ test('the download holds every matching row with labels', async () => {
   ])
 })
 
-test.each(['pimpinan', 'admin_sistem'] as const)('%s cannot list or download', async (role) => {
-  const c = await cookieFor(app, role)
+test('Admin Sistem cannot list or download', async () => {
+  const c = await cookieFor(app, 'admin_sistem')
   expect((await call(app, 'GET', '/api/students', { cookie: c })).status).toBe(403)
   expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)
 })
 
-test('only Staf Akademik reads one student', async () => {
+// Pimpinan reads the list (owner, 2026-11-30) but the Excel with every student's data stays with Staf Akademik
+test('Pimpinan lists but does not download', async () => {
+  const c = await cookieFor(app, 'pimpinan')
+  expect((await call(app, 'GET', '/api/students', { cookie: c })).status).toBe(200)
+  expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)
+})
+
+test('Staf Akademik and Pimpinan read one student', async () => {
   const id = (await db.select().from(studentProfiles).where(byNim('26FBS1001')))[0].id
   expect((await call(app, 'GET', `/api/students/${id}`)).status).toBe(401)
-  for (const role of ['admin_sistem', 'pimpinan', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, role) })).status).toBe(403)
+  expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, 'pimpinan') })).status).toBe(200)
+  for (const role of ['admin_sistem', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, role) })).status).toBe(403)
   const missing = await call(app, 'GET', `/api/students/${crypto.randomUUID()}`, { cookie })
   expect([missing.status, (await missing.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])
 })

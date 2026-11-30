@@ -669,4 +669,6 @@ test('course-nilai and close-preview are staff only', async () => {
   const dosen = await cookieFor(app, 'dosen')
   expect((await call(app, 'GET', `/api/students/${student.profileId}/course-nilai`, { cookie: dosen })).status).toBe(403)
   expect((await call(app, 'GET', `/api/terms/${term.id}/close-preview`, { cookie: dosen })).status).toBe(403)
+  // Pimpinan reads the student page's Nilai mata kuliah
+  expect((await call(app, 'GET', `/api/students/${student.profileId}/course-nilai`, { cookie: await cookieFor(app, 'pimpinan') })).status).toBe(200)
 })

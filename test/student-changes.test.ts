@@ -135,7 +135,9 @@ test('paging, an unknown student, and who may read it', async () => {
   const unknown = await changes('00000000-0000-0000-0000-000000000000')
   expect([unknown.status, (await unknown.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])
   expect((await call(app, 'GET', `/api/students/${s.profileId}/changes`)).status).toBe(401)
-  for (const role of ['admin_sistem', 'dosen', 'pimpinan'] as const) {
+  for (const role of ['admin_sistem', 'dosen'] as const) {
     expect((await changes(s.profileId, '', await cookieFor(app, role))).status, role).toBe(403)
   }
+  // Pimpinan reads the student page, its Riwayat perubahan included
+  expect((await changes(s.profileId, '', await cookieFor(app, 'pimpinan'))).status).toBe(200)
 })
