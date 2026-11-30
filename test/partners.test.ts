@@ -89,11 +89,11 @@ test('Staf Akademik and dosen get the partner names for the Tempat magang picker
   for (const role of ['pimpinan', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/partners/options', { cookie: await cookieFor(app, role) })).status).toBe(403)
 })
 
-test('partners are for Staf Akademik only', async () => {
+test('partners are for Staf Akademik only; Pimpinan only reads the list', async () => {
   const p = await add(await cookieFor(app))
   for (const role of ['admin_sistem', 'pimpinan', 'dosen'] as const) {
     const cookie = await cookieFor(app, role)
-    expect((await call(app, 'GET', '/api/partners', { cookie })).status).toBe(403)
+    expect((await call(app, 'GET', '/api/partners', { cookie })).status).toBe(role === 'pimpinan' ? 200 : 403)
     expect((await call(app, 'POST', '/api/partners', { cookie, json: mulia })).status).toBe(403)
     expect((await sendMou(cookie, p.id)).status).toBe(403)
   }

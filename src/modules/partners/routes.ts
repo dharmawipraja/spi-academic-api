@@ -19,6 +19,8 @@ const TERM = 'Tanggal berakhir sebelum tanggal mulai'
 
 const listRoute = createRoute({
   ...common,
+  // Pimpinan reads Mitra (owner, 2026-11-30); adding, changing and the MoU upload stay Staf Akademik's
+  middleware: allow('staf_akademik', 'pimpinan'),
   method: 'get',
   path: '/',
   request: { query: Search.extend(sortQuery(PARTNER_SORTS)) },

@@ -19,6 +19,9 @@ import { readSheet, xlsxResponse } from '../../lib/spreadsheet.ts'
 import { AppError } from '../../lib/errors.ts'
 
 const common = { tags: ['class-offerings'], security, middleware: allow('staf_akademik') }
+// Pimpinan reads the Kelas kuliah pages (owner, 2026-11-30); the services hand them read-only, and no write route lets them in
+const READERS = allow('staf_akademik', 'pimpinan')
+const READERS_AND_DOSEN = allow('staf_akademik', 'dosen', 'pimpinan')
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
 
 const planRoute = createRoute({
@@ -48,6 +51,7 @@ const generateRoute = createRoute({
 
 const listRoute = createRoute({
   ...common,
+  middleware: READERS,
   method: 'get',
   path: '/',
   request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional(), ...sortQuery(OFFERING_SORTS) }) },
@@ -56,7 +60,7 @@ const listRoute = createRoute({
 
 const getRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik', 'dosen'),
+  middleware: READERS_AND_DOSEN,
   method: 'get',
   path: '/{id}',
   request: { params: IdParam },
@@ -98,7 +102,7 @@ const slotsRoute = createRoute({
 const meetingsRoute = createRoute({
   ...common,
   // A dosen sees the meetings of a mata kuliah they teach (404 otherwise), to open their absensi
-  middleware: allow('staf_akademik', 'dosen'),
+  middleware: READERS_AND_DOSEN,
   method: 'get',
   path: '/{id}/meetings',
   request: { params: IdParam },
@@ -107,6 +111,7 @@ const meetingsRoute = createRoute({
 
 const summaryRoute = createRoute({
   ...common,
+  middleware: READERS,
   method: 'get',
   path: '/{id}/attendance-summary',
   request: { params: IdParam },
@@ -153,6 +158,7 @@ const unenrollRoute = createRoute({
 const nilai = { ...common, middleware: allow('staf_akademik', 'dosen') }
 const getNilaiRoute = createRoute({
   ...nilai,
+  middleware: READERS_AND_DOSEN,
   method: 'get',
   path: '/{id}/nilai',
   request: { params: IdParam },
@@ -283,7 +289,7 @@ const MeetingRange = z.object({ termId: z.uuid(), from: z.iso.date(), to: z.iso.
 const meetingWeekRoute = createRoute({
   tags: ['class-meetings'],
   security,
-  middleware: allow('staf_akademik'),
+  middleware: READERS,
   method: 'get',
   path: '/',
   request: { query: MeetingRange },
@@ -339,6 +345,7 @@ const deleteMeetingRoute = createRoute({
 const attendance = { tags: ['class-meetings'], security, middleware: allow('staf_akademik', 'dosen') }
 const getAttendanceRoute = createRoute({
   ...attendance,
+  middleware: READERS_AND_DOSEN,
   method: 'get',
   path: '/{id}/attendance',
   request: { params: IdParam },

@@ -22,7 +22,7 @@ import { offeringNotFound } from './meetings.ts'
 import { COMPONENTS, finalScoreSql, latestCourseNilai, score, scoreKey, weight } from './nilai-math.ts'
 import type { Component } from './nilai-math.ts'
 import { classOfferings, enrollments } from './schema.ts'
-import { assertTeaches } from './service.ts'
+import { READ_ONLY_REASON, assertCanRead, assertTeaches, teaches } from './service.ts'
 
 // Nilai mata kuliah per kelas kuliah (spec 2026-11-29-nilai-mata-kuliah-design.md): five component scores on each class row
 
@@ -115,10 +115,11 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
   }
 }
 
-/** The nilai sheet of a kelas kuliah: Staf Akademik any, a dosen only one they teach (404 otherwise) */
+/** The nilai sheet of a kelas kuliah: Staf Akademik any, a dosen only one they teach (404 otherwise), Pimpinan any read-only */
 export async function getNilaiSheet(offeringId: string, viewer: SessionUser): Promise<NilaiSheet> {
-  await assertTeaches(db, offeringId, viewer)
-  return sheetOf(db, offeringId, viewer)
+  await assertCanRead(db, offeringId, viewer)
+  const sheet = await sheetOf(db, offeringId, viewer)
+  return (await teaches(db, offeringId, viewer)) ? sheet : { ...sheet, editable: false, readOnlyReason: READ_ONLY_REASON }
 }
 
 /** Simpan nilai of a kelas kuliah. Takes the rounds lock first, as Luluskan does, so a Lulus never stands on a nilai changed beside it */

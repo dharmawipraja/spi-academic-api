@@ -463,17 +463,30 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   }
 }
 
+// Who writes a class: Staf Akademik, or a dosen who teaches it
+export async function teaches(tx: DbOrTx, offeringId: string, viewer: SessionUser): Promise<boolean> {
+  if (viewer.roles.includes('staf_akademik')) return true
+  const mine = await tx.select({ id: offeringLecturers.userId }).from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, offeringId), eq(offeringLecturers.userId, viewer.id)))
+  return mine.length > 0
+}
+
 // Staf Akademik pass; a dosen must teach the class. Not theirs looks the same as missing, so existence isn't leaked
 export async function assertTeaches(tx: DbOrTx, offeringId: string, viewer: SessionUser): Promise<void> {
-  if (viewer.roles.includes('staf_akademik')) return
-  const mine = await tx.select({ id: offeringLecturers.userId }).from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, offeringId), eq(offeringLecturers.userId, viewer.id)))
-  if (!mine.length) throw offeringNotFound()
+  if (!(await teaches(tx, offeringId, viewer))) throw offeringNotFound()
 }
+
+// Reading a class: Pimpinan reads every one (owner, 2026-11-30), everyone else as they write. Writes keep assertTeaches,
+// so a Pimpinan who is also a dosen still writes only to their own classes.
+export async function assertCanRead(tx: DbOrTx, offeringId: string, viewer: SessionUser): Promise<void> {
+  if (viewer.roles.includes('pimpinan')) return
+  await assertTeaches(tx, offeringId, viewer)
+}
+export const READ_ONLY_REASON = 'Hanya lihat. Diisi oleh dosen kelas kuliah ini atau Staf Akademik.'
 
 export async function getOffering(id: string, viewer: SessionUser): Promise<ClassOfferingDetail> {
   const detail = await loadDetail(db, id)
   if (!detail) throw offeringNotFound()
-  await assertTeaches(db, id, viewer)
+  await assertCanRead(db, id, viewer)
   return detail
 }
 
@@ -541,7 +554,7 @@ export async function removeEnrollment(offeringId: string, enrollmentId: string,
 export async function offeringMeetings(id: string, viewer: SessionUser): Promise<Meeting[]> {
   const [o] = await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.id, id))
   if (!o) throw offeringNotFound()
-  await assertTeaches(db, id, viewer)
+  await assertCanRead(db, id, viewer)
   return listMeetings(db, id)
 }
 

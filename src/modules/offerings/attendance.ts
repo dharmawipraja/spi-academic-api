@@ -14,6 +14,7 @@ import { assertTermOpen } from '../terms/service.ts'
 import { WeekMeeting, classCancelled, listedOn, meetingWithOffering } from './meetings.ts'
 import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers } from './schema.ts'
 import type { AttendanceStatus } from './schema.ts'
+import { READ_ONLY_REASON } from './service.ts'
 
 // Absensi (spec 2026-11-21-absensi-design.md): for now only a record. Nothing is calculated from it or enforced.
 
@@ -43,11 +44,14 @@ async function factsOf(tx: DbOrTx, meetingId: string): Promise<MeetingFacts | un
   return r && { ...r, termClosed: r.closedAt !== null, offeringCancelled: r.offeringCancelledAt !== null }
 }
 
-// Staf Akademik sees every meeting; a dosen only one they are a dosen of (the mata kuliah's, or as dosen pengganti)
-async function assertCanSee(tx: DbOrTx, meetingId: string, viewer: SessionUser): Promise<void> {
-  if (isStaff(viewer)) return
+// Who fills a meeting's absensi: Staf Akademik any; a dosen one they are a dosen of (the mata kuliah's, or as dosen pengganti)
+async function canFill(tx: DbOrTx, meetingId: string, viewer: SessionUser): Promise<boolean> {
+  if (isStaff(viewer)) return true
   const mine = await tx.select({ id: meetingLecturers.userId }).from(meetingLecturers).where(and(eq(meetingLecturers.meetingId, meetingId), eq(meetingLecturers.userId, viewer.id)))
-  if (!mine.length) throw meetingNotFound()
+  return mine.length > 0
+}
+async function assertCanSee(tx: DbOrTx, meetingId: string, viewer: SessionUser): Promise<void> {
+  if (!(await canFill(tx, meetingId, viewer))) throw meetingNotFound()
 }
 
 // Why a meeting can't be filled now, in the order the checks run; null when it can
@@ -89,10 +93,13 @@ async function viewOf(tx: DbOrTx, meetingId: string, today: string): Promise<Att
   return { meeting: { ...meeting, materi: f.materi }, editable: reason === null, readOnlyReason: reason, students: await attendanceRoster(tx, f) }
 }
 
+// Pimpinan reads any meeting's absensi, read-only (owner, 2026-11-30); a write still needs canFill
 export async function getAttendance(meetingId: string, viewer: SessionUser): Promise<AttendanceView> {
   if (!(await factsOf(db, meetingId))) throw meetingNotFound()
-  await assertCanSee(db, meetingId, viewer)
-  return viewOf(db, meetingId, witaDate(new Date()))
+  const fills = await canFill(db, meetingId, viewer)
+  if (!fills && !viewer.roles.includes('pimpinan')) throw meetingNotFound()
+  const view = await viewOf(db, meetingId, witaDate(new Date()))
+  return fills ? view : { ...view, editable: false, readOnlyReason: READ_ONLY_REASON }
 }
 
 /**
