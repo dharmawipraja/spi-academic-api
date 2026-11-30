@@ -73,7 +73,7 @@ export const GenerateClassesResult = z.object({
 }).openapi('GenerateClassesResult')
 export type GenerateClassesResult = z.infer<typeof GenerateClassesResult>
 
-const termNotFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
+export const termNotFound = () => new AppError(404, 'TERM_NOT_FOUND', 'Semester tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 
 const pkgKey = (jurusanId: string, level: string, semester: number) => `${jurusanId}|${level}|${semester}`
@@ -433,11 +433,19 @@ const SORT_COLUMNS = {
   studentCount: sql`(select count(*) from ${enrollments} e where e.offering_id = ${classOfferings.id} and e.left_at is null)`,
 }
 
-export async function listOfferings(q: { termId: string; cohortId?: string; page: number; pageSize: number; sort?: (typeof OFFERING_SORTS)[number]; dir?: 'asc' | 'desc' }) {
-  const where = and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined)
+export type OfferingFilter = { termId: string; cohortId?: string; sort?: (typeof OFFERING_SORTS)[number]; dir?: 'asc' | 'desc' }
+const offeringWhere = (q: OfferingFilter) => and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined)
+
+export async function listOfferings(q: OfferingFilter & { page: number; pageSize: number }) {
+  const where = offeringWhere(q)
   const [{ total }] = await db.select({ total: count() }).from(classOfferings).where(where)
   const items = await offeringViews(db, where, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize }, sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir))
   return { items, page: q.page, pageSize: q.pageSize, total }
+}
+
+/** Every class the Kelas kuliah list shows for this filter, in its order, unpaged (the Excel download) */
+export async function allOfferings(q: OfferingFilter): Promise<ClassOffering[]> {
+  return offeringViews(db, offeringWhere(q), undefined, sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir))
 }
 
 async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | undefined> {

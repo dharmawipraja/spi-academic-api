@@ -12,6 +12,7 @@ import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, penggantiMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
+import { exportClass, exportOfferings } from './export.ts'
 import { NilaiSheet, NilaiSheetInput, getNilaiSheet, importNilaiSheet, nilaiImportColumns, nilaiTemplate, saveNilaiSheet } from './nilai.ts'
 import { ImportSummary, uploadLimit } from '../../lib/import-routes.ts'
 import { pgError } from '../../lib/db-errors.ts'
@@ -56,6 +57,23 @@ const listRoute = createRoute({
   path: '/',
   request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional(), ...sortQuery(OFFERING_SORTS) }) },
   responses: { 200: { content: json(pageSchema(ClassOffering).openapi('ClassOfferingPage')), description: 'Daftar mata kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+// Registered before /{id}. Staf Akademik only, as the Mahasiswa download
+const exportListRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/export',
+  request: { query: z.object({ termId: z.uuid(), cohortId: z.uuid().optional(), ...sortQuery(OFFERING_SORTS) }) },
+  responses: { 200: { content: xlsxContent, description: 'Excel daftar kelas kuliah semester ini (semua halaman), sesuai filter kelas dan urutan; dinamai kelas-kuliah-<semester>.xlsx' }, ...authErrors, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
+})
+
+const exportClassRoute = createRoute({
+  ...common,
+  method: 'get',
+  path: '/{id}/export',
+  request: { params: IdParam },
+  responses: { 200: { content: xlsxContent, description: 'Excel satu kelas kuliah: rekap absensi dan nilai per mahasiswa; dinamai kelas-kuliah-<kode>-<kelas>.xlsx' }, ...authErrors, 404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'), 422: errors('Data tidak valid') },
 })
 
 const getRoute = createRoute({
@@ -244,6 +262,14 @@ export const offeringRoutes = createRouter()
   .openapi(planRoute, async (c) => c.json(await planClasses(c.req.valid('query').termId), 200))
   .openapi(generateRoute, async (c) => c.json(await generateClasses(c.req.valid('json'), actorOf(c)), 200))
   .openapi(listRoute, async (c) => c.json(await listOfferings(c.req.valid('query')), 200))
+  .openapi(exportListRoute, async (c) => {
+    const { file, filename } = await exportOfferings(c.req.valid('query'))
+    return xlsxResponse(c, file, filename) as never
+  })
+  .openapi(exportClassRoute, async (c) => {
+    const { file, filename } = await exportClass(c.req.valid('param').id, c.get('user'), actorOf(c))
+    return xlsxResponse(c, file, filename) as never
+  })
   .openapi(getRoute, async (c) => c.json(await getOffering(c.req.valid('param').id, c.get('user')), 200))
   .openapi(lecturersRoute, async (c) => c.json(await setLecturers(c.req.valid('param').id, c.req.valid('json').userIds, actorOf(c)), 200))
   .openapi(fillLecturersRoute, async (c) => c.json(await fillLecturers(c.req.valid('json').termId, actorOf(c)), 200))

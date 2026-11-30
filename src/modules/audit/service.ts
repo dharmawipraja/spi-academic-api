@@ -56,6 +56,7 @@ export type AuditAction =
   | 'class_offering.cancelled'
   | 'class_offering.restored'
   | 'class_offering.meetings_synced'
+  | 'class_offering.exported'
   | 'class_meeting.changed'
   | 'class_meeting.cancelled'
   | 'class_meeting.restored'

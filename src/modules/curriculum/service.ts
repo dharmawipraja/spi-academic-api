@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { ProgramCell } from '../../lib/fields.ts'
-import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
+import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { LEVEL_SEMESTERS } from '../../types.ts'
@@ -111,7 +111,26 @@ export const CURRICULUM_COLUMNS: readonly Column[] = [
   { key: 'courseCode', header: 'Kode Mata Kuliah', example: 'MK01', text: true },
 ]
 
-const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
+/**
+ * The kurikulum as Excel, one row per mata kuliah, filtered like the board: the import's columns first, so the file can be
+ * filled into another copy's import, then the name and SKS to read it by
+ */
+export async function exportPackages(q: { jurusanId?: string; level?: Level }): Promise<{ file: Uint8Array; filename: string }> {
+  const [picked] = q.jurusanId ? await db.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, q.jurusanId)) : []
+  const filename = `${['kurikulum', picked?.code, q.level?.toUpperCase()].filter(Boolean).join('-').replace(/[^\w.-]+/g, '-')}.xlsx`
+  const rows = await db
+    .select({ jurusan: jurusan.code, level: curriculumPackages.level, semester: curriculumPackages.semester, courseCode: courses.code, courseName: courses.name, sks: courses.sks })
+    .from(curriculumPackageCourses)
+    .innerJoin(curriculumPackages, eq(curriculumPackages.id, curriculumPackageCourses.packageId))
+    .innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId))
+    .innerJoin(courses, eq(courses.id, curriculumPackageCourses.courseId))
+    .where(and(q.jurusanId ? eq(curriculumPackages.jurusanId, q.jurusanId) : undefined, q.level ? eq(curriculumPackages.level, q.level) : undefined))
+    .orderBy(asc(jurusan.code), asc(curriculumPackages.level), asc(curriculumPackages.semester), asc(courses.code))
+  const columns = [...CURRICULUM_COLUMNS, { key: 'courseName', header: 'Nama Mata Kuliah', example: '' }, { key: 'sks', header: 'SKS', example: '' }]
+  return { file: await writeSheet(columns, rows.map((r) => ({ ...r, level: r.level.toUpperCase() }))), filename }
+}
+
+const SEMESTER_MESSAGE ='Semester harus angka 1 atau lebih'
 const RowSchema = z.object({
   jurusan: z.string().trim().toUpperCase().min(1),
   level: ProgramCell,
