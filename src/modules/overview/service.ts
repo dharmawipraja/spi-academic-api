@@ -2,8 +2,14 @@ import { z } from '@hono/zod-openapi'
 import { and, asc, count, desc, eq, exists, isNull, lt, not, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
+import { graduationRounds, wisudaStatus } from '../graduation/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { attendanceStatusEnum, classMeetings, classOfferings, meetingAttendance, offeringLecturers, offeringSlots } from '../offerings/schema.ts'
+import { latestMagang } from '../magang/schema.ts'
+import { finalScoreSql } from '../offerings/nilai-math.ts'
+import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from '../offerings/schema.ts'
+import { partners } from '../partners/schema.ts'
+import { heldRow } from '../students/classes.ts'
+import { longMagang, runningMagang } from '../students/filter.ts'
 import { currentPeriods, studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 
@@ -18,7 +24,13 @@ export const Overview = z.object({
     classes: Count, withoutDosen: Count, withoutJadwal: Count,
     meetingsHeld: Count, meetingsWithoutAbsensi: Count,
     absensi: z.object({ hadir: Count, izin: Count, sakit: Count, alpa: Count }),
+    // Rows still on a class list; scored: with a final nilai; failed: a final of 0 (a pass is above 0)
+    nilai: z.object({ classesComplete: Count, rows: Count, rowsScored: Count, rowsFailed: Count }),
   }).nullable(),
+  magang: z.object({ running: Count, overSixMonths: Count, partners: z.array(z.object({ name: z.string(), count: Count })) }),
+  lulus: z.object({ year: Count, count: Count }),
+  wisuda: z.object({ name: z.string(), ceremonyAt: z.string().nullable(), joined: Count, terdaftar: Count }).nullable(),
+  alumni: z.object({ onBoard: Count, landbase: Count, alumni: Count, belumDiisi: Count }),
 }).openapi('Overview')
 type Overview = z.infer<typeof Overview>
 
@@ -67,6 +79,46 @@ export async function getOverview(): Promise<Overview> {
     angkatan: people.map(({ keluarThisYear: _, ...a }) => a),
     keluar: { year, count: people.reduce((s, a) => s + a.keluarThisYear, 0) },
     term: await activeTerm(today),
+    magang: await magangNow(),
+    ...await finished(year),
+  }
+}
+
+// Running magang, the same as the Magang list's Sedang magang; over six months reads the list's lama6 rule. Top 5 places.
+async function magangNow(): Promise<Overview['magang']> {
+  const onMagang = and(eq(currentPeriods.status, 'training'), runningMagang)
+  const from = () => db.select({ count: count() }).from(studentProfiles)
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+  const [running] = await from().where(onMagang)
+  const [long] = await from().where(and(onMagang, longMagang))
+  const places = await db.select({ name: partners.name, count: count() }).from(studentProfiles)
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .innerJoin(partners, eq(partners.id, latestMagang.partnerId))
+    .where(onMagang).groupBy(partners.name).orderBy(desc(count()), asc(partners.name)).limit(5)
+  return { running: running.count, overSixMonths: long.count, partners: places }
+}
+
+// Lulus this WITA year, the open wisuda gelombang, and Status alumni across every Lulus entry
+async function finished(year: number): Promise<Pick<Overview, 'lulus' | 'wisuda' | 'alumni'>> {
+  const lulus = eq(currentPeriods.status, 'lulus')
+  const [graduates] = await db
+    .select({
+      thisYear: n(sql`${currentPeriods.since} >= ${`${year}-01-01`}`),
+      onBoard: n(sql`${studentProfiles.alumniStatus} = 'on_board'`), landbase: n(sql`${studentProfiles.alumniStatus} = 'landbase'`),
+      alumni: n(sql`${studentProfiles.alumniStatus} = 'alumni'`), belumDiisi: n(sql`${studentProfiles.alumniStatus} is null`),
+    })
+    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).where(lulus)
+  const [round] = await db.select().from(graduationRounds).where(isNull(graduationRounds.closedAt))
+  const [entries] = round
+    ? await db.select({ joined: count(), terdaftar: n(sql`${wisudaStatus.word} = 'terdaftar'`) }).from(wisudaStatus).where(eq(wisudaStatus.roundId, round.id))
+    : [undefined]
+  const { thisYear, ...alumni } = graduates
+  return {
+    lulus: { year, count: thisYear },
+    wisuda: round && entries ? { name: round.name, ceremonyAt: round.ceremonyAt?.toISOString() ?? null, ...entries } : null,
+    alumni,
   }
 }
 
@@ -91,9 +143,15 @@ async function activeTerm(today: string): Promise<Overview['term']> {
     .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
     .where(and(live, isNull(classMeetings.cancelledReason)))
     .groupBy(meetingAttendance.status)
+  // Per class: its rows, how many have a final nilai and how many of those failed; complete is every row with one
+  const nilaiRows = await db
+    .select({ rows: count(), scored: sql<number>`count(${finalScoreSql})`.mapWith(Number), failed: n(sql`${finalScoreSql} <= 0`) })
+    .from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .where(and(live, heldRow)).groupBy(enrollments.offeringId)
+  const nilai = nilaiRows.reduce((t, c) => ({ classesComplete: t.classesComplete + (c.scored === c.rows ? 1 : 0), rows: t.rows + c.rows, rowsScored: t.rowsScored + c.scored, rowsFailed: t.rowsFailed + c.failed }), { classesComplete: 0, rows: 0, rowsScored: 0, rowsFailed: 0 })
   const absensi = Object.fromEntries(attendanceStatusEnum.enumValues.map((s) => [s, rows.find((r) => r.status === s)?.count ?? 0])) as Record<(typeof attendanceStatusEnum.enumValues)[number], number>
   return {
     academicYear: term.academicYear, kind: term.kind, closed: term.closedAt !== null,
-    ...classes, meetingsHeld: meetings.held, meetingsWithoutAbsensi: meetings.withoutAbsensi, absensi,
+    ...classes, meetingsHeld: meetings.held, meetingsWithoutAbsensi: meetings.withoutAbsensi, absensi, nilai,
   }
 }

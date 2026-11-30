@@ -2,8 +2,9 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { classMeetings, classOfferings, meetingAttendance, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
+import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
 
@@ -57,7 +58,13 @@ test('overview says how teaching is going in the active semester', async () => {
     meeting(cancelled.id, '2020-01-06'), // a cancelled class doesn't count
   ]).returning({ id: classMeetings.id })
   await db.insert(meetingAttendance).values([{ meetingId: filled.id, studentProfileId: a.profileId, status: 'hadir' }, { meetingId: filled.id, studentProfileId: b.profileId, status: 'alpa' }])
-  void bare
+  // Nilai: the full class has every final (one of them 0, which fails); the bare one has a row with nothing entered
+  const scores = (v: string) => ({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v })
+  await db.insert(enrollments).values([
+    { studentProfileId: a.profileId, offeringId: full.id, ...scores('80') },
+    { studentProfileId: b.profileId, offeringId: full.id, ...scores('0') },
+    { studentProfileId: a.profileId, offeringId: bare.id },
+  ])
 
   const body = await (await overview()).json()
   expect(body.term).toEqual({
@@ -65,7 +72,38 @@ test('overview says how teaching is going in the active semester', async () => {
     classes: 2, withoutDosen: 1, withoutJadwal: 1,
     meetingsHeld: 2, meetingsWithoutAbsensi: 1,
     absensi: { hadir: 1, izin: 0, sakit: 0, alpa: 1 },
+    nilai: { classesComplete: 1, rows: 3, rowsScored: 2, rowsFailed: 1 },
   })
+})
+
+test('overview says how many are on magang, for how long and where', async () => {
+  const dosen = (await makeDosen()).id
+  const hotelA = (await makePartner('Hotel A')).id
+  const hotelB = (await makePartner('Hotel B')).id
+  const today = witaDate(new Date())
+  const onMagang = (nim: string, ojtPartnerId: string, statusSince: string) => makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'training', ojtPartnerId, supervisorId: dosen, statusSince })
+  await onMagang('26FBS0201', hotelA, '2020-01-01') // over 6 months, as the Magang list's lama6 reads it
+  await onMagang('26FBS0202', hotelA, today)
+  await onMagang('26FBS0203', hotelB, today)
+
+  const body = await (await overview()).json()
+  expect(body.magang).toEqual({ running: 3, overSixMonths: 1, partners: [{ name: 'Hotel A', count: 2 }, { name: 'Hotel B', count: 1 }] })
+})
+
+test('overview says who finished: Lulus this year, the open wisuda gelombang and what alumni do now', async () => {
+  const today = witaDate(new Date())
+  const now = await makeStudent({ nim: '24FBS0301', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: today, alumniStatus: 'on_board', alumniSince: today })
+  await makeStudent({ nim: '24FBS0302', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-06-01', alumniStatus: 'landbase', alumniSince: '2025-07-01' })
+  await makeStudent({ nim: '24FBS0303', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-06-01' })
+  const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang I 2027', registrationClosesOn: '2027-03-01', paymentInstructions: 'Transfer' }).returning({ id: graduationRounds.id })
+  await db.insert(wisudaRecords).values({ studentProfileId: now.profileId, lulusVia: 'luluskan' })
+  await db.insert(wisudaEntries).values({ roundId: round.id, studentProfileId: now.profileId, joinedAt: new Date() })
+
+  const body = await (await overview()).json()
+  expect(body.lulus).toEqual({ year: Number(today.slice(0, 4)), count: 1 })
+  // Joined the gelombang but hasn't paid the wisuda fee, so not Terdaftar yet
+  expect(body.wisuda).toEqual({ name: 'Gelombang I 2027', ceremonyAt: null, joined: 1, terdaftar: 0 })
+  expect(body.alumni).toEqual({ onBoard: 1, landbase: 1, alumni: 0, belumDiisi: 1 })
 })
 
 test('only Pimpinan reads the overview', async () => {

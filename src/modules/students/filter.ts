@@ -95,7 +95,9 @@ const kelasOf = alias(cohortMemberships, 'kelas_of')
 // joins no memberships)
 export const openKelas = sql<string>`(select ${cohortMemberships.cohortId}::text from ${cohortMemberships} where ${cohortMemberships.studentProfileId} = ${studentProfiles.id} and ${cohortMemberships.endedAt} is null)`
 // The latest magang is running (Training)
-const running = and(isNotNull(latestMagang.magangId), isNull(latestMagang.endedAs))
+export const runningMagang = and(isNotNull(latestMagang.magangId), isNull(latestMagang.endedAs))
+// A running magang past 6 months, or whose Mulai nobody knows: the Magang list's lama6 and the Pimpinan overview
+export const longMagang = and(runningMagang, or(isNull(latestMagang.startedOn), sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`))
 // The running magang's dosen, or 'none' (NO_SUPERVISOR) with no running magang: the supervisor filter and its facet
 // (list.ts) count the same set (M-28, S-8). The literal is inline, so a GROUP BY on it works.
 export const runningSupervisor = sql<string>`case when ${latestMagang.magangId} is not null and ${latestMagang.endedAs} is null then ${latestMagang.supervisorId}::text else 'none' end`
@@ -128,7 +130,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
       kelas.includes(NO_KELAS) ? notExists(db.select({ x: sql`1` }).from(kelasOf).where(and(eq(kelasOf.studentProfileId, studentProfiles.id), isNull(kelasOf.endedAt)))) : undefined,
     ) : undefined,
     angkatan ? inArray(studentProfiles.angkatan, angkatan) : undefined,
-    f.lama6 ? and(running, or(isNull(latestMagang.startedOn), sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`)) : undefined,
+    f.lama6 ? longMagang : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     intakeWave ? inArray(studentProfiles.intakeWave, intakeWave) : undefined,
