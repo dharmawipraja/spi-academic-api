@@ -8,14 +8,11 @@ import { recordAudit } from '../audit/service.ts'
 import { magang, magangPlaces } from '../magang/schema.ts'
 import { insertMagang, runningOf } from '../magang/service.ts'
 import { partners } from '../partners/schema.ts'
-import { CURRENT_STATUSES, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
+import { CURRENT_STATUSES, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries } from './service.ts'
 import type { StudentSummary } from './service.ts'
 import { followStatus } from './classes.ts'
-
-// The view lives in schema.ts, where drizzle-kit sees it
-export { currentPeriods }
 
 export type Period = { id: string; seq: number; status: StudentStatus; startedOn: string | null; reason: string | null; magangId: string | null }
 
