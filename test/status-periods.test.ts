@@ -212,3 +212,15 @@ test('bulk Cuti from Training ends the magang on that day and ties the Cuti peri
   expect((await rows(s.profileId)).sort((a, b) => a.seq - b.seq)).toMatchObject([{ status: 'training', magangId: m.id }, { seq: 2, status: 'cuti', startedOn: '2026-10-05', reason: 'Sakit', magangId: m.id, current: true }])
   expect(await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId))).toMatchObject([{ endedOn: '2026-10-05', endedAs: 'berhenti' }])
 })
+
+test('a status and a kelas are changed one at a time, as their classes follow each in turn', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ code: 'FBS-26A' })
+  const other = await makeCohort({ code: 'FBS-26B' })
+  const s = await makeStudent({ nim: '26FBS1001', level: 'd1', cohortId: kelas.id })
+  const both = await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', cohortId: other.id })
+  expect([both.status, (await both.json()).error.code]).toEqual([400, 'STATUS_AND_KELAS'])
+  expect(await periods(s.profileId)).toMatchObject([{ status: 'in_house' }])
+  // The same kelas sent again with a status is no kelas change
+  expect((await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', cohortId: kelas.id })).status).toBe(200)
+})

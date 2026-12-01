@@ -769,6 +769,8 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       if (status !== current.status) wanted.statusSince ??= witaDate(new Date())
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
+      // Classes follow a kelas move and a status step each by their own rules, which only hold one at a time
+      if (keys.includes('status') && keys.includes('cohortId')) throw new AppError(400, 'STATUS_AND_KELAS', 'Status dan kelas tidak bisa diubah sekaligus. Simpan statusnya dulu, lalu pindahkan kelasnya.')
       if (version !== undefined) await assertNotChanged(tx, id, keys, version, actor)
       // Again under the row lock: a sync may have matched the student since the check above, and none can until this commits.
       // A NIM changed since then too was never asked of kasir, so it counts as unknown.
