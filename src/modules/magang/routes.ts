@@ -197,7 +197,7 @@ const luluskanRoute = createRoute({
   path: '/luluskan',
   request: { body: { content: json(MagangLuluskanBody), required: true } },
   responses: {
-    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai ujian laporan magangnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
+    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai ujian laporan magangnya lulus, untuk D3 tugas akhirnya diterima dan nilai tugas akhirnya lulus, setiap semester kurikulumnya sudah diikuti dan nilai mata kuliahnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, TUGAS_AKHIR_BELUM_ADA, KURIKULUM_BELUM_SELESAI, NILAI_MATA_KULIAH, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
     ...authErrors,
     422: errors('Data tidak valid'),
   },

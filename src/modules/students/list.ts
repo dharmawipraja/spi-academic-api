@@ -236,7 +236,7 @@ const MAGANG_EXPORT: Record<MagangState, Column[]> = {
   belum: [col('stoppedAt', 'Pernah berhenti di')],
   sedang: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangStart', 'Mulai magang'), col('months', 'Lama (bulan)')],
   menunggu_laporan: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangEnd', 'Kembali dari tempat magang'), col('magangScore', 'Nilai magang'), col('tuition', 'Biaya kuliah')],
-  // D3 with the laporan in and the tugas akhir still to come: what Menunggu lunas shows, less the tuition
+  // D3 with the laporan in and the tugas akhir still to come: the same columns as Menunggu lunas
   tugas_akhir: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji laporan magang'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
   menunggu_lunas: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji laporan magang'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
 }
