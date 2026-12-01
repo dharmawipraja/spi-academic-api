@@ -17,13 +17,22 @@ import type { AlumniStatus, Gender, StudentStatus } from '../modules/students/sc
 import { continueStudent } from '../modules/students/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { witaDate } from '../lib/time.ts'
-import type { Level } from '../types.ts'
-import { seedGraduate } from './seed-graduate.ts'
+import { INTAKE_WAVES, SEMESTER_KINDS, semesterKind } from '../types.ts'
+import type { IntakeWave, Level } from '../types.ts'
+import { seedGraduate, seedLaporan } from './seed-graduate.ts'
 
 export const DEMO_EMAIL_DOMAIN = 'demo.local'
 export const DEMO_ROUND = 'Gelombang Demo'
 
 const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
+const MONTH = 30.44 * 86_400_000
+const addMonths = (d: Date, n: number) => { const x = new Date(d); x.setUTCMonth(x.getUTCMonth() + n); return x }
+// When an intake began: Reguler in September of its tahun masuk, Non-reguler the February after (owner, 2026-11-22)
+const entryOf = (intakeYear: number, wave: IntakeWave) => wave === 'reguler' ? new Date(Date.UTC(intakeYear, 8, 1)) : new Date(Date.UTC(intakeYear + 1, 1, 1))
+const semesterAt = (level: Level, monthsIn: number) => Math.min(Math.max(Math.floor(monthsIn / 6) + 1, 1), PROGRAM_MONTHS[level] / 6)
+// The program's magang semesters (SPI, 2026-12-01): when the first begins and the last ends, counted from the entry
+const magangStart = (level: Level, entry: Date) => addMonths(entry, 6 * SEMESTER_KINDS[level].indexOf('magang'))
+const magangEnd = (level: Level, entry: Date) => addMonths(entry, 6 * (SEMESTER_KINDS[level].lastIndexOf('magang') + 1))
 // Made-up fees: a whole program's total for the 2022 angkatan, rising each year after
 const PROGRAM_FEE: Record<Level, number> = { d1: 25_000_000, d2: 45_000_000, d3: 65_000_000 }
 const FEE_RISE_PER_YEAR = 1_500_000
@@ -119,25 +128,29 @@ const DEMO_YEARS = [2022, 2023, 2024, 2025, 2026]
 // Kelas A, B and C (as codes such as FBS2-26A) of one jurusan, program and tahun masuk, oldest label first. Made only when missing, so a re-seed (or a
 // real kelas of the same name) keeps them. The reset leaves them too, like the jurusan: they carry no demo mark, and
 // staff may have put classes in them.
-async function demoKelas(tx: DbOrTx, jurusanId: string, level: Level, intakeYear: number, now: number): Promise<string[]> {
-  // The semester the kelas is in now, counted from September of its tahun masuk, within the program's length
-  const monthsIn = Math.floor((now - Date.UTC(intakeYear, 8, 1)) / (30.44 * 86_400_000))
-  const currentSemester = Math.min(Math.max(Math.floor(monthsIn / 6) + 1, 1), PROGRAM_MONTHS[level] / 6)
+// A Non-reguler intake, smaller, has one kelas (FBS2-25NA).
+async function demoKelas(tx: DbOrTx, jurusanId: string, level: Level, intakeYear: number, now: number, intakeWave: IntakeWave = 'reguler'): Promise<string[]> {
+  // The semester the kelas is in now, counted from its intake's start, within the program's length
+  const currentSemester = semesterAt(level, Math.floor((now - entryOf(intakeYear, intakeWave).getTime()) / MONTH))
   const [{ code }] = await tx.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, jurusanId))
-  const labels = KELAS_LABELS.map((letter) => kelasCode({ jurusanCode: code, level, intakeYear, intakeWave: 'reguler', letter }))
-  await tx.insert(cohorts).values(labels.map((label) => ({ jurusanId, level, intakeYear, label, currentSemester }))).onConflictDoNothing()
+  const labels = (intakeWave === 'reguler' ? KELAS_LABELS : ['A']).map((letter) => kelasCode({ jurusanCode: code, level, intakeYear, intakeWave, letter }))
+  await tx.insert(cohorts).values(labels.map((label) => ({ jurusanId, level, intakeYear, intakeWave, label, currentSemester }))).onConflictDoNothing()
   const rows = await tx.select({ id: cohorts.id }).from(cohorts)
-    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.level, level), eq(cohorts.intakeYear, intakeYear), inArray(cohorts.label, labels))).orderBy(cohorts.label)
+    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.level, level), eq(cohorts.intakeYear, intakeYear), eq(cohorts.intakeWave, intakeWave), inArray(cohorts.label, labels))).orderBy(cohorts.label)
   return rows.map((r) => r.id)
 }
 
+// By the semester the student is in (SPI, 2026-12-01): kuliah, magang (most at their Tempat magang, a few not yet
+// started), or, for a D3 past its magang (semester 5 and the tugas akhir), In house with the magang done
 function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentStatus {
-  const left = PROGRAM_MONTHS[level] - monthsIn
   const r = rng()
-  if (left > 4) return r < 0.06 ? 'cuti' : r < 0.1 ? 'keluar' : 'in_house'
-  if (left > 0) return r < 0.85 ? 'training' : 'in_house'
-  return r < 0.95 ? 'lulus' : 'keluar'
+  if (monthsIn >= PROGRAM_MONTHS[level]) return r < 0.95 ? 'lulus' : 'keluar'
+  const kind = semesterKind(level, semesterAt(level, monthsIn))
+  if (kind === 'magang') return r < 0.85 ? 'training' : 'in_house'
+  if (pastMagang(level, monthsIn)) return 'in_house'
+  return r < 0.06 ? 'cuti' : r < 0.1 ? 'keluar' : 'in_house'
 }
+const pastMagang = (level: Level, monthsIn: number) => monthsIn >= 6 * (SEMESTER_KINDS[level].lastIndexOf('magang') + 1)
 
 export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date } = {}): Promise<{ created: number }> {
   if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
@@ -187,14 +200,17 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const today = witaDate(new Date(now))
     // Mulai magang and its days, from yet another sequence
     const dateRng = mulberry32(20261118)
-    const daysBefore = (day: string, n: number) => witaDate(new Date(Date.parse(day) - n * 86_400_000))
 
     // A day after today would break the rule that a Sejak is never in the future
     const notAfterToday = (d: Date) => { const day = witaDate(d); return day > today ? today : day }
     // And its own for the kelas and No HP every student has
     const kelasRng = mulberry32(20261116)
     const kelas = new Map<string, string[]>()
-    for (const year of DEMO_YEARS) for (const j of wanted) for (const level of ['d1', 'd2', 'd3'] as const) kelas.set(`${j!.id} ${level} ${year}`, await demoKelas(tx, j!.id, level, year, now))
+    // An intake that hasn't started yet (Non-reguler of this year, before February) has no kelas and no students
+    const started = (year: number, wave: IntakeWave) => entryOf(year, wave).getTime() <= now
+    for (const year of DEMO_YEARS) for (const wave of INTAKE_WAVES) for (const j of wanted) for (const level of ['d1', 'd2', 'd3'] as const) {
+      if (started(year, wave)) kelas.set(`${j!.id} ${level} ${year} ${wave}`, await demoKelas(tx, j!.id, level, year, now, wave))
+    }
     const roundDeadline = witaDate(new Date(now - 120 * 86_400_000))
     const [round] = await tx
       .insert(graduationRounds)
@@ -205,9 +221,10 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
       .returning({ id: graduationRounds.id })
 
     for (const year of DEMO_YEARS) {
-      for (const term of ['ganjil', 'genap'] as const) {
-        const entry = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
-        const monthsIn = Math.floor((now - entry.getTime()) / (30.44 * 86_400_000))
+      for (const wave of INTAKE_WAVES) {
+        if (!started(year, wave)) continue
+        const entry = entryOf(year, wave)
+        const monthsIn = Math.floor((now - entry.getTime()) / MONTH)
         const count = 11 + int(10)
         for (let i = 0; i < count; i++) {
           const level: Level = rng() < 0.5 ? 'd1' : rng() < 0.7 ? 'd2' : 'd3' // 50% / 35% / 15%
@@ -226,23 +243,33 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const totalFee = Math.round(((PROGRAM_FEE[level] + FEE_RISE_PER_YEAR * (year - 2022)) * (1 - discount)) / 50_000) * 50_000
           const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
           const phone = `0812${String(Math.floor(kelasRng() * 1e8)).padStart(8, '0')}`
-          const cohortId = kelas.get(`${j.id} ${level} ${year}`)![Math.floor(kelasRng() * KELAS_LABELS.length)]
+          const options = kelas.get(`${j.id} ${level} ${year} ${wave}`)!
+          const cohortId = options[Math.floor(kelasRng() * options.length)]
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, phone, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
           const lulus = status === 'lulus'
-          const endDate = new Date(Date.UTC(year, term === 'ganjil' ? 8 : 1, 1))
-          endDate.setUTCMonth(endDate.getUTCMonth() + PROGRAM_MONTHS[level])
+          const endDate = addMonths(entry, PROGRAM_MONTHS[level])
           const draw = lulus ? gradRng() * 0.95 : 1
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           // Training and Lulus students start In house: their magang is made below, by the service
-          const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
+          const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, intakeWave: wave, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
           const first = status === 'training' || lulus ? 'in_house' : status
           // From the day their intake began: every row the app makes has a day (only the import may leave one unknown)
           await firstPeriod(tx, profile.id, student.id, { status: first, startedOn: notAfterToday(entry), reason: first === 'cuti' ? 'Sakit' : first === 'keluar' ? 'Mengundurkan diri' : null })
           await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
+          // Mulai in the first weeks of the program's first magang semester
+          const magangSince = notAfterToday(new Date(magangStart(level, entry).getTime() + (dateRng() * 30 | 0) * 86_400_000))
           if (status === 'training') {
-            const input = { ojtPartnerId: pick(partnerIds), supervisorId: pick(lecturerIds), since: daysBefore(today, 30 + dateRng() * 90 | 0) }
+            const input = { ojtPartnerId: pick(partnerIds), supervisorId: pick(lecturerIds), since: magangSince }
             magangLater.push(() => began(profile.id, input))
+          }
+          // A D3 studying on after its magang: the laporan came in, both nilai passed, at the end of semester 4
+          if (status === 'in_house' && pastMagang(level, monthsIn)) {
+            const input = { ojtPartnerId: pick(partnerIds), supervisorId: pick(lecturerIds), since: magangSince }
+            magangLater.push(async () => {
+              await began(profile.id, input)
+              await seedLaporan(db, { profileId: profile.id, uploadedOn: notAfterToday(magangEnd(level, entry)), laporanName: `Laporan ${nim}.pdf`, passed: true })
+            })
           }
           if (lulus) {
             const input = { ojtPartnerId: magangPick(partnerIds), supervisorId: magangPick(lecturerIds) }
@@ -253,8 +280,10 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
               workplace: alumniStatus === 'on_board' ? gradPick(DEMO_SHIPS) : alumniStatus === 'landbase' ? gradPick(DEMO_PARTNERS).name : null,
             }
             magangLater.push(async () => {
-              await began(profile.id, { ...input, since: daysBefore(lulusOn, 90) })
-              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, round: { id: round.id, registrationClosesOn: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
+              await began(profile.id, { ...input, since: magangSince })
+              // A D3's laporan at the end of its magang semesters; its tugas akhir and Lulus at the end of the program
+              const laporanOn = SEMESTER_KINDS[level].includes('tugas_akhir') ? witaDate(magangEnd(level, entry)) : undefined
+              await seedGraduate(db, { profileId: profile.id, uploadedOn: lulusOn, laporanOn, round: { id: round.id, registrationClosesOn: roundDeadline }, laporanName: `Laporan ${nim}.pdf`, feePaidAt: new Date(`${lulusOn}T04:00:00Z`), alumni })
             })
           }
           created++
@@ -284,7 +313,7 @@ async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
   // Into kelas A of the new program and year, made when the year is past the demo's own
   const go = async (from: { id: string; jurusanId: string }, level: Level) => {
     const [cohortId] = await demoKelas(db, from.jurusanId, level, year, now.getTime())
-    return (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year, angkatan: year - 2000, cohortId }, actor)).id
+    return (await continueStudent(from.id, { level, jurusanId: from.jurusanId, intakeYear: year, intakeWave: 'reguler', angkatan: year - 2000, cohortId }, actor)).id
   }
   await go(inHouse, 'd2') // D1 closes as Naik program, D2 is In house
   await go(graduate, 'd2') // the D1 stays Lulus

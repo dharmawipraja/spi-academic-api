@@ -18,7 +18,8 @@ type Tx = Parameters<Parameters<DbOrTx['transaction']>[0]>[0]
 async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, laporanName: string, status: 'in_house' | 'lulus', passed = false) {
   await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
   const p = await currentPeriod(tx, profileId)
-  const { magangId } = await addStep(tx, profileId, { status, startedOn: uploadedOn })
+  // Its own day as today: a seed for a later date (the tests') may receive a laporan after the real one
+  const { magangId } = await addStep(tx, profileId, { status, startedOn: uploadedOn }, uploadedOn)
   if (p.status !== 'training' || !magangId) throw new Error('The laporan seeds need a Training student with an ongoing magang')
   const receivedAt = new Date(`${uploadedOn}T02:00:00Z`)
   await tx.update(magang).set({
@@ -37,9 +38,10 @@ async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, lap
  * A Training student's laporan akhir before its nilai and Luluskan (Laporan diterima): the magang ends as Kembali on the
  * upload day with its laporan, and the student stays In house, waiting for Luluskan. Not a real Drive file.
  */
-export async function seedLaporan(db: DbOrTx, g: { profileId: string; uploadedOn: string; laporanName: string }): Promise<void> {
+// passed: both nilai passed too, as for a D3 who studies on to semester 5 and its tugas akhir
+export async function seedLaporan(db: DbOrTx, g: { profileId: string; uploadedOn: string; laporanName: string; passed?: boolean }): Promise<void> {
   await db.transaction(async (tx) => {
-    await receiveLaporan(tx, g.profileId, g.uploadedOn, g.laporanName, 'in_house')
+    await receiveLaporan(tx, g.profileId, g.uploadedOn, g.laporanName, 'in_house', g.passed)
   })
 }
 
@@ -52,6 +54,9 @@ export async function seedLaporan(db: DbOrTx, g: { profileId: string; uploadedOn
 export async function seedGraduate(db: DbOrTx, g: {
   profileId: string
   uploadedOn: string
+  // A program with a tugas akhir (D3): the laporan's day, at the end of its magang semesters; the tugas akhir and Lulus
+  // come on `uploadedOn`, In house in between (SPI, 2026-12-01)
+  laporanOn?: string
   // The gelombang it joins when the upload day is on or before its Pendaftaran tutup; none, waiting for one
   round?: { id: string; registrationClosesOn: string }
   laporanName: string
@@ -61,7 +66,13 @@ export async function seedGraduate(db: DbOrTx, g: {
 }): Promise<void> {
   await db.transaction(async (tx) => {
     // Lulus through Luluskan, as every Lulus is since 2026-11-28: both nilai passed, the dosen pembimbing as penguji
-    const { magangId, receivedAt } = await receiveLaporan(tx, g.profileId, g.uploadedOn, g.laporanName, 'lulus', true)
+    const early = g.laporanOn !== undefined && g.laporanOn < g.uploadedOn
+    const { magangId } = await receiveLaporan(tx, g.profileId, early ? g.laporanOn! : g.uploadedOn, g.laporanName, early ? 'in_house' : 'lulus', true)
+    const receivedAt = new Date(`${g.uploadedOn}T02:00:00Z`)
+    if (early) {
+      await addStep(tx, g.profileId, { status: 'lulus', startedOn: g.uploadedOn }, g.uploadedOn)
+      await recordAudit({ actorId: null, action: 'student.lulus', entityType: 'student', entityId: g.profileId, before: { status: 'in_house' }, after: { status: 'lulus', statusSince: g.uploadedOn }, ip: null }, tx)
+    }
     // A program with a tugas akhir (D3) has it in and passed the same day, its dosen pembimbing as penguji
     const [{ level }] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, g.profileId))
     if (hasTugasAkhir(level)) {

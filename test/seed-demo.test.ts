@@ -14,14 +14,14 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { uploadLaporan } from '../src/modules/magang/laporan.ts'
-import { latestMagang, magang, magangPlaces } from '../src/modules/magang/schema.ts'
+import { latestMagang, magang, magangPlaces, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { SEMESTER_KINDS } from '../src/types.ts'
 
 // Each test seeds the whole demo set (about 4 s on a busy laptop, near vitest's 5 s default), so a slow CI runner gets room
 vi.setConfig({ testTimeout: 20_000 })
 import { makeRound } from './graduation-helpers.ts'
 
-// Pinned: some months have no cohort in Training
 const NOW = new Date('2026-11-05T00:00:00Z')
 // An entry with its current status and Sejak
 const P = { ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since }
@@ -77,10 +77,13 @@ test('every demo student has a Kelas of their program, an Angkatan and a No HP, 
   expect(rows.every((r) => r.p.angkatan === r.p.intakeYear - 2000 && /^0812\d{8}$/.test(r.phone ?? ''))).toBe(true)
   expect(new Set(rows.map((r) => r.kelas?.label.slice(-1)).filter(Boolean))).toEqual(new Set(['A', 'B', 'C']))
   const all = await db.select().from(cohorts)
-  expect(all).toHaveLength(3 * 3 * 5 * 3) // jurusan × program × tahun masuk 2022-2026 × A, B, C
-  expect(all.find((k) => k.intakeYear === 2026 && k.level === 'd3')!.currentSemester).toBe(1)
-  expect(all.find((k) => k.intakeYear === 2025 && k.level === 'd3')!.currentSemester).toBe(3)
-  expect(all.find((k) => k.intakeYear === 2022 && k.level === 'd1')!.currentSemester).toBe(2)
+  // jurusan × program × (Reguler 2022-2026 × A, B, C + Non-reguler 2022-2025, whose 2026 intake starts in February, × A)
+  expect(all).toHaveLength(3 * 3 * (5 * 3 + 4))
+  const reguler = all.filter((k) => k.intakeWave === 'reguler')
+  expect(reguler.find((k) => k.intakeYear === 2026 && k.level === 'd3')!.currentSemester).toBe(1)
+  expect(reguler.find((k) => k.intakeYear === 2025 && k.level === 'd3')!.currentSemester).toBe(3)
+  expect(reguler.find((k) => k.intakeYear === 2022 && k.level === 'd1')!.currentSemester).toBe(2)
+  expect(all.find((k) => k.intakeWave === 'non_reguler' && k.intakeYear === 2025 && k.level === 'd3')!.currentSemester).toBe(2)
 })
 
 test('the demo set includes upgraders', async () => {
@@ -153,14 +156,15 @@ test('reset in production leaves partners alone, even one named like a demo part
   expect(await db.select().from(partners)).toHaveLength(0)
 })
 
-test('still seeds in a month with no cohort in Training', async () => {
-  const { created } = await seedDemo(ownerDb, { now: new Date('2027-03-01T00:00:00Z') })
+// Another date, in Genap: Non-reguler 2025 has just started, and every magang still begins by today
+test('seeds on another date too', async () => {
+  const { created } = await seedDemo(ownerDb, { now: new Date('2026-03-01T00:00:00Z') })
   expect(created).toBeGreaterThanOrEqual(110)
 })
 
 test('every Training student gets a demo dosen as pembimbing and a Tempat magang', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ status: currentPeriods.status, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles)
+  const rows = await db.select({ status: currentPeriods.status, level: studentProfiles.level, laporan: latestMagang.laporanReceivedOn, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId }).from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
   const training = rows.filter((r) => r.status === 'training')
@@ -171,8 +175,9 @@ test('every Training student gets a demo dosen as pembimbing and a Tempat magang
   expect(new Set(mitra.map((p) => p.type))).toEqual(new Set(['hotel', 'restaurant']))
   expect(mitra.every((p) => p.endDate > p.startDate && p.mouDriveId === null)).toBe(true)
   expect(training.every((r) => mitra.some((p) => p.id === r.ojtPartnerId))).toBe(true)
-  // Only a Lulus student keeps one besides: the magang the laporan ended
-  expect(rows.filter((r) => r.status !== 'training' && r.status !== 'lulus').every((r) => r.ojtPartnerId === null && r.supervisorId === null)).toBe(true)
+  // Only a Lulus student, or a D3 studying on after it, keeps one besides: the magang the laporan ended
+  expect(rows.filter((r) => r.status !== 'training' && r.status !== 'lulus' && !r.laporan).every((r) => r.ojtPartnerId === null && r.supervisorId === null)).toBe(true)
+  expect(rows.filter((r) => r.laporan && r.status === 'in_house').every((r) => r.level === 'd3')).toBe(true)
   const dosen = await db.select({ id: users.id, email: users.email }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
   expect(dosen.length).toBeGreaterThan(1)
   expect(dosen.every((d) => /^dosen\d{2}@demo\.local$/.test(d.email!))).toBe(true)
@@ -225,12 +230,17 @@ test('seed-demo leaves every rule passing, and each Lulus student\'s Lulus perio
   // Every rule passes; only one that needs an active semester may be skipped
   expect((await checkData(ownerDb)).filter((r) => r.status !== 'pass').map((r) => [r.name, r.status])).toEqual(
     RULES.filter((r) => r.needsActiveTerm).map((r) => [r.name, 'skipped']))
-  const lulus = await db.select({ id: studentProfiles.id, since: statusPeriods.startedOn, ended: statusPeriods.magangId }).from(studentProfiles)
+  const lulus = await db.select({ id: studentProfiles.id, level: studentProfiles.level, since: statusPeriods.startedOn, ended: statusPeriods.magangId }).from(studentProfiles)
     .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, studentProfiles.id), eq(statusPeriods.current, true)))
     .innerJoin(wisudaRecords, eq(wisudaRecords.studentProfileId, studentProfiles.id)).where(eq(statusPeriods.status, 'lulus'))
   expect(lulus.length).toBeGreaterThan(0)
   const ended = await db.select().from(magang).where(eq(magang.endedAs, 'kembali'))
-  expect(lulus.every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since))).toBe(true)
+  expect(lulus.filter((l) => l.level !== 'd3').every((l) => ended.some((m) => m.id === l.ended && m.studentProfileId === l.id && m.endedOn === l.since))).toBe(true)
+  // A D3 is Lulus on its tugas akhir's day, a year after the laporan ended its magang (SPI, 2026-12-01)
+  const d3 = lulus.filter((l) => l.level === 'd3')
+  expect(d3.length).toBeGreaterThan(0)
+  const ta = await db.select().from(tugasAkhir)
+  expect(d3.every((l) => ta.some((t) => t.studentProfileId === l.id && t.receivedOn === l.since) && ended.some((m) => m.studentProfileId === l.id && m.endedOn! < l.since!))).toBe(true)
   // Mulai is always known: the services that made the magang ask for it
   expect((await db.select().from(magangPlaces)).every((p) => p.startedOn !== null)).toBe(true)
 })
@@ -242,3 +252,30 @@ test('every demo entry\'s first status period has a day, and none is marked as m
   expect(first.length).toBeGreaterThan(100)
   expect(first.every((p) => p.startedOn !== null && !p.fromImport)).toBe(true)
 }, 30_000)
+
+test('a demo student is on magang only in a magang semester, and a D3 past it is In house with its laporan and passed nilai (SPI, 2026-12-01)', async () => {
+  await seedDemo(ownerDb, { now: NOW })
+  const rows = await db.select({ level: studentProfiles.level, status: currentPeriods.status, semester: cohorts.currentSemester, laporan: latestMagang.laporanReceivedOn, magangScore: magang.magangScore, ujianScore: magang.ujianLaporanScore })
+    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
+    .innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).leftJoin(magang, eq(magang.id, latestMagang.magangId))
+  const kind = (r: (typeof rows)[number]) => SEMESTER_KINDS[r.level][r.semester - 1]
+  const training = rows.filter((r) => r.status === 'training')
+  expect(training.length).toBeGreaterThan(0)
+  expect(training.filter((r) => kind(r) !== 'magang')).toEqual([])
+  const past = rows.filter((r) => r.level === 'd3' && r.semester >= 5)
+  expect(new Set(past.map((r) => r.semester))).toEqual(new Set([5, 6]))
+  expect(past.filter((r) => r.status !== 'in_house' || !r.laporan || Number(r.magangScore) <= 0 || Number(r.ujianScore) <= 0)).toEqual([])
+})
+
+test('a Non-reguler intake starts the February after its tahun masuk, in its own kelas', async () => {
+  await seedDemo(ownerDb, { now: NOW })
+  const rows = await db.select({ wave: studentProfiles.intakeWave, year: studentProfiles.intakeYear, kelasWave: cohorts.intakeWave, since: statusPeriods.startedOn })
+    .from(studentProfiles).innerJoin(cohortMemberships, eq(cohortMemberships.studentProfileId, studentProfiles.id)).innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
+    .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, studentProfiles.id), eq(statusPeriods.seq, 1)))
+  const nr = rows.filter((r) => r.wave === 'non_reguler')
+  expect(new Set(nr.map((r) => r.year))).toEqual(new Set([2022, 2023, 2024, 2025]))
+  expect(nr.every((r) => r.kelasWave === 'non_reguler' && r.since === `${r.year + 1}-02-01`)).toBe(true)
+  expect(rows.filter((r) => r.wave === 'reguler').every((r) => r.kelasWave === 'reguler' && (r.since ?? '') <= '2026-11-05' && (r.since ?? '').startsWith(`${r.year}-09`) || r.year === 2026)).toBe(true)
+})
