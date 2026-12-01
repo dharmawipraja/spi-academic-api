@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { recordAudit } from '../src/modules/audit/service.ts'
+import { classOfferings } from '../src/modules/offerings/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { eq } from 'drizzle-orm'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makePackage, makePartner, makeStudent, makeTerm } from './helpers.ts'
@@ -28,6 +29,16 @@ test('Kelas sort by code, angkatan, semester and number of students', async () =
   expect(await names('sort=currentSemester&dir=desc')).toEqual(['A-25', 'B-26'])
   expect(await names('sort=studentCount')).toEqual(['B-26', 'A-25'])
   expect(a.id).not.toBe(b.id)
+})
+
+test('Kelas sorts by the semester it shows, which its classes set, not the stored one', async () => {
+  const cookie = await cookieFor(app)
+  const a = await makeCohort({ code: 'A-24', intakeYear: 2024, currentSemester: 1 })
+  await makeCohort({ code: 'B-25', intakeYear: 2025, currentSemester: 3 })
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await makeCourse('MK5')).id, semester: 5 })
+  const rows = async (q: string) => (await list(cookie, `/api/cohorts?${q}`)).map((c) => `${c.name} ${c.currentSemester}`)
+  expect(await rows('sort=currentSemester')).toEqual(['B-25 3', 'A-24 5'])
 })
 
 test('Mata kuliah, Semester, Pengguna and Mitra sort by their columns', async () => {

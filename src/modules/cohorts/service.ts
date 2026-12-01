@@ -92,9 +92,9 @@ async function load(id: string, tx: Pick<typeof db, 'select'> = db): Promise<Coh
   return row && view(row)
 }
 
-// Angkatan sorts as its cell reads: jurusan, tahun masuk, gelombang
+// Angkatan sorts as its cell reads: jurusan, tahun masuk, gelombang; Semester by the one shown, from the classes
 export const COHORT_SORTS = ['label', 'angkatan', 'currentSemester', 'studentCount'] as const
-const SORT_COLUMNS = { label: cohorts.label, angkatan: [jurusan.code, cohorts.intakeYear, cohorts.intakeWave], currentSemester: cohorts.currentSemester, studentCount: columns.studentCount }
+const SORT_COLUMNS = { label: cohorts.label, angkatan: [jurusan.code, cohorts.intakeYear, cohorts.intakeWave], currentSemester: columns.currentSemester, studentCount: columns.studentCount }
 
 export async function listCohorts(q: { page: number; pageSize: number; jurusanId?: string; intakeYear?: number; intakeWave?: IntakeWave; sort?: (typeof COHORT_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const where = and(
