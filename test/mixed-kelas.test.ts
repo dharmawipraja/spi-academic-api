@@ -202,6 +202,10 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
   expect(sheet.rows.map((r: { studentProfileId: string; left: boolean; continuedAs: string | null }) => [r.studentProfileId, r.left, r.continuedAs])).toEqual([[d1.profileId, true, 'd2']])
   const detail = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}`, { cookie })).json()
   expect(detail.students.map((r: { studentProfileId: string; continuedAs: string | null }) => [r.studentProfileId, r.continuedAs])).toEqual([[d1.profileId, 'd2']])
+  // Counted as in the class, not as one who left
+  expect([detail.studentCount, detail.leftCount]).toEqual([1, 0])
+  const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&sort=studentCount`, { cookie })).json()
+  expect(list.items.map((o: { studentCount: number; leftCount: number }) => [o.studentCount, o.leftCount])).toEqual([[1, 0]])
   expect(d2.id).not.toBe(d1.profileId)
 })
 

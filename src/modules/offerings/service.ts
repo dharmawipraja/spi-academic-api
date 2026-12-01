@@ -417,10 +417,11 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
     tx.select({ offeringId: offeringLecturers.offeringId, id: users.id, name: users.name }).from(offeringLecturers).innerJoin(users, eq(users.id, offeringLecturers.userId)).where(inArray(offeringLecturers.offeringId, ids)).orderBy(asc(users.name), asc(users.id)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, ids)).orderBy(asc(offeringSlots.day), asc(offeringSlots.startsAt), asc(offeringSlots.id)),
     // Rows still in the class: the count stays right for a past term after its students moved on
+    // A row that now counts for the student's later program (continuedAsSql) is still their seat, not one who left
     tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments)
-      .where(and(inArray(enrollments.offeringId, ids), isNull(enrollments.leftAt))).groupBy(enrollments.offeringId),
+      .where(and(inArray(enrollments.offeringId, ids), or(isNull(enrollments.leftAt), isNotNull(continuedAsSql)))).groupBy(enrollments.offeringId),
     tx.select({ offeringId: enrollments.offeringId, n: count() }).from(enrollments)
-      .where(and(inArray(enrollments.offeringId, ids), eq(enrollments.leftReason, 'status'))).groupBy(enrollments.offeringId),
+      .where(and(inArray(enrollments.offeringId, ids), eq(enrollments.leftReason, 'status'), isNull(continuedAsSql))).groupBy(enrollments.offeringId),
     tx.select({ offeringId: enrollments.offeringId, total: count(), complete: count(finalScoreSql) }).from(enrollments)
       .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
       .where(and(inArray(enrollments.offeringId, ids), heldRow)).groupBy(enrollments.offeringId),
@@ -448,7 +449,7 @@ export const OFFERING_SORTS = ['course', 'kelas', 'studentCount'] as const
 const SORT_COLUMNS = {
   course: [courses.code, courses.name], kelas: cohorts.label,
   // As offeringViews counts studentCount: rows still in the class
-  studentCount: sql`(select count(*) from ${enrollments} e where e.offering_id = ${classOfferings.id} and e.left_at is null)`,
+  studentCount: sql`(select count(*) from ${enrollments} where ${enrollments.offeringId} = ${classOfferings.id} and (${enrollments.leftAt} is null or ${continuedAsSql} is not null))`,
 }
 
 export type OfferingFilter = { termId: string; cohortId?: string; sort?: (typeof OFFERING_SORTS)[number]; dir?: 'asc' | 'desc' }
