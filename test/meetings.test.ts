@@ -6,6 +6,8 @@ import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { expectedMeetings, syncMeetings } from '../src/modules/offerings/meetings.ts'
 import { classMeetings, classOfferings, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
@@ -46,6 +48,8 @@ async function scheduled(slots: { day: number; startsAt: string; endsAt: string;
 }
 const meetings = (offeringId: string) => db.select().from(classMeetings).where(eq(classMeetings.offeringId, offeringId)).orderBy(asc(classMeetings.date), asc(classMeetings.startsAt))
 const lecturersOf = async (meetingId: string) => (await db.select().from(meetingLecturers).where(eq(meetingLecturers.meetingId, meetingId))).map((r) => r.userId)
+// ISO weekday of a YYYY-MM-DD day, Senin 1 to Minggu 7
+const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay() || 7
 const at = (rows: Awaited<ReturnType<typeof meetings>>, date: string) => rows.find((m) => m.date === date)!
 
 test('expectedMeetings lists every matching weekday between the dates, inclusive, in date then time order', () => {
@@ -151,6 +155,20 @@ test('the semester start can\'t move past a meeting that has absensi: its studen
   const late = await call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: '2027-08-17', endsOn: '2028-01-31' } })
   expect([late.status, (await late.json()).error]).toEqual([400, { code: 'TERM_STARTED', message: 'Sudah ada absensi pertemuan 16 Agu 2027, jadi tanggal mulai semester paling lambat hari itu.' }])
   expect((await call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: '2027-08-16', endsOn: '2028-01-31' } })).status).toBe(200)
+})
+
+test('a running semester\'s start can\'t move past a meeting already gone by, until that meeting is cancelled', async () => {
+  const cookie = await cookieFor(app)
+  const { id, term } = await offering()
+  const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
+  const day = (n: number) => new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
+  await db.update(terms).set({ startsOn: day(-30), endsOn: day(120) }).where(eq(terms.id, term.id))
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: weekdayOf(day(-20)) }] } })).status).toBe(200)
+  const move = () => call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: day(-10), endsOn: day(120) } })
+  const late = await move()
+  expect([late.status, (await late.json()).error?.code]).toEqual([400, 'TERM_STARTED'])
+  for (const m of (await meetings(id)).filter((x) => x.date < day(-10))) await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Belum mulai' } })
+  expect((await move()).status).toBe(200)
 })
 
 test('a cancelled mata kuliah keeps its meetings; Pulihkan brings them back and syncs the future ones', async () => {

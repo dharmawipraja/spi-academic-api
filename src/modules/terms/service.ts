@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, isNull, min } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull, lte, min } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -110,6 +110,10 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
     if (termStarted(row) && row.startsOn && input.startsOn > row.startsOn) {
       const today = witaDate(new Date())
       if (row.startsOn <= today && input.startsOn > today) throw new AppError(400, 'TERM_STARTED', 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa diundur melewati hari ini.')
+      // A meeting gone by stays where it is (syncMeetings only removes ones to come), so its list would lose them too
+      const [past] = await tx.select({ date: min(classMeetings.date) }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+        .where(and(eq(classOfferings.termId, id), isNull(classOfferings.cancelledAt), isNull(classMeetings.cancelledReason), lte(classMeetings.date, today)))
+      if (past?.date && input.startsOn > past.date) throw new AppError(400, 'TERM_STARTED', `Pertemuan ${formatTanggal(past.date)} sudah lewat, jadi tanggal mulai semester paling lambat hari itu. Batalkan dulu pertemuan yang tidak jadi diadakan.`)
       const [first] = await tx.select({ date: min(classMeetings.date) }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
         .innerJoin(meetingAttendance, eq(meetingAttendance.meetingId, classMeetings.id)).where(eq(classOfferings.termId, id))
       if (first?.date && input.startsOn > first.date) throw new AppError(400, 'TERM_STARTED', `Sudah ada absensi pertemuan ${formatTanggal(first.date)}, jadi tanggal mulai semester paling lambat hari itu.`)

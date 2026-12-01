@@ -19748,7 +19748,7 @@
             }
           },
           "400": {
-            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES), atau tanggal mulai semester yang sudah berjalan diundur melewati hari ini atau pertemuan yang sudah ada absensinya (TERM_STARTED)",
+            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES), atau tanggal mulai semester yang sudah berjalan diundur melewati hari ini, pertemuan yang sudah lewat atau pertemuan yang sudah ada absensinya (TERM_STARTED)",
             "content": {
               "application/json": {
                 "schema": {
