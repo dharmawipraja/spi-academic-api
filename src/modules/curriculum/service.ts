@@ -7,7 +7,7 @@ import { ProgramCell } from '../../lib/fields.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
-import { LEVEL_SEMESTERS } from '../../types.ts'
+import { LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, semesterKind } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { courses } from '../courses/schema.ts'
@@ -25,6 +25,11 @@ export const CurriculumPackage = z.object({
 export type CurriculumPackage = z.infer<typeof CurriculumPackage>
 
 const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
+// The message for a magang or tugas akhir semester, which takes no mata kuliah; null for a kuliah semester
+const noKuliah = (level: Level, semester: number) => {
+  const kind = semesterKind(level, semester)
+  return kind && kind !== 'kuliah' ? `Semester ${semester} ${level.toUpperCase()} adalah semester ${SEMESTER_KIND_LABELS[kind]}, jadi tidak ada mata kuliah.` : null
+}
 const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
 type PackageRow = { id: string; level: Level; semester: number; jurusan: { id: string; code: string; name: string } }
@@ -75,6 +80,8 @@ const codesOf = async (tx: DbOrTx, packageId: string) =>
 
 export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[] }, actor: Actor): Promise<CurriculumPackage> {
   if (input.semester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
+  const refused = input.courseIds.length ? noKuliah(input.level, input.semester) : null
+  if (refused) throw new AppError(400, 'SEMESTER_TANPA_KULIAH', refused)
   return db.transaction(async (tx) => {
     const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId))
     if (!j) throw new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
@@ -161,6 +168,8 @@ export async function importPackages(rows: SheetRow[], actor: Actor, dryRun = fa
     const before = extra.length
     if (!jurusanId) extra.push({ row, column: header('jurusan'), message: `Jurusan ${d.jurusan} tidak ditemukan` })
     if (d.semester > LEVEL_SEMESTERS[d.level]) extra.push({ row, column: header('semester'), message: OUT_OF_RANGE })
+    const refused = noKuliah(d.level, d.semester)
+    if (refused) extra.push({ row, column: header('semester'), message: refused })
     if (!courseId) extra.push({ row, column: header('courseCode'), message: `Mata kuliah ${d.courseCode} tidak ditemukan` })
     if (extra.length > before || !jurusanId || !courseId) continue
     const key = pairKey(jurusanId, d.level, d.semester, courseId)

@@ -9,7 +9,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { LEVELS, LEVEL_SEMESTERS } from '../../types.ts'
+import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, semesterKind } from '../../types.ts'
 import type { Actor, Level, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
@@ -162,7 +162,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         cohort: { id: r.id, name: r.label },
         programs: own,
         cutiPrograms: (onCuti.get(r.id) ?? []).filter((l) => !own.includes(l)),
-        emptyPrograms: own.filter((l) => proposedSemester <= LEVEL_SEMESTERS[l] && !pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester))?.length),
+        emptyPrograms: own.filter((l) => semesterKind(l, proposedSemester) === 'kuliah' && !pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester))?.length),
         activeStudents: students.get(r.id) ?? 0,
         trainingStudents: training.get(r.id) ?? 0,
         // As the Kelas page reads it: this term's classes once made, else the latest earlier ones, else the starting semester
@@ -217,7 +217,13 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .from(curriculumPackages)
         .innerJoin(curriculumPackageCourses, eq(curriculumPackageCourses.packageId, curriculumPackages.id))
         .where(and(eq(curriculumPackages.jurusanId, c.jurusanId), inArray(curriculumPackages.level, programs), eq(curriculumPackages.semester, semester)))
-      if (!pkgCourses.length) { skip(`Kurikulum semester ${semester} masih kosong`); continue }
+      if (!pkgCourses.length) {
+        const kinds = [...new Set(programs.map((l) => semesterKind(l, semester)).filter((k) => k !== undefined))]
+        skip(kinds.length && !kinds.includes('kuliah')
+          ? `Semester ${semester} adalah semester ${kinds.map((k) => SEMESTER_KIND_LABELS[k]).join(' dan ')} untuk program kelas ini, tanpa kelas kuliah`
+          : `Kurikulum semester ${semester} masih kosong`)
+        continue
+      }
       const history = await tx
         .selectDistinct({ semester: classOfferings.semester, termId: terms.id, academicYear: terms.academicYear, kind: terms.kind })
         .from(classOfferings)

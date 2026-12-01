@@ -14,7 +14,7 @@ import { rooms } from '../modules/rooms/schema.ts'
 import { terms } from '../modules/terms/schema.ts'
 import { activateTerm, usualTermDates } from '../modules/terms/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
-import { LEVEL_SEMESTERS } from '../types.ts'
+import { LEVEL_SEMESTERS, semesterKind } from '../types.ts'
 import type { Level } from '../types.ts'
 
 // Made-up catalog in the shape of a hospitality and cruise-ship school: shared courses plus each jurusan's practice
@@ -174,6 +174,7 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
   if (jurusanRows.length !== 3) throw new Error('Jurusan FBP, FBS dan HK belum ada; jalankan seed data acuan dulu')
   let packages = 0
   for (const j of jurusanRows) for (const level of ['d1', 'd2', 'd3'] as Level[]) for (let s = 1; s <= LEVEL_SEMESTERS[level]; s++) {
+    if (semesterKind(level, s) !== 'kuliah') continue
     const list = [...COMMON[s - 1], ...MAJOR[j.code][s - 1]]
     await savePackage({ jurusanId: j.id, level, semester: s, courseIds: list.map((d) => courseIds.get(d.code)!) }, actor)
     packages++

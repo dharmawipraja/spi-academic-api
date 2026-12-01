@@ -20,7 +20,7 @@ test('termOn: Ganjil from August to January, Genap from February to July', () =>
 test('seed:kelas gives every class dosen and a schedule with no kelas, room or dosen in two places, and a re-run changes nothing', { timeout: 120_000 }, async () => {
   await seedDemo(ownerDb, { now: NOW })
   const r = await seedClasses({ now: NOW })
-  expect(r).toMatchObject({ term: 'Ganjil 2026/2027', courses: DEMO_COURSES.length, packages: 3 * (2 + 4 + 6) })
+  expect(r).toMatchObject({ term: 'Ganjil 2026/2027', courses: DEMO_COURSES.length, packages: 3 * (1 + 2 + 3) })
   expect(r.classes).toBeGreaterThan(20)
   expect((await db.select().from(terms).where(eq(terms.isActive, true))).map((t) => t.academicYear)).toEqual([2026])
 

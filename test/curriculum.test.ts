@@ -27,7 +27,7 @@ test('the semester must fit the level, and a course in a package cannot be delet
   const fbs = await jurusanId('FBS')
   const a = await makeCourse('MK01')
   expect((await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/3`, { cookie, json: { courseIds: [a.id] } })).json()).error.code).toBe('SEMESTER_OUT_OF_RANGE')
-  expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d3/6`, { cookie, json: { courseIds: [a.id] } })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d3/5`, { cookie, json: { courseIds: [a.id] } })).status).toBe(200)
   const inUse = (await (await call(app, 'DELETE', `/api/courses/${a.id}`, { cookie })).json()).error
   expect(inUse).toEqual({ code: 'COURSE_IN_USE', message: 'Mata kuliah ini masih dipakai di kurikulum atau di kelas kuliah, jadi tidak bisa dihapus.' })
 })
@@ -49,7 +49,7 @@ test('the curriculum import adds courses to packages, all or nothing', async () 
     { row: 7, column: 'Kode Mata Kuliah', message: 'Mata kuliah MK99 tidak ditemukan' },
   ])
   expect(await db.select().from(curriculumPackages)).toEqual([])
-  const good = await sheetFile([head, ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D1', 2, 'MK02']])
+  const good = await sheetFile([head, ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D3', 5, 'MK02']])
   expect(await (await upload(app, '/api/curriculum-packages/import', { cookie, file: good })).json()).toEqual({ imported: 2 })
 })
 
@@ -105,4 +105,24 @@ test('a package saved with no courses is gone, so it no longer holds its jurusan
   expect((await emptied.json()).courses).toEqual([])
   expect(await db.select().from(curriculumPackages)).toEqual([])
   expect((await call(app, 'DELETE', `/api/jurusan/${hk}`, { cookie })).status).toBe(204)
+})
+
+test('a magang or tugas akhir semester takes no mata kuliah, on the board or in the import', async () => {  // SPI, 2026-12-01
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const a = await makeCourse('MK01')
+  for (const [level, s] of [['d1', 2], ['d2', 3], ['d2', 4], ['d3', 3], ['d3', 4], ['d3', 6]] as const) {
+    const res = await call(app, 'PUT', `/api/curriculum-packages/${fbs}/${level}/${s}`, { cookie, json: { courseIds: [a.id] } })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('SEMESTER_TANPA_KULIAH')
+  }
+  expect((await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d2/3`, { cookie, json: { courseIds: [a.id] } })).json()).error.message).toBe('Semester 3 D2 adalah semester magang, jadi tidak ada mata kuliah.')
+  // Emptying one stays allowed
+  expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d3/6`, { cookie, json: { courseIds: [] } })).status).toBe(200)
+  const sheet = await sheetFile([['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D2', 3, 'MK01'], ['FBS', 'D3', 6, 'MK01'], ['FBS', 'D3', 5, 'MK01']])
+  expect((await (await upload(app, '/api/curriculum-packages/import', { cookie, file: sheet })).json()).error.details.errors).toEqual([
+    { row: 2, column: 'Semester', message: 'Semester 3 D2 adalah semester magang, jadi tidak ada mata kuliah.' },
+    { row: 3, column: 'Semester', message: 'Semester 6 D3 adalah semester tugas akhir, jadi tidak ada mata kuliah.' },
+  ])
+  expect(await db.select().from(curriculumPackages)).toEqual([])
 })

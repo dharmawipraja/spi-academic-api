@@ -13,6 +13,16 @@ export const INTAKE_WAVES = ['reguler', 'non_reguler'] as const
 export type IntakeWave = (typeof INTAKE_WAVES)[number]
 export const INTAKE_WAVE_LABELS: Record<IntakeWave, string> = { reguler: 'Reguler', non_reguler: 'Non-reguler' }
 export const LEVEL_SEMESTERS: Record<Level, number> = { d1: 2, d2: 4, d3: 6 }
+// SPI, 2026-12-01: a student has no kuliah in a magang or tugas akhir semester, so the kurikulum leaves those empty
+export type SemesterKind = 'kuliah' | 'magang' | 'tugas_akhir'
+export const SEMESTER_KINDS: Record<Level, readonly SemesterKind[]> = {
+  d1: ['kuliah', 'magang'],
+  d2: ['kuliah', 'kuliah', 'magang', 'magang'],
+  d3: ['kuliah', 'kuliah', 'magang', 'magang', 'kuliah', 'tugas_akhir'],
+}
+export const SEMESTER_KIND_LABELS: Record<SemesterKind, string> = { kuliah: 'kuliah', magang: 'magang', tugas_akhir: 'tugas akhir' }
+// undefined past the program's last semester
+export const semesterKind = (level: Level, semester: number): SemesterKind | undefined => SEMESTER_KINDS[level][semester - 1]
 // SPI's structure, 2026-12-01, the same for every jurusan
 export const PROGRAM_STRUCTURE: Record<Level, { magangSemester: number; tugasAkhirSemester: number | null }> = {
   d1: { magangSemester: 2, tugasAkhirSemester: null },

@@ -83,8 +83,8 @@ test('where the kurikulum differ, each student sits only in their own program\'s
 
 test('after D1\'s two semesters only the longer programs get classes', async () => {
   const { kelas, term, d1, d3, cookie } = await mixed()
-  await makePackage({ level: 'd3', semester: 3, courseIds: [(await makeCourse('MK301')).id] })
-  const res = await gen(cookie, term.id, kelas.id, 3)
+  await makePackage({ level: 'd3', semester: 5, courseIds: [(await makeCourse('MK301')).id] })
+  const res = await gen(cookie, term.id, kelas.id, 5)
   expect((await res.json()).items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 1, skipped: null })
   expect(await codesOf(d1.profileId)).toEqual([])
   expect(await codesOf(d3.profileId)).toEqual(['MK301'])
@@ -103,6 +103,24 @@ test('the plan names a program whose kurikulum is empty, though another program\
   expect(await planOf(cookie, term.id)).toMatchObject({ programs: ['d1', 'd3'], emptyPrograms: ['d3'], packageCourses: 1 })
   await makePackage({ level: 'd3', semester: 1, courseIds: [(await makeCourse('MK102')).id] })
   expect(await planOf(cookie, term.id)).toMatchObject({ emptyPrograms: [], packageCourses: 2 })
+})
+
+test('the plan does not call a magang semester\'s kurikulum empty', async () => {  // SPI, 2026-12-01
+  const kelas = await makeCohort({ code: 'FBS-26A', intakeYear: 2026, currentSemester: 2 })
+  const term = await makeTerm({ academicYear: 2026, kind: 'genap', isActive: true })
+  await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '26FBS1001' })
+  await makeStudent({ cohortId: kelas.id, level: 'd3', nim: '26FBS3001' })
+  await makePackage({ level: 'd3', semester: 2, courseIds: [(await makeCourse('MK201')).id] })
+  expect(await planOf(await cookieFor(app), term.id)).toMatchObject({ proposedSemester: 2, programs: ['d1', 'd3'], emptyPrograms: [], packageCourses: 1 })
+})
+
+test('Buat kelas kuliah names a magang semester as the reason, not an empty kurikulum', async () => {  // SPI, 2026-12-01
+  const kelas = await makeCohort({ code: 'FBS-26A', intakeYear: 2026, currentSemester: 2 })
+  const term = await makeTerm({ academicYear: 2026, kind: 'genap', isActive: true })
+  await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '26FBS1001' })
+  const cookie = await cookieFor(app)
+  expect((await (await gen(cookie, term.id, kelas.id, 2)).json()).items[0].skipped).toBe('Semester 2 adalah semester magang untuk program kelas ini, tanpa kelas kuliah')
+  expect((await (await gen(cookie, term.id, kelas.id, 1)).json()).items[0].skipped).toBe('Kurikulum semester 1 masih kosong')
 })
 
 const lanjutD2 = async (cookie: string, profileId: string, cohortId: string) =>

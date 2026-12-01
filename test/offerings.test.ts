@@ -113,8 +113,8 @@ test('a term spent on magang is not a semester: the next classes follow the last
 
 test('a cohort without a package, or past its last semester, is skipped and keeps its semester', async () => {
   const { cohort, term, cookie } = await setup()
-  const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 3 }])).json()).items
-  expect(items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: 'Kurikulum semester 3 masih kosong' })
+  const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 2 }])).json()).items
+  expect(items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: 'Kurikulum semester 2 masih kosong' })
   expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 5 }])).json()).items[0].skipped).toBe('Semester melebihi jumlah semester program')
   expect((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester).toBe(1)
 })

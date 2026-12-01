@@ -128,8 +128,9 @@ async function seedScenario(db: Db) {
     { code: 'MK102', name: 'Bahasa Inggris Hotel', sks: 2 },
     { code: 'MK103', name: 'Dasar Food & Beverage', sks: 3 },
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
-  for (const code of ['FBS', 'FBP', 'HK']) {
-    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd1', semester: 1 }).returning({ id: curriculumPackages.id })
+  // Semester 1 is the same for D1 and D2; the D2 students in the 2026 kelas carry Tugas 13 (D1's semester 2 is magang)
+  for (const code of ['FBS', 'FBP', 'HK']) for (const level of ['d1', 'd2'] as const) {
+    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level, semester: 1 }).returning({ id: curriculumPackages.id })
     await db.insert(curriculumPackageCourses).values(mk.map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
   const kelas = Object.fromEntries(await Promise.all(([['FBS', 'A'], ['FBS', 'B'], ['FBP', 'A'], ['HK', 'A']] as const).map(async ([code, label]) =>
@@ -149,7 +150,7 @@ async function seedScenario(db: Db) {
   // Dates are counted back from today, so the scenario reads the same whenever the copy is reset
   const ago = (days: number) => witaDate(new Date(Date.now() - days * 86_400_000))
   const actor = { id: null, ip: null }
-  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; kelas?: string; kelasId?: string; wave?: 'non_reguler'; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; since?: string }
+  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; level?: 'd1' | 'd2'; kelas?: string; kelasId?: string; wave?: 'non_reguler'; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; since?: string }
   // Their first status begins with their intake (September), never after today: every row the app makes has a day
   const intakeDay = (year: number) => { const d = `${year}-09-01`; return d > ago(0) ? ago(0) : d }
   // Every student starts In house (or Cuti); magang and graduation go through the services below
@@ -159,7 +160,7 @@ async function seedScenario(db: Db) {
     await db.insert(userRoles).values({ userId: u.id, role: 'mahasiswa' })
     const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
-      studentId: st.id, jurusanId: j[s.code], level: 'd1', intakeYear: s.year, intakeWave: s.wave ?? 'reguler', angkatan: s.year - 2000, fromImport: !!imported,
+      studentId: st.id, jurusanId: j[s.code], level: s.level ?? 'd1', intakeYear: s.year, intakeWave: s.wave ?? 'reguler', angkatan: s.year - 2000, fromImport: !!imported,
     }).returning({ id: studentProfiles.id })
     // The one entry the Excel import made mid-magang: Training from its first status, with a first place and no Mulai known
     if (imported) {
@@ -185,11 +186,13 @@ async function seedScenario(db: Db) {
     ['26FBS1007', 'Putu Rina Wulandari', 'p', 'FBSB'], ['26FBS1008', 'Wayan Agus Setiawan', 'l', 'FBSB'],
     ['26FBP1001', 'Desak Made Purnami', 'p', 'FBPA'], ['26FBP1002', 'Ketut Bayu Mahendra', 'l', 'FBPA'],
     ['26HK1001', 'Siti Nurhaliza', 'p', 'HKA'], ['26HK1002', 'Andi Pratama', 'l', 'HKA'], ['26HK1003', 'Dewi Kartika', 'p', 'HKA'],
+    // D2 in the same kelas (a kelas mixes programs): semester 2 is kuliah for them, magang for D1, so they get Genap's classes
+    ['26FBS2001', 'Ni Komang Sri Wahyuni', 'p', 'FBSA'], ['26FBS2002', 'I Nyoman Darma Putra', 'l', 'FBSB'], ['26FBP2001', 'Luh Gede Ariani', 'p', 'FBPA'],
   ] as const
   const inHouseIds: [string, string][] = []
-  for (const [nim, name, gender, k] of inHouse) inHouseIds.push([await student({ nim, name, gender, code: nim.slice(2, -4), year: 2026, kelas: k, paid: nim.endsWith('5') ? 12_000_000 : 20_000_000 }), k])
+  for (const [nim, name, gender, k] of inHouse) inHouseIds.push([await student({ nim, name, gender, code: nim.slice(2, -4), year: 2026, level: nim.at(-4) === '2' ? 'd2' : 'd1', kelas: k, paid: nim.endsWith('5') ? 12_000_000 : 20_000_000 }), k])
   // Gelombang masuk: last year's Non-reguler intake (joined in Genap 2025/2026), now in its semester 2 with no classes here.
-  // HK has no semester 2 kurikulum, so Siapkan Genap gives it none and Tugas 13's counts stay as written
+  // D1's semester 2 is magang, so Siapkan Genap gives this kelas no classes
   const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, level: 'd1', intakeYear: 2025, intakeWave: 'non_reguler', label: 'HK1-25NA', currentSemester: 2 }).returning({ id: cohorts.id })
   for (const [nim, name, gender] of [['25HK1101', 'Ni Kadek Ayu Lestari', 'p'], ['25HK1102', 'I Gede Arya Wiguna', 'l'], ['25HK1103', 'Putu Eka Pradnyani', 'p']] as const) {
     await student({ nim, name, gender, code: 'HK', year: 2025, kelasId: nrKelas.id, wave: 'non_reguler', since: '2026-03-02' })
@@ -222,13 +225,13 @@ async function seedScenario(db: Db) {
   }
   // Every class with a jadwal gets its meetings (pertemuan), as saving a jadwal in the app does
   for (const o of await db.select({ id: classOfferings.id }).from(classOfferings)) await syncMeetings(db, o.id, actor)
-  // Tugas 13 prepares Genap: semester 2 has a paket for F&B Service and F&B Product, none for Housekeeping, so HK A is skipped with its reason
+  // Tugas 13 prepares Genap: D2 semester 2 has a paket for F&B Service and F&B Product, none for Housekeeping
   const mk2 = await db.insert(courses).values([
     { code: 'MK201', name: 'Bahasa Inggris Hotel II', sks: 2 },
     { code: 'MK202', name: 'Restaurant Service', sks: 3 },
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
   for (const code of ['FBS', 'FBP']) {
-    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd1', semester: 2 }).returning({ id: curriculumPackages.id })
+    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd2', semester: 2 }).returning({ id: curriculumPackages.id })
     // MK103 (Dasar Food & Beverage) is in semester 2 too, already taught by a dosen who has it on their list: "Isi dosen otomatis" has something to fill
     await db.insert(curriculumPackageCourses).values([...mk2, mk[2]].map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
@@ -359,7 +362,8 @@ async function selfCheck(db: Db) {
     ['Classes with a jadwal for the Kalender (Tugas 16)', sql`select count(*) as n from offering_slots`, 11],
     ['Meetings for the Kalender (pertemuan)', sql`select count(distinct offering_id) as n from class_meetings`, 11],
     ['Absensi filled on held meetings (Rekap absensi)', sql`select count(distinct meeting_id) as n from meeting_attendance`, 3],
-    ['A paket for D1 semester 2 in two jurusan, none in HK (Tugas 13)', sql`select count(distinct jurusan_id) as n from curriculum_packages where level = 'd1' and semester = 2`, 2],
+    ['A paket for D2 semester 2 in two jurusan, none in HK (Tugas 13)', sql`select count(distinct jurusan_id) as n from curriculum_packages where level = 'd2' and semester = 2`, 2],
+    ['No paket in a magang or tugas akhir semester', sql`select (not exists (select 1 from curriculum_packages where (level = 'd1' and semester = 2) or (level in ('d2', 'd3') and semester in (3, 4)) or (level = 'd3' and semester = 6)))::int as n`, 1],
     ['No later semester yet: Tugas 13 adds Genap 2026/2027', sql`select (not exists (select 1 from terms where academic_year = 2026 and kind = 'genap'))::int as n`, 1],
     ['A semester 2 course already taught by a dosen who has it on their list (Isi dosen otomatis, Tugas 13)', sql`select count(distinct pc.course_id) as n from curriculum_package_courses pc join curriculum_packages p on p.id = pc.package_id join class_offerings o on o.course_id = pc.course_id join offering_lecturers l on l.offering_id = o.id join employee_courses ec on ec.user_id = l.user_id and ec.course_id = pc.course_id where p.semester = 2`, 1],
   ]
