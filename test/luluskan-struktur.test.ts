@@ -6,7 +6,8 @@ import { eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { wisudaEntries } from '../src/modules/graduation/schema.ts'
+import { witaDate } from '../src/lib/time.ts'
+import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { magang, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/offerings/nilai-math.ts'
 import type { Level } from '../src/types.ts'
@@ -139,8 +140,21 @@ test('D3 joins the gelombang by its tugas akhir day', async () => {
   await early(d1.profileId)
   expect((await luluskan(d3.profileId)).changedIds).toEqual([d3.profileId])
   expect((await luluskan(d1.profileId)).changedIds).toEqual([d1.profileId])
-  const entries = await db.select({ id: wisudaEntries.studentProfileId, roundId: wisudaEntries.roundId }).from(wisudaEntries)
-  expect(entries).toEqual([{ id: d1.profileId, roundId: round.id }])
+  const entries = async () => (await db.select({ id: wisudaEntries.studentProfileId, roundId: wisudaEntries.roundId }).from(wisudaEntries)).map((e) => e.id === d1.profileId ? 'd1' : 'd3').sort()
+  expect(await entries()).toEqual(['d1'])
+  expect(await broken()).toEqual([])
+  // Batal wisuda and Ikutkan wisuda lagi: it waits again, by the tugas akhir day
+  const [record] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, d3.profileId))
+  const act = async (json: object) => expect((await post('/api/graduation-candidates/actions', json)).status).toBe(200)
+  await act({ action: 'batal', ids: [record.id], reason: 'Sakit' })
+  await act({ action: 'ikutkan_wisuda', ids: [record.id] })
+  expect(await entries()).toEqual(['d1'])
+  // Moving Pendaftaran tutup takes waiting students in by the tugas akhir day: not one between the two days, then this one
+  const move = async (registrationClosesOn: string) => expect((await call(app, 'PATCH', `/api/graduation-rounds/${round.id}`, { cookie: await cookieFor(app), json: { registrationClosesOn } })).status).toBe(200)
+  await move('2026-11-15')
+  expect(await entries()).toEqual(['d1'])
+  await move(witaDate(new Date()))
+  expect(await entries()).toEqual(['d1', 'd3'])
   expect(await broken()).toEqual([])
 })
 
