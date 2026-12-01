@@ -145,7 +145,7 @@ export async function undoTugasAkhir(input: z.infer<typeof TugasAkhirUndoBody>, 
  * every refusal comes before a write. The nilai needs the document and a penguji. Locked once Lulus or Naik program. With
  * `dosenId` only the nilai of the penguji tugas akhir of a document in; anything else is not found.
  */
-async function applyTugasAkhirNilai(tx: DbOrTx, input: z.infer<typeof TugasAkhirNilaiBody>, actor: Actor, dosenId?: string): Promise<void> {
+export async function applyTugasAkhirNilai(tx: DbOrTx, input: z.infer<typeof TugasAkhirNilaiBody>, actor: Actor, dosenId?: string): Promise<void> {
   const id = input.studentProfileId
   const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
   if (!entry) throw studentNotFound()

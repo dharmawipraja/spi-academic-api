@@ -1,15 +1,17 @@
 import { z } from '@hono/zod-openapi'
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { courseFinalFailedSql, courseFinalMissingSql } from '../offerings/nilai-math.ts'
-import { currentPeriods } from '../students/schema.ts'
+import { LEVELS, hasTugasAkhir } from '../../types.ts'
+import { courseFinalFailedSql, courseFinalMissingSql, kurikulumMissingSql } from '../offerings/nilai-math.ts'
+import { currentPeriods, studentProfiles } from '../students/schema.ts'
 import { latestMagang } from './schema.ts'
 
 // The Magang page's lists, worked out from the latest magang and the current period: Belum magang (In house with no
 // magang, or the latest ended Berhenti), Sedang magang (Training), Menunggu laporan (In house, the latest ended Kembali)
 // and menunggu_lunas, shown as Laporan diterima (as Menunggu laporan, with the laporan in: waiting for the nilai, biaya
-// kuliah lunas and Luluskan)
-export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan', 'menunggu_lunas'] as const
+// kuliah lunas and Luluskan), and tugas_akhir (SPI 2026-12-01: In house, the counted magang back with the laporan in, a
+// level with a tugas akhir (D3) and no tugas akhir document yet; a penguji alone is no document)
+export const MAGANG_STATES = ['belum', 'sedang', 'menunggu_laporan', 'tugas_akhir', 'menunggu_lunas'] as const
 export const MagangState = z.enum(MAGANG_STATES).openapi('MagangState')
 export type MagangState = z.infer<typeof MagangState>
 
@@ -21,9 +23,15 @@ export type MagangState = z.infer<typeof MagangState>
 export const NILAI_STATES = ['belum', 'gagal', 'lulus'] as const
 export const NilaiState = z.enum(NILAI_STATES).openapi('NilaiState')
 export type NilaiState = z.infer<typeof NilaiState>
+// The queries all join student_profiles, whose id and level these read; literals stay inline for GROUP BY
+const hasTugasAkhirSql = sql`${studentProfiles.level} in (${sql.raw(LEVELS.filter(hasTugasAkhir).map((l) => `'${l}'`).join(', '))})`
+const tugasAkhirScoreSql = sql`(select t.score from tugas_akhir t where t.student_profile_id = ${studentProfiles.id})`
+const tugasAkhirDocumentSql = sql`exists (select 1 from tugas_akhir t where t.student_profile_id = ${studentProfiles.id} and t.drive_id is not null)`
 export const nilaiStateSql: SQL<string | null> = sql<string | null>`case when ${currentPeriods.status} = 'in_house' and ${latestMagang.endedAs} = 'kembali' then
-  (select case when m.magang_score <= 0 or m.tugas_akhir_score <= 0 or ${courseFinalFailedSql(currentPeriods.studentProfileId)} then 'gagal'
-    when m.magang_score is null or (m.laporan_drive_id is not null and m.tugas_akhir_score is null) or ${courseFinalMissingSql(currentPeriods.studentProfileId)} then 'belum'
+  (select case when m.magang_score <= 0 or m.tugas_akhir_score <= 0 or (${hasTugasAkhirSql} and ${tugasAkhirScoreSql} <= 0) or ${courseFinalFailedSql(currentPeriods.studentProfileId)} then 'gagal'
+    when m.magang_score is null or (m.laporan_drive_id is not null and m.tugas_akhir_score is null)
+    or (${hasTugasAkhirSql} and m.laporan_drive_id is not null and ${tugasAkhirScoreSql} is null)
+    or ${kurikulumMissingSql(currentPeriods.studentProfileId)} or ${courseFinalMissingSql(currentPeriods.studentProfileId)} then 'belum'
     else 'lulus' end from magang m where m.id = ${latestMagang.magangId}) end`
 
 // The last magang step Urungkan can undo: Urungkan mulai magang, pindah, kembali or berhenti
@@ -35,4 +43,5 @@ export type MagangUndoStep = z.infer<typeof MagangUndoStep>
 export const magangStateSql: SQL<string | null> = sql<string | null>`case ${currentPeriods.status}
   when 'training' then 'sedang'
   when 'in_house' then case when ${latestMagang.endedAs} is distinct from 'kembali' then 'belum'
-    when ${latestMagang.laporanDriveId} is null then 'menunggu_laporan' else 'menunggu_lunas' end end`
+    when ${latestMagang.laporanDriveId} is null then 'menunggu_laporan'
+    when ${hasTugasAkhirSql} and not ${tugasAkhirDocumentSql} then 'tugas_akhir' else 'menunggu_lunas' end end`

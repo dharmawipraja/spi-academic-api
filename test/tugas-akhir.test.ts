@@ -8,7 +8,7 @@ import { witaDate } from '../src/lib/time.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { tugasAkhir } from '../src/modules/magang/schema.ts'
 import type { Level } from '../src/types.ts'
-import { call, cookieFor, graduateWithNilai, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, setStatus } from './helpers.ts'
+import { call, cookieFor, graduateWithNilai, lanjutBody, loginAs, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, setStatus, sheetFile, tookCourse, upload } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
 const app = createApp()
@@ -196,4 +196,74 @@ test('graduateWithNilai gives a D3 its tugas akhir through the API before Lulusk
   expect((await form('/api/magang/laporan', s.profileId, new File([PDF], 'laporan.pdf'))).status).toBe(200)
   await graduateWithNilai(app, s.profileId)
   expect(await taOf(s.profileId)).toMatchObject({ score: '80.00', name: '24FBS1001 - Test User - D3 FBS - Tugas akhir.pdf' })
+})
+
+// The Magang page's Tugas akhir list, the Nilai filter and the siap diluluskan count (the list's Laporan diterima + Nilai lulus)
+const idsOf = async (query: string) => ((await (await call(app, 'GET', `/api/students?${query}`, { cookie: await cookieFor(app) })).json()) as { items: { id: string }[] }).items.map((i) => i.id)
+
+test('Tugas akhir list: a D3 with the laporan in and no tugas akhir document, until the document comes in', async () => {
+  const d3 = await backWithLaporan({ nim: '24FBS1001' })
+  const d1 = await backWithLaporan({ nim: '24FBS1002', level: 'd1' })
+  expect(await idsOf('magang=tugas_akhir')).toEqual([d3.profileId])
+  expect(await idsOf('magang=menunggu_lunas')).toEqual([d1.profileId])
+  // A penguji alone is no document
+  expect((await nilai(d3.profileId, { examinerId: (await makeDosen()).id })).status).toBe(200)
+  expect(await idsOf('magang=tugas_akhir')).toEqual([d3.profileId])
+  expect((await send(d3.profileId)).status).toBe(200)
+  expect(await idsOf('magang=tugas_akhir')).toEqual([])
+  expect((await idsOf('magang=menunggu_lunas')).sort()).toEqual([d1.profileId, d3.profileId].sort())
+  // The list's own Excel file is known
+  expect((await call(app, 'GET', '/api/students/export?magang=tugas_akhir', { cookie: await cookieFor(app) })).status).toBe(200)
+})
+
+test('Tugas akhir list: a D3 entry on the magang carried from its D2 entry is in it, not in Belum magang', async () => {
+  const d2 = await backWithLaporan({ nim: '24FBS1001', level: 'd2' })
+  const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))
+  expect(res.status).toBe(201)
+  const d3 = ((await res.json()) as { id: string }).id
+  expect(await idsOf('magang=tugas_akhir')).toEqual([d3])
+  expect(await idsOf('magang=belum')).toEqual([])
+})
+
+test('Nilai filter: a D3 reads its nilai tugas akhir and every kurikulum semester like Luluskan', async () => {
+  const s = await backWithLaporan()
+  // Laporan in, no tugas akhir yet: belum
+  expect(await idsOf('nilai=belum')).toEqual([s.profileId])
+  expect((await send(s.profileId)).status).toBe(200)
+  expect(await idsOf('nilai=belum')).toEqual([s.profileId])
+  const examinerId = (await makeDosen()).id
+  expect((await nilai(s.profileId, { examinerId, score: 0 })).status).toBe(200)
+  expect(await idsOf('nilai=gagal')).toEqual([s.profileId])
+  expect((await nilai(s.profileId, { score: 80 })).status).toBe(200)
+  expect(await idsOf('nilai=lulus')).toEqual([s.profileId])
+  expect(await idsOf('magang=menunggu_lunas&nilai=lulus')).toEqual([s.profileId])
+  // A kurikulum semester with no kelas kuliah between two taken ones: Luluskan would skip, so the filter says belum
+  const [a, b, c] = await Promise.all([makeCourse('MK101'), makeCourse('MK102'), makeCourse('MK103')])
+  for (const [i, course] of [a, b, c].entries()) await makePackage({ jurusan: 'FBS', level: 'd3', semester: i + 1, courseIds: [course.id] })
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  await tookCourse(s.profileId, { courseId: a.id, termId: term.id, score: 80, semester: 1 })
+  await tookCourse(s.profileId, { courseId: c.id, termId: term.id, score: 80, semester: 3 })
+  expect(await idsOf('nilai=belum')).toEqual([s.profileId])
+  expect(await idsOf('nilai=lulus&magang=menunggu_lunas')).toEqual([])
+})
+
+test('the nilai import takes a nilai tugas akhir for a D3 with the document and its penguji, and refuses it elsewhere', async () => {
+  const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang', 'Nilai tugas akhir']
+  const imp = async (rows: (string | null)[][], dryRun = false) => upload(app, `/api/magang/nilai/import${dryRun ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([HEAD, ...rows]) })
+  await backWithLaporan({ nim: '24FBS1002', level: 'd1' })
+  await backWithLaporan({ nim: '24FBS1003' })
+  const noPenguji = await backWithLaporan({ nim: '24FBS1004' })
+  expect((await send(noPenguji.profileId)).status).toBe(200)
+  const ok = await backWithLaporan({ nim: '24FBS1001' })
+  expect((await send(ok.profileId)).status).toBe(200)
+  expect((await nilai(ok.profileId, { examinerId: (await makeDosen()).id })).status).toBe(200)
+  const bad = await imp([['24FBS1002', 'D1', null, null, null, '80'], ['24FBS1003', 'D3', null, null, null, '80'], ['24FBS1004', 'D3', null, null, null, '80'], ['24FBS1001', 'D3', null, null, null, '85,5']])
+  expect(bad.status).toBe(422)
+  expect(((await bad.json()) as { error: { details: { errors: { row: number }[] } } }).error.details.errors.map((e) => e.row)).toEqual([2, 3, 4])
+  expect((await taOf(ok.profileId)).score).toBeNull()
+  // Empty cell: unchanged; the valid row alone goes in
+  const good = await imp([['24FBS1001', 'D3', null, null, null, '85,5'], ['24FBS1002', 'D1', '60', null, null, null]])
+  expect([good.status, await good.json()]).toEqual([200, { imported: 2 }])
+  expect((await taOf(ok.profileId)).score).toBe('85.50')
+  expect((await imp([['24FBS1001', 'D3', null, null, null, null]])).status).toBe(422)
 })

@@ -163,7 +163,7 @@ test('a student who isn\'t lunas keeps the laporan, stays In house and is listed
   expect(waiting.items[0].magang).toMatchObject({ state: 'menunggu_lunas', laporan: { name: expect.stringContaining('Laporan akhir.pdf'), url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY }, magangScore: null, examiner: null, ujianLaporanScore: null })
   expect((await listed('magang=menunggu_laporan')).items).toEqual([])
   expect((await listed('')).facets.magang).toEqual([
-    { value: 'belum', count: 0 }, { value: 'sedang', count: 0 }, { value: 'menunggu_laporan', count: 0 }, { value: 'menunggu_lunas', count: 1 },
+    { value: 'belum', count: 0 }, { value: 'sedang', count: 0 }, { value: 'menunggu_laporan', count: 0 }, { value: 'tugas_akhir', count: 0 }, { value: 'menunggu_lunas', count: 1 },
   ])
 })
 

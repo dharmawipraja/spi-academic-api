@@ -166,7 +166,7 @@ test('the Nilai filter and the student\'s courseGaps count a mata kuliah final t
   expect(await gaps()).toEqual([])
 })
 
-const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang']
+const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang', 'Nilai tugas akhir']
 const importNilai = async (file: File, dryRun = false) => upload(app, `/api/magang/nilai/import${dryRun ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file })
 
 test('the nilai import checks every row, then writes all or none; an empty cell leaves the value as it is', async () => {
