@@ -4835,15 +4835,12 @@
             ]
           },
           "tugasAkhir": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TugasAkhir"
               },
               {
-                "type": [
-                  "object",
-                  "null"
-                ]
+                "type": "null"
               }
             ]
           },

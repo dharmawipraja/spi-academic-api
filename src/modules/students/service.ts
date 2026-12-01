@@ -104,7 +104,7 @@ export const StudentSummary = z.object({
   // Lanjut program offers it first, so a D1 graduate going on to D2 stays with their classmates.
   leftCohort: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   // On one student's own answers: the tugas akhir, null for a program without one (PROGRAM_STRUCTURE, src/types.ts)
-  tugasAkhir: TugasAkhir.nullable().optional(),
+  tugasAkhir: z.union([TugasAkhir, z.null()]).optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
   kasirSyncedAt: z.string().nullable(),
   email: z.string().nullable(),
