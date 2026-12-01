@@ -161,3 +161,27 @@ test('a password change does not overwrite an admin reset made while the old pas
   expect(await db.select({ passwordHash: users.passwordHash, mustChangePassword: users.mustChangePassword }).from(users).where(eq(users.id, u.id))).toEqual([{ passwordHash: resetHash, mustChangePassword: true }])
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.password_changed'))).toEqual([])
 })
+
+test('a temporary password stops working 7 days after it was set, until Admin Sistem resets it', async () => {
+  const u = await createUser({ mustChangePassword: true })
+  const login = () => call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: u.password } })
+  const setDaysAgo = (days: number) => db.update(users).set({ passwordSetAt: new Date(Date.now() - days * 86_400_000) }).where(eq(users.id, u.id))
+  await setDaysAgo(6.9)
+  expect((await login()).status).toBe(200)
+  await db.delete(sessions).where(eq(sessions.userId, u.id))
+  await setDaysAgo(7.1)
+  const res = await login()
+  expect([res.status, (await res.json()).error.code]).toEqual([401, 'TEMPORARY_PASSWORD_EXPIRED'])
+  expect(res.headers.get('set-cookie')).toBeNull()
+  expect(await db.select().from(sessions).where(eq(sessions.userId, u.id))).toEqual([])
+  // A wrong password still gets the usual answer, so the message tells nothing to whoever doesn't know the password
+  expect((await (await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: 'salah' } })).json()).error.code).toBe('INVALID_CREDENTIALS')
+  // A password the user chose has no such limit
+  await db.update(users).set({ mustChangePassword: false }).where(eq(users.id, u.id))
+  expect((await login()).status).toBe(200)
+  // A reset starts a fresh 7 days
+  await db.update(users).set({ mustChangePassword: true }).where(eq(users.id, u.id))
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const { temporaryPassword } = await (await call(app, 'POST', `/api/users/${u.id}/reset-password`, { cookie: admin })).json()
+  expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: u.email, password: temporaryPassword } })).status).toBe(200)
+})

@@ -134,6 +134,13 @@
       "when": 1796104548964,
       "tag": "0018_square_spirit",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796144076441,
+      "tag": "0019_magical_polaris",
+      "breakpoints": true
     }
   ]
 }

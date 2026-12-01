@@ -14,7 +14,7 @@ export const leftSpi = sql<boolean>`(coalesce((select bool_and(${statusPeriods.s
 
 // An identifier with '@' is an email; anything else is a NIM, whatever the status of the student's programs
 export async function findUserForLogin(identifier: string) {
-  const cols = { id: users.id, passwordHash: users.passwordHash, isActive: sql<boolean>`${users.isActive} and not ${leftSpi}` }
+  const cols = { id: users.id, passwordHash: users.passwordHash, mustChangePassword: users.mustChangePassword, passwordSetAt: users.passwordSetAt, isActive: sql<boolean>`${users.isActive} and not ${leftSpi}` }
   if (identifier.includes('@')) {
     const [user] = await db.select(cols).from(users).where(eq(users.email, normalizeEmail(identifier)))
     return user ?? null

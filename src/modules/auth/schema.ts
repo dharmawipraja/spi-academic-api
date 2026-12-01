@@ -14,6 +14,8 @@ export const users = pgTable('users', {
   phone: text(),
   passwordHash: text().notNull(),
   mustChangePassword: boolean().notNull().default(true),
+  // When the password was last set; a temporary one (mustChangePassword) stops working 7 days on
+  passwordSetAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   isActive: boolean().notNull().default(true),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

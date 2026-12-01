@@ -237,7 +237,7 @@ export async function resetUserPassword(id: string, actor: Actor): Promise<{ tem
   if (actor.id === id) throw new AppError(400, 'CANNOT_RESET_SELF', 'Anda tidak dapat mereset kata sandi akun sendiri. Gunakan menu Ganti Kata Sandi.')
   const { temporaryPassword, passwordHash } = await newTemporaryPassword()
   await db.transaction(async (tx) => {
-    const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
+    const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
     if (!row) throw notFound()
     await revokeUserSessions(id, {}, tx)
     await recordAudit({ actorId: actor.id, action: 'user.password_reset', entityType: 'user', entityId: id, ip: actor.ip }, tx)

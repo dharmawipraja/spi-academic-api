@@ -25,6 +25,7 @@ export const Me = z
 export type Me = z.infer<typeof Me>
 
 const MAX_FAILURES = 5
+const TEMPORARY_PASSWORD_MS = 7 * 24 * 60 * 60_000
 const WINDOW_MS = 15 * 60_000
 // Transaction only (not DbOrTx): the advisory lock below is released when the transaction ends
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -92,6 +93,8 @@ async function checkLogin(input: { identifier: string; password: string }, meta:
       await recordAudit({ actorId: null, action: 'auth.login_failed', ...key, ip: meta.ip }, tx)
       return { kind: 'failed' as const } // thrown after commit so the row is kept
     }
+    // Checked after the password, so only someone who knows it learns the account exists
+    if (user.mustChangePassword && Date.now() - user.passwordSetAt.getTime() > TEMPORARY_PASSWORD_MS) return { kind: 'expired' as const }
 
     const session = await createSession(user.id, meta, tx)
     await recordAudit({ actorId: user.id, action: 'auth.login', entityType: 'user', entityId: user.id, ip: meta.ip }, tx)
@@ -99,6 +102,7 @@ async function checkLogin(input: { identifier: string; password: string }, meta:
   })
   if (outcome.kind === 'blocked') throw blocked(outcome.block)
   if (outcome.kind === 'failed') throw new AppError(401, 'INVALID_CREDENTIALS', 'Email/NIM atau kata sandi salah')
+  if (outcome.kind === 'expired') throw new AppError(401, 'TEMPORARY_PASSWORD_EXPIRED', 'Kata sandi sementara ini sudah lewat 7 hari. Minta Admin Sistem mereset kata sandi Anda.')
   const session = outcome.session
   const found = await getSessionUser(session.token)
   // The account was switched off, or the student set to Keluar, while the password was being checked: the session that
@@ -131,7 +135,7 @@ export async function changePassword(
   const passwordHash = await hashPassword(input.newPassword)
   await db.transaction(async (tx) => {
     // Only over the hash just verified: an admin reset since then stays, and this change is refused
-    const [changed] = await tx.update(users).set({ passwordHash, mustChangePassword: false, updatedAt: new Date() })
+    const [changed] = await tx.update(users).set({ passwordHash, mustChangePassword: false, passwordSetAt: new Date(), updatedAt: new Date() })
       .where(and(eq(users.id, input.userId), eq(users.passwordHash, outcome.verified))).returning({ id: users.id })
     if (!changed) throw new AppError(409, 'PASSWORD_CHANGED', 'Kata sandi akun ini baru saja diubah atau direset. Masuk lagi dengan kata sandi terbaru.')
     await revokeUserSessions(input.userId, { exceptSessionId: input.sessionId }, tx)
