@@ -146,17 +146,18 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  * no current write puts one in a student row, and the keys stay hidden so a future writer can't expose them. Whether biaya kuliah was lunas at a step is shown on the rows
  * of that step (the upload's outcome, a Lulus, Koreksi's Tidak ikut to Hadir): every Lulus means it was, and the order of
  * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone and the
- * laporan file are hidden too.
+ * laporan and tugas akhir files are hidden too.
  */
 const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
+  // driveId and name: the tugas akhir file (tugas_akhir.uploaded and undone); a student's name goes with it, the NIM stays
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', 'driveId', 'name'],
   // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's); tidakIkutAuto marks a payment-caused Tidak ikut
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
   user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [],
   // A meeting's absensi per student is student data; its Materi note is not
-  class_meeting: ['students'], partner: [],
+  class_meeting: ['students'], partner: [], room: [],
 }
 // Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
 // (the `magang` filter stays visible: Laporan diterima is a laporan fact, the laporan being in, not a kasir one)

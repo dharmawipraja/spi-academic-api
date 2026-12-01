@@ -116,6 +116,21 @@ test('wisuda rows in the listing leave out the reasons, the fee tick and the lap
   expect(stored.find((l) => l.action === 'graduation.tidak_ikut')!.after).toMatchObject({ tidakIkutReason: 'Hamil' })
 })
 
+test('a tugas akhir row leaves out the Drive file, and a room row shows its change', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const id = crypto.randomUUID()
+  await recordAudit({ actorId: null, action: 'tugas_akhir.uploaded', entityType: 'student', entityId: id, before: { driveId: 'drive-1', name: 'lama.pdf' }, after: { driveId: 'drive-2', name: '24FBS1001 - Ayu - D3 FBS - Tugas akhir.pdf', receivedOn: '2027-06-01', outcome: 'ganti_file' }, ip: null })
+  await recordAudit({ actorId: null, action: 'tugas_akhir.undone', entityType: 'student', entityId: id, before: { driveId: 'drive-2', name: 'x.pdf', receivedOn: '2027-06-01' }, after: { driveId: null }, ip: null })
+  const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${id}`, { cookie: admin })).json()
+  expect(page.items.map((i: { before: unknown; after: unknown }) => [i.before, i.after])).toEqual([
+    [{ receivedOn: '2027-06-01' }, {}],
+    [{}, { receivedOn: '2027-06-01', outcome: 'ganti_file' }],
+  ])
+  const room = crypto.randomUUID()
+  await recordAudit({ actorId: null, action: 'room.updated', entityType: 'room', entityId: room, before: { name: 'R1' }, after: { name: 'R2' }, ip: null })
+  expect((await (await call(app, 'GET', `/api/audit-logs?entityId=${room}`, { cookie: admin })).json()).items[0].after).toEqual({ name: 'R2' })
+})
+
 test('a Wisuda download row leaves out its word filter and search, which together would tell who has not paid', async () => {
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const id = crypto.randomUUID()
