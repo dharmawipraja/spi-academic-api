@@ -149,8 +149,7 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  * laporan and tugas akhir files are hidden too.
  */
 const HIDDEN: Record<string, readonly string[]> = {
-  // driveId and name: the tugas akhir file (tugas_akhir.uploaded and undone); a student's name goes with it, the NIM stays
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', 'driveId', 'name'],
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
   // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's); tidakIkutAuto marks a payment-caused Tidak ikut
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
@@ -197,9 +196,11 @@ export async function listAuditLogs(q: {
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
   // The stored rows keep everything; the listing leaves out what HIDDEN names
-  const hideBalance = (log: { entityType: string | null }, v: unknown) => {
-    const hidden = log.entityType && Object.hasOwn(HIDDEN, log.entityType) ? HIDDEN[log.entityType] : undefined
-    if (!hidden) return null
+  const hideBalance = (log: { entityType: string | null; action: string }, v: unknown) => {
+    const byType = log.entityType && Object.hasOwn(HIDDEN, log.entityType) ? HIDDEN[log.entityType] : undefined
+    if (!byType) return null
+    // The tugas akhir file (tugas_akhir.uploaded and undone), whose name holds the student's; a rename (student.updated) keeps its name
+    const hidden = log.action.startsWith('tugas_akhir.') ? [...byType, 'driveId', 'name'] : byType
     if (!v || typeof v !== 'object' || Array.isArray(v)) return v
     const rest: Record<string, unknown> = Object.fromEntries(Object.entries(v).filter(([k]) => !hidden.includes(k)))
     // A download's filter can read "belum lunas" (or "belum bayar" on the Wisuda page) next to one NIM and a count of 1,

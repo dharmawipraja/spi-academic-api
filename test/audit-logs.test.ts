@@ -126,6 +126,10 @@ test('a tugas akhir row leaves out the Drive file, and a room row shows its chan
     [{ receivedOn: '2027-06-01' }, {}],
     [{}, { receivedOn: '2027-06-01', outcome: 'ganti_file' }],
   ])
+  // Other student rows keep the name: a rename shows
+  await recordAudit({ actorId: null, action: 'student.updated', entityType: 'student', entityId: id, before: { name: 'Ayu' }, after: { name: 'Ayu Lestari' }, ip: null })
+  const renamed = (await (await call(app, 'GET', `/api/audit-logs?entityId=${id}&action=student.updated`, { cookie: admin })).json()).items[0]
+  expect([renamed.before, renamed.after]).toEqual([{ name: 'Ayu' }, { name: 'Ayu Lestari' }])
   const room = crypto.randomUUID()
   await recordAudit({ actorId: null, action: 'room.updated', entityType: 'room', entityId: room, before: { name: 'R1' }, after: { name: 'R2' }, ip: null })
   expect((await (await call(app, 'GET', `/api/audit-logs?entityId=${room}`, { cookie: admin })).json()).items[0].after).toEqual({ name: 'R2' })
