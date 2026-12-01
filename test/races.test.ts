@@ -67,6 +67,22 @@ test(`magang never starts under a dosen who is switched off or loses the role at
 
 // Urungkan kembali reopens the magang under a replacement dosen, who is share-locked and checked; switching that dosen off
 // takes the lock the other way. Exactly one wins, and no Training student is left under a dosen who is switched off.
+test(`two Admin Sistem taking each other's role or switching each other off at once leave one active admin (x${N})`, async () => {
+  for (let i = 0; i < N; i++) {
+    // Only this round's pair counts as admins
+    await ownerDb.execute(sql`update users set is_active = false where id in (select user_id from user_roles where role = 'admin_sistem')`)
+    const [a, b] = [await createUser({ roles: ['admin_sistem', 'dosen'] }), await createUser({ roles: ['admin_sistem', 'dosen'] })]
+    const [ca, cb] = [await loginAs(app, a), await loginAs(app, b)]
+    const answers = i % 2
+      ? await Promise.all([call(app, 'PUT', `/api/users/${b.id}/roles`, { cookie: ca, json: { roles: ['dosen'] } }), call(app, 'PUT', `/api/users/${a.id}/roles`, { cookie: cb, json: { roles: ['dosen'] } })])
+      : await Promise.all([call(app, 'PATCH', `/api/users/${b.id}`, { cookie: ca, json: { isActive: false } }), call(app, 'PATCH', `/api/users/${a.id}`, { cookie: cb, json: { isActive: false } })])
+    // The second is refused by the service (LAST_ADMIN) or, when the first already landed, by the role gate or a lost session
+    expect(answers.map((r) => r.status).sort()).toEqual([200, expect.any(Number)])
+    expect(answers.map((r) => r.status)).not.toContain(500)
+    expect(await count(sql`select 1 from users u join user_roles r on r.user_id = u.id and r.role = 'admin_sistem' where u.is_active`)).toBe(1)
+  }
+}, TIMEOUT)
+
 test(`Urungkan kembali under a replacement dosen and switching that dosen off at once never leave Training under an inactive dosen (x${N})`, async () => {
   const staff = await cookieFor(app)
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))

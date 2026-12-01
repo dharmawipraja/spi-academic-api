@@ -165,6 +165,15 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
   }
 }
 
+// Taken before any user row lock, so two admins taking each other's role wait in turn instead of deadlocking
+const lockAdmins = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('admin_sistem'))`)
+// Its own statement after lockAdmins, so it sees the removal the lock waited for
+async function assertNotLastAdmin(tx: DbOrTx, id: string) {
+  const admins = await tx.select({ id: users.id }).from(users).innerJoin(userRoles, eq(userRoles.userId, users.id))
+    .where(and(eq(userRoles.role, 'admin_sistem'), eq(users.isActive, true)))
+  if (admins.length === 1 && admins[0].id === id) throw new AppError(400, 'LAST_ADMIN', 'Akun ini satu-satunya Admin Sistem yang aktif. Jadikan akun lain Admin Sistem dulu.')
+}
+
 export async function updateUser(
   id: string,
   patch: { name?: string; email?: string; isActive?: boolean },
@@ -174,10 +183,12 @@ export async function updateUser(
   const email = patch.email === undefined ? undefined : normalizeEmail(patch.email)
   try {
     return await db.transaction(async (tx) => {
+      if (patch.isActive === false) await lockAdmins(tx)
       const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
       if (!current) throw notFound()
       if (email !== undefined && (await emailInUse(tx, email, id))) throw emailTaken()
       if (patch.isActive === false && current.isActive) {
+        await assertNotLastAdmin(tx, id)
         await assertNotSupervising(tx, id)
         await assertNotTeaching(tx, id)
       }
@@ -203,9 +214,11 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
     throw new AppError(400, 'CANNOT_REMOVE_OWN_ADMIN', 'Anda tidak dapat mencabut peran Admin Sistem dari akun sendiri')
   }
   return db.transaction(async (tx) => {
+    if (!next.includes('admin_sistem')) await lockAdmins(tx)
     const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
     if (!current) throw notFound()
     const before = inRolesOrder((await tx.select().from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role))
+    if (before.includes('admin_sistem') && !next.includes('admin_sistem')) await assertNotLastAdmin(tx, id)
     if (before.includes('dosen') && !next.includes('dosen')) {
       await assertNotSupervising(tx, id)
       await assertNotTeaching(tx, id)

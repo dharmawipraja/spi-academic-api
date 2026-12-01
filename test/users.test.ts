@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import type { UserSummary } from '../src/modules/users/service.ts'
+import { setUserRoles, updateUser, type UserSummary } from '../src/modules/users/service.ts'
 import { seedAdmin } from '../src/scripts/seed-admin.ts'
 import { magang } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
@@ -74,6 +74,20 @@ test('an admin cannot deactivate themselves or drop their own admin role', async
   const me = await createUser({ roles: ['admin_sistem'] }); const cookie = await loginAs(app, me)
   expect((await (await call(app, 'PATCH', `/api/users/${me.id}`, { cookie, json: { isActive: false } })).json()).error.code).toBe('CANNOT_DEACTIVATE_SELF')
   expect((await (await call(app, 'PUT', `/api/users/${me.id}/roles`, { cookie, json: { roles: ['dosen'] } })).json()).error.code).toBe('CANNOT_REMOVE_OWN_ADMIN')
+})
+
+test('the last active Admin Sistem keeps the role, even when the other admin request passed the gate first', async () => {
+  const a = await createUser({ roles: ['admin_sistem'] })
+  const b = await createUser({ roles: ['admin_sistem'] })
+  const dosen = await createUser({ roles: ['dosen'] })
+  // B took A's admin role away a moment before A's own request, which already passed requireRole, reached the service
+  await setUserRoles(a.id, ['dosen'], { id: b.id, ip: null })
+  await expect(setUserRoles(b.id, ['dosen'], { id: a.id, ip: null })).rejects.toMatchObject({ status: 400, code: 'LAST_ADMIN' })
+  await expect(updateUser(b.id, { isActive: false }, { id: a.id, ip: null })).rejects.toMatchObject({ status: 400, code: 'LAST_ADMIN' })
+  // Neither guard stands in the way of accounts that are not the last admin
+  await updateUser(dosen.id, { isActive: false }, { id: b.id, ip: null })
+  await setUserRoles(a.id, ['admin_sistem'], { id: b.id, ip: null })
+  expect((await updateUser(b.id, { isActive: false }, { id: a.id, ip: null })).isActive).toBe(false)
 })
 
 test('updating an unknown user is a 404 and an email clash on update is a 409', async () => {
