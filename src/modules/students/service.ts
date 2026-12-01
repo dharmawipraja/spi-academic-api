@@ -25,7 +25,7 @@ import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/sch
 import { WaitingBecause, WisudaWord, lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.ts'
-import { enrollments } from '../offerings/schema.ts'
+import { enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
@@ -602,7 +602,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
 }
 
 const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada lanjut program yang bisa diurungkan.')
-const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya kelas kuliah, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
+const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
 
 /**
  * Urungkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
@@ -634,7 +634,12 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const locked = await lockKelas(tx, [open?.cohortId, left?.cohortId])
       const newerPeriods = await periodsOf(tx, id)
       const used = newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
-        || (await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length
+        // The classes it joined by itself (its kelas's, or Buat kelas kuliah's) go with it; a nilai, an absensi or a class
+        // added by hand is someone's work, so it stays and the undo waits (owner, 2026-12-01)
+        || (await tx.select({ id: enrollments.id }).from(enrollments).where(and(eq(enrollments.studentProfileId, id), or(
+          eq(enrollments.source, 'manual'), isNotNull(enrollments.scoreKehadiran), isNotNull(enrollments.scoreTugas), isNotNull(enrollments.scoreSikap),
+          isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
+        || (await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
         || (await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
         // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
         || (await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
@@ -649,6 +654,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       if (restore) await lockActiveTerm(tx)
       // The newer entry goes first: the earlier one may study again only once it is gone (status_periods_one_studying)
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
+      const classesDropped = (await tx.delete(enrollments).where(eq(enrollments.studentProfileId, id)).returning({ id: enrollments.id })).length
       if (ta) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
       await tx.delete(statusPeriods).where(eq(statusPeriods.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
@@ -661,7 +667,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       }
       await recordAudit({
         actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
-        before: { profileId: id, level: newer.level, ...(ta && { tugasAkhirExaminerId: ta.examinerId }) }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }), ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) }, ip: actor.ip,
+        before: { profileId: id, level: newer.level, ...(ta && { tugasAkhirExaminerId: ta.examinerId }), ...(classesDropped && { classesDropped }) }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }), ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) }, ip: actor.ip,
       }, tx)
       return (await load(earlier.id, tx))!
     })

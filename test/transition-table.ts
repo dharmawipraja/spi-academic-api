@@ -61,7 +61,7 @@ export type State =
   | 'kelas_away' | 'kelas_cuti' | 'back_from_cuti'
   // naik: D1 upgraded to D2 before Lulus (the row runs on D1; ctx.newProfileId is D2); lulus_continued: a Lulus D1 with a D2 entry;
   // naik_kelas: as naik, from kelas A; naik_d2_*: as naik, and the D2 has since joined a kelas with classes, started magang, or gone Cuti
-  | 'naik' | 'lulus_continued' | 'naik_kelas' | 'naik_d2_classes' | 'naik_d2_ojt' | 'naik_d2_cuti'
+  | 'naik' | 'lulus_continued' | 'naik_kelas' | 'naik_d2_classes' | 'naik_d2_nilai' | 'naik_d2_ojt' | 'naik_d2_cuti'
   // The nilai (the owner, 2026-11-28; menunggu_lunas and menunggu_lunas_paid have none yet): siap_luluskan is
   // menunggu_lunas_paid with both nilai passed; laporan_nilai_belum_lunas is menunggu_lunas with both passed;
   // laporan_ta_gagal is menunggu_lunas_paid with nilai magang passed and nilai ujian laporan magang 0; magang_gagal is returned
@@ -346,7 +346,8 @@ export const ROWS: Row[] = [
   { situasi: 'Naik program D1, sudah lanjut ke D2', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Data D2 dihapus; data D1 kembali In house', source: 'L15', state: 'naik', action: { do: 'batalkan_lanjut' }, allowed: true, to: { study: 'in_house', profiles: 1 } },
   { situasi: 'Lulus D1, sudah lanjut ke D2', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Data D2 dihapus; data D1 tetap Lulus', source: 'L15', state: 'lulus_continued', action: { do: 'batalkan_lanjut' }, allowed: true, to: { study: 'lulus', profiles: 1 } },
   { situasi: 'In house, data pertama (bukan hasil Lanjut program)', aksi: 'Urungkan lanjut program', oleh: STAF, hasil: 'Ditolak: tidak ada lanjut program yang bisa diurungkan', source: 'L15', state: 'in_house', action: { do: 'batalkan_lanjut' }, allowed: false, answer: 'NOT_CONTINUED' },
-  { situasi: 'Naik program D1, data D2 sudah punya kelas kuliah', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Ditolak: program baru sudah dipakai', source: 'L15', state: 'naik_d2_classes', action: { do: 'batalkan_lanjut' }, allowed: false, answer: 'CONTINUE_IN_USE' },
+  { situasi: 'Naik program D1, data D2 sudah ikut kelas kuliah, belum ada nilai atau absensi', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Data D2 dihapus bersama kelas kuliah yang diikutinya; data D1 kembali In house', source: 'L15', state: 'naik_d2_classes', action: { do: 'batalkan_lanjut' }, allowed: true, to: { study: 'in_house', profiles: 1 } },
+  { situasi: 'Naik program D1, data D2 sudah punya nilai di kelas kuliah', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Ditolak: program baru sudah dipakai', source: 'L15', state: 'naik_d2_nilai', action: { do: 'batalkan_lanjut' }, allowed: false, answer: 'CONTINUE_IN_USE' },
   { situasi: 'Naik program D1, data D2 sudah mulai magang', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Ditolak: program baru sudah dipakai', source: 'L15', state: 'naik_d2_ojt', action: { do: 'batalkan_lanjut' }, allowed: false, answer: 'CONTINUE_IN_USE' },
   { situasi: 'Naik program D1, data D2 sudah Cuti', aksi: 'Urungkan lanjut program (dari data D2)', oleh: STAF, hasil: 'Ditolak: program baru bukan In house lagi', source: 'L15', state: 'naik_d2_cuti', action: { do: 'batalkan_lanjut' }, allowed: false, answer: 'CONTINUE_IN_USE' },
   { situasi: 'Naik program', aksi: 'Ubah program (D1 ke D2) lewat formulir', oleh: STAF, hasil: 'Ditolak: program data Naik program tidak diubah', source: 'L15', state: 'naik', action: { do: 'ubah_program' }, allowed: false, answer: 'PROGRAM_LOCKED' },

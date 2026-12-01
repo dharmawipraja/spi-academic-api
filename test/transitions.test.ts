@@ -143,7 +143,7 @@ async function build(state: State): Promise<Ctx> {
   // Upgraded the way staff do it: Lanjut program on the In house D1
   if (state.startsWith('naik')) ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   const patchD2 = (json: object, step: string) => ok(call(app, 'PATCH', `/api/students/${ctx.newProfileId}`, { cookie: staf, json }), step)
-  if (state === 'naik_d2_classes') {
+  if (state === 'naik_d2_classes' || state === 'naik_d2_nilai') {
     // The D2 joins a kelas of its program and tahun masuk, then gets that kelas's classes
     const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
     const kelasD2 = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2027, label: 'A' })
@@ -151,6 +151,7 @@ async function build(state: State): Promise<Ctx> {
     await patchD2({ cohortId: kelasD2.id }, 'kelas D2')
     await ok(call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: term.id, cohorts: [{ cohortId: kelasD2.id, semester: 1 }] } }), 'buat kelas kuliah D2')
   }
+  if (state === 'naik_d2_nilai') await ownerDb.execute(sql`update enrollments set score_tugas = 80 where student_profile_id = ${ctx.newProfileId}`)
   if (state === 'naik_d2_ojt') await ok(call(app, 'POST', '/api/magang/start', { cookie: staf, json: { target: { ids: [ctx.newProfileId] }, ojtPartnerId: partnerB.id, supervisorId: own.id } }), 'mulai magang D2')
   if (state === 'naik_d2_cuti') await patchD2({ status: 'cuti', statusReason: 'Sakit' }, 'cuti D2')
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx

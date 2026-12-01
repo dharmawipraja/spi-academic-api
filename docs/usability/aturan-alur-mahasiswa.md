@@ -277,68 +277,69 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 196 | Naik program D1, sudah lanjut ke D2 | Urungkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 kembali In house | | |
 | 197 | Lulus D1, sudah lanjut ke D2 | Urungkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus; data D1 tetap Lulus | | |
 | 198 | In house, data pertama (bukan hasil Lanjut program) | Urungkan lanjut program | Staf Akademik | Ditolak: tidak ada lanjut program yang bisa diurungkan | | |
-| 199 | Naik program D1, data D2 sudah punya kelas kuliah | Urungkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
-| 200 | Naik program D1, data D2 sudah mulai magang | Urungkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
-| 201 | Naik program D1, data D2 sudah Cuti | Urungkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru bukan In house lagi | | |
-| 202 | Naik program | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program data Naik program tidak diubah | | |
-| 203 | Lulus | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program yang sudah diselesaikan tidak diubah; gunakan Lanjut program | | |
-| 204 | In house | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Program berubah | | |
-| 205 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program hanya bisa dikoreksi sebelum ada kelas kuliah | | |
+| 199 | Naik program D1, data D2 sudah ikut kelas kuliah, belum ada nilai atau absensi | Urungkan lanjut program (dari data D2) | Staf Akademik | Data D2 dihapus bersama kelas kuliah yang diikutinya; data D1 kembali In house | | |
+| 200 | Naik program D1, data D2 sudah punya nilai di kelas kuliah | Urungkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
+| 201 | Naik program D1, data D2 sudah mulai magang | Urungkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru sudah dipakai | | |
+| 202 | Naik program D1, data D2 sudah Cuti | Urungkan lanjut program (dari data D2) | Staf Akademik | Ditolak: program baru bukan In house lagi | | |
+| 203 | Naik program | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program data Naik program tidak diubah | | |
+| 204 | Lulus | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program yang sudah diselesaikan tidak diubah; gunakan Lanjut program | | |
+| 205 | In house | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Program berubah | | |
+| 206 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah program (D1 ke D2) lewat formulir | Staf Akademik | Ditolak: program hanya bisa dikoreksi sebelum ada kelas kuliah | | |
 
 ## Kelas dan mata kuliah
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 206 | In house di kelas A, sudah punya kelas kuliah semester ini | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B; keluar dari kelas kuliah kelas A dan masuk ke kelas kuliah kelas B | | |
-| 207 | Naik program D1, dulu di kelas A | Pindah ke kelas B | Staf Akademik | Ditolak: data Naik program tidak masuk kelas lagi | | |
-| 208 | In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif | Pindah ke kelas B | Staf Akademik | Ditolak: mulai semester dulu, agar kelas kuliahnya ikut pindah dengan benar | | |
-| 209 | In house di kelas A, kelas kuliahnya belum dibuat | Buat kelas kuliah untuk kelas A | Staf Akademik | Mata kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya | | |
-| 210 | In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif | Buat kelas kuliah untuk kelas A | Staf Akademik | Ditolak: mulai semester dulu | | |
+| 207 | In house di kelas A, sudah punya kelas kuliah semester ini | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B; keluar dari kelas kuliah kelas A dan masuk ke kelas kuliah kelas B | | |
+| 208 | Naik program D1, dulu di kelas A | Pindah ke kelas B | Staf Akademik | Ditolak: data Naik program tidak masuk kelas lagi | | |
+| 209 | In house di kelas A, sudah punya kelas kuliah, tidak ada semester aktif | Pindah ke kelas B | Staf Akademik | Ditolak: mulai semester dulu, agar kelas kuliahnya ikut pindah dengan benar | | |
+| 210 | In house di kelas A, kelas kuliahnya belum dibuat | Buat kelas kuliah untuk kelas A | Staf Akademik | Mata kuliah dibuat dan mahasiswa In house kelas A masuk ke dalamnya | | |
+| 211 | In house di kelas A, kelas kuliahnya belum dibuat, tidak ada semester aktif | Buat kelas kuliah untuk kelas A | Staf Akademik | Ditolak: mulai semester dulu | | |
 
 ## Magang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 211 | Magang di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke kelas kuliah kelas A semester ini | | |
+| 212 | Magang di kelas A; kelas kuliah kelas A semester ini dibuat saat ia di tempat magang | Kembali dari tempat magang | Staf Akademik | Menjadi In house dan langsung masuk ke kelas kuliah kelas A semester ini | | |
 
 ## Lulus (syarat lulus: laporan akhir, nilai magang, nilai tugas akhir dan nilai mata kuliah)
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 212 | Magang di kelas A, biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Laporannya diterima dan kembali In house; tetap di kelas A sampai Luluskan | | |
+| 213 | Magang di kelas A, biaya kuliah lunas | Unggah laporan akhir | Staf Akademik | Laporannya diterima dan kembali In house; tetap di kelas A sampai Luluskan | | |
 
 ## Status perkuliahan
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 213 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah status ke Cuti | Staf Akademik | Cuti; tetap tercatat di kelas kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS | | |
-| 214 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Ubah status ke In house | Staf Akademik | In house dan langsung masuk lagi ke kelas kuliah kelas A semester ini | | |
+| 214 | In house di kelas A, sudah punya kelas kuliah semester ini | Ubah status ke Cuti | Staf Akademik | Cuti; tetap tercatat di kelas kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS | | |
+| 215 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Ubah status ke In house | Staf Akademik | In house dan langsung masuk lagi ke kelas kuliah kelas A semester ini | | |
 
 ## Kelas dan mata kuliah
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 215 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari kelas kuliah kelas A; masuk ke kelas kuliah kelas B begitu kembali In house | | |
+| 216 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari kelas kuliah kelas A; masuk ke kelas kuliah kelas B begitu kembali In house | | |
 
 ## Tugas akhir (D3)
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 216 | D3 In house, laporan diterima, nilai magang dan nilai ujian laporan magang lulus | Unggah tugas akhir | Staf Akademik | Tugas akhirnya diterima dan tanggal diterimanya tercatat; belum Lulus | | |
-| 217 | D3 In house, laporan diterima, nilai magang belum diisi | Unggah tugas akhir | Staf Akademik | Ditolak: magangnya belum lulus (laporan, nilai magang dan nilai ujian laporan magang) | | |
-| 218 | D1 In house, laporan diterima | Unggah tugas akhir | Staf Akademik | Ditolak: program D1 tidak punya tugas akhir | | |
-| 219 | D3, tugas akhir diterima, belum ada nilainya | Urungkan unggah tugas akhir | Staf Akademik | Dokumennya dibatalkan; tugas akhirnya belum ada lagi | | |
-| 220 | D3, tugas akhir diterima dan sudah dinilai | Urungkan unggah tugas akhir | Staf Akademik | Ditolak: kosongkan nilai tugas akhirnya dulu | | |
-| 221 | D3, tugas akhir diterima, belum ada nilainya | Simpan dosen penguji tugas akhir dan nilai tugas akhir 70 | Staf Akademik | Dosen pengujinya dan nilai tugas akhirnya tersimpan | | |
-| 222 | D3, tugas akhir diterima, belum ada dosen pengujinya | Simpan nilai tugas akhir 70 | Staf Akademik | Ditolak: pilih dosen penguji tugas akhir dulu | | |
-| 223 | D3, tugas akhir belum diunggah | Simpan nilai tugas akhir 70 | Staf Akademik | Ditolak: unggah tugas akhir dulu | | |
+| 217 | D3 In house, laporan diterima, nilai magang dan nilai ujian laporan magang lulus | Unggah tugas akhir | Staf Akademik | Tugas akhirnya diterima dan tanggal diterimanya tercatat; belum Lulus | | |
+| 218 | D3 In house, laporan diterima, nilai magang belum diisi | Unggah tugas akhir | Staf Akademik | Ditolak: magangnya belum lulus (laporan, nilai magang dan nilai ujian laporan magang) | | |
+| 219 | D1 In house, laporan diterima | Unggah tugas akhir | Staf Akademik | Ditolak: program D1 tidak punya tugas akhir | | |
+| 220 | D3, tugas akhir diterima, belum ada nilainya | Urungkan unggah tugas akhir | Staf Akademik | Dokumennya dibatalkan; tugas akhirnya belum ada lagi | | |
+| 221 | D3, tugas akhir diterima dan sudah dinilai | Urungkan unggah tugas akhir | Staf Akademik | Ditolak: kosongkan nilai tugas akhirnya dulu | | |
+| 222 | D3, tugas akhir diterima, belum ada nilainya | Simpan dosen penguji tugas akhir dan nilai tugas akhir 70 | Staf Akademik | Dosen pengujinya dan nilai tugas akhirnya tersimpan | | |
+| 223 | D3, tugas akhir diterima, belum ada dosen pengujinya | Simpan nilai tugas akhir 70 | Staf Akademik | Ditolak: pilih dosen penguji tugas akhir dulu | | |
+| 224 | D3, tugas akhir belum diunggah | Simpan nilai tugas akhir 70 | Staf Akademik | Ditolak: unggah tugas akhir dulu | | |
 
 ## Lulus (syarat lulus: laporan akhir, nilai magang, nilai tugas akhir dan nilai mata kuliah)
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 224 | D3, magang selesai, tugas akhir belum diunggah, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: tugas akhirnya belum diterima | | |
-| 225 | D3, tugas akhir diterima, belum ada nilainya | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai tugas akhirnya belum diisi | | |
+| 225 | D3, magang selesai, tugas akhir belum diunggah, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: tugas akhirnya belum diterima | | |
+| 226 | D3, tugas akhir diterima, belum ada nilainya | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai tugas akhirnya belum diisi | | |
 
 ## Siapa boleh melakukan apa
 

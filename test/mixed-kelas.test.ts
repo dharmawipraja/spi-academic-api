@@ -149,9 +149,24 @@ test('staying in the kelas, the D2 entry takes the class D1 and D2 share, and th
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   expect([await codesOf(d2.id), await codesOf(d1.profileId)]).toEqual([['MK101'], []])
   expect(await broken()).toEqual([])
-  // As before mixed kelas: once the new program has classes, Urungkan lanjut program is refused
+  // The classes the D2 entry joined by itself go with it (owner, 2026-12-01): Urungkan puts D1 back in them
+  expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
+  expect(await codesOf(d1.profileId)).toEqual(['MK101'])
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
+  expect(await broken()).toEqual([])
+})
+
+test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
+  const { kelas, term, d1, cookie } = await mixed()
+  const mk = await makeCourse('MK101')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
+  await gen(cookie, term.id, kelas.id, 1)
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  await db.update(enrollments).set({ scoreTugas: '80' }).where(eq(enrollments.studentProfileId, d2.id))
   const undo = await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })
-  expect([undo.status, (await undo.json()).error.code]).toEqual([409, 'CONTINUE_IN_USE'])
+  expect([undo.status, (await undo.json()).error]).toEqual([409, { code: 'CONTINUE_IN_USE', message: 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.' }])
+  expect(await codesOf(d2.id)).toEqual(['MK101'])
 })
 
 const studentOf = async (cookie: string, id: string) => (await call(app, 'GET', `/api/students/${id}`, { cookie })).json()

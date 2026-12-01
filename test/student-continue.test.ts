@@ -383,7 +383,8 @@ test('cancel refused once the new program is in use', async () => {
   const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
   const a = await d1()
   const withClass = await (await lanjut(a.profileId)).json()
-  await db.insert(enrollments).values({ studentProfileId: withClass.id, offeringId: o.id })
+  // Added by hand: staff chose it, so it isn't undone with the program
+  await db.insert(enrollments).values({ studentProfileId: withClass.id, offeringId: o.id, source: 'manual' })
   await refused(await cancel(withClass.id), 409, 'CONTINUE_IN_USE')
   const b = await d1({ nim: '25FBS1002' })
   const placed = await (await lanjut(b.profileId)).json()
