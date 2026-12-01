@@ -73,8 +73,9 @@ export async function nilaiOf(tx: DbOrTx, profileId: string): Promise<Nilai> {
 /**
  * Simpan nilai on the entry's counted magang (countedMagang), which must have ended Kembali: nilai magang, the dosen
  * penguji laporan magang and nilai ujian laporan magang (which needs the laporan and that penguji). Locked once the entry
- * is Lulus or Naik program, so a Lulus never stands on a nilai changed after it; Urungkan lulus opens it again. A dosen's
- * own nilai go through tugas-akhir.ts saveDosenNilai, into applyNilai with their id.
+ * is Lulus or Naik program, or a carried magang's own entry is Lulus, so a Lulus never stands on a nilai changed after
+ * it; Urungkan lulus opens it again. A dosen's own nilai go through tugas-akhir.ts saveDosenNilai, into applyNilai with
+ * their id.
  */
 export async function saveNilai(input: z.infer<typeof NilaiBody>, actor: Actor): Promise<Nilai> {
   try {
@@ -106,6 +107,13 @@ export async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, a
   if (status === 'lulus') throw nilaiError('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.')
   if (status === 'naik_program') throw nilaiError('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
   const m = await countedMagang(tx, id)
+  // A magang carried from the earlier entry (latest_magang) is that entry's too: once it is Lulus, it graduated on these nilai
+  if (m && m.studentProfileId !== id) {
+    const [owner] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, m.studentProfileId)).for('no key update')
+    if ((await currentPeriod(tx, m.studentProfileId)).status === 'lulus') {
+      throw nilaiError('NILAI_TERKUNCI', `Nilai magang ini milik program ${owner.level.toUpperCase()} yang sudah Lulus, jadi tidak diubah lagi.`)
+    }
+  }
   if (!m || m.endedAs !== 'kembali') {
     throw nilaiError('MAGANG_BELUM_KEMBALI', m && !m.endedAs
       ? 'Masih magang. Catat Kembali dari tempat magang dulu, lalu isi nilainya.'

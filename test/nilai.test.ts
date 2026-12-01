@@ -221,12 +221,14 @@ test('the nilai template downloads with its columns, and only Staf Akademik impo
 })
 
 // A D3 entry with no magang of its own counts the one of its D2 entry (latest_magang, SPI 2026-12-01)
-async function d2ToD3() {
-  const d2 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+// With `lulus` the D2 is graduated (Luluskan) before it goes on to D3
+async function d2ToD3(o: { supervisorId?: string; lulus?: boolean } = {}) {
+  const d2 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: o.supervisorId ?? (await makeDosen()).id })
   const body = new FormData()
   body.set('studentProfileId', d2.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
+  if (o.lulus) await graduateWithNilai(app, d2.profileId)
   const res = await call(app, 'POST', `/api/students/${d2.profileId}/continue`, { cookie: await cookieFor(app), json: await lanjutBody({ level: 'd3' }) })
   expect(res.status).toBe(201)
   return { d2: d2.profileId, d3: ((await res.json()) as { id: string }).id }
@@ -250,4 +252,18 @@ test('the D2 entry after Naik program is still locked', async () => {
   const { d2 } = await d2ToD3()
   const res = await save(d2, { magangScore: 80 })
   expect([res.status, (await res.json()).error]).toEqual([409, { code: 'NILAI_TERKUNCI', message: 'Sudah Naik program. Isi nilai di data programnya yang baru.' }])
+})
+
+test('a Lulus D2\'s nilai stay locked on its D3: staff, the D2-era pembimbing and the import are refused', async () => {
+  const pembimbing = await makeDosen({ name: 'Pak Budi' })
+  const { d2, d3 } = await d2ToD3({ supervisorId: pembimbing.id, lulus: true })
+  const [was] = await db.select().from(magang).where(eq(magang.studentProfileId, d2))
+  const locked = { code: 'NILAI_TERKUNCI', message: 'Nilai magang ini milik program D2 yang sudah Lulus, jadi tidak diubah lagi.' }
+  const staff = await save(d3, { magangScore: 60 })
+  expect([staff.status, (await staff.json()).error]).toEqual([409, locked])
+  const dosen = await call(app, 'PATCH', '/api/me/nilai', { cookie: await loginAs(app, pembimbing), json: { studentProfileId: d3, magangScore: 60 } })
+  expect([dosen.status, (await dosen.json()).error]).toEqual([409, locked])
+  const imported = await importNilai(await sheetFile([HEAD, ['24FBS1001', 'D3', '60', null, null]]))
+  expect([imported.status, (await imported.json()).error.details.errors]).toEqual([422, [{ row: 2, message: locked.message }]])
+  expect((await db.select().from(magang).where(eq(magang.studentProfileId, d2)))[0]).toEqual(was)
 })
