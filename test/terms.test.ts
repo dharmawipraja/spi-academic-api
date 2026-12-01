@@ -6,6 +6,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
@@ -98,6 +99,21 @@ test('Ubah tanggal is refused on a closed term and for dates in the wrong order'
   expect((await bad.json()).error.code).toBe('TERM_DATES')
   expect((await call(app, 'PATCH', '/api/terms/00000000-0000-4000-8000-000000000000', { cookie, json: dates })).status).toBe(404)
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.dates_changed'))).toHaveLength(0)
+})
+
+test('a running semester\'s start can\'t move past today: its meetings so far would lose their students', async () => {
+  const cookie = await cookieFor(app)
+  const today = witaDate(new Date())
+  const t = await makeTerm({ academicYear: Number(today.slice(0, 4)) - 1, kind: 'genap', isActive: true })
+  const [y, m, d] = today.split('-').map(Number)
+  const day = (n: number) => new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
+  await db.update(terms).set({ startsOn: day(-30), endsOn: day(150) }).where(eq(terms.id, t.id))
+  const late = await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(1), endsOn: day(150) } })
+  expect([late.status, (await late.json()).error?.code]).toEqual([400, 'TERM_STARTED'])
+  expect((await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(0), endsOn: day(150) } })).status).toBe(200)
+  // Not started yet, any start date goes
+  const next = await makeTerm({ academicYear: Number(today.slice(0, 4)) + 3 })
+  expect((await call(app, 'PATCH', `/api/terms/${next.id}`, { cookie, json: { startsOn: day(400), endsOn: day(500) } })).status).toBe(200)
 })
 
 test('a semester lasts at most a year, so a mistyped year can\'t make thousands of meetings', async () => {

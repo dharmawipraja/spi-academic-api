@@ -1,10 +1,10 @@
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { curriculumPackages } from '../src/modules/curriculum/schema.ts'
-import { call, cookieFor, jurusanId, makeCourse, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCourse, ownerDb, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -105,6 +105,33 @@ test('a package saved with no courses is gone, so it no longer holds its jurusan
   expect((await emptied.json()).courses).toEqual([])
   expect(await db.select().from(curriculumPackages)).toEqual([])
   expect((await call(app, 'DELETE', `/api/jurusan/${hk}`, { cookie })).status).toBe(204)
+})
+
+// Another save emptying the package (and so deleting its row) while this one waits on the row: this one's courses still land
+test('a save or import that waits on a package another save is emptying puts its courses in a new package, never a 500', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const a = await makeCourse('MK01')
+  const file = await sheetFile([['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01']])
+  const send = [
+    () => call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [a.id] } }),
+    () => upload(app, '/api/curriculum-packages/import', { cookie, file }),
+  ]
+  for (const request of send) {
+    await db.insert(curriculumPackages).values({ jurusanId: fbs, level: 'd1', semester: 1 })
+    let pending: Promise<Response> | undefined
+    await ownerDb.transaction(async (tx) => {
+      await tx.execute(sql`select id from curriculum_packages for update`)
+      pending = request()
+      await new Promise((done) => setTimeout(done, 300))
+      await tx.execute(sql`delete from curriculum_packages`)
+    })
+    const res = await pending!
+    expect(res.status, await res.clone().text()).toBe(200)
+    const { items } = await (await call(app, 'GET', '/api/curriculum-packages', { cookie })).json()
+    expect(items.map((p: { courses: { code: string }[] }) => p.courses.map((c) => c.code))).toEqual([['MK01']])
+    await db.delete(curriculumPackages)
+  }
 })
 
 test('a magang or tugas akhir semester takes no mata kuliah, on the board or in the import', async () => {  // SPI, 2026-12-01

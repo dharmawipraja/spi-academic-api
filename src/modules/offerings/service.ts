@@ -101,6 +101,15 @@ async function kelasPrograms(tx: Pick<typeof db, 'selectDistinct'>, ids: string[
 // The last semester any of the programs has; a kelas with none studying shows the longest program's
 const lastSemester = (programs: Level[]) => programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LEVEL_SEMESTERS.d3
 
+// Students back on campus skip the semesters no program of the kelas has kuliah in (a D3's magang 3-4), up to the next one
+// that has; a kelas all away keeps the plain next semester, which Buat kelas kuliah skips as a magang semester
+const nextKuliah = (semester: number, programs: Level[], inHouse: number) => {
+  const hasKuliah = (s: number) => programs.some((l) => semesterKind(l, s) === 'kuliah')
+  let s = semester
+  while (inHouse > 0 && !hasKuliah(s) && s < lastSemester(programs)) s++
+  return hasKuliah(s) ? s : semester
+}
+
 export async function planClasses(termId: string): Promise<ClassPlan> {
   const [term] = await db.select().from(terms).where(eq(terms.id, termId))
   if (!term) throw termNotFound()
@@ -155,8 +164,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     term: termView(term),
     items: rows.map((r) => {
       const stored = here.get(r.id)
-      const proposedSemester = stored ?? (before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester)
       const own = programs.get(r.id) ?? []
+      const proposedSemester = stored ?? nextKuliah(before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester, own, students.get(r.id) ?? 0)
       const pkg = [...new Set(own.flatMap((l) => pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester)) ?? []))]
       return {
         cohort: { id: r.id, name: r.label },

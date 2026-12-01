@@ -1,16 +1,17 @@
-import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull, min } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
+import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
 import { deletable, syncActiveTerm } from '../students/classes.ts'
 import { termStarted, terms } from './schema.ts'
-import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
 
 // Which semesters are over is read from the active one, so what depends on it waits while none is active
@@ -99,10 +100,20 @@ export async function createTerm(input: { academicYear: number; kind: 'ganjil' |
 
 export async function updateTermDates(id: string, input: { startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
   return db.transaction(async (tx) => {
+    // As Tutup: class rows first, so an enrolment (class row, then the term row by its foreign key) can't deadlock with this
+    await classRowsExclusive(tx)
     const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
     if (!row) throw notFound()
     await assertTermOpen(tx, id)
     assertTermDates(input)
+    // Class rows made by Buat kelas kuliah are on every list from startsOn: a later start would drop them off meetings already held
+    if (termStarted(row) && row.startsOn && input.startsOn > row.startsOn) {
+      const today = witaDate(new Date())
+      if (row.startsOn <= today && input.startsOn > today) throw new AppError(400, 'TERM_STARTED', 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa diundur melewati hari ini.')
+      const [first] = await tx.select({ date: min(classMeetings.date) }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+        .innerJoin(meetingAttendance, eq(meetingAttendance.meetingId, classMeetings.id)).where(eq(classOfferings.termId, id))
+      if (first?.date && input.startsOn > first.date) throw new AppError(400, 'TERM_STARTED', `Sudah ada absensi pertemuan ${formatTanggal(first.date)}, jadi tanggal mulai semester paling lambat hari itu.`)
+    }
     const [updated] = await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.dates_changed', entityType: 'term', entityId: id, before: { startsOn: row.startsOn, endsOn: row.endsOn }, after: input, ip: actor.ip }, tx)
     // Every live mata kuliah's meetings follow the new dates; locked in id order, as the class writes lock one row each

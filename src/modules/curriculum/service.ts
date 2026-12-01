@@ -78,6 +78,8 @@ const codesOf = async (tx: DbOrTx, packageId: string) =>
     .where(eq(curriculumPackageCourses.packageId, packageId))
     .orderBy(asc(courses.code))).map((r) => r.code)
 
+const PACKAGE_KEY = [curriculumPackages.jurusanId, curriculumPackages.level, curriculumPackages.semester]
+
 export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[] }, actor: Actor): Promise<CurriculumPackage> {
   if (input.semester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
   const refused = input.courseIds.length ? noKuliah(input.level, input.semester) : null
@@ -90,16 +92,11 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     if (found.length !== input.courseIds.length) throw new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 
     const key = { jurusanId: input.jurusanId, level: input.level, semester: input.semester }
-    await tx.insert(curriculumPackages).values(key).onConflictDoNothing()
-    const [pkg] = await tx
-      .select({ id: curriculumPackages.id })
-      .from(curriculumPackages)
-      .where(and(eq(curriculumPackages.jurusanId, key.jurusanId), eq(curriculumPackages.level, key.level), eq(curriculumPackages.semester, key.semester)))
-      .for('update')
+    // An upsert locks the row, and makes it again if a save emptying it deleted it while this one waited
+    const [pkg] = await tx.insert(curriculumPackages).values(key).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning({ id: curriculumPackages.id })
     const before = await codesOf(tx, pkg.id)
     await tx.delete(curriculumPackageCourses).where(eq(curriculumPackageCourses.packageId, pkg.id))
     if (input.courseIds.length) await tx.insert(curriculumPackageCourses).values(input.courseIds.map((courseId) => ({ packageId: pkg.id, courseId })))
-    await tx.update(curriculumPackages).set({ updatedAt: new Date() }).where(eq(curriculumPackages.id, pkg.id))
     const after = await codesOf(tx, pkg.id)
     await recordAudit({ actorId: actor.id, action: 'curriculum_package.updated', entityType: 'curriculum_package', entityId: pkg.id, before: { courses: before }, after: { courses: after }, ip: actor.ip }, tx)
 
@@ -183,8 +180,9 @@ export async function importPackages(rows: SheetRow[], actor: Actor, dryRun = fa
   await db.transaction(async (tx) => {
     const packageKey = (t: { jurusanId: string; level: string; semester: number }) => `${t.jurusanId}|${t.level}|${t.semester}`
     const distinct = [...new Map(targets.map((t) => [packageKey(t), { jurusanId: t.jurusanId, level: t.level, semester: t.semester }])).values()]
-    await tx.insert(curriculumPackages).values(distinct).onConflictDoNothing()
-    const packages = await tx.select().from(curriculumPackages).where(inArray(curriculumPackages.jurusanId, distinct.map((d) => d.jurusanId)))
+    // Locked and returned in one order, as savePackage does; a row an emptying save deleted meanwhile is made again
+    distinct.sort((a, b) => packageKey(a).localeCompare(packageKey(b)))
+    const packages = await tx.insert(curriculumPackages).values(distinct).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning()
     const idByKey = new Map(packages.map((p) => [packageKey(p), p.id]))
     await tx.insert(curriculumPackageCourses).values(targets.map((t) => ({ packageId: idByKey.get(packageKey(t))!, courseId: t.courseId })))
     await recordAudit({ actorId: actor.id, action: 'curriculum_package.imported', entityType: 'curriculum_package', after: { count: targets.length }, ip: actor.ip }, tx)

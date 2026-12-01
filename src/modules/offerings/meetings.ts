@@ -309,6 +309,15 @@ async function lockMeeting(tx: DbOrTx, id: string) {
   return { m, termId: o.termId, before }
 }
 
+// Ubah, Batal dibatalkan and Kembalikan ke jadwal all put a meeting on at a time: never on top of another live one of its class
+async function assertNoOverlap(tx: DbOrTx, offeringId: string, id: string, at: { date: string; startsAt: string; endsAt: string }) {
+  const overlap = await tx.select({ id: classMeetings.id }).from(classMeetings).where(and(
+    eq(classMeetings.offeringId, offeringId), eq(classMeetings.date, at.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
+    lt(classMeetings.startsAt, at.endsAt), gt(classMeetings.endsAt, at.startsAt),
+  ))
+  if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain kelas kuliah ini pada tanggal itu')
+}
+
 const viewOf = async (tx: DbOrTx, m: { id: string; offeringId: string }) => ((await meetingViews(tx, [m.offeringId])).get(m.offeringId) ?? []).find((x) => x.id === m.id)!
 
 async function setLecturersOf(tx: DbOrTx, meetingId: string, userIds: string[]) {
@@ -329,11 +338,7 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
     // Only dosen newly put on it: a past meeting keeps the one who taught it, even if switched off since
     await assertActiveLecturers(tx, input.lecturerIds.filter((u) => !before.lecturerIds.includes(u)))
     if (input.date > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
-    const overlap = await tx.select({ id: classMeetings.id }).from(classMeetings).where(and(
-      eq(classMeetings.offeringId, m.offeringId), eq(classMeetings.date, input.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
-      lt(classMeetings.startsAt, input.endsAt), gt(classMeetings.endsAt, input.startsAt),
-    ))
-    if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain kelas kuliah ini pada tanggal itu')
+    await assertNoOverlap(tx, m.offeringId, id, input)
     // A cancelled meeting moved to another date is its make-up: on again, remembering why the first date was cancelled
     const makeUp = m.cancelledReason !== null && input.date !== m.date
     await tx.update(classMeetings).set({
@@ -363,6 +368,7 @@ export async function cancelMeeting(id: string, reason: string, actor: Actor): P
 export async function restoreMeeting(id: string, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
     const { m, before } = await lockMeeting(tx, id)
+    await assertNoOverlap(tx, m.offeringId, id, m)
     await tx.update(classMeetings).set({ cancelledReason: null, updatedAt: new Date() }).where(eq(classMeetings.id, id))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.restored', entityType: 'class_meeting', entityId: id, before, after: { cancelledReason: null }, ip: actor.ip }, tx)
     return viewOf(tx, m)
@@ -381,6 +387,7 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
     const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
     if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau hapus pertemuan ini.')
     if (e.originalDate > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
+    await assertNoOverlap(tx, m.offeringId, id, { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt })
     await tx.update(classMeetings).set({ originalStartsAt: e.originalStartsAt, date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId, edited: false, cancelledReason: null, needsCheck: false, keptExtra: false, makeUpReason: null, updatedAt: new Date() }).where(eq(classMeetings.id, id))
     await setLecturersOf(tx, id, (await tx.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, m.offeringId))).map((l) => l.userId))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.reset', entityType: 'class_meeting', entityId: id, before, after: { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId }, ip: actor.ip }, tx)

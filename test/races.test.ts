@@ -282,6 +282,24 @@ test('a class change waits while Tutup semester holds the class rows, then reads
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
 
+// Ubah tanggal semester locks the term row and then every class row; an enrolment share-locks a class row and then the
+// term row (its foreign key). It takes the class-rows lock exclusive first, as Tutup does, so it waits for a class change
+// instead of deadlocking with one
+test('Ubah tanggal semester waits while a class change holds the class rows', async () => {
+  const term = await makeTerm({ academicYear: 2042, kind: 'ganjil', isActive: true })
+  const staff = await cookieFor(app)
+  let pending: Promise<Response> | undefined
+  let settled = false
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock_shared(7101947)`)
+    pending = call(app, 'PATCH', `/api/terms/${term.id}`, { cookie: staff, json: { startsOn: '2042-08-01', endsOn: '2043-01-30' } }).finally(() => { settled = true })
+    await new Promise((done) => setTimeout(done, 300))
+    expect(settled).toBe(false)
+  })
+  expect((await pending!).status).toBe(200)
+  await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+})
+
 test(`Tutup semester and a dosen's Simpan nilai at once: the save lands first or is refused NILAI_DITUTUP (x${N})`, async () => {
   const staff = await cookieFor(app)
   for (let i = 0; i < N; i++) {

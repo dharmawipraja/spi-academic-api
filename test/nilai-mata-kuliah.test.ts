@@ -134,7 +134,7 @@ test('staff saves and reads a sheet with the final', async () => {
   const body = await (await readSheet(staf, o.id)).json()
   expect(body).toEqual({
     offeringId: o.id, weights: { kehadiran: 20, tugas: 10, sikap: 10, praktik: 35, ujian: 25 }, editable: true, readOnlyReason: null,
-    rows: [{ enrollmentId: e, studentProfileId: s.profileId, nim: '26FBS2001', name: 'Ayu', left: false, continuedAs: null, scores: FULL, final: 71.75 }],
+    rows: [{ enrollmentId: e, studentProfileId: s.profileId, nim: '26FBS2001', name: 'Ayu', left: false, continuedAs: null, locked: false, scores: FULL, final: 71.75 }],
   })
   expect(await res.json()).toEqual(body)
 })
@@ -277,6 +277,12 @@ test('D1 graduate continuing to D2 still gets D2 nilai', async () => {
   const { o, staf, e1, e2 } = await chain('lulus', 'in_house')
   expect((await save(staf, o.id, [{ enrollmentId: e2, scores: { ujian: 80 } }])).status).toBe(200)
   expect(await refusal(await save(staf, o.id, [{ enrollmentId: e1, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_TERKUNCI', MSG_LULUS])
+})
+
+test('the sheet marks the rows a Lulus locks, so the page can leave them out of a save', async () => {
+  const { o, staf, e1, e2 } = await chain('lulus', 'in_house')
+  const rows = (await (await readSheet(staf, o.id)).json()).rows as { enrollmentId: string; locked: boolean }[]
+  expect(Object.fromEntries(rows.map((r) => [r.enrollmentId, r.locked]))).toEqual({ [e1]: true, [e2]: false })
 })
 
 test('unchanged value of a Lulus student is a no-op', async () => {

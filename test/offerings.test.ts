@@ -10,7 +10,7 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, jurusanId, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, jurusanId, makeStudent, makeTerm, setStatus } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohorts: { cohortId: string; semester: number }[]) =>
@@ -109,6 +109,22 @@ test('a term spent on magang is not a semester: the next classes follow the last
   await db.update(cohortMemberships).set({ endedAt: new Date() }).where(eq(cohortMemberships.studentProfileId, away.profileId))
   await makeStudent({ cohortId: cohort.id, nim: '26FBS2010' })
   expect(await plan(later.id)).toMatchObject({ activeStudents: 1, currentSemester: 1, proposedSemester: 2, packageCourses: 1 })
+})
+
+test('a D3 kelas back on campus after its magang semesters is proposed semester 5, not a magang semester', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd3', intakeYear: 2026, label: 'A' })
+  await makePackage({ level: 'd3', semester: 2, courseIds: [(await makeCourse('MK201')).id] })
+  await makePackage({ level: 'd3', semester: 5, courseIds: [(await makeCourse('MK501')).id] })
+  const genap = await makeTerm({ academicYear: 2027, kind: 'genap', isActive: true })
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
+  expect((await (await gen(cookie, genap.id, [{ cohortId: kelas.id, semester: 2 }])).json()).items[0].offeringsCreated).toBe(1)
+  const back = await makeTerm({ academicYear: 2029, kind: 'ganjil' })
+  const plan = async () => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${back.id}`, { cookie })).json()).items[0]
+  expect(await plan()).toMatchObject({ activeStudents: 1, currentSemester: 2, proposedSemester: 5, packageCourses: 1, emptyPrograms: [] })
+  // Everyone still away: the next semester as before, which Buat kelas kuliah skips as a magang semester
+  await setStatus(s.profileId, 'training')
+  expect(await plan()).toMatchObject({ activeStudents: 0, trainingStudents: 1, proposedSemester: 3 })
 })
 
 test('a cohort without a package, or past its last semester, is skipped and keeps its semester', async () => {

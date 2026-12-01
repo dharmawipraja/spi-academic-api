@@ -351,13 +351,13 @@ const cancelMeetingRoute = createRoute({
   request: { params: IdParam, body: { content: json(z.object({ reason: z.string().trim().min(1).max(200) })), required: true } },
   responses: { ...done('Pertemuan dibatalkan'), ...meetingErrors },
 })
-const restoreMeetingRoute = createRoute({ ...meeting, method: 'post', path: '/{id}/restore', request: { params: IdParam }, responses: { ...done('Pertemuan tidak jadi dibatalkan'), ...meetingErrors } })
+const restoreMeetingRoute = createRoute({ ...meeting, method: 'post', path: '/{id}/restore', request: { params: IdParam }, responses: { ...done('Pertemuan tidak jadi dibatalkan'), ...meetingErrors, 400: errors('Bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP)') } })
 const resetMeetingRoute = createRoute({
   ...meeting,
   method: 'post',
   path: '/{id}/reset',
   request: { params: IdParam },
-  responses: { ...done('Pertemuan kembali mengikuti jadwal mingguan'), ...meetingErrors, 409: errors('Harinya sudah tidak ada di jadwal mingguan (MEETING_NO_ROW), semester sudah lewat atau mata kuliah dibatalkan') },
+  responses: { ...done('Pertemuan kembali mengikuti jadwal mingguan'), ...meetingErrors, 400: errors('Bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP)'), 409: errors('Harinya sudah tidak ada di jadwal mingguan (MEETING_NO_ROW), semester sudah lewat atau mata kuliah dibatalkan') },
 })
 const deleteMeetingRoute = createRoute({
   ...meeting,

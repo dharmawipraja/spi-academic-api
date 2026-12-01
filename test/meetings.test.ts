@@ -4,9 +4,9 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { expectedMeetings, syncMeetings } from '../src/modules/offerings/meetings.ts'
-import { classMeetings, classOfferings, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
+import { classMeetings, classOfferings, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
-import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 
@@ -143,6 +143,16 @@ test('shortening the semester removes later unedited meetings and flags later ed
   expect(rows.filter((m) => m.date > '2027-12-31').map((m) => [m.date, m.needsCheck])).toEqual([['2028-01-10', true]])
 })
 
+test('the semester start can\'t move past a meeting that has absensi: its students would drop off that list', async () => {
+  const { id, term, cookie } = await scheduled()
+  const s = await makeStudent({ nim: '27FBS2001', jurusan: 'FBS', level: 'd2' })
+  const held = (await meetings(id)).find((m) => m.date === '2027-08-16')!
+  await db.insert(meetingAttendance).values({ meetingId: held.id, studentProfileId: s.profileId, status: 'hadir' })
+  const late = await call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: '2027-08-17', endsOn: '2028-01-31' } })
+  expect([late.status, (await late.json()).error]).toEqual([400, { code: 'TERM_STARTED', message: 'Sudah ada absensi pertemuan 16 Agu 2027, jadi tanggal mulai semester paling lambat hari itu.' }])
+  expect((await call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: '2027-08-16', endsOn: '2028-01-31' } })).status).toBe(200)
+})
+
 test('a cancelled mata kuliah keeps its meetings; Pulihkan brings them back and syncs the future ones', async () => {
   const { id, cookie } = await scheduled()
   expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
@@ -272,6 +282,21 @@ test('Kembalikan ke jadwal takes the weekly jadwal again, unless its weekday is 
   // The weekday leaves the weekly jadwal: the edited meeting is flagged, and can't go back to a jadwal that isn't there
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })).status).toBe(200)
   expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([409, 'MEETING_NO_ROW'])
+})
+
+test('Batal dibatalkan and Kembalikan ke jadwal refuse to put a meeting on top of another of the same class', async () => {
+  const { m, patch, cookie, id, sari } = await firstMeeting()
+  const next = (await meetings(id)).find((x) => x.date === '2027-08-16')!
+  const moveNext = (json: object) => call(app, 'PATCH', `/api/class-meetings/${next.id}`, { cookie, json: { date: '2027-08-16', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [sari.id], ...json } })
+  // Batalkan frees the slot; the next week's meeting moves into it; Batal dibatalkan would make two at once
+  await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
+  expect((await moveNext({ date: '2027-08-09', startsAt: '09:00', endsAt: '11:00' })).status).toBe(200)
+  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/restore`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
+  // Moved away and back on again, it can't go back to its jadwal slot while the other sits there
+  expect((await patch({ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' })).status).toBe(200)
+  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
+  expect((await moveNext({})).status).toBe(200)
+  expect((await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie })).status).toBe(200)
 })
 
 test('Hapus pertemuan works only on a meeting marked perlu dicek', async () => {

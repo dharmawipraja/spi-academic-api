@@ -40,6 +40,8 @@ export const NilaiSheetRow = z.object({
   left: z.boolean(),
   // A left row a later program of the student now counts for, still sitting in the class: that program's level ("lanjut ke D2")
   continuedAs: z.enum(LEVELS).nullable(),
+  // The entry or a later one in its chain is Lulus: a save that changes this row is refused NILAI_TERKUNCI
+  locked: z.boolean(),
   scores: shape(z.number().nullable()),
   // Null while a weighted component is empty ("belum lengkap")
   final: z.number().nullable(),
@@ -105,6 +107,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     .innerJoin(users, eq(users.id, students.userId))
     .where(and(eq(enrollments.offeringId, offeringId), heldRow))
     .orderBy(asc(users.name), asc(students.nim))
+  const locked = await lockedByLulus(tx, [...new Set(rows.map((r) => r.studentProfileId))])
   const reason = nilaiWriteRefusal({ termActive: o.termActive, termClosed: o.closedAt !== null, termStarted: termStarted({ startedAt: o.startedAt, isActive: o.termActive, closedAt: o.closedAt }), cancelled: o.cancelledAt !== null }, isStaff(viewer))
   return {
     offeringId,
@@ -112,7 +115,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     editable: reason === null,
     readOnlyReason: reason,
     rows: rows.map((r) => ({
-      enrollmentId: r.enrollmentId, studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, left: r.leftReason === 'status', continuedAs: r.continuedAs,
+      enrollmentId: r.enrollmentId, studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, left: r.leftReason === 'status', continuedAs: r.continuedAs, locked: locked.has(r.studentProfileId),
       scores: perComponent((c) => num(r.scores[c])), final: num(r.final),
     })),
   }
@@ -144,7 +147,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
     .from(classOfferings).where(eq(classOfferings.id, offeringId)).for('update')
   if (!o) throw offeringNotFound()
   await assertTeaches(tx, offeringId, viewer)
-  // Read, not locked: updateTermDates locks the term before class rows, so locking it here could deadlock
+  // Read, not locked: classRowsShared already keeps Tutup and Ubah tanggal semester out
   const [t] = await tx.select({ isActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt }).from(terms).where(eq(terms.id, o.termId))
   const refused = nilaiWriteRefusal({ termActive: t.isActive, termClosed: t.closedAt !== null, termStarted: termStarted(t), cancelled: o.cancelledAt !== null }, isStaff(viewer))
   if (refused) throw new AppError(409, 'NILAI_DITUTUP', refused)

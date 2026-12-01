@@ -1108,6 +1108,9 @@
               null
             ]
           },
+          "locked": {
+            "type": "boolean"
+          },
           "scores": {
             "type": "object",
             "properties": {
@@ -1164,6 +1167,7 @@
           "name",
           "left",
           "continuedAs",
+          "locked",
           "scores",
           "final"
         ]
@@ -14013,6 +14017,16 @@
               }
             }
           },
+          "400": {
+            "description": "Bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Belum masuk",
             "content": {
@@ -14094,6 +14108,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Meeting"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -19724,7 +19748,7 @@
             }
           },
           "400": {
-            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES)",
+            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES), atau tanggal mulai semester yang sudah berjalan diundur melewati hari ini atau pertemuan yang sudah ada absensinya (TERM_STARTED)",
             "content": {
               "application/json": {
                 "schema": {
