@@ -7,12 +7,13 @@ import { AppError } from '../../lib/errors.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
+import { LEVELS } from '../../types.ts'
 import type { Actor, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { Score, ScoreCell } from '../magang/nilai.ts'
-import { heldRow } from '../students/classes.ts'
+import { continuedAsSql, heldRow } from '../students/classes.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
@@ -37,6 +38,8 @@ export const NilaiSheetRow = z.object({
   name: z.string(),
   // Left In house mid-term: still on the sheet, marked, and can be graded (D11)
   left: z.boolean(),
+  // A left row a later program of the student now counts for, still sitting in the class: that program's level ("lanjut ke D2")
+  continuedAs: z.enum(LEVELS).nullable(),
   scores: shape(z.number().nullable()),
   // Null while a weighted component is empty ("belum lengkap")
   final: z.number().nullable(),
@@ -94,7 +97,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
   if (!o) throw offeringNotFound()
   const rows = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: enrollments.studentProfileId, nim: students.nim, name: users.name, leftReason: enrollments.leftReason, scores: perComponent(score), final: finalScoreSql })
+    .select({ enrollmentId: enrollments.id, studentProfileId: enrollments.studentProfileId, nim: students.nim, name: users.name, leftReason: enrollments.leftReason, continuedAs: continuedAsSql, scores: perComponent(score), final: finalScoreSql })
     .from(enrollments)
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
@@ -109,7 +112,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     editable: reason === null,
     readOnlyReason: reason,
     rows: rows.map((r) => ({
-      enrollmentId: r.enrollmentId, studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, left: r.leftReason === 'status',
+      enrollmentId: r.enrollmentId, studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, left: r.leftReason === 'status', continuedAs: r.continuedAs,
       scores: perComponent((c) => num(r.scores[c])), final: num(r.final),
     })),
   }

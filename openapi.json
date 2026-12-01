@@ -744,6 +744,18 @@
                     },
                     "left": {
                       "type": "boolean"
+                    },
+                    "continuedAs": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "d1",
+                        "d2",
+                        "d3",
+                        null
+                      ]
                     }
                   },
                   "required": [
@@ -753,7 +765,8 @@
                     "name",
                     "cohortName",
                     "status",
-                    "left"
+                    "left",
+                    "continuedAs"
                   ]
                 }
               }
@@ -1083,6 +1096,18 @@
           "left": {
             "type": "boolean"
           },
+          "continuedAs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "d1",
+              "d2",
+              "d3",
+              null
+            ]
+          },
           "scores": {
             "type": "object",
             "properties": {
@@ -1138,6 +1163,7 @@
           "nim",
           "name",
           "left",
+          "continuedAs",
           "scores",
           "final"
         ]

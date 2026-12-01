@@ -25,7 +25,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
-import { earlierEntries, heldRow, inOwnKurikulum } from '../students/classes.ts'
+import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -371,6 +371,8 @@ export const ClassOfferingDetail = ClassOffering.extend({
     status: z.enum(studentStatusEnum.enumValues),
     // Left In house during this term (magang, Cuti, Keluar): kept on the list, marked, with `status` saying why
     left: z.boolean(),
+    // A left row a later program of the student now counts for, still sitting in the class: that program's level ("lanjut ke D2")
+    continuedAs: z.enum(LEVELS).nullable(),
   })),
 }).openapi('ClassOfferingDetail')
 export type ClassOfferingDetail = z.infer<typeof ClassOfferingDetail>
@@ -459,7 +461,7 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   const offering = await loadOffering(tx, id)
   if (!offering) return undefined
   const enrolled = await tx
-    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, label: cohorts.label })
+    .select({ enrollmentId: enrollments.id, studentProfileId: studentProfiles.id, nim: students.nim, name: users.name, status: currentPeriods.status, left: enrollments.leftReason, continuedAs: continuedAsSql, label: cohorts.label })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
@@ -472,7 +474,7 @@ async function loadDetail(tx: Db, id: string): Promise<ClassOfferingDetail | und
   return {
     ...offering,
     students: enrolled.map((s) => ({
-      enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status, left: s.left === 'status',
+      enrollmentId: s.enrollmentId, studentProfileId: s.studentProfileId, nim: s.nim, name: s.name, status: s.status, left: s.left === 'status', continuedAs: s.continuedAs,
       cohortName: s.label,
     })),
   }

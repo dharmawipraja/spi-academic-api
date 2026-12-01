@@ -10,6 +10,7 @@ import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
+import type { Level } from '../../types.ts'
 
 // How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
 // so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
@@ -34,6 +35,23 @@ export const earlierEntries = (profileId: SQLWrapper | string) => sql`(with recu
   select p.previous_profile_id from ${studentProfiles} p where p.id = ${profileId} and p.previous_profile_id is not null
   union all select p.previous_profile_id from ${studentProfiles} p join chain on p.id = chain.id where p.previous_profile_id is not null)
   select id from chain)`
+
+/**
+ * For a row of `enrollments` in the outer query: the level of the later program it now counts for, else null. That is a
+ * row marked `status` whose student has a later program, In house and in the class's kelas, holding no row of its own for
+ * the course that term: the student still sits in the class on this row, so absensi lists them on it (2026-12-02).
+ */
+// Column names written out with the table: a one-table select renders drizzle's columns bare, which the inner tables make ambiguous
+export const continuedAsSql = sql<Level | null>`(select n.level from ${studentProfiles} n
+  join ${currentPeriods} ncp on ncp.student_profile_id = n.id and ncp.status = 'in_house'
+  join ${cohortMemberships} nm on nm.student_profile_id = n.id and nm.ended_at is null
+  where ${enrollments}.left_reason = 'status'
+  and n.student_id = (select ep.student_id from ${studentProfiles} ep where ep.id = ${enrollments}.student_profile_id)
+  and nm.cohort_id = (select eo.cohort_id from ${classOfferings} eo where eo.id = ${enrollments}.offering_id)
+  and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
+  and not exists (select 1 from ${enrollments} nx where nx.student_profile_id = n.id and nx.term_id = ${enrollments}.term_id
+    and nx.course_id = ${enrollments}.course_id and (nx.left_reason is null or nx.left_reason = 'status'))
+  limit 1)`
 
 /**
  * The class (`class_offerings` in the outer query) is in the kurikulum of the student's own program for the class's semester.

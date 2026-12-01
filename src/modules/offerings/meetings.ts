@@ -14,6 +14,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
+import { continuedAsSql } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
 
 // Pertemuan (spec 2026-11-21-pertemuan-design.md): every weekly jadwal row becomes one meeting per week of the semester.
@@ -30,10 +31,11 @@ const hasAttendance = async (tx: DbOrTx, meetingId: string) =>
 /**
  * Whether a mata kuliah's student is on a meeting's list (absensi): a row made by Buat kelas kuliah counts from the
  * semester's start (those students were in from the start, even when the rows were made later); a row added later from
- * its WITA day; leaving from left_at's day. A student already given a status is listed whatever this says.
+ * its WITA day; leaving from left_at's day, unless the row now counts for a later program still in the class (continuedAs,
+ * students/classes.ts continuedAsSql). A student already given a status is listed whatever this says.
  */
-export const listedOn = (r: { source: string; createdAt: Date; leftAt: Date | null }, date: string, termStartsOn: string | null) =>
-  (r.source === 'generated' && termStartsOn ? termStartsOn : witaDate(r.createdAt)) <= date && (!r.leftAt || witaDate(r.leftAt) > date)
+export const listedOn = (r: { source: string; createdAt: Date; leftAt: Date | null; continuedAs?: string | null }, date: string, termStartsOn: string | null) =>
+  (r.source === 'generated' && termStartsOn ? termStartsOn : witaDate(r.createdAt)) <= date && (!r.leftAt || !!r.continuedAs || witaDate(r.leftAt) > date)
 
 /** Every id is an active dosen; share-locked so switching one off waits for this write (and then sees it). */
 export async function assertActiveLecturers(tx: DbOrTx, userIds: string[]): Promise<void> {
@@ -208,7 +210,7 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
     tx.select().from(offeringLecturers).where(inArray(offeringLecturers.offeringId, offeringIds)),
     tx.select({ m: classMeetings, room: rooms.name }).from(classMeetings).leftJoin(rooms, eq(rooms.id, classMeetings.roomId))
       .where(inArray(classMeetings.offeringId, offeringIds)).orderBy(asc(classMeetings.date), asc(classMeetings.startsAt), asc(classMeetings.id)),
-    tx.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt })
+    tx.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedAs: continuedAsSql })
       .from(enrollments).where(inArray(enrollments.offeringId, offeringIds)),
   ])
   const marks = rows.length ? await tx.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId }).from(meetingAttendance).where(inArray(meetingAttendance.meetingId, rows.map((r) => r.m.id))) : []

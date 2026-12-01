@@ -1,6 +1,6 @@
 // A kelas mixes programs (SPI, 2026-11-27): it belongs to a jurusan and an intake, not a program. Its classes come from the
 // kurikulum of every program studying in it, and each student sits only in the classes of their own program's kurikulum.
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -8,7 +8,6 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
-import { listedOn } from '../src/modules/offerings/meetings.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
@@ -163,9 +162,7 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   const [twice] = await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: row.offeringId, source: 'kelas' }).returning()
   expect(await broken()).toEqual(['a course held in one term by a program and by an earlier program of the same student'])
   await db.delete(enrollments).where(eq(enrollments.id, twice.id))
-  // Absensi lists the row only up to the day it was marked, so from Lanjut program on the student is off this class's absensi
   const [marked] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
-  expect(listedOn(marked, witaDate(new Date(Date.now() + 86_400_000)), null)).toBe(false)
   // Its nilai is D2's: missing at first, passed once given
   expect(await courseGaps(db, d2.id)).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: null }])
   await db.update(enrollments).set({ scoreKehadiran: '80', scoreTugas: '80', scoreSikap: '80', scorePraktik: '80', scoreUjian: '80' }).where(eq(enrollments.id, row.id))
@@ -176,6 +173,36 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   const history = await (await call(app, 'GET', `/api/students/${d1.profileId}/history`, { cookie })).json()
   expect(history.kelas.map((k: { cohort: { id: string }; endedAt: string | null }) => [k.cohort.id, k.endedAt])).toEqual([[kelas.id, null]])
   expect(await broken()).toEqual([])
+})
+
+test('after a mid-semester Lanjut program the student keeps their seat in the shared class: listed once on its absensi, markable, counted, and named as continued', async () => {
+  const { kelas, term, d1, cookie } = await mixed()
+  const mk = await makeCourse('MK101')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
+  await gen(cookie, term.id, kelas.id, 1)
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
+  const today = witaDate(new Date())
+  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${row.offeringId}, ${today}, '08:00', ${today}, '08:00', '10:00') returning id`))] as { id: string }[]
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  // Absensi keys on the row's own entry (D1), where its nilai sits too
+  const read = await call(app, 'GET', `/api/class-meetings/${m.id}/attendance`, { cookie })
+  expect(read.status, await read.clone().text()).toBe(200)
+  const listed = (await read.json()).students
+  expect(listed.map((r: { studentProfileId: string }) => r.studentProfileId)).toEqual([d1.profileId])
+  const saved = await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie, json: { statuses: [{ studentProfileId: d1.profileId, status: 'hadir' }] } })
+  expect(saved.status).toBe(200)
+  const rekap = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}/attendance-summary`, { cookie })).json()
+  expect(rekap.items.map((r: { studentProfileId: string; hadir: number }) => [r.studentProfileId, r.hadir])).toEqual([[d1.profileId, 1]])
+  const meetings = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}/meetings`, { cookie })).json()
+  expect(meetings.items.find((x: { id: string }) => x.id === m.id).attendance).toEqual({ filled: 1, listed: 1 })
+  // The sheet and the class list name the program the row now counts for
+  const sheet = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}/nilai`, { cookie })).json()
+  expect(sheet.rows.map((r: { studentProfileId: string; left: boolean; continuedAs: string | null }) => [r.studentProfileId, r.left, r.continuedAs])).toEqual([[d1.profileId, true, 'd2']])
+  const detail = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}`, { cookie })).json()
+  expect(detail.students.map((r: { studentProfileId: string; continuedAs: string | null }) => [r.studentProfileId, r.continuedAs])).toEqual([[d1.profileId, 'd2']])
+  expect(d2.id).not.toBe(d1.profileId)
 })
 
 test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
