@@ -8,6 +8,9 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
+import { listedOn } from '../src/modules/offerings/meetings.ts'
+import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
 const app = createApp()
@@ -139,34 +142,54 @@ test('a D1 student who continues to D2 can stay in their kelas, keeping its inta
   expect(await broken()).toEqual([])
 })
 
-test('staying in the kelas, the D2 entry takes the class D1 and D2 share, and the D1 entry leaves it', async () => {
+test('staying in the kelas, the D2 entry counts the D1 row of a class both share: one row on the sheet, and Urungkan gives it back as it was', async () => {
   const { kelas, term, d1, cookie } = await mixed()
   const mk = await makeCourse('MK101')
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
   await gen(cookie, term.id, kelas.id, 1)
-  expect(await codesOf(d1.profileId)).toEqual(['MK101'])
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
-  expect([await codesOf(d2.id), await codesOf(d1.profileId)]).toEqual([['MK101'], []])
-  expect(await broken()).toEqual([])
-  // The classes the D2 entry joined by itself go with it (owner, 2026-12-01): Urungkan puts D1 back in them
-  expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
-  expect(await codesOf(d1.profileId)).toEqual(['MK101'])
+  // The D1 row stays on the sheet marked and counts for D2 (latestCourseNilai follows the chain), so D2 takes no second one,
+  // not on a re-run of Buat kelas kuliah nor by hand either
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
+  expect((await db.select().from(enrollments).where(eq(enrollments.id, row.id)))[0].leftReason).toBe('status')
+  await gen(cookie, term.id, kelas.id, 1)
+  const byHand = await call(app, 'POST', `/api/class-offerings/${row.offeringId}/enrollments`, { cookie, json: { studentProfileId: d2.id } })
+  expect([byHand.status, (await byHand.json()).error.code]).toEqual([409, 'COURSE_ALREADY_TAKEN'])
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
+  expect(await broken()).toEqual([])
+  // Absensi lists the row only up to the day it was marked, so from Lanjut program on the student is off this class's absensi
+  const [marked] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
+  expect(listedOn(marked, witaDate(new Date(Date.now() + 86_400_000)), null)).toBe(false)
+  // Its nilai is D2's: missing at first, passed once given
+  expect(await courseGaps(db, d2.id)).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: null }])
+  await db.update(enrollments).set({ scoreKehadiran: '80', scoreTugas: '80', scoreSikap: '80', scorePraktik: '80', scoreUjian: '80' }).where(eq(enrollments.id, row.id))
+  expect(await courseGaps(db, d2.id)).toEqual([])
+  // Urungkan: D1 is back in the same row, with its nilai, and its kelas history shows no leaving
+  expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))).toEqual([{ ...marked, leftAt: null, leftReason: null, scoreKehadiran: '80.00', scoreTugas: '80.00', scoreSikap: '80.00', scorePraktik: '80.00', scoreUjian: '80.00' }])
+  const history = await (await call(app, 'GET', `/api/students/${d1.profileId}/history`, { cookie })).json()
+  expect(history.kelas.map((k: { cohort: { id: string }; endedAt: string | null }) => [k.cohort.id, k.endedAt])).toEqual([[kelas.id, null]])
   expect(await broken()).toEqual([])
 })
 
 test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
   const { kelas, term, d1, cookie } = await mixed()
   const mk = await makeCourse('MK101')
+  const own = await makeCourse('MK201')
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
-  await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id, own.id] })
   await gen(cookie, term.id, kelas.id, 1)
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect(await codesOf(d2.id)).toEqual([])
+  // MK201 is D2's alone, made by a run now D2 is in the kelas
+  await gen(cookie, term.id, kelas.id, 1)
+  expect(await codesOf(d2.id)).toEqual(['MK201'])
   await db.update(enrollments).set({ scoreTugas: '80' }).where(eq(enrollments.studentProfileId, d2.id))
   const undo = await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })
   expect([undo.status, (await undo.json()).error]).toEqual([409, { code: 'CONTINUE_IN_USE', message: 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.' }])
-  expect(await codesOf(d2.id)).toEqual(['MK101'])
+  expect(await codesOf(d2.id)).toEqual(['MK201'])
 })
 
 const studentOf = async (cookie: string, id: string) => (await call(app, 'GET', `/api/students/${id}`, { cookie })).json()
@@ -218,9 +241,10 @@ test('a D2 entry continued into a kelas whose classes were made without D2 is to
   await gen(cookie, term.id, kelas.id, 1)
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   expect(d2.missingClasses).toBe(1)
-  expect(await codesOf(d2.id)).toEqual(['MK101'])
+  // MK101 is held by the D1 row, which counts for D2
+  expect(await codesOf(d2.id)).toEqual([])
   await gen(cookie, term.id, kelas.id, 1)
-  expect(await codesOf(d2.id)).toEqual(['MK101', 'MK201'])
+  expect(await codesOf(d2.id)).toEqual(['MK201'])
   expect((await studentOf(cookie, d2.id)).missingClasses).toBe(0)
 })
 

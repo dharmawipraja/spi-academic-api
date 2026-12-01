@@ -623,7 +623,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const restore = was.status === 'naik_program'
       // The kelas the earlier entry left: Lanjut program ended that membership at its Naik program period's created_at
       const [left] = restore
-        ? await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
+        ? await tx.select({ id: cohortMemberships.id, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
           .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, cohortMemberships.studentProfileId), eq(statusPeriods.current, true), eq(statusPeriods.createdAt, cohortMemberships.endedAt)))
           .where(eq(cohortMemberships.studentProfileId, earlier.id))
         : []
@@ -658,16 +658,14 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       if (ta) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
       await tx.delete(statusPeriods).where(eq(statusPeriods.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
+      // The membership Naik program ended opens again (Riwayat kelas then shows no leaving), before the period goes, so
+      // the classes follow it there as on any return (followStatus, audited as student.classes_followed)
+      if (kelas) await tx.update(cohortMemberships).set({ endedAt: null }).where(eq(cohortMemberships.id, left.id))
       const back = restore ? (await removeLatestPeriod(tx, earlier.id, actor)).current : was
       const { status, startedOn: statusSince } = back
-      let moved: { left: number; joined: number; scoresMoved: ScoreMove[] } = { left: 0, joined: 0, scoresMoved: [] }
-      if (kelas) {
-        await tx.insert(cohortMemberships).values({ studentProfileId: earlier.id, cohortId: kelas })
-        moved = await moveClasses(tx, earlier.id, null, status === 'in_house' ? kelas : null)
-      }
       await recordAudit({
         actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
-        before: { profileId: id, level: newer.level, ...(ta && { tugasAkhirExaminerId: ta.examinerId }), ...(classesDropped && { classesDropped }) }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }), ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) }, ip: actor.ip,
+        before: { profileId: id, level: newer.level, ...(ta && { tugasAkhirExaminerId: ta.examinerId }), ...(classesDropped && { classesDropped }) }, after: { status, statusSince }, ip: actor.ip,
       }, tx)
       return (await load(earlier.id, tx))!
     })

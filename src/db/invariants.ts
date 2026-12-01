@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { DbOrTx } from './client.ts'
 import { latestCourseNilai } from '../modules/offerings/nilai-math.ts'
+import { earlierEntries } from '../modules/students/classes.ts'
 import { LEVELS, hasTugasAkhir } from '../types.ts'
 
 // The levels whose program ends with a tugas akhir (PROGRAM_STRUCTURE), as a SQL list
@@ -193,7 +194,11 @@ export const RULES: Rule[] = [
       join curriculum_package_courses pc on pc.package_id = pk.id and pc.course_id = o.course_id
       where o.cohort_id = m.cohort_id and t.is_active and t.closed_at is null and o.cancelled_at is null)
     and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
-      where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)` },
+      where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)
+    -- A course an earlier program holds this term counts for this one, so the member takes no row of its own (joinClasses)
+    and not exists (select 1 from enrollments e join class_offerings k on k.cohort_id = m.cohort_id and k.term_id = e.term_id and k.course_id = e.course_id
+      join terms t on t.id = e.term_id
+      where e.student_profile_id in ${earlierEntries(sql`m.student_profile_id`)} and (e.left_reason is null or e.left_reason = 'status') and t.is_active)` },
   // A dosen is replaced on their classes before being switched off or losing the role (users/service.ts assertNotTeaching)
   { name: 'a class of a term that is not over taught by someone who is not an active dosen', broken: sql`
     select o.id from offering_lecturers l join class_offerings o on o.id = l.offering_id join terms t on t.id = o.term_id

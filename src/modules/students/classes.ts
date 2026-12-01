@@ -26,6 +26,16 @@ export const deletable = and(
 export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
 
 /**
+ * The entries `profileId` continued from (previous_profile_id, followed back), not itself, as a subquery. Their rows held
+ * this term (marked `status` by Naik program) stay on their sheets and count for the later entry (latestCourseNilai), so a
+ * course they hold is one the later entry already takes. The inner profile is aliased, as in inOwnKurikulum.
+ */
+export const earlierEntries = (profileId: SQLWrapper | string) => sql`(with recursive chain(id) as (
+  select p.previous_profile_id from ${studentProfiles} p where p.id = ${profileId} and p.previous_profile_id is not null
+  union all select p.previous_profile_id from ${studentProfiles} p join chain on p.id = chain.id where p.previous_profile_id is not null)
+  select id from chain)`
+
+/**
  * The class (`class_offerings` in the outer query) is in the kurikulum of the student's own program for the class's semester.
  * A kelas mixes programs (SPI, 2026-11-27), so its classes are the courses of all of them and each student sits only in
  * their own. The inner profile is aliased, so a `student_profiles` column passed in still names the outer row.
@@ -85,7 +95,8 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
 
 /**
  * The student joins their kelas's classes in this term and later ones, those of their own program's kurikulum. A row that left with the kelas or with a status
- * comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term is skipped.
+ * comes back; one taken out by hand or of a cancelled class stays out; a course they or an earlier entry of theirs already
+ * hold that term is skipped.
  * Returns how many classes they are in again or anew.
  */
 export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string): Promise<string[]> {
@@ -97,7 +108,9 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
   if (!classes.length) return []
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
-  const held = new Set(rows.filter((r) => r.leftReason === null || r.leftReason === 'status').map((r) => `${r.termId}:${r.courseId}`))
+  const earlier = await tx.select({ termId: enrollments.termId, courseId: enrollments.courseId }).from(enrollments)
+    .where(and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), inArray(enrollments.termId, termIds), heldRow))
+  const held = new Set([...rows.filter((r) => r.leftReason === null || r.leftReason === 'status'), ...earlier].map((r) => `${r.termId}:${r.courseId}`))
   const revive: string[] = []
   const reviveClasses: string[] = []
   const add: { studentProfileId: string; offeringId: string; source: 'kelas' }[] = []
@@ -181,8 +194,9 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
   else if (to === 'in_house') {
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
     const t = await openTerms(tx)
-    // Back from Lulus into no kelas (it no longer fits): its classes stay left, or they would sit in a kelas it is not in
-    if (t?.active && (open || from !== 'lulus')) {
+    // Back from Lulus or Naik program into no kelas (it no longer fits): its classes stay left, marked status and still
+    // counted, or they would sit in a kelas it is not in
+    if (t?.active && (open || (from !== 'lulus' && from !== 'naik_program'))) {
       const away = and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active))
       // A kelas the student no longer belongs to (moved or taken out while away; leaveClasses kept its rows marked status):
       // its rows leave with the move now, as offerings/service.ts restoreOffering decides, and their scores follow below

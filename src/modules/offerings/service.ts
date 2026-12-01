@@ -25,7 +25,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
-import { heldRow, inOwnKurikulum } from '../students/classes.ts'
+import { earlierEntries, heldRow, inOwnKurikulum } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -265,7 +265,8 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       // row in any of them yet: a re-run must not put back a student taken out by hand. Kelas moves and status changes
       // keep rows in step themselves (students/classes.ts). Cancelled classes take nobody.
       // The insert-select names every enrollments column in table order (drizzle requires it); revisit it when the table changes.
-      // The first notExists skips students already holding the course in this term (any kelas), which also keeps re-runs idempotent.
+      // The first notExists skips students already holding the course in this term (any kelas), or whose earlier program holds it
+      // (students/classes.ts earlierEntries), which also keeps re-runs idempotent.
       const held = alias(classOfferings, 'held')
       const ofKelas = alias(classOfferings, 'of_kelas')
       const madeNow = created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined
@@ -291,7 +292,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
-                  .where(and(eq(enrollments.studentProfileId, studentProfiles.id), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId), heldRow)),
+                  .where(and(or(eq(enrollments.studentProfileId, studentProfiles.id), inArray(enrollments.studentProfileId, earlierEntries(studentProfiles.id))), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId), heldRow)),
               ),
               or(
                 madeNow,
@@ -526,7 +527,10 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
         .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(enrollments.termId, offering.termId), eq(enrollments.courseId, offering.courseId)))))
       const own = rows.find((r) => r.offeringId === offeringId)
       if (own?.leftReason === null || own?.leftReason === 'status') throw alreadyEnrolled()
-      if (rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+      // An earlier program's row of the course this term counts for this one (students/classes.ts earlierEntries)
+      const earlier = await tx.select({ id: enrollments.id }).from(enrollments)
+        .where(and(inArray(enrollments.studentProfileId, earlierEntries(studentProfileId)), eq(enrollments.termId, offering.termId), eq(enrollments.courseId, offering.courseId), heldRow))
+      if (earlier.length || rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
       // A retake (manual) is a hand add into a class of a kelas the student is not in, as invariants.ts reads it; one into
       // their own kelas's class is a kelas row and leaves with a later kelas move. Read under the student lock a kelas move takes.
       const [member] = await tx.select({ id: cohortMemberships.id }).from(cohortMemberships)

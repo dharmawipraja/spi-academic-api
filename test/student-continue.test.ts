@@ -7,12 +7,14 @@ import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { heldRow } from '../src/modules/students/classes.ts'
+import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
+import { checkData } from '../src/db/invariants.ts'
 import { periodsOf } from '../src/modules/students/periods.ts'
 import { cohortMemberships, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Role } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, profileOf, setStatus } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, setStatus } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
@@ -320,12 +322,14 @@ test('cancel after an upgrade from In house restores D1', async () => {
   expect(await profile(d2.id)).toBeUndefined()
   expect(await periods(s.profileId)).toEqual([['in_house', '2025-08-01', null]])
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
-  expect([log.entityId, log.before, log.after]).toEqual([s.profileId, { profileId: d2.id, level: 'd2' }, { status: 'in_house', statusSince: '2025-08-01', classesJoined: 1 }])
+  expect([log.entityId, log.before, log.after]).toEqual([s.profileId, { profileId: d2.id, level: 'd2' }, { status: 'in_house', statusSince: '2025-08-01' }])
   // The Naik program step marks the class left (student.classes_followed); Lanjut program itself moves nothing more
   const [up] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
   expect(up.after).not.toHaveProperty('classesLeft')
   const followed = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.classes_followed'), eq(auditLogs.entityId, s.profileId)))
   expect(followed.map((l) => l.after)).toContainEqual(expect.objectContaining({ from: 'in_house', to: 'naik_program', classesLeft: expect.arrayContaining([expect.any(String)]) }))
+  // The undo brings it back the same way, as the step back to In house
+  expect(followed.map((l) => l.after)).toContainEqual(expect.objectContaining({ from: 'naik_program', to: 'in_house', classesJoined: expect.arrayContaining([expect.any(String)]) }))
 })
 
 test('cancel after an upgrade from Cuti restores the reason', async () => {
@@ -366,6 +370,22 @@ test('cancel gives no kelas back once Tahun masuk no longer fits it', async () =
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ id: s.profileId, status: 'in_house', intakeYear: 2024, cohort: null })
   expect(await openKelas(s.profileId)).toHaveLength(0)
+})
+
+test('cancel into no kelas, as Tahun masuk no longer fits, keeps the classes D1 left marked, their nilai still counting', async () => {
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const s = await d1({ cohortId: kelasA.id })
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }] } })).status).toBe(200)
+  // One component given: the final stays empty, so courseGaps names the course only while its row counts
+  await db.update(enrollments).set({ scoreTugas: '80' }).where(eq(enrollments.studentProfileId, s.profileId))
+  const d2 = await (await lanjut(s.profileId)).json()
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { intakeYear: 2024 } })).status).toBe(200)
+  expect((await cancel(d2.id)).status).toBe(200)
+  expect(await db.select({ leftReason: enrollments.leftReason, scoreTugas: enrollments.scoreTugas }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))).toEqual([{ leftReason: 'status', scoreTugas: '80.00' }])
+  expect(await courseGaps(db, s.profileId)).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: null }])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 
 test('cancel after Lulus leaves D1 untouched', async () => {
