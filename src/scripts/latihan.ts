@@ -255,7 +255,7 @@ async function seedScenario(db: Db) {
   await mulai(wulan, 1, 120)
   await seedLaporan(db, { profileId: wulan, uploadedOn: ago(10), laporanName: '25HK1004 - Wulan Sari - D1 HK - Laporan akhir.pdf' })
   // Ibu Made Sari, her dosen pembimbing, examined it; Luluskan then stops only at biaya kuliah
-  await db.update(magang).set({ magangScore: '82', examinerId: dosen[0], tugasAkhirScore: '78' }).where(eq(magang.studentProfileId, wulan))
+  await db.update(magang).set({ magangScore: '82', ujianLaporanExaminerId: dosen[0], ujianLaporanScore: '78' }).where(eq(magang.studentProfileId, wulan))
   await student({ nim: '25FBS1005', name: 'Surya Dharma', gender: 'l', code: 'FBS', year: 2025 }, { place: 2, dosen: 1 })
 
   // Wisuda. A graduate: Training, then the laporan, the same placement an upload makes (the laporan ended their magang, so

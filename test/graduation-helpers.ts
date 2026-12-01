@@ -37,7 +37,7 @@ export async function makeCandidate(opts: {
     // Both nilai passed, as Luluskan needs (the dosen pembimbing as penguji)
     await db.update(magang).set({
       laporanDriveId: `drive-${id}`, laporanName: 'laporan.pdf', laporanReceivedOn: opts.laporanOn, laporanReceivedAt: new Date(`${opts.laporanOn}T12:00:00+08:00`),
-      magangScore: '80', examinerId: dosen, tugasAkhirScore: '80',
+      magangScore: '80', ujianLaporanExaminerId: dosen, ujianLaporanScore: '80',
     }).where(eq(magang.id, id))
   }
   if ((await profileOf(opts.profileId)).status !== 'lulus') await setStatus(opts.profileId, 'lulus')
@@ -64,5 +64,5 @@ export async function closeAllHadir(app: OpenAPIHono<AppEnv>, cookie: string, ro
 /** Both nilai passed on the entry's latest magang, written straight to the database (its dosen pembimbing as penguji) */
 export async function passNilai(profileId: string): Promise<void> {
   const [m] = await db.select({ id: magang.id, supervisorId: magang.supervisorId }).from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1)
-  await db.update(magang).set({ magangScore: '80', examinerId: m.supervisorId, tugasAkhirScore: '80' }).where(eq(magang.id, m.id))
+  await db.update(magang).set({ magangScore: '80', ujianLaporanExaminerId: m.supervisorId, ujianLaporanScore: '80' }).where(eq(magang.id, m.id))
 }

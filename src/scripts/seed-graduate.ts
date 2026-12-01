@@ -2,10 +2,11 @@ import { eq, sql } from 'drizzle-orm'
 import type { DbOrTx } from '../db/client.ts'
 import { recordAudit } from '../modules/audit/service.ts'
 import { wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
-import { magang } from '../modules/magang/schema.ts'
+import { magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { addStep, currentPeriod } from '../modules/students/periods.ts'
 import { studentProfiles } from '../modules/students/schema.ts'
 import type { AlumniStatus } from '../modules/students/schema.ts'
+import { hasTugasAkhir } from '../types.ts'
 
 type Tx = Parameters<Parameters<DbOrTx['transaction']>[0]>[0]
 
@@ -22,7 +23,7 @@ async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, lap
   const receivedAt = new Date(`${uploadedOn}T02:00:00Z`)
   await tx.update(magang).set({
     laporanDriveId: `seed-${profileId}`, laporanName, laporanReceivedOn: uploadedOn, laporanReceivedAt: receivedAt, endedByLaporan: true,
-    ...(passed && { magangScore: '80', magangScoredAt: receivedAt, examinerId: sql`${magang.supervisorId}`, tugasAkhirScore: '82', tugasAkhirScoredAt: receivedAt }),
+    ...(passed && { magangScore: '80', magangScoredAt: receivedAt, ujianLaporanExaminerId: sql`${magang.supervisorId}`, ujianLaporanScore: '82', ujianLaporanScoredAt: receivedAt }),
   }).where(eq(magang.id, magangId))
   await recordAudit({
     actorId: null, action: 'magang.returned', entityType: 'student', entityId: profileId,
@@ -60,7 +61,14 @@ export async function seedGraduate(db: DbOrTx, g: {
 }): Promise<void> {
   await db.transaction(async (tx) => {
     // Lulus through Luluskan, as every Lulus is since 2026-11-28: both nilai passed, the dosen pembimbing as penguji
-    const { receivedAt } = await receiveLaporan(tx, g.profileId, g.uploadedOn, g.laporanName, 'lulus', true)
+    const { magangId, receivedAt } = await receiveLaporan(tx, g.profileId, g.uploadedOn, g.laporanName, 'lulus', true)
+    // A program with a tugas akhir (D3) has it in and passed the same day, its dosen pembimbing as penguji
+    const [{ level }] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, g.profileId))
+    if (hasTugasAkhir(level)) {
+      const [{ supervisorId }] = await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId))
+      await tx.insert(tugasAkhir).values({ studentProfileId: g.profileId, driveId: `seed-ta-${g.profileId}`, name: `Tugas akhir ${g.laporanName}`, receivedOn: g.uploadedOn, receivedAt,
+        examinerId: supervisorId, score: '82', scoredAt: receivedAt })
+    }
     await tx.insert(wisudaRecords).values({ studentProfileId: g.profileId, lulusVia: 'luluskan', feePaidAt: g.feePaidAt ?? null })
     if (g.round && g.uploadedOn <= g.round.registrationClosesOn) {
       await tx.insert(wisudaEntries).values({ roundId: g.round.id, studentProfileId: g.profileId, joinedAt: receivedAt, outcome: g.alumni ? 'hadir' : null })

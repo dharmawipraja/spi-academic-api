@@ -275,7 +275,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
       magangScore: latestMagangRow.magangScore,
       examiner: { id: examinerUser.id, name: examinerUser.name },
-      tugasAkhirScore: latestMagangRow.tugasAkhirScore,
+      tugasAkhirScore: latestMagangRow.ujianLaporanScore,
       graduation: {
         word: wisudaStatus.word,
         roundName: graduationRounds.name,
@@ -300,7 +300,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
     .leftJoin(supervisorUser, eq(supervisorUser.id, latestMagang.supervisorId))
     .leftJoin(latestMagangRow, eq(latestMagangRow.id, latestMagang.magangId))
-    .leftJoin(examinerUser, eq(examinerUser.id, latestMagangRow.examinerId))
+    .leftJoin(examinerUser, eq(examinerUser.id, latestMagangRow.ujianLaporanExaminerId))
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
     .leftJoin(graduationRounds, eq(graduationRounds.id, wisudaStatus.roundId))

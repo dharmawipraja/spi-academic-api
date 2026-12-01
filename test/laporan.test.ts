@@ -57,7 +57,7 @@ const lulusNow = async (profileId: string) => {
 const asOldUploadLulus = async (profileId: string) => {
   await lulusNow(profileId)
   await db.update(wisudaRecords).set({ lulusVia: 'unggah' }).where(eq(wisudaRecords.studentProfileId, profileId))
-  await db.update(magang).set({ magangScore: null, examinerId: null, tugasAkhirScore: null }).where(eq(magang.studentProfileId, profileId))
+  await db.update(magang).set({ magangScore: null, ujianLaporanExaminerId: null, ujianLaporanScore: null }).where(eq(magang.studentProfileId, profileId))
 }
 // A result as it should answer: with the time kasir's figures last came in (read after the call that synced them)
 const synced = <T extends object>(o: T) => ({ ...o, kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null })
@@ -560,7 +560,7 @@ test('uploading again replaces the laporan: file only, and the day it came in st
   // A revised laporan, after its tugas akhir failed: the nilai stays until the penguji gives the new one
   await passNilai(s.profileId)
   expect(await uploadLaporan({ studentProfileId: s.profileId, file: pdf('revisi.pdf') }, actor)).toEqual({ outcome: 'ganti_file' })
-  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2', laporanReceivedOn: '2026-10-25', laporanReceivedAt: came, tugasAkhirScore: '80.00' }])
+  expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2', laporanReceivedOn: '2026-10-25', laporanReceivedAt: came, ujianLaporanScore: '80.00' }])
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
   // The old file goes to the Drive trash once the new one is saved
   expect(fakeDrive.trashed).toEqual(['drive-1'])
@@ -716,7 +716,7 @@ test('Urungkan unggah laporan reopens the magang its Lulus period names, and say
   const s = await training({ nim: '24FBS1001' })
   await seedGraduate(db, { profileId: s.profileId, uploadedOn: TODAY, laporanName: 'Laporan.pdf' })
   await db.update(wisudaRecords).set({ lulusVia: 'unggah' }).where(eq(wisudaRecords.studentProfileId, s.profileId))
-  await db.update(magang).set({ magangScore: null, examinerId: null, tugasAkhirScore: null }).where(eq(magang.studentProfileId, s.profileId))
+  await db.update(magang).set({ magangScore: null, ujianLaporanExaminerId: null, ujianLaporanScore: null }).where(eq(magang.studentProfileId, s.profileId))
   const [m] = await magangOf(s.profileId)
   expect((await periods(s.profileId))[0]).toEqual({ status: 'lulus', startedOn: TODAY, magangId: m.id })
   // Broken by hand: the Lulus period no longer names its magang
@@ -759,7 +759,7 @@ test('a graduate made by seedGraduate looks like one made by the laporan, the ni
       candidate: { word: c.word, roundId: c.roundId, feePaidAt: c.feePaidAt, lulusVia: c.lulusVia },
       // The seed makes Lulus begin on the Kembali (no In house day between), which only a same-day upload made before
       lulus: (await periods(profileId))[0].startedOn,
-      magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn, passed: Number(m.magangScore) > 0 && Number(m.tugasAkhirScore) > 0 && !!m.examinerId },
+      magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn, passed: Number(m.magangScore) > 0 && Number(m.ujianLaporanScore) > 0 && !!m.ujianLaporanExaminerId },
     }
   }
   expect(await shape(uploaded.profileId)).toEqual({

@@ -26,15 +26,16 @@ export const magang = pgTable('magang', {
   laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
-  // The two nilai on the transkrip (owner, 2026-11-28): nilai magang for this magang, and nilai tugas akhir for its laporan,
-  // examined by the dosen penguji. A repeat is a new magang with its own. Staf Akademik enters both; rules in nilai.ts.
+  // The two nilai on the transkrip (owner, 2026-11-28): nilai magang for this magang, and nilai ujian laporan magang for
+  // its laporan, examined by the dosen penguji laporan magang. A repeat is a new magang with its own. Rules in nilai.ts.
+  // The ujian laporan columns keep their first names (tugas_akhir_*, examiner_id): D3's tugas akhir is its own table below.
   magangScore: numeric({ precision: 5, scale: 2 }),
   magangScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
   magangScoredAt: timestamp({ withTimezone: true }),
-  examinerId: uuid().references(() => users.id, { onDelete: 'restrict' }),
-  tugasAkhirScore: numeric({ precision: 5, scale: 2 }),
-  tugasAkhirScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
-  tugasAkhirScoredAt: timestamp({ withTimezone: true }),
+  ujianLaporanExaminerId: uuid('examiner_id').references(() => users.id, { onDelete: 'restrict' }),
+  ujianLaporanScore: numeric('tugas_akhir_score', { precision: 5, scale: 2 }),
+  ujianLaporanScoredById: uuid('tugas_akhir_scored_by_id').references(() => users.id, { onDelete: 'restrict' }),
+  ujianLaporanScoredAt: timestamp('tugas_akhir_scored_at', { withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -49,7 +50,7 @@ export const magang = pgTable('magang', {
   check('magang_laporan_after_end', sql`${t.laporanReceivedOn} >= ${t.endedOn}`),
   // Only the range here: the rules tying a nilai to the Kembali, the laporan and the penguji live in nilai.ts and
   // src/db/invariants.ts, so a rollback to the release before nilai can still undo a laporan or a Kembali
-  check('magang_scores_range', sql`${t.magangScore} between 0 and 100 and ${t.tugasAkhirScore} between 0 and 100`),
+  check('magang_scores_range', sql`${t.magangScore} between 0 and 100 and ${t.ujianLaporanScore} between 0 and 100`),
   check('magang_ended_by_laporan', sql`not ${t.endedByLaporan} or ${t.laporanDriveId} is not null`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
@@ -76,12 +77,38 @@ export const magangPlaces = pgTable('magang_places', {
   uniqueIndex('magang_places_one_undated').on(t.magangId).where(sql`${t.startedOn} is null`),
 ])
 
-// One row per program entry with any magang: its latest magang and that magang's current place. The lists, filters,
-// sorts, exports and the dosen's page read Tempat magang and dosen pembimbing here; queries join it by name, never as a
-// subquery. Its columns are typed by hand: drizzle's casing cache files columns selected from two tables under the
-// view's one name, so a query-builder view returns undefined names for whichever table it reads second.
+// D3's tugas akhir (SPI 2026-12-01; the levels with one are PROGRAM_STRUCTURE's, src/types.ts): one per program entry,
+// after the magang's ujian laporan. Its document in Google Drive like the laporan (the WITA day it came in decides the
+// wisuda gelombang, latest_magang.final_received_on), its own dosen penguji and nilai.
+export const tugasAkhir = pgTable('tugas_akhir', {
+  id: uuid().primaryKey().defaultRandom(),
+  studentProfileId: uuid().notNull().unique().references(() => studentProfiles.id, { onDelete: 'restrict' }),
+  driveId: text(),
+  name: text(),
+  receivedOn: date({ mode: 'string' }),
+  receivedAt: timestamp({ withTimezone: true }),
+  examinerId: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  score: numeric({ precision: 5, scale: 2 }),
+  scoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  scoredAt: timestamp({ withTimezone: true }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('tugas_akhir_score_range', sql`${t.score} between 0 and 100`),
+  check('tugas_akhir_document_whole', sql`(${t.driveId} is null) = (${t.name} is null) and (${t.driveId} is null) = (${t.receivedOn} is null)
+    and (${t.driveId} is null) = (${t.receivedAt} is null)`),
+  check('tugas_akhir_score_needs_document', sql`${t.score} is null or (${t.driveId} is not null and ${t.examinerId} is not null)`),
+])
+
+// One row per program entry with a magang: its latest magang and that magang's current place. An entry with no magang of
+// its own takes the one of the entry it continued from (Naik program, previous_profile_id) when both programs have their
+// magang in the same semester (carried). The lists, filters, sorts, exports and the dosen's page read Tempat magang and
+// dosen pembimbing here; queries join it by name, never as a subquery. Its columns are typed by hand: drizzle's casing
+// cache files columns selected from two tables under the view's one name, so a query-builder view returns undefined names
+// for whichever table it reads second. New columns go at the end, so the release before keeps reading it.
 export const latestMagang = pgView('latest_magang', {
   magangId: uuid().notNull(),
+  // The entry the row is for (the later one when carried), not necessarily the magang's own
   studentProfileId: uuid().notNull(),
   supervisorId: uuid().notNull(),
   // The current place: the latest one by its day
@@ -95,10 +122,28 @@ export const latestMagang = pgView('latest_magang', {
   laporanDriveId: text(),
   laporanName: text(),
   laporanReceivedOn: date({ mode: 'string' }),
-}).as(sql`select distinct on (${magang.studentProfileId}) ${magang.id} as magang_id, ${magang.studentProfileId} as student_profile_id,
-  ${magang.supervisorId} as supervisor_id, ${magangPlaces.partnerId} as partner_id, ${magangPlaces.startedOn} as place_since,
-  first_value(${magangPlaces.startedOn}) over (partition by ${magangPlaces.magangId} order by ${magangPlaces.startedOn} asc nulls first) as started_on,
-  ${magang.endedOn} as ended_on, ${magang.endedAs} as ended_as,
-  ${magang.laporanDriveId} as laporan_drive_id, ${magang.laporanName} as laporan_name, ${magang.laporanReceivedOn} as laporan_received_on
-  from ${magang} join ${magangPlaces} on ${magangPlaces.magangId} = ${magang.id}
-  order by ${magang.studentProfileId}, ${magang.createdAt} desc, ${magangPlaces.startedOn} desc nulls last`)
+  // The magang is the earlier entry's
+  carried: boolean().notNull(),
+  // The day that decides the wisuda gelombang: the tugas akhir's for a program with one (null until it is in), else the laporan's
+  finalReceivedOn: date({ mode: 'string' }),
+}).as(sql`select distinct on (o.profile_id) m.id as magang_id, o.profile_id as student_profile_id,
+  m.supervisor_id as supervisor_id, pl.partner_id as partner_id, pl.started_on as place_since,
+  first_value(pl.started_on) over (partition by pl.magang_id order by pl.started_on asc nulls first) as started_on,
+  m.ended_on as ended_on, m.ended_as as ended_as,
+  m.laporan_drive_id as laporan_drive_id, m.laporan_name as laporan_name, m.laporan_received_on as laporan_received_on,
+  o.source_id <> o.profile_id as carried,
+  -- The levels with a tugas akhir: PROGRAM_STRUCTURE (src/types.ts) and test/latest-magang.test.ts
+  case when o.level in ('d3') then ta.received_on else m.laporan_received_on end as final_received_on
+  -- student_profiles by name: students/schema.ts imports this file, so its table is not defined yet here
+  from (
+    select p.id as profile_id, p.id as source_id, p.level from student_profiles p
+    union all
+    select n.id, n.previous_profile_id, n.level from student_profiles n join student_profiles e on e.id = n.previous_profile_id
+    -- (earlier, later) levels sharing a magangSemester: PROGRAM_STRUCTURE (src/types.ts) and test/latest-magang.test.ts
+    where (e.level, n.level) in (('d2', 'd3'))
+    and not exists (select 1 from ${magang} own where own.student_profile_id = n.id)
+  ) o
+  join ${magang} m on m.student_profile_id = o.source_id
+  join ${magangPlaces} pl on pl.magang_id = m.id
+  left join ${tugasAkhir} ta on ta.student_profile_id = o.profile_id
+  order by o.profile_id, m.created_at desc, pl.started_on desc nulls last`)

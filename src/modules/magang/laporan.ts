@@ -202,7 +202,7 @@ function luluskanSkip(r: Named, l: Look, gaps: Awaited<ReturnType<typeof courseG
   if (l.latest?.endedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
   if (!l.latest.laporanDriveId) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
   const magangScore = l.latest.magangScore === null ? null : Number(l.latest.magangScore)
-  const tugasAkhirScore = l.latest.tugasAkhirScore === null ? null : Number(l.latest.tugasAkhirScore)
+  const tugasAkhirScore = l.latest.ujianLaporanScore === null ? null : Number(l.latest.ujianLaporanScore)
   if (magangScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
   if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.`)
   if (tugasAkhirScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.')
@@ -327,7 +327,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
       // After the step checks, so a Lulus is named first (Urungkan lulus). The nilai were given for this laporan and this
       // magang; they are emptied first, by hand, so none is lost without a word
-      if (m.tugasAkhirScore !== null || (m.endedByLaporan && m.magangScore !== null)) {
+      if (m.ujianLaporanScore !== null || (m.endedByLaporan && m.magangScore !== null)) {
         throw new AppError(409, 'NILAI_ADA', 'Nilainya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.')
       }
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too

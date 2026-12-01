@@ -64,7 +64,7 @@ async function transkrip(s: StudentSummary): Promise<Doc> {
   }
   // Magang and tugas akhir are not mata kuliah; they go under the program's last semester (spec §2)
   blocks.push(text('Magang dan tugas akhir', { bold: true, spaceAfter: 4 }))
-  blocks.push({ kind: 'table', headers: ['Penilaian', 'Nilai'], rows: [['Nilai magang', nilai(last?.magangScore ?? null)], ['Nilai tugas akhir', nilai(last?.tugasAkhirScore ?? null)]], widths: [4, 1] })
+  blocks.push({ kind: 'table', headers: ['Penilaian', 'Nilai'], rows: [['Nilai magang', nilai(last?.magangScore ?? null)], ['Nilai tugas akhir', nilai(last?.ujianLaporanScore ?? null)]], widths: [4, 1] })
   return { orientation: 'portrait', blocks }
 }
 

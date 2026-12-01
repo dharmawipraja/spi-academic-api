@@ -159,10 +159,14 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     // Opened past the API, which would have taken the waiting student in
     await makeRound({ registrationClosesOn: '2099-03-31' })
   }],
-  ['Lulus through Luluskan with a failed nilai tugas akhir', 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai tugas akhir', async () => {
+  ['Lulus through Luluskan with a failed nilai ujian laporan magang', 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai ujian laporan magang', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
     await ownerDb.execute(sql`update magang set tugas_akhir_score = 0 where student_profile_id = ${s.profileId}`)
+  }],
+  ['a D3 Lulus through Luluskan with no tugas akhir', 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
   }],
   ['Lulus through Luluskan with a mata kuliah set to 0', 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -201,7 +205,7 @@ const LAPORAN_DAY = 'a laporan received on a day that is not the WITA day of the
 // student, In house with no magang, for the rules that reach across profiles.
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
   ['a nilai magang on a running magang', 'a nilai magang on a magang that did not end Kembali', (m) => sql`update magang set magang_score = 80 where id = ${m.magangId}`],
-  ['a nilai tugas akhir with no laporan', 'a nilai tugas akhir without its laporan akhir or a dosen penguji', (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', examiner_id = supervisor_id, tugas_akhir_score = 80 where id = ${m.magangId}`],
+  ['a nilai ujian laporan magang with no laporan', 'a nilai ujian laporan magang without its laporan akhir or a dosen penguji', (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', examiner_id = supervisor_id, tugas_akhir_score = 80 where id = ${m.magangId}`],
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId}`],
   ['a running magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
   ['a magang with no place', 'a magang with no place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
@@ -361,6 +365,10 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     await ownerDb.execute(sql`update student_profiles set updated_at = created_at + interval '1 hour' where id = ${s.profileId}`)
   }],
+  ['a tugas akhir on a D2 entry', 'a tugas_akhir on an entry whose level has none', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2' })
+    await ownerDb.execute(sql`insert into tugas_akhir (student_profile_id) values (${s.profileId})`)
+  }],
   ['Naik program with no entry after it', 'a Naik program entry that no entry continues from', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await setStatus(s.profileId, 'naik_program')
@@ -409,6 +417,10 @@ const HELD: [string, string, string, () => Promise<unknown>][] = [
   ['a Total bayar with no Sudah bayar', 'a student with a Total bayar but no Sudah bayar', 'students_total_needs_paid', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     return ownerDb.execute(sql`update students set total_fee = 1000, paid_amount = null where id = ${s.studentId}`)
+  }],
+  ['a nilai tugas akhir with no document', 'a nilai tugas akhir without its document or penguji', 'tugas_akhir_score_needs_document', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    return ownerDb.execute(sql`insert into tugas_akhir (student_profile_id, examiner_id, score) values (${s.profileId}, ${(await makeDosen()).id}, 80)`)
   }],
   ['a negative Total bayar', 'a negative Total bayar', 'students_total_min', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })

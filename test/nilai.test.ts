@@ -35,7 +35,7 @@ test('nilai are saved field by field, read back on the student, and each change 
   // Who entered each one and when stays with it
   const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId))
   expect(m.magangScoredById).not.toBeNull()
-  expect(m.tugasAkhirScoredAt).not.toBeNull()
+  expect(m.ujianLaporanScoredAt).not.toBeNull()
   // The same values again change nothing and write no audit row
   expect((await save(s.profileId, { magangScore: 80 })).status).toBe(200)
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.nilai_saved')).orderBy(auditLogs.id)
@@ -69,7 +69,7 @@ test('the penguji stays while a nilai tugas akhir needs one; emptied together it
   expect([gone.status, (await gone.json()).error]).toEqual([409, { code: 'PENGUJI_BELUM_ADA', message: 'Pilih dosen penguji dulu, lalu isi nilai tugas akhir.' }])
   expect(await (await save(s.profileId, { examinerId: null, tugasAkhirScore: null })).json()).toEqual({ magangScore: null, examiner: null, tugasAkhirScore: null })
   const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId))
-  expect([m.tugasAkhirScoredById, m.tugasAkhirScoredAt]).toEqual([null, null])
+  expect([m.ujianLaporanScoredById, m.ujianLaporanScoredAt]).toEqual([null, null])
 })
 
 test('only Staf Akademik saves nilai, and an unknown student is not found', async () => {
@@ -114,7 +114,7 @@ test('a dosen sees the students they grade and gives only their own nilai: pembi
   const peek = await give(asOther, {})
   expect([peek.status, (await peek.json()).error.code]).toEqual([404, 'STUDENT_NOT_FOUND'])
   const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, todo.profileId))
-  expect([m.magangScore, m.tugasAkhirScore, m.magangScoredById, m.tugasAkhirScoredById]).toEqual(['81.50', '77.00', pembimbing.id, penguji.id])
+  expect([m.magangScore, m.ujianLaporanScore, m.magangScoredById, m.ujianLaporanScoredById]).toEqual(['81.50', '77.00', pembimbing.id, penguji.id])
 
   // Once Lulus the student leaves the list, and the nilai are locked for the dosen too
   await graduateWithNilai(app, graded.profileId)
@@ -205,7 +205,7 @@ test('the nilai import checks every row, then writes all or none; an empty cell 
   expect(await (await importNilai(good, true)).json()).toEqual({ imported: 3 })
   expect((await db.select().from(magang).where(eq(magang.studentProfileId, a.profileId)))[0].magangScore).toBeNull()
   expect(await (await importNilai(good)).json()).toEqual({ imported: 3 })
-  const scores = async (id: string) => { const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, id)); return [m.magangScore, m.tugasAkhirScore] }
+  const scores = async (id: string) => { const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, id)); return [m.magangScore, m.ujianLaporanScore] }
   expect(await scores(a.profileId)).toEqual(['82.50', '78.00'])
   // b's nilai magang stays: its cell was empty
   expect(await scores(b.profileId)).toEqual(['70.00', '60.00'])

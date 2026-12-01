@@ -59,8 +59,8 @@ const score = (v: string | null): number | null => (v === null ? null : Number(v
 
 /** The latest magang's nilai and dosen penguji, or all empty when the entry has no magang */
 export async function nilaiOf(tx: DbOrTx, profileId: string): Promise<Nilai> {
-  const [m] = await tx.select({ magangScore: magang.magangScore, examinerId: magang.examinerId, examinerName: users.name, tugasAkhirScore: magang.tugasAkhirScore })
-    .from(magang).leftJoin(users, eq(users.id, magang.examinerId))
+  const [m] = await tx.select({ magangScore: magang.magangScore, examinerId: magang.ujianLaporanExaminerId, examinerName: users.name, tugasAkhirScore: magang.ujianLaporanScore })
+    .from(magang).leftJoin(users, eq(users.id, magang.ujianLaporanExaminerId))
     .where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1)
   if (!m) return { magangScore: null, examiner: null, tugasAkhirScore: null }
   return { magangScore: score(m.magangScore), examiner: m.examinerId ? { id: m.examinerId, name: m.examinerName! } : null, tugasAkhirScore: score(m.tugasAkhirScore) }
@@ -91,7 +91,7 @@ async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: A
   const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
   if (!entry) throw studentNotFound()
   if (dosenId) {
-    const [own] = await tx.select({ supervisorId: magang.supervisorId, examinerId: magang.examinerId }).from(magang).where(eq(magang.studentProfileId, id)).orderBy(desc(magang.createdAt)).limit(1)
+    const [own] = await tx.select({ supervisorId: magang.supervisorId, examinerId: magang.ujianLaporanExaminerId }).from(magang).where(eq(magang.studentProfileId, id)).orderBy(desc(magang.createdAt)).limit(1)
     // Their student first (as pembimbing or penguji), then each nilai sent must be their part
     const mine = own && (own.supervisorId === dosenId || own.examinerId === dosenId)
       && (input.magangScore === undefined || own.supervisorId === dosenId) && (input.tugasAkhirScore === undefined || own.examinerId === dosenId)
@@ -110,24 +110,24 @@ async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: A
 
   const wanted = {
     magangScore: input.magangScore === undefined ? score(m.magangScore) : input.magangScore,
-    examinerId: input.examinerId === undefined ? m.examinerId : input.examinerId,
-    tugasAkhirScore: input.tugasAkhirScore === undefined ? score(m.tugasAkhirScore) : input.tugasAkhirScore,
+    examinerId: input.examinerId === undefined ? m.ujianLaporanExaminerId : input.examinerId,
+    tugasAkhirScore: input.tugasAkhirScore === undefined ? score(m.ujianLaporanScore) : input.tugasAkhirScore,
   }
   if (wanted.tugasAkhirScore !== null && !m.laporanDriveId) throw nilaiError('LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai tugas akhir.')
   if (wanted.tugasAkhirScore !== null && !wanted.examinerId) throw nilaiError('PENGUJI_BELUM_ADA', 'Pilih dosen penguji dulu, lalu isi nilai tugas akhir.')
 
-  const before = { magangScore: score(m.magangScore), examinerId: m.examinerId, tugasAkhirScore: score(m.tugasAkhirScore) }
+  const before = { magangScore: score(m.magangScore), examinerId: m.ujianLaporanExaminerId, tugasAkhirScore: score(m.ujianLaporanScore) }
   const keys = (Object.keys(wanted) as (keyof typeof wanted)[]).filter((k) => wanted[k] !== before[k])
   if (keys.length) {
     const now = new Date()
     const changed = (k: keyof typeof wanted) => keys.includes(k)
     await tx.update(magang).set({
       magangScore: wanted.magangScore?.toString() ?? null,
-      examinerId: wanted.examinerId,
-      tugasAkhirScore: wanted.tugasAkhirScore?.toString() ?? null,
+      ujianLaporanExaminerId: wanted.examinerId,
+      ujianLaporanScore: wanted.tugasAkhirScore?.toString() ?? null,
       // Who entered a nilai and when: kept while it stays, cleared with it
       ...(changed('magangScore') && { magangScoredById: wanted.magangScore === null ? null : actor.id, magangScoredAt: wanted.magangScore === null ? null : now }),
-      ...(changed('tugasAkhirScore') && { tugasAkhirScoredById: wanted.tugasAkhirScore === null ? null : actor.id, tugasAkhirScoredAt: wanted.tugasAkhirScore === null ? null : now }),
+      ...(changed('tugasAkhirScore') && { ujianLaporanScoredById: wanted.tugasAkhirScore === null ? null : actor.id, ujianLaporanScoredAt: wanted.tugasAkhirScore === null ? null : now }),
       updatedAt: now,
     }).where(eq(magang.id, m.id))
     await recordAudit({
@@ -163,9 +163,9 @@ export type NilaiStudent = z.infer<typeof NilaiStudent>
  */
 export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
   const mineAsPembimbing = eq(magang.supervisorId, dosenId)
-  const mineAsPenguji = and(eq(magang.examinerId, dosenId), isNotNull(magang.laporanDriveId))
+  const mineAsPenguji = and(eq(magang.ujianLaporanExaminerId, dosenId), isNotNull(magang.laporanDriveId))
   const where = and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(mineAsPembimbing, mineAsPenguji))
-  const todo = sql<boolean>`(${magang.supervisorId} = ${dosenId} and ${magang.magangScore} is null) or (${magang.examinerId} = ${dosenId} and ${magang.laporanDriveId} is not null and ${magang.tugasAkhirScore} is null)`
+  const todo = sql<boolean>`(${magang.supervisorId} = ${dosenId} and ${magang.magangScore} is null) or (${magang.ujianLaporanExaminerId} = ${dosenId} and ${magang.laporanDriveId} is not null and ${magang.ujianLaporanScore} is null)`
   const [{ total }] = await db.select({ total: count() }).from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
@@ -174,9 +174,9 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
   const rows = await db
     .select({
       id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, level: studentProfiles.level,
-      ojtPartner: partners.name, returnedOn: magang.endedOn, supervisorId: magang.supervisorId, examinerId: magang.examinerId,
+      ojtPartner: partners.name, returnedOn: magang.endedOn, supervisorId: magang.supervisorId, examinerId: magang.ujianLaporanExaminerId,
       laporanDriveId: magang.laporanDriveId, laporanName: magang.laporanName, laporanReceivedOn: magang.laporanReceivedOn,
-      magangScore: magang.magangScore, tugasAkhirScore: magang.tugasAkhirScore,
+      magangScore: magang.magangScore, tugasAkhirScore: magang.ujianLaporanScore,
     })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))

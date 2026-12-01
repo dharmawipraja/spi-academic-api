@@ -397,7 +397,7 @@ test('the Belum magang and Menunggu lunas exports have their own columns', async
   }
   await db.update(students).set({ totalFee: null }).where(eq(students.nim, '26HK1002'))
   // Citra has both nilai and her dosen penguji
-  await db.update(magang).set({ magangScore: '80', examinerId: made.id, tugasAkhirScore: '76.5' }).where(eq(magang.studentProfileId, await idOf('25HK2001')))
+  await db.update(magang).set({ magangScore: '80', ujianLaporanExaminerId: made.id, ujianLaporanScore: '76.5' }).where(eq(magang.studentProfileId, await idOf('25HK2001')))
   const lunas = await call(app, 'GET', '/api/students/export?magang=menunggu_lunas', { cookie })
   expect(lunas.headers.get('content-disposition')).toContain('magang-menunggu_lunas.xlsx')
   expect(await readXlsx(lunas)).toEqual([

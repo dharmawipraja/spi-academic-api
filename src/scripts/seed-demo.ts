@@ -7,7 +7,7 @@ import { kelasCode } from '../modules/cohorts/service.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
-import { magang } from '../modules/magang/schema.ts'
+import { magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
 import { enrollments, meetingAttendance, meetingLecturers, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
@@ -89,6 +89,7 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       // A Status alumni keeps its Lulus period (a trigger), and a period names the magang that began it
       await tx.update(studentProfiles).set({ alumniStatus: null, alumniSince: null, workplace: null }).where(inArray(studentProfiles.id, profileIds))
       await tx.delete(statusPeriods).where(inArray(statusPeriods.studentProfileId, profileIds))
+      await tx.delete(tugasAkhir).where(inArray(tugasAkhir.studentProfileId, profileIds))
       await tx.delete(magang).where(inArray(magang.studentProfileId, profileIds)) // their places go with them
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))
       await tx.delete(students).where(inArray(students.id, demo.map((d) => d.studentId)))
