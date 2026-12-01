@@ -260,9 +260,9 @@ export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: str
  * so no rule on the term under way applies), scored `score` on every component (null: nothing entered yet) and left for
  * `left` when given
  */
-export async function tookCourse(profileId: string, o: { courseId: string; termId: string; score: number | null; left?: 'status' | 'moved' | 'removed' | 'cancelled'; cohortId?: string }): Promise<{ enrollmentId: string; offeringId: string }> {
+export async function tookCourse(profileId: string, o: { courseId: string; termId: string; score: number | null; left?: 'status' | 'moved' | 'removed' | 'cancelled'; cohortId?: string; semester?: number }): Promise<{ enrollmentId: string; offeringId: string }> {
   const cohortId = o.cohortId ?? (await makeCohort({ code: `K${randomUUID().slice(0, 8).toUpperCase()}` })).id
-  const [offering] = await db.insert(classOfferings).values({ termId: o.termId, cohortId, courseId: o.courseId, semester: 1 }).returning({ id: classOfferings.id })
+  const [offering] = await db.insert(classOfferings).values({ termId: o.termId, cohortId, courseId: o.courseId, semester: o.semester ?? 1 }).returning({ id: classOfferings.id })
   const s = o.score === null ? null : String(o.score)
   const [row] = await db.insert(enrollments).values({
     studentProfileId: profileId, offeringId: offering.id, scoreKehadiran: s, scoreTugas: s, scoreSikap: s, scorePraktik: s, scoreUjian: s,

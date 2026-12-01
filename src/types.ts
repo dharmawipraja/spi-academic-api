@@ -13,6 +13,13 @@ export const INTAKE_WAVES = ['reguler', 'non_reguler'] as const
 export type IntakeWave = (typeof INTAKE_WAVES)[number]
 export const INTAKE_WAVE_LABELS: Record<IntakeWave, string> = { reguler: 'Reguler', non_reguler: 'Non-reguler' }
 export const LEVEL_SEMESTERS: Record<Level, number> = { d1: 2, d2: 4, d3: 6 }
+// SPI's structure, 2026-12-01, the same for every jurusan
+export const PROGRAM_STRUCTURE: Record<Level, { magangSemester: number; tugasAkhirSemester: number | null }> = {
+  d1: { magangSemester: 2, tugasAkhirSemester: null },
+  d2: { magangSemester: 4, tugasAkhirSemester: null },
+  d3: { magangSemester: 4, tugasAkhirSemester: 6 },
+}
+export const hasTugasAkhir = (level: Level): boolean => PROGRAM_STRUCTURE[level].tugasAkhirSemester !== null
 
 export type SessionUser = {
   id: string
