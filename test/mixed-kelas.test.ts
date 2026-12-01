@@ -286,6 +286,18 @@ test('Pulihkan brings the D1 row back marked, beside the row the D2 entry took i
   expect(await broken()).toEqual([])
 })
 
+test('a kelas move onto a class where the D1 row sits takes the nilai the D2 entry had in the old kelas onto that row', async () => {
+  const { kelas, b, d1, cookie, row, inB } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  await db.update(enrollments).set(scored).where(eq(enrollments.studentProfileId, d2.id))
+  expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: kelas.id } })).status).toBe(200)
+  expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: 'moved', scoreUjian: '80.00' }])
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: '80.00' }])
+  expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, 'd2']])
+  expect(await courseGaps(db, d2.id)).toEqual([])
+  expect(await broken()).toEqual([])
+})
+
 test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lanjut into another kelas puts D1 back in its class in A', async (moveAfter) => {
   const { kelas, b, d1, cookie, row } = await twoKelas()
   const d2 = await (await lanjutD2(cookie, d1.profileId, moveAfter ? kelas.id : b.id)).json()
