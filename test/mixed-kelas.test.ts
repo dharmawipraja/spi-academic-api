@@ -159,6 +159,10 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   expect([byHand.status, (await byHand.json()).error.code]).toEqual([409, 'COURSE_ALREADY_TAKEN'])
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
   expect(await broken()).toEqual([])
+  // The second row the old code made is what the data check now names
+  const [twice] = await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: row.offeringId, source: 'kelas' }).returning()
+  expect(await broken()).toEqual(['a course held in one term by a program and by an earlier program of the same student'])
+  await db.delete(enrollments).where(eq(enrollments.id, twice.id))
   // Absensi lists the row only up to the day it was marked, so from Lanjut program on the student is off this class's absensi
   const [marked] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
   expect(listedOn(marked, witaDate(new Date(Date.now() + 86_400_000)), null)).toBe(false)

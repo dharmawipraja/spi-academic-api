@@ -177,6 +177,11 @@ export const RULES: Rule[] = [
   { name: 'two classes of one course in one term for one student', broken: sql`
     select e.student_profile_id from enrollments e join class_offerings o on o.id = e.offering_id where e.left_reason is null or e.left_reason = 'status'
     group by e.student_profile_id, o.term_id, o.course_id having count(*) > 1` },
+  // An earlier program's held row counts for the later one (students/classes.ts earlierEntries), so the later takes none of its own
+  { name: 'a course held in one term by a program and by an earlier program of the same student', broken: sql`
+    select e.student_profile_id from enrollments e where (e.left_reason is null or e.left_reason = 'status')
+    and exists (select 1 from enrollments x where x.student_profile_id in ${earlierEntries(sql`e.student_profile_id`)}
+      and x.term_id = e.term_id and x.course_id = e.course_id and (x.left_reason is null or x.left_reason = 'status'))` },
   // Leaving In house marks this term's classes and drops later ones (students/classes.ts followStatus)
   { name: 'a student in a class of the term under way, or a later one, who is not In house', needsActiveTerm: true, broken: sql`
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id

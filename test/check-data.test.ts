@@ -295,6 +295,17 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
     await ownerDb.execute(sql`insert into status_periods (student_profile_id, student_id, seq, status, reason, started_on, current) values (${s.profileId}, ${s.studentId}, 2, 'cuti', 'Sakit', '2026-04-01', false)`)
   }],
+  ['a course held by a program and the one it continued from', 'a course held in one term by a program and by an earlier program of the same student', async () => {
+    const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+    const course = await makeCourse('MK101')
+    const k = await makeCohort({ intakeYear: 2026 })
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+    const [d2] = [...(await ownerDb.execute(sql`insert into student_profiles (student_id, level, jurusan_id, intake_year, angkatan, previous_profile_id)
+      select student_id, 'd2', jurusan_id, intake_year, angkatan, id from student_profiles where id = ${s.profileId} returning id`))] as { id: string }[]
+    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[]
+    await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id, left_reason, left_at) values (${s.profileId}, ${o.id}, 'status', now())`)
+    await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${d2.id}, ${o.id})`)
+  }],
   ['a period after today', PERIOD_DAYS, () => makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti', statusSince: tomorrow })],
   ['an undated first period on an entry the app made', 'an undated first status period on an entry the import did not make', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })

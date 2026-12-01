@@ -386,6 +386,14 @@ test('cancel into no kelas, as Tahun masuk no longer fits, keeps the classes D1 
   expect(await db.select({ leftReason: enrollments.leftReason, scoreTugas: enrollments.scoreTugas }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))).toEqual([{ leftReason: 'status', scoreTugas: '80.00' }])
   expect(await courseGaps(db, s.profileId)).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: null }])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+  // Put into a kelas that fits, with its own class of the course: the marked row moves on and its nilai follows, as on a kelas move
+  const kelasB = await makeCohort({ level: 'd1', intakeYear: 2024, label: 'B' })
+  await makeStudent({ cohortId: kelasB.id, level: 'd1', nim: '24FBS1099', intakeYear: 2024 })
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasB.id, semester: 1 }] } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { cohortId: kelasB.id } })).status).toBe(200)
+  expect(await db.select({ cohortId: classOfferings.cohortId, leftReason: enrollments.leftReason, scoreTugas: enrollments.scoreTugas }).from(enrollments)
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.studentProfileId, s.profileId)).orderBy(enrollments.leftReason)).toEqual([{ cohortId: kelasA.id, leftReason: 'moved', scoreTugas: '80.00' }, { cohortId: kelasB.id, leftReason: null, scoreTugas: '80.00' }])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 
 test('cancel after Lulus leaves D1 untouched', async () => {

@@ -159,9 +159,13 @@ async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds
 /** A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's; scores follow (copyScores) */
 export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number; scoresMoved: ScoreMove[] }> {
   const leftIds = from ? await leaveClasses(tx, profileId, 'moved', from) : []
+  // Into a kelas from none while In house: rows an Urungkan of a Lulus or Naik program kept marked status, as their kelas no
+  // longer fit, move on now as a return to In house moves them (followStatus); their scores follow below
+  const active = to && !from ? (await openTerms(tx))?.active : null
+  if (active) leftIds.push(...(await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, active), ne(enrollments.source, 'manual'))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId))
   const joinedIds = to ? await joinClasses(tx, profileId, to) : []
-  const active = leftIds.length && joinedIds.length ? (await openTerms(tx))?.active : null
-  const scoresMoved = active ? await copyScores(tx, profileId, active, leftIds, joinedIds) : []
+  const term = leftIds.length && joinedIds.length ? (await openTerms(tx))?.active : null
+  const scoresMoved = term ? await copyScores(tx, profileId, term, leftIds, joinedIds) : []
   return { left: leftIds.length, joined: joinedIds.length, scoresMoved }
 }
 
