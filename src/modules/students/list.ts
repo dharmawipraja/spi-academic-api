@@ -226,7 +226,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'magangEnd', header: 'Kembali dari tempat magang', example: '' },
   { key: 'laporan', header: 'Laporan diterima', example: '' },
   { key: 'magangScore', header: 'Nilai magang', example: '' },
-  { key: 'examiner', header: 'Dosen penguji', example: '' },
+  { key: 'examiner', header: 'Dosen penguji laporan magang', example: '' },
   { key: 'ujianLaporanScore', header: 'Nilai ujian laporan magang', example: '' },
 ]
 
@@ -237,8 +237,8 @@ const MAGANG_EXPORT: Record<MagangState, Column[]> = {
   sedang: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangStart', 'Mulai magang'), col('months', 'Lama (bulan)')],
   menunggu_laporan: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangEnd', 'Kembali dari tempat magang'), col('magangScore', 'Nilai magang'), col('tuition', 'Biaya kuliah')],
   // D3 with the laporan in and the tugas akhir still to come: what Menunggu lunas shows, less the tuition
-  tugas_akhir: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
-  menunggu_lunas: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
+  tugas_akhir: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji laporan magang'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
+  menunggu_lunas: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji laporan magang'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
 }
 const MAGANG_BASE = [col('nim', 'NIM'), col('name', 'Nama'), col('level', 'Program'), col('jurusan', 'Jurusan'), col('cohort', 'Kelas'), col('angkatan', 'Angkatan')]
 

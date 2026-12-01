@@ -248,7 +248,7 @@ test('Nilai filter: a D3 reads its nilai tugas akhir and every kurikulum semeste
 })
 
 test('the nilai import takes a nilai tugas akhir for a D3 with the document and its penguji, and refuses it elsewhere', async () => {
-  const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang', 'Nilai tugas akhir']
+  const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji laporan magang', 'Nilai ujian laporan magang', 'Nilai tugas akhir']
   const imp = async (rows: (string | null)[][], dryRun = false) => upload(app, `/api/magang/nilai/import${dryRun ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file: await sheetFile([HEAD, ...rows]) })
   await backWithLaporan({ nim: '24FBS1002', level: 'd1' })
   await backWithLaporan({ nim: '24FBS1003' })
@@ -259,7 +259,7 @@ test('the nilai import takes a nilai tugas akhir for a D3 with the document and 
   expect((await nilai(ok.profileId, { examinerId: (await makeDosen()).id })).status).toBe(200)
   const bad = await imp([['24FBS1002', 'D1', null, null, null, '80'], ['24FBS1003', 'D3', null, null, null, '80'], ['24FBS1004', 'D3', null, null, null, '80'], ['24FBS1001', 'D3', null, null, null, '85,5']])
   expect(bad.status).toBe(422)
-  expect(((await bad.json()) as { error: { details: { errors: { row: number }[] } } }).error.details.errors.map((e) => e.row)).toEqual([2, 3, 4])
+  expect(((await bad.json()) as { error: { details: { errors: { row: number; column?: string }[] } } }).error.details.errors.map((e) => [e.row, e.column])).toEqual([[2, 'Nilai tugas akhir'], [3, 'Nilai tugas akhir'], [4, 'Nilai tugas akhir']])
   expect((await taOf(ok.profileId)).score).toBeNull()
   // Empty cell: unchanged; the valid row alone goes in
   const good = await imp([['24FBS1001', 'D3', null, null, null, '85,5'], ['24FBS1002', 'D1', '60', null, null, null]])

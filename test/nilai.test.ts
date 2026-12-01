@@ -166,7 +166,7 @@ test('the Nilai filter and the student\'s courseGaps count a mata kuliah final t
   expect(await gaps()).toEqual([])
 })
 
-const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang', 'Nilai tugas akhir']
+const HEAD = ['NIM', 'Program', 'Nilai magang', 'Dosen penguji laporan magang', 'Nilai ujian laporan magang', 'Nilai tugas akhir']
 const importNilai = async (file: File, dryRun = false) => upload(app, `/api/magang/nilai/import${dryRun ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file })
 
 test('the nilai import checks every row, then writes all or none; an empty cell leaves the value as it is', async () => {
@@ -191,7 +191,7 @@ test('the nilai import checks every row, then writes all or none; an empty cell 
   expect((await res.json()).error.details.errors).toEqual([
     { row: 2, column: 'Nilai magang', message: 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma' },
     { row: 3, column: 'NIM', message: 'Tidak ada mahasiswa 24FBS1001 di program D2' },
-    { row: 4, column: 'Dosen penguji', message: 'Dosen Pak Lama tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen penguji lain, lalu impor lagi.' },
+    { row: 4, column: 'Dosen penguji laporan magang', message: 'Dosen Pak Lama tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen penguji lain, lalu impor lagi.' },
     { row: 6, column: 'NIM', message: 'NIM 24FBS1002 D1 muncul lebih dari sekali' },
     { row: 6, column: 'Nilai magang', message: 'Baris ini tidak berisi nilai atau dosen penguji' },
   ])

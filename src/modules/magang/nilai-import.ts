@@ -20,7 +20,7 @@ export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'nim', header: 'NIM', example: '26FBS1001', text: true },
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'magangScore', header: 'Nilai magang', example: '82', optional: true, note: '0 sampai 100; lulus bila lebih dari 0. Kosong: tidak diubah.' },
-  { key: 'examiner', header: 'Dosen penguji', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai. Kosong: tidak diubah.' },
+  { key: 'examiner', header: 'Dosen penguji laporan magang', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai. Kosong: tidak diubah.' },
   { key: 'ujianLaporanScore', header: 'Nilai ujian laporan magang', example: '78', optional: true, note: 'Diisi setelah laporan akhir diterima, dengan dosen penguji. Kosong: tidak diubah.' },
   { key: 'tugasAkhirScore', header: 'Nilai tugas akhir', example: '85', optional: true, note: 'Hanya untuk program D3, setelah tugas akhir diunggah dan dosen penguji tugas akhir dipilih di aplikasi. Kosong: tidak diubah.' },
 ]
@@ -89,15 +89,17 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
       await lockRounds(tx)
       const refused: ImportError[] = []
       for (const { row, input, tugasAkhirScore } of planned) {
+        let step: 'nilai' | 'tugasAkhirScore' = 'nilai'
         try {
           // A row with only a nilai tugas akhir has nothing for the magang's own rules to read
           if (input.magangScore !== undefined || input.examinerId !== undefined || input.ujianLaporanScore !== undefined) await applyNilai(tx, input, actor)
           // The same rules as Simpan nilai tugas akhir: D3 only, the document in, a penguji picked
+          step = 'tugasAkhirScore'
           if (tugasAkhirScore !== undefined) await applyTugasAkhirNilai(tx, { studentProfileId: input.studentProfileId, score: tugasAkhirScore }, actor)
         } catch (err) {
           if (!(err instanceof AppError)) throw err
-          // Refusals come before a row's writes, so the transaction can go on to name the rest
-          refused.push({ row, message: err.message })
+          // The whole transaction rolls back when any row is refused, so going on to name the rest is safe
+          refused.push({ row, ...(step === 'tugasAkhirScore' && { column: header('tugasAkhirScore') }), message: err.message })
         }
       }
       if (refused.length) throw importFailed(refused, NILAI_COLUMNS)
