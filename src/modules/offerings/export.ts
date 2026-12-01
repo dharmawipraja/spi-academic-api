@@ -82,7 +82,8 @@ export async function exportClass(offeringId: string, viewer: SessionUser, actor
     const a = absensi.find((r) => r.studentProfileId === id)
     return {
       ...p,
-      note: !n || n.left ? LEFT : '',
+      // A row that counts for the student's later program still in the class is their seat (continuedAs)
+      note: !n || (n.left && !n.continuedAs) ? LEFT : '',
       hadir: a?.hadir ?? 0, izin: a?.izin ?? 0, sakit: a?.sakit ?? 0, alpa: a?.alpa ?? 0, empty: a?.empty ?? 0,
       ...Object.fromEntries(COMPONENTS.map((c) => [c, n?.scores[c] ?? ''])),
       final: n?.final ?? '',

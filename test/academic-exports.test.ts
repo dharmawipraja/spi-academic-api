@@ -82,6 +82,16 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   expect([log.entityType, log.entityId, log.after]).toEqual(['class_offering', o.id, { count: 2 }])
 })
 
+test('a student whose row now counts for their later program is not marked as gone in the download', async () => {
+  const { staf, term, o, mk, kelas } = await setup()
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS1001', name: 'Ayu', level: 'd1' })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, termId: term.id, courseId: mk.id, source: 'generated' })
+  const lanjut = await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: staf, json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, cohortId: kelas.id } })
+  expect(lanjut.status).toBe(201)
+  const rows = await readXlsx(await call(app, 'GET', `/api/class-offerings/${o.id}/export`, { cookie: staf }))
+  expect(rows.slice(1).map((r) => r.slice(0, 3))).toEqual([['26FBS1001', 'Ayu', '']])
+})
+
 test('only Staf Akademik downloads the Kelas kuliah files, not Pimpinan or the class\'s own dosen', async () => {
   const { term, o, sari } = await setup()
   const dosen = await loginAs(app, sari)
