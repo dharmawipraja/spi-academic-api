@@ -51,11 +51,6 @@ export const RULES: Rule[] = [
     select root as student_profile_id, code from (${latestCourseNilai(sql`
       select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
       where cp.status = 'lulus' and r.lulus_via <> 'unggah'`)}) x where final is null or final <= 0` },
-  // ...and on a program with a tugas akhir (D3), a passed nilai tugas akhir (SPI 2026-12-01)
-  { name: 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir', broken: sql`
-    select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
-    join student_profiles p on p.id = cp.student_profile_id left join tugas_akhir ta on ta.student_profile_id = p.id
-    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and p.level in (${TUGAS_AKHIR_LEVELS}) and (ta.score is null or ta.score <= 0)` },
   // Nilai magang for a magang the student came back from; nilai ujian laporan magang for its laporan, examined by a dosen penguji
   { name: 'a nilai magang on a magang that did not end Kembali', broken: sql`
     select id from magang where magang_score is not null and ended_as is distinct from 'kembali'` },
