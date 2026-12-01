@@ -134,7 +134,7 @@ test('staff saves and reads a sheet with the final', async () => {
   const body = await (await readSheet(staf, o.id)).json()
   expect(body).toEqual({
     offeringId: o.id, weights: { kehadiran: 20, tugas: 10, sikap: 10, praktik: 35, ujian: 25 }, editable: true, readOnlyReason: null,
-    rows: [{ enrollmentId: e, studentProfileId: s.profileId, nim: '26FBS2001', name: 'Ayu', left: false, scores: FULL, final: 71.75 }],
+    rows: [{ enrollmentId: e, studentProfileId: s.profileId, nim: '26FBS2001', name: 'Ayu', left: false, continuedAs: null, scores: FULL, final: 71.75 }],
   })
   expect(await res.json()).toEqual(body)
 })
