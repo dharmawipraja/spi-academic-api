@@ -41,9 +41,9 @@ test('find() asks for one NIM and returns it or null', async () => {
   expect(slash.calls[0].url.endsWith('?nim=2223.26%2F07')).toBe(true)
 })
 
-test('find() treats a NIM kasir lists twice as not found', async () => {
+test('find() answers ambiguous for a NIM kasir lists twice', async () => {
   const { f } = recorder(() => json({ students: [row, { ...row, nim: ' 26fbs1001', totalFee: 9_000_000 }] }))
-  expect(await createKasir(cfg, f).find('26FBS1001')).toBeNull()
+  expect(await createKasir(cfg, f).find('26FBS1001')).toBe('ambiguous')
 })
 
 test('an empty list from all() is a failure', async () => {

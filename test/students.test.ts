@@ -40,6 +40,7 @@ test('staff add a student with every field and no login is handed out', async ()
 const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })
 const studentRow = async (id: string) => (await db.select().from(students).innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, id)))[0].students
 const NIM_LOCKED = 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.'
+const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
 const KASIR_DOWN = 'Kasir tidak bisa dihubungi, jadi NIM ini belum bisa diganti. Coba lagi sebentar lagi.'
 
 test('create takes the figures kasir has', async () => {
@@ -119,7 +120,7 @@ test('a matched NIM can\'t move onto a NIM kasir lists twice', async () => {
   fakeKasir.configured = true
   fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1002', 3000, 700), account('26FBS1002', 3000, 3000)]
   const res = await patch(await cookieFor(app), s.profileId, { nim: '26FBS1002' })
-  expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message: NIM_LOCKED }])
+  expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message: KASIR_TWICE }])
   expect(await studentRow(s.profileId)).toMatchObject({ nim: '26FBS1001', totalFee: 1000, paidAmount: 600 })
 })
 

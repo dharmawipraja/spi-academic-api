@@ -8,6 +8,8 @@ import { logger } from '../src/lib/logger.ts'
 import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
+const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
+
 const app = createApp()
 const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })
 const row = async (studentId: string) => (await db.select().from(students).where(eq(students.id, studentId)))[0]
@@ -134,7 +136,7 @@ test('a NIM kasir lists twice keeps the last good figures', async () => {
   expect(await row(b.studentId)).toMatchObject({ totalFee: 3000, paidAmount: 700 })
 })
 
-test('lookup answers found, missing and unavailable', async () => {
+test('lookup answers found, missing, ambiguous and unavailable', async () => {
   const cookie = await cookieFor(app)
   const get = async (nim: string) => (await call(app, 'GET', `/api/kasir-accounts?nim=${nim}`, { cookie })).json()
   expect(await get('26FBS1001')).toEqual({ status: 'unavailable', message: 'Kasir belum diatur' })
@@ -143,6 +145,9 @@ test('lookup answers found, missing and unavailable', async () => {
   expect(await get('26fbs1002')).toEqual({ status: 'found', nim: '26FBS1002', name: 'Nama 26FBS1002', totalFee: 2000, paidAmount: 500 })
   expect(await get('26fbs1001')).toMatchObject({ status: 'found', totalFee: null, paidAmount: 3000 })
   expect(await get('26FBS7777')).toEqual({ status: 'missing' })
+  // Listed twice is not the same as not in kasir: staff need kasir to fix its data, not to add the student
+  fakeKasir.accounts.push(account(' 26fbs1002', 2000, 900))
+  expect(await get('26FBS1002')).toEqual({ status: 'ambiguous', message: KASIR_TWICE })
   fakeKasir.down = true
   expect(await get('26FBS1001')).toEqual({ status: 'unavailable', message: 'Kasir tidak bisa dihubungi' })
 })

@@ -95,6 +95,7 @@ export function syncKasir(): Promise<boolean> {
 export const KasirLookup = z.discriminatedUnion('status', [
   z.object({ status: z.literal('found'), nim: z.string(), name: z.string(), totalFee: z.number().int().nullable(), paidAmount: z.number().int() }),
   z.object({ status: z.literal('missing') }),
+  z.object({ status: z.literal('ambiguous'), message: z.string() }),
   z.object({ status: z.literal('unavailable'), message: z.string() }),
 ]).openapi('KasirLookup')
 
@@ -104,6 +105,7 @@ export async function lookupKasir(nim: string): Promise<z.infer<typeof KasirLook
   try {
     const a = await kasir.find(nim.trim().toUpperCase())
     if (!a) return { status: 'missing' }
+    if (a === 'ambiguous') return { status: 'ambiguous', message: 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.' }
     return { status: 'found', nim: a.nim, name: a.name, totalFee: kasirFigures(a).totalFee, paidAmount: a.paidAmount }
   } catch (err) {
     logger.warn({ err }, 'kasir lookup failed')

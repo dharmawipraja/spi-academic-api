@@ -10,7 +10,8 @@ import { logger } from './logger.ts'
 export type KasirAccount = { nim: string; name: string; totalFee: number; paidAmount: number }
 export type Kasir = {
   all(): Promise<KasirAccount[]>
-  find(nim: string): Promise<KasirAccount | null>
+  // 'ambiguous': kasir lists the NIM more than once
+  find(nim: string): Promise<KasirAccount | 'ambiguous' | null>
 }
 
 const normalizeNim = (nim: string) => nim.trim().toUpperCase()
@@ -56,8 +57,11 @@ export function createKasir(config: { url: string; apiKey: string }, fetchImpl: 
       const n = normalizeNim(nim)
       const found = (await get(n)).filter((s) => s.nim === n)
       // Two accounts for one NIM could carry either figure, so neither is used (the sync skips such a NIM the same way)
-      if (found.length > 1) logger.warn({ count: found.length }, 'kasir lists a NIM more than once')
-      return found.length === 1 ? found[0] : null
+      if (found.length > 1) {
+        logger.warn({ count: found.length }, 'kasir lists a NIM more than once')
+        return 'ambiguous'
+      }
+      return found[0] ?? null
     },
   }
 }

@@ -28,7 +28,7 @@ import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.t
 import { enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
-import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
+import { KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum, tugasAkhir } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
@@ -180,9 +180,9 @@ export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_P
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa')
 // Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
 const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
-const nimLocked = (kasirDown: boolean) => new AppError(400, 'NIM_LOCKED', kasirDown
+const nimLocked = (kasir: z.infer<typeof KasirLookup> | undefined) => new AppError(400, 'NIM_LOCKED', kasir?.status === 'unavailable'
   ? 'Kasir tidak bisa dihubungi, jadi NIM ini belum bisa diganti. Coba lagi sebentar lagi.'
-  : 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.')
+  : kasir?.status === 'ambiguous' ? kasir.message : 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.')
 const STATUS_REASON_REQUIRED = 'Alasan wajib diisi untuk status Cuti dan Keluar'
 const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', STATUS_REASON_REQUIRED)
 // A magang is its own record now: Training begins with Mulai magang and ends with Kembali dari tempat magang, Cuti or Keluar
@@ -730,7 +730,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
   const figures = storable(kasir?.status === 'found' ? kasir : null)
   // A NIM that matched kasir moves only to another NIM kasir has, so a typo can't drop the student's figures
   const assertNimMovable = (paidAmount: number | null) => {
-    if (paidAmount !== null && figures.paidAmount === null) throw nimLocked(kasir?.status === 'unavailable')
+    if (paidAmount !== null && figures.paidAmount === null) throw nimLocked(kasir)
   }
   if (kasir) assertNimMovable(was.paidAmount)
   try {

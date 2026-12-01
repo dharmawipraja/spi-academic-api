@@ -2437,6 +2437,24 @@
               "status": {
                 "type": "string",
                 "enum": [
+                  "ambiguous"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "message"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
                   "unavailable"
                 ]
               },
