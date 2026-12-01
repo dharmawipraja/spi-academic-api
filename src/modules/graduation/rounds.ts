@@ -83,11 +83,11 @@ export const lockRounds = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact
 export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> =>
   (await tx.select().from(graduationRounds).where(isNull(graduationRounds.closedAt)))[0]
 
-// Students waiting for the next gelombang whose laporan came in on or before `laporanBy` (its Pendaftaran tutup) join it
+// Students waiting for the next gelombang whose final document (the laporan, D3's tugas akhir) came in on or before `laporanBy` (its Pendaftaran tutup) join it
 // at `now` (a JavaScript moment, like every wisuda moment): the one rule a Lulus joins by (joinableRound). Nobody leaves.
 // Returns how many joined.
 async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: string): Promise<number> {
-  const everyone = await tx.select({ id: wisudaStatus.studentProfileId, laporanOn: latestMagang.laporanReceivedOn, nim: students.nim, name: users.name }).from(wisudaStatus)
+  const everyone = await tx.select({ id: wisudaStatus.studentProfileId, laporanOn: latestMagang.finalReceivedOn, nim: students.nim, name: users.name }).from(wisudaStatus)
     .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))

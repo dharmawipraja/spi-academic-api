@@ -1,0 +1,153 @@
+// Luluskan on SPI's program structure (spec 2026-12-01 "Luluskan", "Wisuda gelombang"): the D3 tugas akhir, every
+// kurikulum semester from the first one taken here, a magang carried from D2 to D3, and the tugas akhir day deciding the
+// D3 gelombang
+import { expect, test } from 'vitest'
+import { eq, sql } from 'drizzle-orm'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { checkData } from '../src/db/invariants.ts'
+import { wisudaEntries } from '../src/modules/graduation/schema.ts'
+import { magang, tugasAkhir } from '../src/modules/magang/schema.ts'
+import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/offerings/nilai-math.ts'
+import type { Level } from '../src/types.ts'
+import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
+import { makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
+
+const app = createApp()
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+const post = async (path: string, json: unknown) => call(app, 'POST', path, { cookie: await cookieFor(app), json })
+const luluskan = async (id: string) => (await (await post('/api/magang/luluskan', { target: { ids: [id] } })).json()) as { changedIds: string[]; skipped: { reason: string; message: string }[] }
+const skipOf = async (id: string) => (await luluskan(id)).skipped.map((s) => [s.reason, s.message])
+const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
+const uploadLaporan = async (studentProfileId: string, returnedOn?: string) => {
+  const body = new FormData()
+  body.set('studentProfileId', studentProfileId)
+  body.set('file', new File([PDF], 'laporan.pdf'))
+  if (returnedOn) body.set('returnedOn', returnedOn)
+  return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
+}
+
+// Back from magang with the laporan in and both nilai passed; a D3 also its tugas akhir passed unless `ta` is false. Lunas.
+async function back(nim: string, level: Level, o: { ta?: boolean; returnedOn?: string } = {}) {
+  const s = await makeStudent({ nim, jurusan: 'FBS', level, status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  expect((await uploadLaporan(s.profileId, o.returnedOn)).status).toBe(200)
+  await passNilai(s.profileId)
+  if (level === 'd3' && o.ta !== false) await passTugasAkhir(s.profileId)
+  return s
+}
+// Passed classes, one per semester, each in its own closed term
+let year = 2020
+async function classes(profileId: string, semesters: number[]) {
+  for (const semester of semesters) {
+    const term = await makeTerm({ academicYear: year++, kind: 'ganjil', closed: true })
+    await tookCourse(profileId, { courseId: (await makeCourse(`C${year}${semester}`)).id, termId: term.id, score: 80, semester })
+  }
+}
+const kurikulum = async (level: Level, semesters: number[]) => {
+  for (const semester of semesters) await makePackage({ jurusan: 'FBS', level, semester, courseIds: [(await makeCourse(`K${level.toUpperCase()}${semester}`)).id] })
+}
+
+test('a D3 back from magang is not Lulus at semester 4', async () => {
+  await kurikulum('d3', [1, 2, 5])
+  const s = await back('24FBS1001', 'd3')
+  await classes(s.profileId, [1, 2])
+  expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 5 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
+  await classes(s.profileId, [5])
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+  expect(await broken()).toEqual([])
+})
+
+test('several missing semesters are all named', async () => {
+  await kurikulum('d3', [1, 2, 3, 5])
+  const s = await back('24FBS1001', 'd3')
+  await classes(s.profileId, [1])
+  expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2, 3 dan 5 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
+  await classes(s.profileId, [3])
+  expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2 dan 5 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
+  // The same check inside another query, against an outer column (Task 6 embeds it)
+  const rows = await db.execute<{ id: string }>(sql`select p.id from student_profiles p where ${kurikulumMissingSql(sql`p.id`)}`)
+  expect([...rows].map((r) => r.id)).toEqual([s.profileId])
+})
+
+test('D3 needs its tugas akhir', async () => {
+  const s = await back('24FBS1001', 'd3', { ta: false })
+  expect(await skipOf(s.profileId)).toEqual([['TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diterima. Unggah tugas akhir dulu, lalu luluskan.']])
+  await passTugasAkhir(s.profileId)
+  await db.update(tugasAkhir).set({ score: null }).where(eq(tugasAkhir.studentProfileId, s.profileId))
+  expect(await skipOf(s.profileId)).toEqual([['NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.']])
+  await db.update(tugasAkhir).set({ score: '0' }).where(eq(tugasAkhir.studentProfileId, s.profileId))
+  expect(await skipOf(s.profileId)).toEqual([['NILAI_TIDAK_LULUS', 'Nilai tugas akhirnya 0, jadi tidak lulus. Unggah tugas akhir yang sudah diperbaiki, lalu isi nilainya yang baru.']])
+  await db.update(tugasAkhir).set({ score: '61.5' }).where(eq(tugasAkhir.studentProfileId, s.profileId))
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+})
+
+test('imported mid-program: no class rows means no kurikulum check, and only semesters from the first one taken count', async () => {
+  await kurikulum('d3', [1, 2, 5, 6])
+  const s = await back('24FBS1001', 'd3')
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
+  await classes(s.profileId, [5])
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([6])
+  await classes(s.profileId, [6])
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+})
+
+test('an empty kurikulum semester is not required', async () => {
+  await kurikulum('d3', [1])
+  await makePackage({ jurusan: 'FBS', level: 'd3', semester: 5, courseIds: [] })
+  // Another program's or jurusan's semester 5 is not this one's
+  await makePackage({ jurusan: 'FBS', level: 'd2', semester: 5, courseIds: [(await makeCourse('D205')).id] })
+  await makePackage({ jurusan: 'HK', level: 'd3', semester: 5, courseIds: [(await makeCourse('HK305')).id] })
+  const s = await back('24FBS1001', 'd3')
+  await classes(s.profileId, [1])
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+})
+
+test('D2 to D3: the D2 magang counts, and the D2 entry\'s classes count by their semester', async () => {
+  await kurikulum('d3', [1, 2, 5])
+  const d2 = await back('24FBS1001', 'd2')
+  await classes(d2.profileId, [1, 2])
+  // Leaving the kelas classes on Lanjut program needs a semester under way
+  await makeTerm({ academicYear: 2099, kind: 'ganjil', isActive: true })
+  const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))
+  expect(res.status).toBe(201)
+  const d3 = ((await res.json()) as { id: string }).id
+  // No tugas akhir yet: the carried magang passed, so the tugas akhir is what is missing
+  expect(await skipOf(d3)).toEqual([['TUGAS_AKHIR_BELUM_ADA', expect.any(String)]])
+  await passTugasAkhir(d3)
+  expect(await skipOf(d3)).toEqual([['KURIKULUM_BELUM_SELESAI', expect.stringContaining('semester 5 (kurikulum D3 FBS)')]])
+  await classes(d3, [5])
+  expect((await luluskan(d3)).changedIds).toEqual([d3])
+  expect((await profileOf(d3)).status).toBe('lulus')
+  expect(await broken()).toEqual([])
+})
+
+test('a D3 entry with a carried magang has no laporan of its own to upload', async () => {
+  const d2 = await back('24FBS1001', 'd2')
+  const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))
+  const d3 = ((await res.json()) as { id: string }).id
+  const preview = await call(app, 'GET', `/api/magang/laporan/preview?studentProfileId=${d3}`, { cookie: await cookieFor(app) })
+  expect([preview.status, ((await preview.json()) as { error: { code: string } }).error.code]).toEqual([409, 'MAGANG_REQUIRED'])
+})
+
+test('D3 joins the gelombang by its tugas akhir day', async () => {
+  const round = await makeRound({ registrationClosesOn: '2026-10-31' })
+  // Both laporan came in on 5 Oct 2026, before Pendaftaran tutup; the D3 tugas akhir today, after it
+  const early = async (profileId: string) => db.update(magang).set({ laporanReceivedOn: '2026-10-05', laporanReceivedAt: new Date('2026-10-05T12:00:00+08:00') }).where(eq(magang.studentProfileId, profileId))
+  const d3 = await back('24FBS1001', 'd3', { returnedOn: '2026-10-05' })
+  const d1 = await back('24FBS1002', 'd1', { returnedOn: '2026-10-05' })
+  await early(d3.profileId)
+  await early(d1.profileId)
+  expect((await luluskan(d3.profileId)).changedIds).toEqual([d3.profileId])
+  expect((await luluskan(d1.profileId)).changedIds).toEqual([d1.profileId])
+  const entries = await db.select({ id: wisudaEntries.studentProfileId, roundId: wisudaEntries.roundId }).from(wisudaEntries)
+  expect(entries).toEqual([{ id: d1.profileId, roundId: round.id }])
+  expect(await broken()).toEqual([])
+})
+
+test('the student page lists the missing kurikulum semesters', async () => {
+  await kurikulum('d3', [1, 2, 5])
+  const s = await back('24FBS1001', 'd3')
+  await classes(s.profileId, [1, 2])
+  const student = await (await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: await cookieFor(app) })).json()
+  expect(student.kurikulumGaps).toEqual([5])
+})

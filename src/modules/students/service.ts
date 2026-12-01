@@ -24,7 +24,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/schema.ts'
 import { WaitingBecause, WisudaWord, lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { courseGaps } from '../offerings/nilai-math.ts'
+import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.ts'
 import { enrollments } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
@@ -97,6 +97,9 @@ export const StudentSummary = z.object({
   // On one student's own answers: every mata kuliah Luluskan would stop at, the entry's and earlier entries' (offerings/
   // nilai-math.ts courseGaps), with its final, null when not complete. Empty when all passed.
   courseGaps: z.array(z.object({ code: z.string(), name: z.string(), final: z.number().nullable() })).optional(),
+  // On one student's own answers: the kurikulum semesters Luluskan would stop at, with no kelas kuliah (offerings/
+  // nilai-math.ts missingKurikulumSemesters), in order. Empty when none.
+  kurikulumGaps: z.array(z.number().int()).optional(),
   // On one Lulus student's own answers: the kelas they graduated from, as Lulus ends the membership (the owner, 2026-11-27).
   // Lanjut program offers it first, so a D1 graduate going on to D2 stays with their classmates.
   leftCohort: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
@@ -375,6 +378,7 @@ async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undef
       .where(and(eq(cohortMemberships.studentProfileId, id), isNotNull(cohortMemberships.endedAt))).orderBy(desc(cohortMemberships.endedAt)).limit(1)
     : []
   return { ...view(row), version: String(newest ?? 0), missingClasses: await missingOwnClasses(tx, id), courseGaps: await courseGaps(tx, id),
+    kurikulumGaps: await missingKurikulumSemesters(tx, id),
     tugasAkhir: hasTugasAkhir(row.level) ? await tugasAkhirOf(tx, id) : null, ...(row.status === 'lulus' && { leftCohort: left ?? null }) }
 }
 

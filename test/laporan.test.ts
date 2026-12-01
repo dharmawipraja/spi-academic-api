@@ -1092,7 +1092,10 @@ test('Urungkan lulus brings the student back into the kelas\'s classes, this sem
   const s = await returned({ nim: '26FBS1001', cohortId: kelas.id })
   expect((await send(s.profileId)).status).toBe(200)
   for (const [termId, semester] of [[now.id, 1], [next.id, 2]] as const) expect((await post('/api/class-offerings/generate', { termId, cohorts: [{ cohortId: kelas.id, semester }] })).status).toBe(200)
-  const rows = () => db.select({ termId: enrollments.termId, leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId)).orderBy(enrollments.termId)
+  // Semester 2 of the kurikulum taken already (a past class), so Luluskan's kurikulum check passes before the prepared term
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK202')).id, termId: (await pastTerm(2026, 'genap')).id, score: 80, semester: 2 })
+  const rows = () => db.select({ termId: enrollments.termId, leftReason: enrollments.leftReason }).from(enrollments)
+    .where(and(eq(enrollments.studentProfileId, s.profileId), inArray(enrollments.termId, [now.id, next.id]))).orderBy(enrollments.termId)
   const byTerm = (r: { termId: string | null; leftReason: string | null }[]) => Object.fromEntries(r.map((x) => [x.termId === now.id ? 'now' : 'next', x.leftReason]))
   expect(byTerm(await rows())).toEqual({ now: null, next: null })
   await lulusNow(s.profileId)

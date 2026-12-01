@@ -2,6 +2,8 @@ import { eq, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
+import { studentProfiles } from '../students/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
 
@@ -54,6 +56,27 @@ export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code:
 /** The same check per row of an outer query whose entry id is `profileId`: any mata kuliah counted for Luluskan with its final missing (null) or 0 */
 export const courseFinalMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final is null)`
 export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final <= 0)`
+
+/**
+ * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
+ * its own jurusan + level's kurikulum with at least one mata kuliah, from the lowest semester among its chain's counted
+ * class rows (latestCourseNilai) onward, minus the semesters of those rows. None when the chain has no class rows (all from
+ * before the system). One column, semester; usable inside an outer query against its entry column.
+ */
+const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
+  select k.semester from ${curriculumPackages} k join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
+  cross join lateral (select min(g.semester) as first, array_agg(g.semester) as taken from (${latestCourseNilai(sql`select ${profileId}`)}) g) t
+  where sp.id = ${profileId} and k.semester >= t.first and k.semester <> all(t.taken)
+  and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`
+
+/** The check per row of an outer query whose entry id is `profileId`: a kurikulum semester Luluskan would stop at */
+export const kurikulumMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (${missingSemestersSql(profileId)})`
+
+/** What keeps Luluskan from this entry for its kurikulum: the semesters with no kelas kuliah, in order */
+export async function missingKurikulumSemesters(tx: DbOrTx, profileId: string): Promise<number[]> {
+  const rows = await tx.execute<{ semester: number }>(sql`select semester from (${missingSemestersSql(sql`${profileId}::uuid`)}) x order by semester`)
+  return [...rows].map((r) => r.semester)
+}
 
 // For tests and later callers: the final nilai and pass flag of one enrollment
 export async function finalOf(enrollmentId: string): Promise<{ final: string | null; passed: boolean | null }> {

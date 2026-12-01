@@ -51,6 +51,11 @@ export const RULES: Rule[] = [
     select root as student_profile_id, code from (${latestCourseNilai(sql`
       select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
       where cp.status = 'lulus' and r.lulus_via <> 'unggah'`)}) x where final is null or final <= 0` },
+  // ...and on a program with a tugas akhir (D3), a passed nilai tugas akhir (SPI 2026-12-01)
+  { name: 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir', broken: sql`
+    select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
+    join student_profiles p on p.id = cp.student_profile_id left join tugas_akhir ta on ta.student_profile_id = p.id
+    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and p.level in (${TUGAS_AKHIR_LEVELS}) and (ta.score is null or ta.score <= 0)` },
   // Nilai magang for a magang the student came back from; nilai ujian laporan magang for its laporan, examined by a dosen penguji
   { name: 'a nilai magang on a magang that did not end Kembali', broken: sql`
     select id from magang where magang_score is not null and ended_as is distinct from 'kembali'` },
@@ -81,11 +86,11 @@ export const RULES: Rule[] = [
     select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id
     join graduation_rounds g on g.id = e.round_id where r.batal_at is not null and g.closed_at is null` },
   // Lulus, opening a gelombang, moving its Pendaftaran tutup, Ikutkan wisuda lagi and Urungkan of Batal wisuda all join
-  // by the laporan day (spec 2026-11-18 §6.3): nobody waits whom the open gelombang would take
+  // by the laporan day (spec 2026-11-18 §6.3), D3 by its tugas akhir day (spec 2026-12-01): nobody waits whom the open gelombang would take
   { name: 'a student waiting while the open gelombang takes their laporan day', broken: sql`
     select w.record_id from wisuda_status w join graduation_rounds g on g.closed_at is null
     join latest_magang lm on lm.student_profile_id = w.student_profile_id
-    where w.word = 'menunggu' and lm.laporan_received_on <= g.registration_closes_on` },
+    where w.word = 'menunggu' and lm.final_received_on <= g.registration_closes_on` },
   // Sudah diwisuda (Hadir at any closed gelombang) is final: such a student never joins a gelombang again, and Koreksi kehadiran to Hadir takes them out
   // of the one they joined meanwhile
   { name: 'a Sudah diwisuda student in the open gelombang', broken: sql`

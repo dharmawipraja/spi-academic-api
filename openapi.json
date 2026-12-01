@@ -4809,6 +4809,12 @@
               ]
             }
           },
+          "kurikulumGaps": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
           "leftCohort": {
             "type": [
               "object",

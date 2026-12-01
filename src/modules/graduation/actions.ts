@@ -65,7 +65,8 @@ async function load(tx: DbOrTx, ids: string[]) {
       id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId, nim: students.nim, name: users.name, word: wisudaStatus.word,
       feePaidAt: wisudaRecords.feePaidAt, batalReason: wisudaRecords.batalReason, batalAt: wisudaRecords.batalAt,
       roundId: wisudaEntries.roundId, joinedAt: wisudaEntries.joinedAt, tidakIkutReason: wisudaEntries.tidakIkutReason,
-      laporanReceivedOn: latestMagang.laporanReceivedOn,
+      // The day that decides the gelombang: the tugas akhir's for D3, else the laporan's
+      finalReceivedOn: latestMagang.finalReceivedOn,
     })
     .from(wisudaRecords)
     .innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id))
@@ -146,7 +147,7 @@ async function next(tx: DbOrTx, body: CandidateAction, s: State, r: Row, now: st
     case 'batal': return { ...s, batalReason: body.reason, batalAt: now, roundId: null, joinedAt: null, tidakIkutReason: null }
     case 'ikutkan_wisuda': {
       // Joins like a fresh Lulus: by its laporan day, which every Lulus has (src/db/invariants.ts)
-      const round = await joinableRound(tx, laporanDayOf(r.laporanReceivedOn, r))
+      const round = await joinableRound(tx, laporanDayOf(r.finalReceivedOn, r))
       return { ...s, batalReason: null, batalAt: null, roundId: round?.id ?? null, joinedAt: round ? now : null }
     }
   }
@@ -233,7 +234,7 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       // Back from Batal wisuda with no gelombang to go back to: they join as a fresh Lulus would, by the laporan day, so a
       // gelombang opened or moved later since (which passed them over) takes them in
       if (from.batalAt && !to.batalAt && !to.roundId) {
-        const round = await joinableRound(tx, laporanDayOf(r.laporanReceivedOn, r))
+        const round = await joinableRound(tx, laporanDayOf(r.finalReceivedOn, r))
         if (round) Object.assign(to, { roundId: round.id, joinedAt: new Date().toISOString() })
       }
       await write(tx, r, from, to)

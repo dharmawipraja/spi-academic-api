@@ -11,27 +11,28 @@ import type { LulusVia } from './schema.ts'
 import { lulusUndoNameOf } from './words.ts'
 
 /**
- * The open gelombang a Lulus student joins, or undefined to wait for the next one: the laporan day counts, on or before
- * the gelombang's Pendaftaran tutup, even when Lulus comes later (the owner, 2026-11-18). The upload's preview, becoming
+ * The open gelombang a Lulus student joins, or undefined to wait for the next one: the final document's day counts (the
+ * laporan's, D3's tugas akhir's: latest_magang.final_received_on), on or before the gelombang's Pendaftaran tutup, even
+ * when Lulus comes later (the owner, 2026-11-18; SPI 2026-12-01). The upload's preview, becoming
  * Lulus and Ikutkan wisuda lagi all ask here.
  */
-export async function joinableRound(tx: DbOrTx, laporanReceivedOn: string) {
+export async function joinableRound(tx: DbOrTx, finalReceivedOn: string) {
   const round = await currentRound(tx)
-  return round && laporanReceivedOn <= round.registrationClosesOn ? round : undefined
+  return round && finalReceivedOn <= round.registrationClosesOn ? round : undefined
 }
 
 /**
  * The entry becomes Lulus on `on` (the day Luluskan was pressed, or the upload day when already lunas; never back-dated)
- * and gets its wisuda record, joining the open gelombang its laporan day allows (joinableRound). A Training entry (its
+ * and gets its wisuda record, joining the open gelombang its final document's day allows (joinableRound). A Training entry (its
  * laporan came that day) leaves Training with this step, which ends its magang, so that end begins Lulus (ruling R2). `via` is the step that made it
  * Lulus, kept on the record so each Urungkan undoes only its own step (ruling R15). The caller holds the rounds lock and
  * then the entry's row, and has checked that the entry may become Lulus.
  */
-export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, laporanReceivedOn: string, via: LulusVia, actor: Actor): Promise<{ roundName: string | null }> {
+export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, finalReceivedOn: string, via: LulusVia, actor: Actor): Promise<{ roundName: string | null }> {
   const was = await currentPeriod(tx, profileId)
   // `on` is the caller's today, so a fixed day a test gives isn't refused as one after the real today
   await addStep(tx, profileId, { status: 'lulus', startedOn: on, actor }, on)
-  const joined = await joinableRound(tx, laporanReceivedOn)
+  const joined = await joinableRound(tx, finalReceivedOn)
   await tx.insert(wisudaRecords).values({ studentProfileId: profileId, lulusVia: via })
   // A JavaScript moment, as every wisuda moment is, so an Urungkan that puts it back from the audit row matches to the millisecond
   if (joined) await tx.insert(wisudaEntries).values({ roundId: joined.id, studentProfileId: profileId, joinedAt: new Date() })

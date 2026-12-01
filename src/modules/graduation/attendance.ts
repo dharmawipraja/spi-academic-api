@@ -256,7 +256,7 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     const [entry] = record ? await tx.select().from(wisudaEntries).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId))) : []
     if (!record || !entry) throw new AppError(404, 'STUDENT_NOT_IN_ROUND', `Mahasiswa ini tidak tercatat di ${round.name}. Muat ulang halaman, lalu coba lagi.`)
     const [state] = await tx
-      .select({ word: wisudaStatus.word, feePaidAt: wisudaStatus.feePaidAt, lunas: wisudaStatus.lunas, openRoundId: wisudaStatus.roundId, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, laporanReceivedOn: latestMagang.laporanReceivedOn })
+      .select({ word: wisudaStatus.word, feePaidAt: wisudaStatus.feePaidAt, lunas: wisudaStatus.lunas, openRoundId: wisudaStatus.roundId, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, finalReceivedOn: latestMagang.finalReceivedOn })
       .from(wisudaStatus)
       .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
       .innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -295,7 +295,7 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
       // Waiting again: in the open gelombang if its Pendaftaran tutup takes the laporan day, as Ikutkan wisuda lagi does
       const [who] = await tx.select({ nim: students.nim, name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId))
         .innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, record.profileId))
-      const joined = await joinableRound(tx, laporanDayOf(state.laporanReceivedOn, who))
+      const joined = await joinableRound(tx, laporanDayOf(state.finalReceivedOn, who))
       if (joined) {
         await tx.insert(wisudaEntries).values({ roundId: joined.id, studentProfileId: record.profileId, joinedAt: at })
         Object.assign(audit.after, { joinedRoundId: joined.id, joinedAt: at.toISOString() })
