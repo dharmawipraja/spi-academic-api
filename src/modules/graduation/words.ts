@@ -47,10 +47,11 @@ export function missingOf(r: { feePaidAt: Date | null; lunas: boolean; sisa: num
 }
 
 /**
- * The day a Lulus entry's laporan came in. Every Lulus entry has one (src/db/invariants.ts), so a missing day is a record
+ * The day a Lulus entry's final document came in (the laporan akhir, a D3's tugas akhir). Every Lulus entry has one
+ * (src/db/invariants.ts), so a missing day is a record
  * written by hand: it stops the action with a message that says what to do, instead of guessing a gelombang.
  */
 export function laporanDayOf(day: string | null, who: { nim: string; name: string }): string {
   if (day) return day
-  throw new AppError(409, 'LAPORAN_TIDAK_ADA', `Laporan akhir ${who.name} (${who.nim}) tidak tercatat, padahal ia Lulus. Urungkan lulus untuk mahasiswa ini, lalu unggah laporan akhirnya lagi.`)
+  throw new AppError(409, 'LAPORAN_TIDAK_ADA', `Dokumen akhir ${who.name} (${who.nim}) (laporan akhir, atau tugas akhir untuk D3) tidak tercatat, padahal ia Lulus. Urungkan lulus untuk mahasiswa ini, lalu unggah dokumen akhirnya lagi.`)
 }

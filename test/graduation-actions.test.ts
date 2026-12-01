@@ -123,7 +123,7 @@ test('Ikutkan wisuda lagi and opening a gelombang stop with a clear message for 
   const res = await act({ action: 'ikutkan_wisuda', ids: [waiting.id] })
   expect(res.status).toBe(409)
   expect((await res.json()).error).toEqual({ code: 'LAPORAN_TIDAK_ADA',
-    message: `Laporan akhir Gita (${waiting.nim}) tidak tercatat, padahal ia Lulus. Urungkan lulus untuk mahasiswa ini, lalu unggah laporan akhirnya lagi.` })
+    message: `Dokumen akhir Gita (${waiting.nim}) (laporan akhir, atau tugas akhir untuk D3) tidak tercatat, padahal ia Lulus. Urungkan lulus untuk mahasiswa ini, lalu unggah dokumen akhirnya lagi.` })
   expect(await wordOf(waiting.id)).toBe('batal')
   // The same for a waiting student when a gelombang opens: not skipped over
   const other = await candidate({ roundId: null, name: 'Hadi' })

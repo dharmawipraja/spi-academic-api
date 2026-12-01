@@ -25,6 +25,12 @@ const upload = (cookie: string, profileId: string) => {
   body.set('file', new File([PDF], 'laporan.pdf'))
   return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
 }
+const uploadTugasAkhir = async (cookie: string, profileId: string) => {
+  const body = new FormData()
+  body.set('studentProfileId', profileId)
+  body.set('file', new File([PDF], 'tugas-akhir.pdf'))
+  return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
+}
 // The upload reads kasir and sends the file to Drive before its transaction, so the other request waits a little longer
 // each round (0 to 8 ms) to let either one lock the student first
 const after = <T>(i: number, run: () => Promise<T>) => new Promise<T>((done) => setTimeout(() => done(run()), (i % 5) * 2))
@@ -318,7 +324,7 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
   }
 }, TIMEOUT)
 
-test(`Luluskan and Simpan nilai failing the tugas akhir on one student: never Lulus on a failed nilai (x${N})`, async () => {
+test(`Luluskan and Simpan nilai failing the ujian laporan magang on one student: never Lulus on a failed nilai (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
@@ -341,6 +347,31 @@ test(`Luluskan and Simpan nilai failing the tugas akhir on one student: never Lu
       // The nilai first: Luluskan names it
       expect([nilai.status, skipped.map((x) => x.reason)], answers).toEqual([200, ['NILAI_TIDAK_LULUS']])
       expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
+    }
+    expect(await broken()).toEqual([])
+  }
+}, TIMEOUT)
+
+test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 student: the document only lands on a magang that still passes (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (let i = 0; i < N; i++) {
+    const s = await makeStudent({ nim: `26FBS5${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd3', status: 'training', statusSince: '2026-02-01', ...placed })
+    expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
+    await passNilai(s.profileId)
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, ujianLaporanScore: 0 } })
+    // Odd rounds hold the upload back, even rounds the nilai, so each gets to lock the student first
+    const [ta, nilai] = await Promise.all(i % 2 ? [after(i, () => uploadTugasAkhir(one, s.profileId)), fail()] : [uploadTugasAkhir(one, s.profileId), after(i, fail)])
+    const answers = `${await ta.clone().text()} ${await nilai.clone().text()}`
+    expect(nilai.status, answers).toBe(200)
+    if (ta.status === 200) {
+      // The upload first: the nilai may change after it
+      expect(await count(sql`select 1 from tugas_akhir where student_profile_id = ${s.profileId} and drive_id is not null`), answers).toBe(1)
+    } else {
+      // The nilai first: the upload names the magang
+      expect([ta.status, (await ta.json()).error.code], answers).toEqual([409, 'MAGANG_BELUM_LULUS'])
+      expect(await count(sql`select 1 from tugas_akhir where student_profile_id = ${s.profileId}`), answers).toBe(0)
     }
     expect(await broken()).toEqual([])
   }

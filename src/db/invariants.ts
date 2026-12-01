@@ -91,6 +91,10 @@ export const RULES: Rule[] = [
     select w.record_id from wisuda_status w join graduation_rounds g on g.closed_at is null
     join latest_magang lm on lm.student_profile_id = w.student_profile_id
     where w.word = 'menunggu' and lm.final_received_on <= g.registration_closes_on` },
+  // ...and a waiting Lulus has the day its gelombang is decided by (the laporan's, a D3's tugas akhir's), or Ikutkan wisuda lagi and the gelombang opening stop on it
+  { name: 'a waiting Lulus whose final document day is missing', broken: sql`
+    select w.record_id from wisuda_status w left join latest_magang lm on lm.student_profile_id = w.student_profile_id
+    where w.word = 'menunggu' and lm.final_received_on is null` },
   // Sudah diwisuda (Hadir at any closed gelombang) is final: such a student never joins a gelombang again, and Koreksi kehadiran to Hadir takes them out
   // of the one they joined meanwhile
   { name: 'a Sudah diwisuda student in the open gelombang', broken: sql`

@@ -89,9 +89,9 @@ export const PERMISSIONS: Permission[] = [
   { op: 'PATCH /api/me/nilai', label: 'Dosen mengisi nilainya sendiri (pembimbing: nilai magang, penguji laporan magang: nilai ujian laporan magang, penguji tugas akhir: nilai tugas akhir)', roles: ['dosen'], source: 'the owner on 2026-11-28' },
 
   { op: 'POST /api/magang/laporan', label: 'Unggah laporan akhir (menunggu nilai dan Luluskan)', roles: STAF, source: 'the owner on 2026-11-28' },
-  { op: 'PATCH /api/magang/nilai', label: 'Simpan nilai magang, dosen penguji dan nilai tugas akhir', roles: STAF, source: 'the owner on 2026-11-28' },
-  { op: 'POST /api/magang/nilai/import', label: 'Impor nilai magang dan nilai tugas akhir dari Excel', roles: STAF, source: 'the owner on 2026-11-28' },
-  { op: 'POST /api/magang/luluskan', label: 'Luluskan (laporan, kedua nilai lulus, biaya kuliah lunas)', roles: STAF, source: 'V2§5.2, the owner on 2026-11-28' },
+  { op: 'PATCH /api/magang/nilai', label: 'Simpan nilai magang, dosen penguji laporan magang dan nilai ujian laporan magang', roles: STAF, source: 'the owner on 2026-11-28' },
+  { op: 'POST /api/magang/nilai/import', label: 'Impor nilai magang, nilai ujian laporan magang dan (D3) nilai tugas akhir dari Excel', roles: STAF, source: 'the owner on 2026-11-28' },
+  { op: 'POST /api/magang/luluskan', label: 'Luluskan (laporan, nilai lulus, kurikulum selesai, biaya kuliah lunas)', roles: STAF, source: 'V2§5.2, the owner on 2026-11-28' },
   { op: 'POST /api/magang/laporan/undo', label: 'Urungkan unggah laporan', roles: STAF, source: 'V2§5.2' },
   { op: 'POST /api/magang/tugas-akhir', label: 'Unggah tugas akhir (D3)', roles: STAF, source: 'SPI 2026-12-01 (struktur program)' },
   { op: 'POST /api/magang/tugas-akhir/undo', label: 'Urungkan unggah tugas akhir', roles: STAF, source: 'SPI 2026-12-01 (struktur program)' },

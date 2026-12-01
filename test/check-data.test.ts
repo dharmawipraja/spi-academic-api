@@ -159,6 +159,11 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     // Opened past the API, which would have taken the waiting student in
     await makeRound({ registrationClosesOn: '2099-03-31' })
   }],
+  ['a D3 waiting with no tugas akhir day', 'a waiting Lulus whose final document day is missing', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    // The magang is finished with its laporan, but no tugas akhir ever came in
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+  }],
   ['Lulus through Luluskan with a failed nilai ujian laporan magang', 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai ujian laporan magang', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })

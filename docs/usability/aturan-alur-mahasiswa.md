@@ -98,7 +98,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 77 | Lulus, gelombangnya sudah ditutup (Sudah diwisuda) | Unggah laporan akhir lagi (ganti file) | Staf Akademik | Laporan diganti; tetap Sudah diwisuda | | |
 | 78 | Laporan diterima, biaya kuliah lunas, belum ada nilai; ada gelombang terbuka | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai magangnya belum diisi | | |
 | 79 | Laporan diterima, kedua nilai lulus, biaya kuliah lunas; ada gelombang terbuka | Luluskan | Staf Akademik | Menjadi Lulus hari ini; masuk gelombang itu sebagai Belum bayar karena laporannya diterima sebelum Pendaftaran tutup | | |
-| 80 | Laporan diterima, nilai tugas akhir 0, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai tugas akhirnya 0; unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru | | |
+| 80 | Laporan diterima, nilai ujian laporan magang 0, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai ujian laporan magangnya 0; unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru | | |
 | 81 | Laporan diterima, kedua nilai lulus, biaya kuliah lunas, satu mata kuliah nilai akhirnya 0 | Luluskan | Staf Akademik | Dilewati dan disebut di hasil, dengan mata kuliah yang nilainya belum lengkap atau 0; isi atau perbaiki nilainya dulu (setiap mata kuliah yang pernah diambil, nilai terakhirnya harus di atas 0) | | |
 | 82 | Laporan diterima, kedua nilai lulus, biaya kuliah masih belum lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil, dengan sisa biaya kuliahnya | | |
 | 83 | Menunggu laporan (sudah kembali dari tempat magang) | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: laporan akhirnya belum diterima | | |
@@ -133,10 +133,10 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 |---|---|---|---|---|---|---|
 | 103 | Menunggu laporan (sudah kembali dari tempat magang) | Simpan nilai magang 80 | Staf Akademik | Nilai magangnya tersimpan di magang itu | | |
 | 104 | Magang | Simpan nilai magang | Staf Akademik | Ditolak: catat Kembali dari tempat magang dulu | | |
-| 105 | Menunggu laporan (sudah kembali dari tempat magang) | Simpan nilai tugas akhir dengan dosen penguji | Staf Akademik | Ditolak: nilai tugas akhir untuk laporan akhirnya; unggah laporan dulu | | |
-| 106 | Laporan diterima, belum ada nilai | Simpan nilai tugas akhir tanpa dosen penguji | Staf Akademik | Ditolak: pilih dosen penguji dulu | | |
-| 107 | Laporan diterima, belum ada nilai | Simpan nilai magang, dosen penguji dan nilai tugas akhir | Staf Akademik | Ketiganya tersimpan; tetap In house sampai Luluskan | | |
-| 108 | Lulus | Ubah nilai tugas akhir | Staf Akademik | Ditolak: nilai orang yang sudah Lulus tidak diubah; urungkan lulus dulu bila nilainya salah | | |
+| 105 | Menunggu laporan (sudah kembali dari tempat magang) | Simpan nilai ujian laporan magang dengan dosen penguji | Staf Akademik | Ditolak: nilai ujian laporan magang untuk laporan akhirnya; unggah laporan dulu | | |
+| 106 | Laporan diterima, belum ada nilai | Simpan nilai ujian laporan magang tanpa dosen penguji | Staf Akademik | Ditolak: pilih dosen penguji dulu | | |
+| 107 | Laporan diterima, belum ada nilai | Simpan nilai magang, dosen penguji dan nilai ujian laporan magang | Staf Akademik | Ketiganya tersimpan; tetap In house sampai Luluskan | | |
+| 108 | Lulus | Ubah nilai ujian laporan magang | Staf Akademik | Ditolak: nilai orang yang sudah Lulus tidak diubah; urungkan lulus dulu bila nilainya salah | | |
 
 ## Urungkan unggah laporan dan Urungkan lulus
 
@@ -148,7 +148,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 
 | No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
 |---|---|---|---|---|---|---|
-| 110 | Laporan diterima, nilai tugas akhir 0 | Unggah laporan akhir lagi (laporan yang sudah diperbaiki) | Staf Akademik | Laporan diganti, tanggal diterimanya tetap; nilai tugas akhir yang lama tetap sampai dosen penguji memberi nilai baru | | |
+| 110 | Laporan diterima, nilai ujian laporan magang 0 | Unggah laporan akhir lagi (laporan yang sudah diperbaiki) | Staf Akademik | Laporan diganti, tanggal diterimanya tetap; nilai ujian laporan magang yang lama tetap sampai dosen penguji memberi nilai baru | | |
 
 ## Magang
 
@@ -162,8 +162,8 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 |---|---|---|---|---|---|---|
 | 112 | Menunggu laporan (sudah kembali dari tempat magang) | Isi nilai magang 80 di portal dosen | Dosen pembimbingnya | Nilai magangnya tersimpan dan langsung dipakai untuk Luluskan | | |
 | 113 | Menunggu laporan (sudah kembali dari tempat magang) | Isi nilai magang di portal dosen | Dosen lain | Ditolak: mahasiswa ini bukan bimbingan atau ujiannya (tidak ditemukan) | | |
-| 114 | Laporan diterima, nilai tugas akhir 0 | Ubah nilai tugas akhir ke 70 di portal dosen | Dosen pengujinya | Nilai tugas akhirnya tersimpan | | |
-| 115 | Laporan diterima, belum ada dosen penguji | Isi nilai tugas akhir di portal dosen | Dosen pembimbingnya | Ditolak: nilai tugas akhir hanya dari dosen pengujinya (tidak ditemukan) | | |
+| 114 | Laporan diterima, nilai ujian laporan magang 0 | Ubah nilai ujian laporan magang ke 70 di portal dosen | Dosen pengujinya | Nilai ujian laporan magangnya tersimpan | | |
+| 115 | Laporan diterima, belum ada dosen penguji | Isi nilai ujian laporan magang di portal dosen | Dosen pembimbingnya | Ditolak: nilai ujian laporan magang hanya dari dosen pengujinya (tidak ditemukan) | | |
 | 116 | Lulus | Ubah nilai magang di portal dosen | Dosen pembimbingnya | Ditolak: nilai orang yang sudah Lulus tidak diubah | | |
 
 ## Magang
@@ -320,6 +320,26 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 |---|---|---|---|---|---|---|
 | 215 | Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada | Pindah ke kelas B | Staf Akademik | Pindah ke kelas B dan keluar dari kelas kuliah kelas A; masuk ke kelas kuliah kelas B begitu kembali In house | | |
 
+## Tugas akhir (D3)
+
+| No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
+|---|---|---|---|---|---|---|
+| 216 | D3 In house, laporan diterima, nilai magang dan nilai ujian laporan magang lulus | Unggah tugas akhir | Staf Akademik | Tugas akhirnya diterima dan tanggal diterimanya tercatat; belum Lulus | | |
+| 217 | D3 In house, laporan diterima, nilai magang belum diisi | Unggah tugas akhir | Staf Akademik | Ditolak: magangnya belum lulus (laporan, nilai magang dan nilai ujian laporan magang) | | |
+| 218 | D1 In house, laporan diterima | Unggah tugas akhir | Staf Akademik | Ditolak: program D1 tidak punya tugas akhir | | |
+| 219 | D3, tugas akhir diterima, belum ada nilainya | Urungkan unggah tugas akhir | Staf Akademik | Dokumennya dibatalkan; tugas akhirnya belum ada lagi | | |
+| 220 | D3, tugas akhir diterima dan sudah dinilai | Urungkan unggah tugas akhir | Staf Akademik | Ditolak: kosongkan nilai tugas akhirnya dulu | | |
+| 221 | D3, tugas akhir diterima, belum ada nilainya | Simpan dosen penguji tugas akhir dan nilai tugas akhir 70 | Staf Akademik | Dosen pengujinya dan nilai tugas akhirnya tersimpan | | |
+| 222 | D3, tugas akhir diterima, belum ada dosen pengujinya | Simpan nilai tugas akhir 70 | Staf Akademik | Ditolak: pilih dosen penguji tugas akhir dulu | | |
+| 223 | D3, tugas akhir belum diunggah | Simpan nilai tugas akhir 70 | Staf Akademik | Ditolak: unggah tugas akhir dulu | | |
+
+## Lulus (syarat lulus: laporan akhir, nilai magang, nilai tugas akhir dan nilai mata kuliah)
+
+| No | Keadaan mahasiswa | Tindakan | Oleh | Hasil yang seharusnya | Setuju? | Catatan |
+|---|---|---|---|---|---|---|
+| 224 | D3, magang selesai, tugas akhir belum diunggah, biaya kuliah lunas | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: tugas akhirnya belum diterima | | |
+| 225 | D3, tugas akhir diterima, belum ada nilainya | Luluskan | Staf Akademik | Dilewati dan disebut di hasil: nilai tugas akhirnya belum diisi | | |
+
 ## Siapa boleh melakukan apa
 
 Pengguna dengan peran lain mendapat penolakan. Pimpinan dan calon mahasiswa belum punya tugas di rilis 1, dan mahasiswa belum masuk aplikasi.
@@ -332,11 +352,11 @@ Pengguna dengan peran lain mendapat penolakan. Pimpinan dan calon mahasiswa belu
 
 **Admin Sistem, Staf Akademik:** Atur mata kuliah dosen · Aktifkan atau nonaktifkan dosen
 
-**Staf Akademik:** Tambah jurusan · Ubah jurusan · Hapus jurusan · Tambah ruang · Ubah nama ruang · Hapus ruang · Tambah mata kuliah · Ubah mata kuliah · Hapus mata kuliah · Impor mata kuliah · Atur kurikulum · Impor kurikulum · Tambah kelas · Ubah kelas · Hapus kelas · Impor kelas · Tambah semester · Mulai semester · Tutup semester · Ubah tanggal semester · Hapus semester · Buat kelas kuliah · Batalkan kelas kuliah ini · Pulihkan kelas kuliah · Atur dosen kelas kuliah · Isi dosen otomatis · Atur jadwal kelas kuliah · Ubah pertemuan · Batalkan pertemuan · Batal dibatalkan (pertemuan) · Kembalikan pertemuan ke jadwal · Hapus pertemuan yang perlu dicek · Tambah mahasiswa ke kelas kuliah · Keluarkan mahasiswa dari kelas kuliah · Tambah mitra · Ubah mitra · Unggah MoU mitra · Tambah mahasiswa · Ubah data atau status mahasiswa · Perbaiki tanggal di riwayat status · Impor mahasiswa · Pratinjau ubah status massal · Ubah status perkuliahan massal · Ubah status alumni · Lanjut program · Urungkan lanjut program · Mulai magang · Kembali dari tempat magang · Pindah tempat · Ganti dosen pembimbing · Urungkan langkah magang terakhir · Perbaiki tempat magang · Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing) · Unggah laporan akhir (menunggu nilai dan Luluskan) · Simpan nilai magang, dosen penguji dan nilai tugas akhir · Impor nilai magang dan nilai tugas akhir dari Excel · Luluskan (laporan, kedua nilai lulus, biaya kuliah lunas) · Urungkan unggah laporan · Urungkan lulus · Tindakan wisuda (Tandai sudah bayar, Hapus tanda bayar, Tidak ikut, Ikutkan gelombang ini, Batal wisuda, Ikutkan wisuda lagi) · Urungkan tindakan wisuda · Buka gelombang wisuda · Ubah gelombang wisuda · Hapus gelombang wisuda (sebelum upacara) · Catat kehadiran dan tutup gelombang wisuda · Koreksi kehadiran
+**Staf Akademik:** Tambah jurusan · Ubah jurusan · Hapus jurusan · Tambah ruang · Ubah nama ruang · Hapus ruang · Tambah mata kuliah · Ubah mata kuliah · Hapus mata kuliah · Impor mata kuliah · Atur kurikulum · Impor kurikulum · Tambah kelas · Ubah kelas · Hapus kelas · Impor kelas · Tambah semester · Mulai semester · Tutup semester · Ubah tanggal semester · Hapus semester · Buat kelas kuliah · Batalkan kelas kuliah ini · Pulihkan kelas kuliah · Atur dosen kelas kuliah · Isi dosen otomatis · Atur jadwal kelas kuliah · Ubah pertemuan · Batalkan pertemuan · Batal dibatalkan (pertemuan) · Kembalikan pertemuan ke jadwal · Hapus pertemuan yang perlu dicek · Tambah mahasiswa ke kelas kuliah · Keluarkan mahasiswa dari kelas kuliah · Tambah mitra · Ubah mitra · Unggah MoU mitra · Tambah mahasiswa · Ubah data atau status mahasiswa · Perbaiki tanggal di riwayat status · Impor mahasiswa · Pratinjau ubah status massal · Ubah status perkuliahan massal · Ubah status alumni · Lanjut program · Urungkan lanjut program · Mulai magang · Kembali dari tempat magang · Pindah tempat · Ganti dosen pembimbing · Urungkan langkah magang terakhir · Perbaiki tempat magang · Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing) · Unggah laporan akhir (menunggu nilai dan Luluskan) · Simpan nilai magang, dosen penguji laporan magang dan nilai ujian laporan magang · Impor nilai magang, nilai ujian laporan magang dan (D3) nilai tugas akhir dari Excel · Luluskan (laporan, nilai lulus, kurikulum selesai, biaya kuliah lunas) · Urungkan unggah laporan · Unggah tugas akhir (D3) · Urungkan unggah tugas akhir · Simpan dosen penguji tugas akhir dan nilai tugas akhir · Urungkan lulus · Tindakan wisuda (Tandai sudah bayar, Hapus tanda bayar, Tidak ikut, Ikutkan gelombang ini, Batal wisuda, Ikutkan wisuda lagi) · Urungkan tindakan wisuda · Buka gelombang wisuda · Ubah gelombang wisuda · Hapus gelombang wisuda (sebelum upacara) · Catat kehadiran dan tutup gelombang wisuda · Koreksi kehadiran
 
 **Staf Akademik, Dosen:** Isi absensi pertemuan · Isi nilai kelas kuliah · Impor nilai kelas kuliah dari Excel
 
-**Dosen:** Dosen memindahkan tempat magang mahasiswa bimbingannya · Dosen mengisi nilainya sendiri (pembimbing: nilai magang, penguji: nilai tugas akhir)
+**Dosen:** Dosen memindahkan tempat magang mahasiswa bimbingannya · Dosen mengisi nilainya sendiri (pembimbing: nilai magang, penguji laporan magang: nilai ujian laporan magang, penguji tugas akhir: nilai tugas akhir)
 
 ---
 

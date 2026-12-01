@@ -69,6 +69,10 @@ export type State =
   | 'siap_luluskan' | 'laporan_nilai_belum_lunas' | 'laporan_ta_gagal' | 'magang_gagal' | 'laporan_mk_gagal'
   // menunggu_lunas_dosen_off: menunggu_lunas, then Admin Sistem switched the dosen pembimbing off
   | 'menunggu_lunas_dosen_off'
+  // D3's tugas akhir (SPI 2026-12-01): d3_siap_tugas_akhir is a D3 In house whose magang is done (laporan in, both nilai passed);
+  // d3_magang_belum_lulus the same with no nilai yet; d3_tugas_akhir_in is d3_siap_tugas_akhir after Unggah tugas akhir (no
+  // penguji or nilai); d3_tugas_akhir_nilai then has its dosen penguji and a nilai tugas akhir of 80
+  | 'd3_siap_tugas_akhir' | 'd3_magang_belum_lulus' | 'd3_tugas_akhir_in' | 'd3_tugas_akhir_nilai'
 
 export type Action =
   | { do: 'status'; to: 'in_house' | 'training' | 'cuti' | 'keluar'; reason?: boolean; via?: 'bulk'; tomorrow?: boolean; since?: string }
@@ -103,13 +107,16 @@ export type Action =
   // A dosen's own nilai on the dosen portal (PATCH /api/me/nilai): own is the dosen pembimbing (also the penguji the
   // states set), other is Dosen Lain
   | { do: 'nilai_by_dosen'; whose: 'own' | 'other'; magang?: number; ujianLaporan?: number }
+  // D3's tugas akhir: Unggah tugas akhir, Urungkan unggah tugas akhir, Simpan nilai tugas akhir (the score, with Dosen Lain as
+  // dosen penguji when `penguji`)
+  | { do: 'tugas_akhir'; step: 'upload' | 'undo' | 'nilai'; score?: number; penguji?: true }
 
 // What can be read off a student afterwards; only the fields named are compared
 // kelas: the open kelas's label; classes: the labels of the kelas whose kelas kuliah the student is in
 // magang: the latest magang as '<kembali, berhenti or ongoing>:<its current place>'; places: how many places it has;
 // dosen: its dosen pembimbing's name; laporan: the latest magang has its laporan akhir
-// wisuda: the word (wisuda_status); inRound: in the open gelombang; nilai: the latest magang's 'nilai magang/nilai ujian laporan magang', '-' for none
-export type Snap = { study: string; wisuda: string | null; fee: boolean; inRound: boolean; alumni: string | null; reason: string | null; ojt: string | null; profiles: number; kelas: string | null; classes: string; magang: string | null; places: number; dosen: string | null; laporan: boolean; nilai: string | null }
+// tugasAkhir: the entry's tugas akhir as '<document in or none>/<its nilai or ->', null without one; wisuda: the word (wisuda_status); inRound: in the open gelombang; nilai: the latest magang's 'nilai magang/nilai ujian laporan magang', '-' for none
+export type Snap = { study: string; wisuda: string | null; fee: boolean; inRound: boolean; alumni: string | null; reason: string | null; ojt: string | null; profiles: number; kelas: string | null; classes: string; magang: string | null; places: number; dosen: string | null; laporan: boolean; nilai: string | null; tugasAkhir: string | null }
 
 export type Row = {
   situasi: string; aksi: string; oleh: string; hasil: string; source: string
@@ -358,4 +365,15 @@ export const ROWS: Row[] = [
   { situasi: 'In house di kelas A, sudah punya kelas kuliah semester ini', aksi: 'Ubah status ke Cuti', oleh: STAF, hasil: 'Cuti; tetap tercatat di kelas kuliah kelas A semester ini dengan tanda, tapi tidak dihitung dan tidak di KRS', source: 'P20', state: 'kelas_with_classes', action: { do: 'status', to: 'cuti', reason: true }, allowed: true, to: { study: 'cuti', kelas: 'A', classes: '' } },
   { situasi: 'Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada', aksi: 'Ubah status ke In house', oleh: STAF, hasil: 'In house dan langsung masuk lagi ke kelas kuliah kelas A semester ini', source: 'P20', state: 'kelas_cuti', action: { do: 'status', to: 'in_house' }, allowed: true, to: { study: 'in_house', kelas: 'A', classes: 'A' } },
   { situasi: 'Cuti di kelas A, kelas kuliah kelas A semester ini sudah ada', aksi: 'Pindah ke kelas B', oleh: STAF, hasil: 'Pindah ke kelas B dan keluar dari kelas kuliah kelas A; masuk ke kelas kuliah kelas B begitu kembali In house', source: 'P20', state: 'kelas_cuti', action: { do: 'pindah_kelas' }, allowed: true, to: { study: 'cuti', kelas: 'B', classes: '' } },
+  // D3's tugas akhir (SPI 2026-12-01)
+  { situasi: 'D3 In house, laporan diterima, nilai magang dan nilai ujian laporan magang lulus', aksi: 'Unggah tugas akhir', oleh: STAF, hasil: 'Tugas akhirnya diterima dan tanggal diterimanya tercatat; belum Lulus', source: 'SPI 2026-12-01', state: 'd3_siap_tugas_akhir', action: { do: 'tugas_akhir', step: 'upload' }, allowed: true, to: { study: 'in_house', tugasAkhir: 'ada/-' } },
+  { situasi: 'D3 In house, laporan diterima, nilai magang belum diisi', aksi: 'Unggah tugas akhir', oleh: STAF, hasil: 'Ditolak: magangnya belum lulus (laporan, nilai magang dan nilai ujian laporan magang)', source: 'SPI 2026-12-01', state: 'd3_magang_belum_lulus', action: { do: 'tugas_akhir', step: 'upload' }, allowed: false, answer: 'MAGANG_BELUM_LULUS' },
+  { situasi: 'D1 In house, laporan diterima', aksi: 'Unggah tugas akhir', oleh: STAF, hasil: 'Ditolak: program D1 tidak punya tugas akhir', source: 'SPI 2026-12-01', state: 'menunggu_lunas', action: { do: 'tugas_akhir', step: 'upload' }, allowed: false, answer: 'TUGAS_AKHIR_TIDAK_ADA' },
+  { situasi: 'D3, tugas akhir diterima, belum ada nilainya', aksi: 'Urungkan unggah tugas akhir', oleh: STAF, hasil: 'Dokumennya dibatalkan; tugas akhirnya belum ada lagi', source: 'SPI 2026-12-01', state: 'd3_tugas_akhir_in', action: { do: 'tugas_akhir', step: 'undo' }, allowed: true, to: { tugasAkhir: null } },
+  { situasi: 'D3, tugas akhir diterima dan sudah dinilai', aksi: 'Urungkan unggah tugas akhir', oleh: STAF, hasil: 'Ditolak: kosongkan nilai tugas akhirnya dulu', source: 'SPI 2026-12-01', state: 'd3_tugas_akhir_nilai', action: { do: 'tugas_akhir', step: 'undo' }, allowed: false, answer: 'NILAI_ADA' },
+  { situasi: 'D3, tugas akhir diterima, belum ada nilainya', aksi: 'Simpan dosen penguji tugas akhir dan nilai tugas akhir 70', oleh: STAF, hasil: 'Dosen pengujinya dan nilai tugas akhirnya tersimpan', source: 'SPI 2026-12-01', state: 'd3_tugas_akhir_in', action: { do: 'tugas_akhir', step: 'nilai', score: 70, penguji: true }, allowed: true, to: { tugasAkhir: 'ada/70' } },
+  { situasi: 'D3, tugas akhir diterima, belum ada dosen pengujinya', aksi: 'Simpan nilai tugas akhir 70', oleh: STAF, hasil: 'Ditolak: pilih dosen penguji tugas akhir dulu', source: 'SPI 2026-12-01', state: 'd3_tugas_akhir_in', action: { do: 'tugas_akhir', step: 'nilai', score: 70 }, allowed: false, answer: 'PENGUJI_BELUM_ADA' },
+  { situasi: 'D3, tugas akhir belum diunggah', aksi: 'Simpan nilai tugas akhir 70', oleh: STAF, hasil: 'Ditolak: unggah tugas akhir dulu', source: 'SPI 2026-12-01', state: 'd3_siap_tugas_akhir', action: { do: 'tugas_akhir', step: 'nilai', score: 70, penguji: true }, allowed: false, answer: 'TUGAS_AKHIR_BELUM_ADA' },
+  { situasi: 'D3, magang selesai, tugas akhir belum diunggah, biaya kuliah lunas', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: tugas akhirnya belum diterima', source: 'SPI 2026-12-01', state: 'd3_siap_tugas_akhir', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:TUGAS_AKHIR_BELUM_ADA' },
+  { situasi: 'D3, tugas akhir diterima, belum ada nilainya', aksi: 'Luluskan', oleh: STAF, hasil: 'Dilewati dan disebut di hasil: nilai tugas akhirnya belum diisi', source: 'SPI 2026-12-01', state: 'd3_tugas_akhir_in', action: { do: 'luluskan' }, allowed: false, answer: 'skipped:NILAI_BELUM_ADA' },
 ]
