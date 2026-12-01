@@ -68,11 +68,10 @@ const returnedOnRefused = (endedOn: string | null | undefined) => new AppError(4
 const syncedAt = () => kasirSyncedAt()?.toISOString() ?? null
 
 /**
- * The entry as the laporan rules read it: its current period, payment and latest magang with its current place. The upload
- * and its Urungkan read the entry's own magang; Luluskan reads the `counted` one (countedMagang: after Naik program from
- * D2 to D3, the D2 entry's).
+ * The entry as the laporan rules read it: its current period, payment and counted magang (countedMagang: its own latest,
+ * or after Naik program from D2 to D3 the D2 entry's) with its current place.
  */
-async function lookAt(tx: DbOrTx, profileId: string, counted = false) {
+async function lookAt(tx: DbOrTx, profileId: string) {
   const [row] = await tx
     .select({ nim: students.nim, name: users.name, level: studentProfiles.level, jurusanCode: jurusan.code,
       totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, hasLaterProgram: hasLaterEntry })
@@ -83,9 +82,7 @@ async function lookAt(tx: DbOrTx, profileId: string, counted = false) {
     .where(eq(studentProfiles.id, profileId))
   if (!row) throw studentNotFound()
   const period = await currentPeriod(tx, profileId)
-  const latest = counted
-    ? (await countedMagang(tx, profileId)) ?? undefined
-    : (await tx.select().from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1))[0]
+  const latest = (await countedMagang(tx, profileId)) ?? undefined
   const [place] = latest
     ? await tx.select({ name: partners.name, startedOn: magangPlaces.startedOn }).from(magangPlaces).innerJoin(partners, eq(partners.id, magangPlaces.partnerId))
       .where(eq(magangPlaces.magangId, latest.id)).orderBy(sql`${magangPlaces.startedOn} desc nulls last`).limit(1)
@@ -93,6 +90,16 @@ async function lookAt(tx: DbOrTx, profileId: string, counted = false) {
   return { ...row, period, latest, place }
 }
 type Look = Awaited<ReturnType<typeof lookAt>>
+
+// A magang carried from the earlier entry is that entry's too: once it is Lulus, it graduated on this laporan (as applyNilai
+// locks its nilai). The earlier entry is locked after this one, the order applyNilai takes.
+async function assertCarriedOpen(tx: DbOrTx, profileId: string, l: Look) {
+  if (!l.latest || l.latest.studentProfileId === profileId) return
+  const [owner] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, l.latest.studentProfileId)).for('no key update')
+  if ((await currentPeriod(tx, l.latest.studentProfileId)).status !== 'lulus') return
+  const level = owner.level.toUpperCase()
+  throw new AppError(409, 'LAPORAN_TERKUNCI', `Laporan akhir ini milik program ${level} yang sudah Lulus, jadi tidak diubah lewat program ini. Bila filenya salah, ganti di data program ${level}.`)
+}
 
 type Plan = { kind: 'ganti_file' } | { kind: 'laporan'; returnedOn: string | null; receivedOn: string }
 
@@ -126,6 +133,7 @@ const outcomeOf = (plan: Plan, l: Look): LaporanResult['outcome'] => (plan.kind 
 /** What uploading a laporan for this student would do now, or the refusal */
 export async function previewLaporan(studentProfileId: string, now = new Date()): Promise<LaporanPreview> {
   const look = await lookAt(db, studentProfileId)
+  await assertCarriedOpen(db, studentProfileId, look)
   const plan = planOf(look, witaDate(now))
   return { outcome: outcomeOf(plan, look), needsReturnDate: look.period.status === 'training' }
 }
@@ -143,6 +151,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   const today = witaDate(now)
   // A first look, outside any transaction: every refusal comes before the file goes to Drive, and no lock is held during the upload
   const first = await lookAt(db, id)
+  await assertCarriedOpen(db, id, first)
   planOf(first, today, input.returnedOn)
   // The program is in the name: someone who continued to another program has two laporan under one NIM
   const uploaded = await drive.upload({ name: `${first.nim} - ${first.name} - ${first.level.toUpperCase()} ${first.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
@@ -153,6 +162,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
     if (!entry) throw studentNotFound()
     // Read again after the locks, so a Kembali, an Urungkan or a status change that got there first is seen
     const look = await lookAt(tx, id)
+    await assertCarriedOpen(tx, id, look)
     const plan = planOf(look, today, input.returnedOn)
     const m = look.latest!
     const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
@@ -299,7 +309,7 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
       const skipped: Skip[] = []
       const changed: string[] = []
       for (const r of rows) {
-        const look = await lookAt(tx, r.id, true)
+        const look = await lookAt(tx, r.id)
         const [ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, r.id))
         const skip = luluskanSkip(r, look, { ta: ta ?? null, kurikulum: await missingKurikulumSemesters(tx, r.id), gaps: await courseGaps(tx, r.id) })
         if (skip) {
@@ -359,6 +369,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       // Share-locked like any dosen a magang is put under
       if (input.supervisorId) await assertLecturer(tx, input.supervisorId)
       const look = await lookAt(tx, entry.id)
+      await assertCarriedOpen(tx, entry.id, look)
       const m = look.latest
       if (!m?.laporanDriveId) throw stepChanged()
       let removed: Period | undefined

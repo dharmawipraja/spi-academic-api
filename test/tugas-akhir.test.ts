@@ -181,6 +181,9 @@ test('a D3 whose magang came from D2 uploads its tugas akhir, and blocks the und
   // The D2 laporan holds the D3 tugas akhir up
   expect((await magangNilai(d3, { magangScore: null, ujianLaporanScore: null })).status).toBe(200)
   expect(await error(await post('/api/magang/laporan/undo', { studentProfileId: d2 }))).toEqual([409, 'LANGKAH_BERUBAH'])
+  // Through the D3 entry too: the laporan came in before the D3 entry began, so a new file replaces it instead
+  const undoD3 = await post('/api/magang/laporan/undo', { studentProfileId: d3 })
+  expect([undoD3.status, (await undoD3.json()).error.message]).toEqual([409, expect.stringContaining('setelah laporan ini diterima, jadi unggahannya tidak bisa diurungkan. Bila filenya salah, unggah yang benar untuk menggantinya.')])
   // Urungkan lanjut program would lose the tugas akhir
   const cancel = await call(app, 'POST', `/api/students/${d3}/cancel-continue`, { cookie: await cookieFor(app) })
   expect(await error(cancel)).toEqual([409, 'TUGAS_AKHIR_ADA'])

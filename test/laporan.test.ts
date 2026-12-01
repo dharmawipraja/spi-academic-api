@@ -18,7 +18,7 @@ import { undoStepOf } from '../src/modules/magang/service.ts'
 import { addStep } from '../src/modules/students/periods.ts'
 import { statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { seedGraduate } from '../src/scripts/seed-graduate.ts'
-import { call, cookieFor, createUser, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, tookCourse } from './helpers.ts'
+import { call, cookieFor, createUser, graduateWithNilai, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, tookCourse } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { closeAllHadir, makeRound, passNilai } from './graduation-helpers.ts'
@@ -1162,4 +1162,59 @@ test('Pulihkan brings a Lulus student\'s kelas row back moved, and Urungkan lulu
   expect((await undoLulus(s.profileId)).status).toBe(200)
   expect(await reason()).toBeNull()
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+// A D2 entry back from the tempat magang (Kembali on 20 Oct 2026), no laporan yet, then Lanjut program to D3: the D3 entry
+// has no magang of its own and counts the D2 one (latest_magang)
+async function returnedThenD3(nim: string) {
+  const d2 = await makeStudent({ nim, name: 'Ayu', jurusan: 'FBS', level: 'd2', statusSince: '2026-08-01' })
+  expect((await (await post('/api/magang/start', { target: { ids: [d2.profileId] }, ...(await placement()), since: '2026-09-01' })).json()).changed).toBe(1)
+  await kembali(d2.profileId)
+  const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))
+  expect(res.status).toBe(201)
+  return { d2: d2.profileId, d3: ((await res.json()) as { id: string }).id }
+}
+
+test('a D2 back from magang that went on to D3 hands its laporan in on the D3 entry, and the D3 graduates on it', async () => {
+  const { d2, d3 } = await returnedThenD3('24FBS1001')
+  expect(await (await preview(d3)).json()).toEqual({ outcome: 'diterima', needsReturnDate: false })
+  expect(await (await send(d3)).json()).toEqual({ outcome: 'diterima' })
+  // Onto the D2 magang the D3 entry counts, named by the program the student is in now
+  expect(await magangOf(d2)).toMatchObject([{ laporanDriveId: 'drive-1', laporanReceivedOn: TODAY, endedAs: 'kembali' }])
+  expect(fakeDrive.uploads.map((u) => u.name)).toEqual(['24FBS1001 - Ayu - D3 FBS - Laporan akhir.pdf'])
+  // Urungkan unggah laporan through the D3 entry: the laporan goes, D3 stays In house
+  expect((await undoUpload(d3)).status).toBe(204)
+  expect(await magangOf(d2)).toMatchObject([{ laporanDriveId: null, endedAs: 'kembali' }])
+  expect([(await profileOf(d3)).status, fakeDrive.trashed]).toEqual(['in_house', ['drive-1']])
+  // Uploaded again, the ujian laporan magang failed: a revised laporan replaces it
+  expect((await send(d3)).status).toBe(200)
+  expect((await nilai(d3, { magangScore: 80, examinerId: (await makeDosen()).id, ujianLaporanScore: 0 })).status).toBe(200)
+  expect(await (await send(d3)).json()).toEqual({ outcome: 'ganti_file' })
+  await graduateWithNilai(app, d3)
+  expect((await profileOf(d3)).status).toBe('lulus')
+  // A Lulus D3 on the carried magang replaces its file
+  expect(await (await preview(d3)).json()).toEqual({ outcome: 'ganti_file', needsReturnDate: false })
+  expect(await (await send(d3)).json()).toEqual({ outcome: 'ganti_file' })
+  expect(await magangOf(d2)).toMatchObject([{ laporanDriveId: 'drive-5' }])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+})
+
+test('a laporan carried from a Lulus D2 entry is not changed through the D3 entry; D1 to D2 carries nothing', async () => {
+  const d2 = await makeStudent({ nim: '24FBS1001', name: 'Ayu', jurusan: 'FBS', level: 'd2', statusSince: '2026-08-01' })
+  expect((await (await post('/api/magang/start', { target: { ids: [d2.profileId] }, ...(await placement()), since: '2026-09-01' })).json()).changed).toBe(1)
+  await kembali(d2.profileId)
+  expect((await send(d2.profileId)).status).toBe(200)
+  await graduateWithNilai(app, d2.profileId)
+  const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))
+  const d3 = ((await res.json()) as { id: string }).id
+  const locked = { code: 'LAPORAN_TERKUNCI', message: 'Laporan akhir ini milik program D2 yang sudah Lulus, jadi tidak diubah lewat program ini. Bila filenya salah, ganti di data program D2.' }
+  for (const r of [await preview(d3), await send(d3), await undoUpload(d3)]) expect([r.status, (await r.json()).error]).toEqual([409, locked])
+  expect(fakeDrive.uploads).toHaveLength(1)
+  // The Lulus D2 entry still replaces its own file
+  expect(await (await send(d2.profileId)).json()).toEqual({ outcome: 'ganti_file' })
+
+  // A D1 magang never counts for D2: the D2 entry has no magang to hand a laporan in for
+  const d1 = await returned({ nim: '24FBS1002' })
+  const next = await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))
+  expect((await (await preview(((await next.json()) as { id: string }).id)).json()).error.code).toBe('MAGANG_REQUIRED')
 })
