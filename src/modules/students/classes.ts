@@ -8,7 +8,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../curriculum/sche
 import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
-import { cohortMemberships, currentPeriods, studentProfiles } from './schema.ts'
+import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import type { Level } from '../../types.ts'
 
@@ -37,22 +37,36 @@ export const earlierEntries = (profileId: SQLWrapper | string) => sql`(with recu
   union all select p.previous_profile_id from ${studentProfiles} p join chain on p.id = chain.id where p.previous_profile_id is not null)
   select id from chain)`
 
+// For a row of `enrollments` in the outer query and a later entry `n` with its open kelas membership `nm`: the row is marked
+// `status`, of an entry `n` continued from, in a class of `n`'s kelas, and `n` holds no row of its own for the course that term.
+// Column names written out with the table: a one-table select renders drizzle's columns bare, which the inner tables make ambiguous
+const seatOf = sql`${enrollments}.left_reason = 'status'
+  and n.student_id = (select ep.student_id from ${studentProfiles} ep where ep.id = ${enrollments}.student_profile_id)
+  and nm.cohort_id = (select eo.cohort_id from ${classOfferings} eo where eo.id = ${enrollments}.offering_id)
+  and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
+  and not exists (select 1 from ${enrollments} nx where nx.student_profile_id = n.id and nx.term_id = ${enrollments}.term_id
+    and nx.course_id = ${enrollments}.course_id and (nx.left_reason is null or nx.left_reason = 'status'))`
+
 /**
  * For a row of `enrollments` in the outer query: the level of the later program it now counts for, else null. That is a
  * row marked `status` whose student has a later program, In house and in the class's kelas, holding no row of its own for
  * the course that term: the student still sits in the class on this row, so absensi lists them on it (2026-12-02).
  */
-// Column names written out with the table: a one-table select renders drizzle's columns bare, which the inner tables make ambiguous
 export const continuedAsSql = sql<Level | null>`(select n.level from ${studentProfiles} n
   join ${currentPeriods} ncp on ncp.student_profile_id = n.id and ncp.status = 'in_house'
   join ${cohortMemberships} nm on nm.student_profile_id = n.id and nm.ended_at is null
-  where ${enrollments}.left_reason = 'status'
-  and n.student_id = (select ep.student_id from ${studentProfiles} ep where ep.id = ${enrollments}.student_profile_id)
-  and nm.cohort_id = (select eo.cohort_id from ${classOfferings} eo where eo.id = ${enrollments}.offering_id)
-  and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
-  and not exists (select 1 from ${enrollments} nx where nx.student_profile_id = n.id and nx.term_id = ${enrollments}.term_id
-    and nx.course_id = ${enrollments}.course_id and (nx.left_reason is null or nx.left_reason = 'status'))
-  limit 1)`
+  where ${seatOf} limit 1)`
+
+/**
+ * The days the student sat in the class on such a row: each In house period of the later program it counts for, as
+ * [started_on, next period's started_on or null], else null. A later Cuti of that program keeps the days before it, and
+ * the earlier program's own time away before the Lanjut is not among them (meetings.ts listedOn).
+ */
+export const continuedSpansSql = sql<[string, string | null][] | null>`(select json_agg(json_build_array(p.started_on, q.started_on) order by p.seq) from ${studentProfiles} n
+  join ${cohortMemberships} nm on nm.student_profile_id = n.id and nm.ended_at is null
+  join ${statusPeriods} p on p.student_profile_id = n.id and p.status = 'in_house'
+  left join ${statusPeriods} q on q.student_profile_id = n.id and q.seq = p.seq + 1
+  where ${seatOf})`
 
 /**
  * The class (`class_offerings` in the outer query) is in the kurikulum of the student's own program for the class's semester.

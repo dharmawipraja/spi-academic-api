@@ -295,6 +295,53 @@ test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lan
   expect(await broken()).toEqual([])
 })
 
+// Day `n` from today (WITA) and 09:00 WITA on it
+const dayFrom = (n: number) => {
+  const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
+  return new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
+}
+const nineOn = (n: number) => new Date(`${dayFrom(n)}T09:00:00+08:00`)
+
+// The shared class with meetings 20 and 10 days ago and today; listed() says whether the student is on each one's absensi
+async function seatMeetings() {
+  const { kelas, term, d1, cookie } = await mixed()
+  const mk = await makeCourse('MK101')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
+  await ownerDb.execute(sql`update terms set starts_on = ${dayFrom(-40)} where id = ${term.id}`)
+  await gen(cookie, term.id, kelas.id, 1)
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
+  const meetings: string[] = []
+  for (const n of [-20, -10, 0]) {
+    meetings.push(([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+      values (${row.offeringId}, ${dayFrom(n)}, '08:00', ${dayFrom(n)}, '08:00', '10:00') returning id`))] as { id: string }[])[0].id)
+  }
+  const listed = async () => {
+    const out: boolean[] = []
+    for (const m of meetings) out.push(((await (await call(app, 'GET', `/api/class-meetings/${m}/attendance`, { cookie })).json()).students as unknown[]).length > 0)
+    return out
+  }
+  return { kelas, d1, cookie, row, listed }
+}
+
+test('a D1 row continued after a Cuti is not on the absensi of the meetings while on Cuti, and is again from the Lanjut program on', async () => {
+  const { kelas, d1, cookie, row, listed } = await seatMeetings()
+  await setStatus(d1.profileId, 'cuti')
+  await db.update(enrollments).set({ leftAt: nineOn(-15) }).where(eq(enrollments.id, row.id))
+  expect((await lanjutD2(cookie, d1.profileId, kelas.id)).status).toBe(201)
+  expect(await listed()).toEqual([true, false, true])
+})
+
+test('a D1 row continued by a D2 entry that later went on Cuti stays on the absensi of the meetings D2 was In house for', async () => {
+  const { kelas, d1, cookie, row, listed } = await seatMeetings()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  await db.update(enrollments).set({ leftAt: nineOn(-15) }).where(eq(enrollments.id, row.id))
+  await ownerDb.execute(sql`update status_periods set started_on = ${dayFrom(-15)} where student_profile_id = ${d2.id}`)
+  await setStatus(d2.id, 'cuti')
+  await ownerDb.execute(sql`update status_periods set started_on = ${dayFrom(-5)} where student_profile_id = ${d2.id} and status = 'cuti'`)
+  expect(await listed()).toEqual([true, true, false])
+})
+
 test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
   const { kelas, term, d1, cookie } = await mixed()
   const mk = await makeCourse('MK101')

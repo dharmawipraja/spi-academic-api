@@ -8,7 +8,7 @@ import { witaDate } from '../../lib/time.ts'
 import type { Actor, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
-import { continuedAsSql } from '../students/classes.ts'
+import { continuedSpansSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
@@ -71,7 +71,7 @@ function readOnlyReason(f: MeetingFacts, today: string): string | null {
  */
 export async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeringId' | 'date' | 'termStartsOn'>) {
   const [rows, marks] = await Promise.all([
-    tx.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedAs: continuedAsSql, nim: students.nim, name: users.name })
+    tx.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
       .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
       .where(eq(enrollments.offeringId, f.offeringId)).orderBy(asc(users.name), asc(students.nim)),
     // With their names: a student given a status stays listed even if their class row is gone (a later term's rows are deleted)
@@ -171,7 +171,7 @@ export async function attendanceSummary(offeringId: string): Promise<AttendanceS
   const today = witaDate(new Date())
   const held = (await db.select({ id: classMeetings.id, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(eq(classMeetings.offeringId, offeringId)))
     .filter((m) => m.date <= today && m.cancelledReason === null)
-  const rows = await db.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedAs: continuedAsSql, nim: students.nim, name: users.name })
+  const rows = await db.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
     .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .where(eq(enrollments.offeringId, offeringId)).orderBy(asc(users.name), asc(students.nim))
   const marks = await db.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
