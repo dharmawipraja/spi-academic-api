@@ -23,7 +23,7 @@ pnpm seed:admin --email you@example.com --name "Admin Sistem"
 pnpm dev                      # http://localhost:3000/api
 ```
 
-`seed:admin` prints a temporary password once. You'll be asked to change it on first login.
+`seed:admin` prints a temporary password once. You'll be asked to change it on first login. It works for 7 days; run the same command again to get a new one for that Admin Sistem.
 
 The API logs in to Postgres as `academic_app` (`DATABASE_URL`). That role can read and write rows, but it can't change tables or rewrite the audit log. Migrations, `seed:demo` and the tests' table cleanup use the owner, `academic` (`DATABASE_OWNER_URL`). `pnpm db:migrate` creates `academic_app` and keeps its grants and password in step with `DATABASE_URL`.
 

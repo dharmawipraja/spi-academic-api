@@ -1,4 +1,5 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { readFileSync, readdirSync } from 'node:fs'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -8,7 +9,7 @@ import { setUserRoles, updateUser, type UserSummary } from '../src/modules/users
 import { seedAdmin } from '../src/scripts/seed-admin.ts'
 import { magang } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
-import { call, createUser, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 
 const app = createApp()
 
@@ -125,11 +126,31 @@ test('a password reset kills old sessions and the old password, and is audited w
   expect(JSON.stringify(rows)).not.toContain(temporaryPassword)
 })
 
-test('seedAdmin creates an Admin Sistem once', async () => {
-  const { temporaryPassword } = await seedAdmin({ email: 'admin@spibali.id', name: 'Admin Sistem' })
+test('seedAdmin creates an Admin Sistem, and run again gives that admin a fresh temporary password', async () => {
+  const { temporaryPassword, reset } = await seedAdmin({ email: 'admin@spibali.id', name: 'Admin Sistem' })
+  expect(reset).toBe(false)
   const me = await (await call(app, 'GET', '/api/auth/me', { cookie: await loginAs(app, { email: 'admin@spibali.id', password: temporaryPassword }) })).json()
   expect(me.roles).toEqual(['admin_sistem'])
-  await expect(seedAdmin({ email: 'admin@spibali.id', name: 'X' })).rejects.toMatchObject({ code: 'EMAIL_TAKEN' })
+  // The only admin's temporary password ran out (7 days): the server-side script is the way back in
+  await db.update(users).set({ passwordSetAt: new Date(Date.now() - 30 * 86_400_000) }).where(eq(users.email, 'admin@spibali.id'))
+  const again = await seedAdmin({ email: 'admin@spibali.id', name: 'X' })
+  expect(again.reset).toBe(true)
+  const back = await (await call(app, 'GET', '/api/auth/me', { cookie: await loginAs(app, { email: 'admin@spibali.id', password: again.temporaryPassword }) })).json()
+  expect([back.name, back.roles, back.mustChangePassword]).toEqual(['Admin Sistem', ['admin_sistem'], true])
+  // Never for an account that isn't an Admin Sistem
+  const dosen = await createUser({ roles: ['dosen'] })
+  await expect(seedAdmin({ email: dosen.email!, name: 'X' })).rejects.toMatchObject({ code: 'EMAIL_TAKEN' })
+})
+
+test('migration 0019 starts the 7 days of a temporary password still unused at the release, and keeps updated_at for the rest', async () => {
+  const [unused, chosen] = [await createUser({ mustChangePassword: true }), await createUser({ mustChangePassword: false })]
+  const old = new Date(Date.now() - 30 * 86_400_000)
+  await db.update(users).set({ updatedAt: old, passwordSetAt: old })
+  const [, ...backfill] = readFileSync(readdirSync('drizzle').map((f) => `drizzle/${f}`).find((f) => f.startsWith('drizzle/0019_'))!, 'utf8').split('--> statement-breakpoint')
+  for (const statement of backfill) await ownerDb.execute(sql.raw(statement))
+  const at = new Map((await db.select({ id: users.id, passwordSetAt: users.passwordSetAt }).from(users)).map((u) => [u.id, u.passwordSetAt.getTime()]))
+  expect(Date.now() - at.get(unused.id)!).toBeLessThan(60_000)
+  expect(at.get(chosen.id)).toBe(old.getTime())
 })
 
 test('an admin cannot reset their own password and keeps their session', async () => {
