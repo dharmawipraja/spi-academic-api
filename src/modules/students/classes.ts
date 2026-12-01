@@ -164,6 +164,10 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
   // when the Lulus period was made) opens the membership Lulus ended again, while the kelas still fits (Tahun masuk and
   // Gelombang masuk stay editable on a Lulus entry); first, so the classes below follow it
   if (to === 'lulus') await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
+  // The kelas share-locked first: a gelombang change (cohorts/service.ts updateCohort) sees only open memberships, so it
+  // either lands before this reads the kelas or waits and then finds the student back in it
+  if (from === 'lulus' && lulusAt) await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, tx.select({ id: cohortMemberships.cohortId }).from(cohortMemberships)
+    .where(and(eq(cohortMemberships.studentProfileId, profileId), sql`${cohortMemberships.endedAt} >= ${lulusAt.toISOString()}::timestamptz`)))).for('share')
   if (from === 'lulus' && lulusAt) await tx.execute(sql`update ${cohortMemberships} set ended_at = null where id = (
     select m.id from ${cohortMemberships} m join ${cohorts} c on c.id = m.cohort_id join ${studentProfiles} p on p.id = m.student_profile_id
     where m.student_profile_id = ${profileId} and m.ended_at >= ${lulusAt.toISOString()}::timestamptz

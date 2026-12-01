@@ -8,7 +8,8 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
+import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
@@ -180,6 +181,23 @@ test(`a kelas move and Buat kelas kuliah for the old kelas at once leave the stu
     expect([gen.status, move.status], `${await gen.clone().text()} ${await move.clone().text()}`).toEqual([200, 200])
     // Rows the move left stay, marked moved; none is still held
     expect(await count(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${s.profileId} and o.cohort_id = ${a.id} and (e.left_reason is null or e.left_reason = 'status')`)).toBe(0)
+  }
+}, TIMEOUT)
+
+test(`Urungkan of a Lulus and a gelombang change of its kelas at once never leave the student in a kelas of another gelombang (x${N})`, async () => {
+  const cookie = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const tag = i.toString(36).toUpperCase().padStart(2, '0')
+    const kelas = await makeCohort({ intakeYear: 2026, label: `L${tag}` })
+    const s = await makeStudent({ cohortId: kelas.id, nim: `26FBS8${String(i).padStart(4, '0')}`, level: 'd1' })
+    await setStatus(s.profileId, 'lulus')
+    // Lulus left the kelas empty, so the gelombang may change; the Urungkan opens the membership again only while it fits
+    const [, wave] = await Promise.all([
+      after(i, () => db.transaction((tx) => removeLatestPeriod(tx, s.profileId))),
+      call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { intakeWave: 'non_reguler' } }),
+    ])
+    expect([200, 409]).toContain(wave.status)
+    expect((await broken()).filter((n) => n.includes('kelas'))).toEqual([])
   }
 }, TIMEOUT)
 
