@@ -295,7 +295,7 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
     await ownerDb.execute(sql`insert into status_periods (student_profile_id, student_id, seq, status, reason, started_on, current) values (${s.profileId}, ${s.studentId}, 2, 'cuti', 'Sakit', '2026-04-01', false)`)
   }],
-  ['a course held by a program and the one it continued from', 'a course held in one term by a program and by an earlier program of the same student', async () => {
+  ['a class held by a program and the one it continued from', 'a class held by a program and by an earlier program of the same student', async () => {
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
     const course = await makeCourse('MK101')
     const k = await makeCohort({ intakeYear: 2026 })

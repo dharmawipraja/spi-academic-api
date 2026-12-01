@@ -29,7 +29,8 @@ export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftRea
 /**
  * The entries `profileId` continued from (previous_profile_id, followed back), not itself, as a subquery. Their rows held
  * this term (marked `status` by Naik program) stay on their sheets and count for the later entry (latestCourseNilai), so a
- * course they hold is one the later entry already takes. The inner profile is aliased, as in inOwnKurikulum.
+ * class one of them holds is one the later entry already sits in; a class of the same course in another kelas it takes with
+ * a row of its own (2026-12-02). The inner profile is aliased, as in inOwnKurikulum.
  */
 export const earlierEntries = (profileId: SQLWrapper | string) => sql`(with recursive chain(id) as (
   select p.previous_profile_id from ${studentProfiles} p where p.id = ${profileId} and p.previous_profile_id is not null
@@ -113,8 +114,8 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
 
 /**
  * The student joins their kelas's classes in this term and later ones, those of their own program's kurikulum. A row that left with the kelas or with a status
- * comes back; one taken out by hand or of a cancelled class stays out; a course they or an earlier entry of theirs already
- * hold that term is skipped.
+ * comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term, or a class an
+ * earlier entry of theirs holds (its row is their seat, continuedAsSql), is skipped.
  * Returns how many classes they are in again or anew.
  */
 export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string): Promise<string[]> {
@@ -126,9 +127,9 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
   if (!classes.length) return []
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
-  const earlier = await tx.select({ termId: enrollments.termId, courseId: enrollments.courseId }).from(enrollments)
-    .where(and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), inArray(enrollments.termId, termIds), heldRow))
-  const held = new Set([...rows.filter((r) => r.leftReason === null || r.leftReason === 'status'), ...earlier].map((r) => `${r.termId}:${r.courseId}`))
+  const seats = new Set((await tx.select({ offeringId: enrollments.offeringId }).from(enrollments)
+    .where(and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), inArray(enrollments.termId, termIds), heldRow))).map((r) => r.offeringId))
+  const held = new Set(rows.filter((r) => r.leftReason === null || r.leftReason === 'status').map((r) => `${r.termId}:${r.courseId}`))
   const revive: string[] = []
   const reviveClasses: string[] = []
   const add: { studentProfileId: string; offeringId: string; source: 'kelas' }[] = []
@@ -137,6 +138,7 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
     const own = rows.find((r) => r.offeringId === c.id)
     if (own && own.leftReason === null) continue
     if (own && own.leftReason !== 'status' && own.leftReason !== 'moved') continue
+    if (seats.has(c.id) && own?.leftReason !== 'status') continue
     // A course held in another class that term (a retake by hand) stays there
     if (held.has(key) && !(own?.leftReason === 'status')) continue
     held.add(key)
@@ -159,14 +161,17 @@ export type ScoreMove = { fromEnrollmentId: string; toEnrollmentId: string; befo
  * so if it has any score its five scores and scored_by/at overwrite the row joined. Only the target rows are updated: no new
  * locks. Returns each copy with the target's scores before and after, for the audit row.
  */
-async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds: string[], joinedIds: string[]): Promise<ScoreMove[]> {
+// `seatIds`: rows of an earlier entry the student sat on (moveClasses), read as their own rows left
+async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds: string[], joinedIds: string[], seatIds: string[] = []): Promise<ScoreMove[]> {
   const moves: ScoreMove[] = []
-  if (!leftIds.length || !joinedIds.length) return moves
-  const rows = await tx.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, active), inArray(enrollments.offeringId, [...leftIds, ...joinedIds])))
+  if (!(leftIds.length || seatIds.length) || !joinedIds.length) return moves
+  const rows = await tx.select().from(enrollments).where(and(eq(enrollments.termId, active), or(
+    and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.offeringId, [...leftIds, ...joinedIds])),
+    seatIds.length ? inArray(enrollments.id, seatIds) : undefined)))
   const n = (v: string | null) => (v === null ? null : Number(v))
   const scores = (r: (typeof rows)[number]): Scores => ({ kehadiran: n(r.scoreKehadiran), tugas: n(r.scoreTugas), sikap: n(r.scoreSikap), praktik: n(r.scorePraktik), ujian: n(r.scoreUjian) })
-  for (const src of rows.filter((r) => leftIds.includes(r.offeringId) && r.leftReason === 'moved' && Object.values(scores(r)).some((v) => v !== null))) {
-    const dst = rows.find((r) => r.courseId === src.courseId && joinedIds.includes(r.offeringId) && r.leftReason === null)
+  for (const src of rows.filter((r) => (seatIds.includes(r.id) || (r.studentProfileId === profileId && leftIds.includes(r.offeringId))) && r.leftReason === 'moved' && Object.values(scores(r)).some((v) => v !== null))) {
+    const dst = rows.find((r) => r.studentProfileId === profileId && r.courseId === src.courseId && joinedIds.includes(r.offeringId) && r.leftReason === null)
     if (!dst) continue
     await tx.update(enrollments).set({ scoreKehadiran: src.scoreKehadiran, scoreTugas: src.scoreTugas, scoreSikap: src.scoreSikap, scorePraktik: src.scorePraktik, scoreUjian: src.scoreUjian, scoredById: src.scoredById, scoredAt: src.scoredAt }).where(eq(enrollments.id, dst.id))
     moves.push({ fromEnrollmentId: src.id, toEnrollmentId: dst.id, before: scores(dst), after: scores(src) })
@@ -182,9 +187,17 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
   const active = to && !from ? (await openTerms(tx))?.active : null
   if (active) leftIds.push(...(await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, active), ne(enrollments.source, 'manual'))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId))
   const joinedIds = to ? await joinClasses(tx, profileId, to) : []
-  const term = leftIds.length && joinedIds.length ? (await openTerms(tx))?.active : null
-  const scoresMoved = term ? await copyScores(tx, profileId, term, leftIds, joinedIds) : []
-  return { left: leftIds.length, joined: joinedIds.length, scoresMoved }
+  const term = joinedIds.length ? (await openTerms(tx))?.active : null
+  // The earlier program's row the student sat on in a class of the old kelas (continuedAsSql) is left as their own rows are,
+  // marked moved, once the new kelas gave them a class of that course; its scores follow there. Kept marked status otherwise,
+  // so it still counts for Luluskan (latestCourseNilai) with nowhere else to sit.
+  const seats = term && from ? await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(
+    inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), ne(enrollments.source, 'manual'),
+    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, from))),
+    inArray(enrollments.courseId, tx.select({ id: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, joinedIds))),
+  )).returning({ id: enrollments.id }) : []
+  const scoresMoved = term && (leftIds.length || seats.length) ? await copyScores(tx, profileId, term, leftIds, joinedIds, seats.map((r) => r.id)) : []
+  return { left: leftIds.length + seats.length, joined: joinedIds.length, scoresMoved }
 }
 
 /**

@@ -160,7 +160,7 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   expect(await broken()).toEqual([])
   // The second row the old code made is what the data check now names
   const [twice] = await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: row.offeringId, source: 'kelas' }).returning()
-  expect(await broken()).toEqual(['a course held in one term by a program and by an earlier program of the same student'])
+  expect(await broken()).toEqual(['a class held by a program and by an earlier program of the same student'])
   await db.delete(enrollments).where(eq(enrollments.id, twice.id))
   const [marked] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
   // Its nilai is D2's: missing at first, passed once given
@@ -207,6 +207,92 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
   const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&sort=studentCount`, { cookie })).json()
   expect(list.items.map((o: { studentCount: number; leftCount: number }) => [o.studentCount, o.leftCount])).toEqual([[1, 0]])
   expect(d2.id).not.toBe(d1.profileId)
+})
+
+// Kelas A (from mixed) and B of the same intake, each with a class of MK101, which D1 and D2 share
+async function twoKelas() {
+  const { kelas, term, d1, cookie } = await mixed()
+  const mk = await makeCourse('MK101')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
+  const b = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002' })
+  await gen(cookie, term.id, kelas.id, 1)
+  await gen(cookie, term.id, b.id, 1)
+  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
+  const [inB] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  return { kelas, b, term, d1, cookie, row, inB }
+}
+const rowsOf = (profileId: string) => db.select({ offeringId: enrollments.offeringId, leftReason: enrollments.leftReason, scoreUjian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.studentProfileId, profileId))
+const sheetOf = async (cookie: string, offeringId: string) => ((await (await call(app, 'GET', `/api/class-offerings/${offeringId}/nilai`, { cookie })).json()).rows as { studentProfileId: string; left: boolean; continuedAs: string | null }[])
+  .map((r) => [r.studentProfileId, r.left, r.continuedAs])
+const scored = { scoreKehadiran: '80', scoreTugas: '80', scoreSikap: '80', scorePraktik: '80', scoreUjian: '80' }
+
+test('Lanjut program into another kelas of the intake: the D2 entry takes that kelas\'s class with a row of its own, on its absensi and sheet', async () => {
+  const { b, d1, cookie, row, inB } = await twoKelas()
+  const today = witaDate(new Date())
+  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${inB.id}, ${today}, '08:00', ${today}, '08:00', '10:00') returning id`))] as { id: string }[]
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: null }])
+  // The D1 row stays in A's class as history, marked: no seat there, as the student sits in B
+  expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, null]])
+  expect((await sheetOf(cookie, inB.id)).map((r) => r[0])).toContain(d2.id)
+  const listed = (await (await call(app, 'GET', `/api/class-meetings/${m.id}/attendance`, { cookie })).json()).students
+  expect(listed.map((r: { studentProfileId: string }) => r.studentProfileId)).toContain(d2.id)
+  // The D2 row's nilai is the one Luluskan reads
+  await db.update(enrollments).set(scored).where(eq(enrollments.studentProfileId, d2.id))
+  expect(await courseGaps(db, d2.id)).toEqual([])
+  expect(await broken()).toEqual([])
+})
+
+test('a hand add of the D2 entry is refused only into the class its D1 row sits in', async () => {
+  const { kelas, d1, cookie, row, inB } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  const add = (offeringId: string) => call(app, 'POST', `/api/class-offerings/${offeringId}/enrollments`, { cookie, json: { studentProfileId: d2.id } })
+  const same = await add(row.offeringId)
+  expect([same.status, (await same.json()).error.code]).toEqual([409, 'COURSE_ALREADY_TAKEN'])
+  expect((await add(inB.id)).status).toBe(201)
+  expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: null }])
+  expect(await broken()).toEqual([])
+})
+
+test('a kelas move after Lanjut program takes the seat along: the D1 row leaves A\'s list and its nilai follows to the D2 row in B', async () => {
+  const { kelas, b, d1, cookie, row, inB } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  await db.update(enrollments).set(scored).where(eq(enrollments.id, row.id))
+  expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'moved', scoreUjian: '80.00' }])
+  expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: '80.00' }])
+  expect(await sheetOf(cookie, row.offeringId)).toEqual([])
+  expect((await sheetOf(cookie, inB.id)).map((r) => r[0])).toContain(d2.id)
+  expect(await courseGaps(db, d2.id)).toEqual([])
+  expect(await broken()).toEqual([])
+  // Back to A: a row of its own there, the nilai following again
+  expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: kelas.id } })).status).toBe(200)
+  expect(await rowsOf(d2.id)).toEqual(expect.arrayContaining([{ offeringId: row.offeringId, leftReason: null, scoreUjian: '80.00' }]))
+  expect(await broken()).toEqual([])
+})
+
+test('Pulihkan brings the D1 row back marked, beside the row the D2 entry took in another kelas\'s class, as after a hand add there', async () => {
+  const { kelas, d1, cookie, row, inB } = await twoKelas()
+  expect((await call(app, 'POST', `/api/class-offerings/${row.offeringId}/cancel`, { cookie })).status).toBe(200)
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect((await call(app, 'POST', `/api/class-offerings/${inB.id}/enrollments`, { cookie, json: { studentProfileId: d2.id } })).status).toBe(201)
+  expect((await call(app, 'POST', `/api/class-offerings/${row.offeringId}/restore`, { cookie })).status).toBe(200)
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: null }])
+  // Not the student's seat: they sit in B
+  expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, null]])
+  expect(await broken()).toEqual([])
+})
+
+test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lanjut into another kelas puts D1 back in its class in A', async (moveAfter) => {
+  const { kelas, b, d1, cookie, row } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, moveAfter ? kelas.id : b.id)).json()
+  if (moveAfter) expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: null, scoreUjian: null }])
+  expect(await broken()).toEqual([])
 })
 
 test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
