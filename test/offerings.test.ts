@@ -111,7 +111,7 @@ test('a term spent on magang is not a semester: the next classes follow the last
   expect(await plan(later.id)).toMatchObject({ activeStudents: 1, currentSemester: 1, proposedSemester: 2, packageCourses: 1 })
 })
 
-test('a D3 kelas back on campus after its magang semesters is proposed semester 5, not a magang semester', async () => {
+test('a D3 kelas back on campus after its magang semesters is proposed semester 5, and the term right after semester 2 is 3', async () => {
   const cookie = await cookieFor(app)
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd3', intakeYear: 2026, label: 'A' })
   await makePackage({ level: 'd3', semester: 2, courseIds: [(await makeCourse('MK201')).id] })
@@ -119,6 +119,9 @@ test('a D3 kelas back on campus after its magang semesters is proposed semester 
   const genap = await makeTerm({ academicYear: 2027, kind: 'genap', isActive: true })
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
   expect((await (await gen(cookie, genap.id, [{ cohortId: kelas.id, semester: 2 }])).json()).items[0].offeringsCreated).toBe(1)
+  // The term right after semester 2: the students are still In house when it is prepared, before they leave for magang
+  const next = await makeTerm({ academicYear: 2028, kind: 'ganjil' })
+  expect((await (await call(app, 'GET', `/api/class-offerings/plan?termId=${next.id}`, { cookie })).json()).items[0]).toMatchObject({ activeStudents: 1, currentSemester: 2, proposedSemester: 3 })
   const back = await makeTerm({ academicYear: 2029, kind: 'ganjil' })
   const plan = async () => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${back.id}`, { cookie })).json()).items[0]
   expect(await plan()).toMatchObject({ activeStudents: 1, currentSemester: 2, proposedSemester: 5, packageCourses: 1, emptyPrograms: [] })

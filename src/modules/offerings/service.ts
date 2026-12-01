@@ -101,13 +101,13 @@ async function kelasPrograms(tx: Pick<typeof db, 'selectDistinct'>, ids: string[
 // The last semester any of the programs has; a kelas with none studying shows the longest program's
 const lastSemester = (programs: Level[]) => programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LEVEL_SEMESTERS.d3
 
-// Students back on campus skip the semesters no program of the kelas has kuliah in (a D3's magang 3-4), up to the next one
-// that has; a kelas all away keeps the plain next semester, which Buat kelas kuliah skips as a magang semester
-const nextKuliah = (semester: number, programs: Level[], inHouse: number) => {
-  const hasKuliah = (s: number) => programs.some((l) => semesterKind(l, s) === 'kuliah')
-  let s = semester
-  while (inHouse > 0 && !hasKuliah(s) && s < lastSemester(programs)) s++
-  return hasKuliah(s) ? s : semester
+// Students back on campus after terms with no classes (a D3's magang 3-4) are in the semester those terms reach, when one of
+// the kelas's programs has kuliah in it (a D3 kelas goes from 2 to 5); otherwise the plain next semester, which Buat kelas
+// kuliah skips as a magang semester. Counted in terms gone by, as the students are still In house when the term right after
+// semester 2 is prepared.
+const nextKuliah = (before: { rank: number; semester: number }, rank: number, programs: Level[], inHouse: number) => {
+  const elapsed = before.semester + rank - before.rank
+  return inHouse > 0 && programs.some((l) => semesterKind(l, elapsed) === 'kuliah') ? elapsed : before.semester + 1
 }
 
 export async function planClasses(termId: string): Promise<ClassPlan> {
@@ -165,7 +165,8 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
     items: rows.map((r) => {
       const stored = here.get(r.id)
       const own = programs.get(r.id) ?? []
-      const proposedSemester = stored ?? nextKuliah(before.has(r.id) ? before.get(r.id)!.semester + 1 : r.currentSemester, own, students.get(r.id) ?? 0)
+      const last = before.get(r.id)
+      const proposedSemester = stored ?? (last ? nextKuliah(last, termRank(term), own, students.get(r.id) ?? 0) : r.currentSemester)
       const pkg = [...new Set(own.flatMap((l) => pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester)) ?? []))]
       return {
         cohort: { id: r.id, name: r.label },
