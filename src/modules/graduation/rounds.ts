@@ -80,6 +80,10 @@ const mapPgError = async (err: unknown, name?: string): Promise<unknown> => {
 // Lulus can't slip past a round being opened (and wait for the whole round) or land in one being closed
 export const lockRounds = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('graduation_rounds'))`)
 
+// The day a Lulus joins a gelombang by: its final document's (latest_magang), or its laporan's for a D3 made Lulus before
+// the tugas akhir rule, which has none, so one old row never blocks the gelombang for everyone (src/db/invariants.ts names it)
+export const joinDaySql = sql<string | null>`coalesce(${latestMagang.finalReceivedOn}, ${latestMagang.laporanReceivedOn})`
+
 export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> =>
   (await tx.select().from(graduationRounds).where(isNull(graduationRounds.closedAt)))[0]
 
@@ -87,7 +91,7 @@ export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> 
 // at `now` (a JavaScript moment, like every wisuda moment): the one rule a Lulus joins by (joinableRound). Nobody leaves.
 // Returns how many joined.
 async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: string): Promise<number> {
-  const everyone = await tx.select({ id: wisudaStatus.studentProfileId, laporanOn: latestMagang.finalReceivedOn, nim: students.nim, name: users.name }).from(wisudaStatus)
+  const everyone = await tx.select({ id: wisudaStatus.studentProfileId, laporanOn: joinDaySql, nim: students.nim, name: users.name }).from(wisudaStatus)
     .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))

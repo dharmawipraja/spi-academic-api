@@ -12,7 +12,7 @@ import { users } from '../auth/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { joinableRound } from './join.ts'
-import { currentRound, lockRounds } from './rounds.ts'
+import { currentRound, joinDaySql, lockRounds } from './rounds.ts'
 import { wisudaEntries, wisudaRecords, wisudaStatus } from './schema.ts'
 import { laporanDayOf } from './words.ts'
 
@@ -65,8 +65,8 @@ async function load(tx: DbOrTx, ids: string[]) {
       id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId, nim: students.nim, name: users.name, word: wisudaStatus.word,
       feePaidAt: wisudaRecords.feePaidAt, batalReason: wisudaRecords.batalReason, batalAt: wisudaRecords.batalAt,
       roundId: wisudaEntries.roundId, joinedAt: wisudaEntries.joinedAt, tidakIkutReason: wisudaEntries.tidakIkutReason,
-      // The day that decides the gelombang: the tugas akhir's for D3, else the laporan's
-      finalReceivedOn: latestMagang.finalReceivedOn,
+      // The day that decides the gelombang (joinDaySql)
+      finalReceivedOn: joinDaySql,
     })
     .from(wisudaRecords)
     .innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id))

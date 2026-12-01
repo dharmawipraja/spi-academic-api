@@ -131,3 +131,17 @@ test('Ikutkan wisuda lagi and opening a gelombang stop with a clear message for 
   expect([opened.status, (await opened.json()).error.code]).toEqual([409, 'LAPORAN_TIDAK_ADA'])
   expect(await wordOf(other.id)).toBe('menunggu')
 })
+
+// A D3 made Lulus before the tugas akhir rule (lulus_via 'unggah') has no tugas akhir day: its laporan's day decides, so one
+// old row never blocks the gelombang for everyone (the nightly check still names it while it waits)
+test('a D3 Lulus with no tugas akhir joins by its laporan day: opening a gelombang and Ikutkan wisuda lagi go on', async () => {
+  const old = await makeStudent({ nim: '24FBS2001', jurusan: 'FBS', level: 'd3', name: 'Gita' })
+  const waiting = await makeCandidate({ profileId: old.profileId, laporanOn: '2026-10-05', via: 'unggah' })
+  const batal = await makeStudent({ nim: '24FBS2002', jurusan: 'FBS', level: 'd3' })
+  const back = await makeCandidate({ profileId: batal.profileId, laporanOn: '2026-10-05', via: 'unggah', batal: 'Pindah' })
+  const opened = await call(app, 'POST', '/api/graduation-rounds', { cookie: await cookieFor(app), json: { name: 'Gelombang 1', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar' } })
+  expect(opened.status).toBe(201)
+  expect(await wordOf(waiting.id)).toBe('belum_bayar')
+  expect(await (await act({ action: 'ikutkan_wisuda', ids: [back.id] })).json()).toMatchObject({ changed: 1, skipped: [] })
+  expect(await wordOf(back.id)).toBe('belum_bayar')
+})

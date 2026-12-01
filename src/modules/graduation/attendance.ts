@@ -12,7 +12,7 @@ import { kasirSyncedAt, syncKasir } from '../kasir/service.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { joinableRound } from './join.ts'
-import { lockRounds } from './rounds.ts'
+import { joinDaySql, lockRounds } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
 import type { wisudaOutcomeEnum } from './schema.ts'
 import { WisudaWord, laporanDayOf, rupiah, wisudaStatus } from './words.ts'
@@ -256,7 +256,7 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     const [entry] = record ? await tx.select().from(wisudaEntries).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId))) : []
     if (!record || !entry) throw new AppError(404, 'STUDENT_NOT_IN_ROUND', `Mahasiswa ini tidak tercatat di ${round.name}. Muat ulang halaman, lalu coba lagi.`)
     const [state] = await tx
-      .select({ word: wisudaStatus.word, feePaidAt: wisudaStatus.feePaidAt, lunas: wisudaStatus.lunas, openRoundId: wisudaStatus.roundId, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, finalReceivedOn: latestMagang.finalReceivedOn })
+      .select({ word: wisudaStatus.word, feePaidAt: wisudaStatus.feePaidAt, lunas: wisudaStatus.lunas, openRoundId: wisudaStatus.roundId, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, finalReceivedOn: joinDaySql })
       .from(wisudaStatus)
       .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
       .innerJoin(students, eq(students.id, studentProfiles.studentId))

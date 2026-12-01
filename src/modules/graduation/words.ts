@@ -47,8 +47,8 @@ export function missingOf(r: { feePaidAt: Date | null; lunas: boolean; sisa: num
 }
 
 /**
- * The day a Lulus entry's final document came in (the laporan akhir, a D3's tugas akhir). Every Lulus entry has one
- * (src/db/invariants.ts), so a missing day is a record
+ * The day a Lulus entry joins a gelombang by (joinDaySql: the laporan akhir's, a D3's tugas akhir's). Every Lulus entry
+ * has a laporan (src/db/invariants.ts), so a missing day is a record
  * written by hand: it stops the action with a message that says what to do, instead of guessing a gelombang.
  */
 export function laporanDayOf(day: string | null, who: { nim: string; name: string }): string {
