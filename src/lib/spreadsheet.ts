@@ -71,12 +71,33 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     const cut = WORKSHEET_ENTRY.test(path) ? { blocks: RANGE_BLOCKS, left: RANGE_LEFT } : WORKBOOK_ENTRY.test(path) ? { blocks: NAME_BLOCKS, left: NAME_LEFT } : null
     if (!cut) continue
     const { blocks, left } = cut
-    const xml = (await entry.async('string')).replace(blocks, '')
+    const xml = cutBlocks(await entry.async('string'), blocks)
     // A block the pattern could not cut out whole (never closed, say) is not something Excel saved
     if (left.test(xml)) throw new Error('range-block-left')
     zip.file(path, xml)
   }
   return zip.generateAsync({ type: 'nodebuffer' })
+}
+
+// Cuts each block from its opener to the first close tag of its name, in one pass: a lazy pattern with a backreference
+// would scan to the end of the sheet again from every opener that never closes
+function cutBlocks(xml: string, opener: RegExp): string {
+  const kept: string[] = []
+  let from = 0
+  opener.lastIndex = 0
+  for (let m = opener.exec(xml); m; m = opener.exec(xml)) {
+    let end = opener.lastIndex
+    if (!m[2]) {
+      const close = new RegExp(`</${m[1]}\\s*>`, 'g')
+      close.lastIndex = end
+      if (!close.exec(xml)) throw new Error('range-block-left')
+      end = close.lastIndex
+    }
+    kept.push(xml.slice(from, m.index))
+    from = opener.lastIndex = end
+  }
+  kept.push(xml.slice(from))
+  return kept.join('')
 }
 
 // The test exceljs itself uses for a worksheet entry (lib/xlsx/xlsx.js, exceljs 4.4.0): anywhere in the name, so
@@ -85,12 +106,14 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
 const WORKSHEET_ENTRY = /xl\/worksheets\/sheet\d+[.]xml/
 // What exceljs turns into one object per cell or per column: dropdowns, merged cells, and column settings (a crafted
 // <col max="2000000000"> makes two billion columns)
-const RANGE_BLOCKS = /<(dataValidations|mergeCells|cols)[\s>][\s\S]*?<\/\1\s*>/g
+// Openers only: cutBlocks finds each one's close tag
+const RANGE_BLOCKS = /<(dataValidations|mergeCells|cols)[\s>]/g
 const RANGE_LEFT = /<(dataValidations|mergeCells|cols)[\s>]/
 // Named ranges live in the workbook entry, which exceljs takes only as exactly "xl/workbook.xml" after dropping a leading
 // slash; it builds an object for every cell a name covers (a list name made with Ctrl+Shift+Down is a million rows)
 const WORKBOOK_ENTRY = /^\/?xl\/workbook[.]xml$/
-const NAME_BLOCKS = /<definedNames[\s>][\s\S]*?<\/definedNames\s*>|<definedNames\s*\/>/g
+// Group 2 is set when the element closes itself
+const NAME_BLOCKS = /<(definedNames)(?:\s*(\/>)|[\s>])/g
 const NAME_LEFT = /<definedNames[\s>/]/
 
 const severalSheets = () => fileError('File punya lebih dari satu sheet yang berisi data. Sisakan satu sheet saja, atau beri nama "Data" pada sheet yang mau diimpor.')

@@ -266,6 +266,19 @@ test('a range block that is never closed is refused, not loaded', async () => {
   expect(await within(500, file)).toBe('File tidak dapat dibaca')
 })
 
+test('many unclosed or many small range blocks are dealt with in linear time', async () => {
+  // A lazy pattern with a backreference scans to the end of the sheet from every opener that never closes
+  const unclosed = await crafted((zip, xml) => zip.file('xl/worksheets/sheet1.xml', xml.replace('</sheetData>', `</sheetData>${'<cols '.repeat(50_000)}`)))
+  expect(await within(500, unclosed)).toBe('File tidak dapat dibaca')
+  const closed = await crafted((zip, xml) => zip.file('xl/worksheets/sheet1.xml', xml.replace('</sheetData>', `</sheetData>${'<cols></cols>'.repeat(50_000)}`)))
+  expect(await within(500, closed)).toEqual(['MK01'])
+  const names = await crafted(async (zip) => {
+    const xml = await zip.file('xl/workbook.xml')!.async('string')
+    zip.file('xl/workbook.xml', xml.replace('</sheets>', `</sheets>${'<definedNames '.repeat(50_000)}`))
+  })
+  expect(await within(500, names)).toBe('File tidak dapat dibaca')
+})
+
 test.each([['xl/workbook.xml'], ['/xl/workbook.xml']])('a named range over whole columns in %s is read past, not built cell by cell', async (name) => {
   // A list name made with Ctrl+Shift+Down covers a million rows per column; exceljs builds an object for each cell
   const file = await crafted(async (zip) => {
