@@ -6710,6 +6710,16 @@
               }
             }
           },
+          "409": {
+            "description": "Kata sandi baru saja diubah atau direset di tempat lain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {

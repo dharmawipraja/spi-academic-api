@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { verifyPassword } from '../src/lib/passwords.ts'
+import { hashPassword, verifyPassword } from '../src/lib/passwords.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { sessions, users } from '../src/modules/auth/schema.ts'
 import { call, createUser, loginAs } from './helpers.ts'
@@ -145,4 +145,19 @@ test('an account switched off while its password is being checked gets the usual
   expect((await res.json()).error.code).toBe('INVALID_CREDENTIALS')
   expect(res.headers.get('set-cookie')).toBeNull()
   expect(await db.select().from(sessions).where(eq(sessions.userId, u.id))).toEqual([])
+})
+
+test('a password change does not overwrite an admin reset made while the old password was being checked', async () => {
+  const u = await createUser()
+  const cookie = await loginAs(app, u)
+  const resetHash = await hashPassword('sementara-123')
+  const real = vi.mocked(verifyPassword).getMockImplementation()!
+  vi.mocked(verifyPassword).mockImplementationOnce(async (hash, password) => {
+    await db.update(users).set({ passwordHash: resetHash, mustChangePassword: true }).where(eq(users.id, u.id))
+    return real(hash, password)
+  })
+  const res = await call(app, 'POST', '/api/auth/change-password', { cookie, json: { currentPassword: u.password, newPassword: 'baru-sekali-8' } })
+  expect([res.status, (await res.json()).error.code]).toEqual([409, 'PASSWORD_CHANGED'])
+  expect(await db.select({ passwordHash: users.passwordHash, mustChangePassword: users.mustChangePassword }).from(users).where(eq(users.id, u.id))).toEqual([{ passwordHash: resetHash, mustChangePassword: true }])
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'auth.password_changed'))).toEqual([])
 })

@@ -123,14 +123,17 @@ export async function changePassword(
       await recordAudit({ actorId: input.userId, action: 'auth.password_change_failed', ...key, ip: actor.ip }, tx)
       return 'wrong' as const // thrown after commit so the row is kept
     }
-    return 'ok' as const
+    return { verified: user.passwordHash }
   })
   if (outcome === 'busy' || outcome === 'limited') throw blocked(outcome)
   if (outcome === 'wrong') throw new AppError(400, 'WRONG_PASSWORD', 'Kata sandi lama salah')
   if (input.newPassword === input.currentPassword) throw new AppError(400, 'SAME_PASSWORD', 'Kata sandi baru harus berbeda')
   const passwordHash = await hashPassword(input.newPassword)
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ passwordHash, mustChangePassword: false, updatedAt: new Date() }).where(eq(users.id, input.userId))
+    // Only over the hash just verified: an admin reset since then stays, and this change is refused
+    const [changed] = await tx.update(users).set({ passwordHash, mustChangePassword: false, updatedAt: new Date() })
+      .where(and(eq(users.id, input.userId), eq(users.passwordHash, outcome.verified))).returning({ id: users.id })
+    if (!changed) throw new AppError(409, 'PASSWORD_CHANGED', 'Kata sandi akun ini baru saja diubah atau direset. Masuk lagi dengan kata sandi terbaru.')
     await revokeUserSessions(input.userId, { exceptSessionId: input.sessionId }, tx)
     await recordAudit({ actorId: actor.id, action: 'auth.password_changed', entityType: 'user', entityId: input.userId, ip: actor.ip }, tx)
   })
