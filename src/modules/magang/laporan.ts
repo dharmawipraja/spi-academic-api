@@ -4,8 +4,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
-import { getDrive } from '../../lib/google-drive.ts'
-import type { Drive, DriveFile } from '../../lib/google-drive.ts'
+import { getDrive, keepInDrive } from '../../lib/google-drive.ts'
 import { logger } from '../../lib/logger.ts'
 import { skipOf } from '../../lib/skip.ts'
 import type { Named, Skip } from '../../lib/skip.ts'
@@ -14,7 +13,7 @@ import { hasTugasAkhir } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
-import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
+import { pdfBytes } from '../files/service.ts'
 import { becomeLulus, removeLulus } from '../graduation/join.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { rupiah, tuitionLunas } from '../graduation/words.ts'
@@ -188,38 +187,7 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
       ip: actor.ip,
     }, tx)
     return { result, replaced: m.laporanDriveId }
-  }))
-}
-
-/** The upload's bytes, once it is a PDF of at most 10 MB by its name and by its first bytes, so a renamed image is refused */
-export async function pdfBytes(file: File, what: string): Promise<Uint8Array> {
-  if (file.size > MAX_FILE_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB')
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
-    throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', `${what} harus berupa file PDF`)
-  }
-  return bytes
-}
-
-/**
- * `uploaded` is in Drive already, sent outside any transaction; `save` records it in one and names the file it replaced.
- * A failed save takes the new file back out, so Drive holds no file the system doesn't know; the replaced one goes to the
- * trash once the save committed. `what` names the file in the log.
- */
-export async function keepInDrive<T>(drive: Drive, uploaded: DriveFile, what: string, save: () => Promise<{ result: T; replaced: string | null }>): Promise<T> {
-  let saved: { result: T; replaced: string | null }
-  try {
-    saved = await save()
-  } catch (err) {
-    await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, `uploaded ${what} not trashed after a failed save`))
-    throw mapPgError(err)
-  }
-  if (saved.replaced) {
-    // An error, not a warning: the dialog promised the old file goes to the trash, and nobody else will notice it stayed
-    const { replaced } = saved
-    await drive.trash(replaced).catch((e: unknown) => logger.error({ err: e, driveId: replaced }, `replaced ${what} not trashed`))
-  }
-  return saved.result
+  }).catch((err: unknown) => { throw mapPgError(err) }))
 }
 
 type Checks = { ta: typeof tugasAkhir.$inferSelect | null; kurikulum: number[]; gaps: Awaited<ReturnType<typeof courseGaps>> }

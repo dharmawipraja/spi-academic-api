@@ -1,13 +1,14 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { logger } from '../src/lib/logger.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { mapNameRace } from '../src/modules/partners/service.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
-import { fakeDrive } from './fake-drive.ts'
+import { fakeDrive, fakeDriveClient } from './fake-drive.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -64,6 +65,25 @@ test('the MoU goes to Google Drive, and uploading again replaces it', async () =
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'partner.mou_uploaded'))
   expect(logs.map((l) => l.before)).toEqual([null, { driveId: 'drive-1', name }])
+})
+
+test('a MoU whose save fails goes back out of Drive, and a replaced one left in Drive is logged as an error', async () => {
+  const cookie = await cookieFor(app)
+  const gone = await add(cookie)
+  // The partner is deleted while its file is on the way to Drive
+  fakeDrive.onUpload = async () => { await db.delete(partners).where(eq(partners.id, gone.id)) }
+  expect((await sendMou(cookie, gone.id)).status).toBe(404)
+  expect(fakeDrive.trashed).toEqual(['drive-1'])
+  fakeDrive.onUpload = null
+
+  const p = await add(cookie, { ...mulia, name: 'Hotel Lain' })
+  expect((await sendMou(cookie, p.id)).status).toBe(200)
+  const trash = vi.spyOn(fakeDriveClient, 'trash').mockRejectedValueOnce(new Error('Drive down'))
+  const error = vi.spyOn(logger, 'error')
+  expect((await sendMou(cookie, p.id)).status).toBe(200)
+  expect(error).toHaveBeenCalledWith({ err: expect.any(Error), driveId: 'drive-2' }, 'replaced MoU not trashed')
+  trash.mockRestore()
+  error.mockRestore()
 })
 
 test('only a PDF for a known partner is uploaded, and Drive being down changes nothing', async () => {

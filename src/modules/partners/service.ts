@@ -5,13 +5,12 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { env } from '../../env.ts'
 import { AppError } from '../../lib/errors.ts'
-import { driveFileUrl, getDrive } from '../../lib/google-drive.ts'
+import { driveFileUrl, getDrive, keepInDrive } from '../../lib/google-drive.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { logger } from '../../lib/logger.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { MAX_FILE_BYTES, sniffFileType } from '../files/service.ts'
+import { pdfBytes } from '../files/service.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { nameKey, partnerTypeEnum, partners } from './schema.ts'
 
@@ -139,34 +138,18 @@ export async function updatePartner(id: string, patch: Partial<PartnerInput>, ac
  * Drive trash once the new one is saved.
  */
 export async function uploadMou(id: string, file: File, actor: Actor): Promise<Partner> {
-  if (file.size > MAX_FILE_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB')
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  // A PDF by name and by its first bytes, so a renamed image is refused
-  if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
-    throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', 'Dokumen MoU harus berupa file PDF')
-  }
+  const bytes = await pdfBytes(file, 'Dokumen MoU')
   const drive = getDrive(env.GOOGLE_DRIVE_MOU_FOLDER)
   // A first look, outside any transaction: refuse early and name the file, without holding a lock during the upload
   const [found] = await db.select().from(partners).where(eq(partners.id, id))
   if (!found) throw notFound()
   const uploaded = await drive.upload({ name: `MoU - ${found.name} (${found.startDate} sd ${found.endDate}).pdf`, bytes, mimeType: 'application/pdf' })
-  let result: { partner: Partner; replaced: string | null }
-  try {
-    result = await db.transaction(async (tx) => {
-      const [current] = await tx.select().from(partners).where(eq(partners.id, id)).for('update')
-      if (!current) throw notFound()
-      const [row] = await tx.update(partners).set({ mouDriveId: uploaded.id, mouName: uploaded.name, mouUploadedAt: new Date(), updatedAt: new Date() }).where(eq(partners.id, id)).returning()
-      const before = current.mouDriveId ? { driveId: current.mouDriveId, name: current.mouName } : undefined
-      await recordAudit({ actorId: actor.id, action: 'partner.mou_uploaded', entityType: 'partner', entityId: id, before, after: { driveId: uploaded.id, name: uploaded.name }, ip: actor.ip }, tx)
-      return { partner: view(row), replaced: current.mouDriveId }
-    })
-  } catch (err) {
-    // Saving failed after the file reached Drive: take it back out, so Drive holds no MoU the system doesn't know
-    await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, 'uploaded MoU not trashed after a failed save'))
-    throw err
-  }
-  if (result.replaced) {
-    await drive.trash(result.replaced).catch((e: unknown) => logger.warn({ err: e, driveId: result.replaced }, 'replaced MoU not trashed'))
-  }
-  return result.partner
+  return keepInDrive(drive, uploaded, 'MoU', () => db.transaction(async (tx) => {
+    const [current] = await tx.select().from(partners).where(eq(partners.id, id)).for('update')
+    if (!current) throw notFound()
+    const [row] = await tx.update(partners).set({ mouDriveId: uploaded.id, mouName: uploaded.name, mouUploadedAt: new Date(), updatedAt: new Date() }).where(eq(partners.id, id)).returning()
+    const before = current.mouDriveId ? { driveId: current.mouDriveId, name: current.mouName } : undefined
+    await recordAudit({ actorId: actor.id, action: 'partner.mou_uploaded', entityType: 'partner', entityId: id, before, after: { driveId: uploaded.id, name: uploaded.name }, ip: actor.ip }, tx)
+    return { result: view(row), replaced: current.mouDriveId }
+  }))
 }

@@ -147,6 +147,27 @@ export function driveFromEnv(e: DriveEnv): Drive {
   return createGoogleDrive({ clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET, refreshToken: e.GOOGLE_REFRESH_TOKEN, folderPath: e.GOOGLE_DRIVE_FOLDER })
 }
 
+/**
+ * `uploaded` is in Drive already, sent outside any transaction; `save` records it in one and names the file it replaced.
+ * A failed save takes the new file back out, so Drive holds no file the system doesn't know, and rethrows; the replaced
+ * one goes to the trash once the save committed. `what` names the file in the log.
+ */
+export async function keepInDrive<T>(drive: Drive, uploaded: DriveFile, what: string, save: () => Promise<{ result: T; replaced: string | null }>): Promise<T> {
+  let saved: { result: T; replaced: string | null }
+  try {
+    saved = await save()
+  } catch (err) {
+    await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, `uploaded ${what} not trashed after a failed save`))
+    throw err
+  }
+  if (saved.replaced) {
+    // An error, not a warning: the dialog promised the old file goes to the trash, and nobody else will notice it stayed
+    const { replaced } = saved
+    await drive.trash(replaced).catch((e: unknown) => logger.error({ err: e, driveId: replaced }, `replaced ${what} not trashed`))
+  }
+  return saved.result
+}
+
 const shared = new Map<string, Drive>()
 /** One Drive client per folder for this process, so the access token and folder id are reused across uploads */
 export function getDrive(folderPath = env.GOOGLE_DRIVE_FOLDER): Drive {

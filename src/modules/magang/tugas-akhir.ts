@@ -3,12 +3,13 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { getDrive } from '../../lib/google-drive.ts'
+import { getDrive, keepInDrive } from '../../lib/google-drive.ts'
 import { logger } from '../../lib/logger.ts'
 import { witaDate } from '../../lib/time.ts'
 import { hasTugasAkhir } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { pdfBytes } from '../files/service.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -17,7 +18,7 @@ import { STUDENT_STATUS_LABELS, studentProfiles, students } from '../students/sc
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, mapPgError, tugasAkhirOf } from '../students/service.ts'
 import type { TugasAkhir } from '../students/service.ts'
-import { keepInDrive, lockEntry, pdfBytes } from './laporan.ts'
+import { lockEntry } from './laporan.ts'
 import type { LaporanResult } from './laporan.ts'
 import { DosenNilaiBody, Score, applyNilai, countedMagang, nilaiOf, passed } from './nilai.ts'
 import type { Nilai } from './nilai.ts'
@@ -103,7 +104,7 @@ export async function uploadTugasAkhir(input: { studentProfileId: string; file: 
       after: { driveId: uploaded.id, name: uploaded.name, receivedOn: document.receivedOn, outcome }, ip: actor.ip,
     }, tx)
     return { result: { outcome }, replaced: l.ta?.driveId ?? null }
-  }))
+  }).catch((err: unknown) => { throw mapPgError(err) }))
 }
 
 /**

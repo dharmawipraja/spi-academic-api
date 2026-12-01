@@ -41,6 +41,16 @@ export function sniffFileType(head: Uint8Array): Sniffed | null {
   return SIGNATURES.find(([, sig]) => sig.every((b, i) => head[i] === b))?.[0] ?? null
 }
 
+/** The upload's bytes, once it is a PDF of at most 10 MB by its name and by its first bytes, so a renamed image is refused */
+export async function pdfBytes(file: File, what: string): Promise<Uint8Array> {
+  if (file.size > MAX_FILE_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB')
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
+    throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', `${what} harus berupa file PDF`)
+  }
+  return bytes
+}
+
 export async function saveUpload(
   input: { file: File; ownerId: string; purpose: string },
   tx: DbOrTx = db,
