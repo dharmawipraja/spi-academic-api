@@ -14,8 +14,8 @@ export const MagangState = z.enum(MAGANG_STATES).openapi('MagangState')
 export type MagangState = z.infer<typeof MagangState>
 
 // Where an In house student back from magang stands with the nilai Luluskan reads (the owner, 2026-11-28; mata kuliah
-// 2026-11-29): one that can be given is still missing (belum: the nilai magang, the nilai tugas akhir once the laporan is
-// in, or a mata kuliah's final), one is 0 (the pass mark is above 0) (gagal: Luluskan skips them, a failed nilai magang
+// 2026-11-29): one that can be given is still missing (belum: the nilai magang, the nilai ujian laporan magang once the
+// laporan is in, or a mata kuliah's final), one is 0 (the pass mark is above 0) (gagal: Luluskan skips them, a failed nilai magang
 // means Mulai magang again), or every one given so far passed (lulus: all of them, once the laporan is in). The Nilai
 // filter, its facet and the dashboard's siap diluluskan count read it; null for anyone else. A failed one counts first.
 export const NILAI_STATES = ['belum', 'gagal', 'lulus'] as const

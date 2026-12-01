@@ -2801,6 +2801,103 @@
         ],
         "additionalProperties": false
       },
+      "TugasAkhirUndoBody": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "studentProfileId"
+        ],
+        "additionalProperties": false
+      },
+      "TugasAkhir": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "receivedOn": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "receivedOn"
+            ]
+          },
+          "examiner": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "document",
+          "examiner",
+          "score"
+        ]
+      },
+      "TugasAkhirNilaiBody": {
+        "type": "object",
+        "properties": {
+          "studentProfileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "examinerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "studentProfileId"
+        ],
+        "additionalProperties": false
+      },
       "LuluskanResult": {
         "allOf": [
           {
@@ -3772,7 +3869,32 @@
           "penguji": {
             "type": "boolean"
           },
+          "pengujiTugasAkhir": {
+            "type": "boolean"
+          },
           "laporan": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "receivedOn": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "receivedOn"
+            ]
+          },
+          "tugasAkhir": {
             "type": [
               "object",
               "null"
@@ -3805,6 +3927,12 @@
               "number",
               "null"
             ]
+          },
+          "tugasAkhirScore": {
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3817,9 +3945,12 @@
           "returnedOn",
           "pembimbing",
           "penguji",
+          "pengujiTugasAkhir",
           "laporan",
+          "tugasAkhir",
           "magangScore",
-          "ujianLaporanScore"
+          "ujianLaporanScore",
+          "tugasAkhirScore"
         ]
       },
       "DosenNilaiBody": {
@@ -3838,6 +3969,14 @@
             "maximum": 100
           },
           "ujianLaporanScore": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "tugasAkhirScore": {
             "type": [
               "number",
               "null"
@@ -4686,6 +4825,19 @@
             "required": [
               "id",
               "name"
+            ]
+          },
+          "tugasAkhir": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TugasAkhir"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
             ]
           },
           "kasirSyncedAt": {
@@ -14273,6 +14425,336 @@
         }
       }
     },
+    "/api/magang/tugas-akhir": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "studentProfileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "studentProfileId",
+                  "file"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tugas akhir D3 diterima (diterima), atau filenya diganti dan tanggal diterimanya tetap (ganti_file; untuk mahasiswa Lulus hanya ini)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaporanResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA), magangnya belum lulus: laporan, nilai magang dan nilai ujian laporan magang (MAGANG_BELUM_LULUS), atau bukan In house (NOT_STUDYING)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File lebih dari 10 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Tugas akhir harus berupa PDF",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/tugas-akhir/undo": {
+      "post": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TugasAkhirUndoBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Urungkan unggah tugas akhir: dokumennya dibuang ke tempat sampah Drive; dosen pengujinya tetap"
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Belum ada tugas akhir (TUGAS_AKHIR_BELUM_ADA), bukan In house (NOT_STUDYING), atau nilai tugas akhirnya sudah diisi (NILAI_ADA)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/magang/tugas-akhir/nilai": {
+      "patch": {
+        "tags": [
+          "magang"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TugasAkhirNilaiBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dosen penguji tugas akhir dan nilai tugas akhir disimpan; yang tidak dikirim tidak berubah, null mengosongkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TugasAkhir"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dosen penguji bukan dosen yang aktif (NOT_A_LECTURER)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA), sudah Lulus atau Naik program (NILAI_TERKUNCI), atau nilai tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/magang/luluskan": {
       "post": {
         "tags": [
@@ -15532,7 +16014,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai ujian laporan magang); yang belum dinilai lebih dulu",
+            "description": "Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang), yang laporannya ia uji (nilai ujian laporan magang) dan yang tugas akhirnya ia uji (nilai tugas akhir, D3); yang belum dinilai lebih dulu",
             "content": {
               "application/json": {
                 "schema": {
@@ -15596,7 +16078,7 @@
         },
         "responses": {
           "200": {
-            "description": "Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai ujian laporan magang sebagai dosen penguji",
+            "description": "Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai ujian laporan magang sebagai dosen penguji laporan magang, nilai tugas akhir sebagai dosen penguji tugas akhir (D3). Jawabannya nilai magang yang dihitung",
             "content": {
               "application/json": {
                 "schema": {
@@ -18305,7 +18787,7 @@
             }
           },
           "409": {
-            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE)",
+            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE), atau sudah punya tugas akhir (TUGAS_AKHIR_ADA)",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -17,7 +17,7 @@ import { addStep, currentPeriod, moveMagangDay, periodOwner, removeLatestPeriod 
 import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
-import { latestMagang, magang, magangPlaces } from './schema.ts'
+import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import type { MagangUndoStep } from './state.ts'
 
 // changedIds: the program entries changed, so Urungkan reaches them after a "select all matching" action too. Each
@@ -106,11 +106,16 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
       // Share-locks the dosen: switching them off waits for this and then counts these students, or goes first
       await assertLecturer(tx, input.supervisorId)
       const rows = await targets(target, tx, true)
+      // A D3 tugas akhir stands on the magang (only reachable once a nilai magang is changed to failing): undone by hand first
+      const withTugasAkhir = new Set(rows.length
+        ? (await tx.select({ id: tugasAkhir.studentProfileId }).from(tugasAkhir).where(and(inArray(tugasAkhir.studentProfileId, rows.map((r) => r.id)), isNotNull(tugasAkhir.driveId)))).map((t) => t.id)
+        : [])
       const skipped: Skip[] = []
       const starting: typeof rows = []
       for (const r of rows) {
         if (r.status !== 'in_house') { skipped.push(notInHouse(r)); continue }
         if (r.magangEndedAs === 'kembali' && !r.magangFailed) { skipped.push(backFromMagang(r, r.laporanIn)); continue }
+        if (withTugasAkhir.has(r.id)) { skipped.push(skipOf(r, 'TUGAS_AKHIR_ADA', 'Tugas akhirnya sudah diunggah. Urungkan unggah tugas akhir dulu, lalu mulai magang lagi.')); continue }
         // The later of the two: the period the latest magang's end began starts on that end, and later ones after it
         const bound = [r.magangEndedOn, r.statusSince].filter((d): d is string => !!d).sort().at(-1)
         if (bound && startedOn < bound) {

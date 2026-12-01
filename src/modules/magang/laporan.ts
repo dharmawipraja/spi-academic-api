@@ -1,10 +1,11 @@
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { getDrive } from '../../lib/google-drive.ts'
+import type { Drive, DriveFile } from '../../lib/google-drive.ts'
 import { logger } from '../../lib/logger.ts'
 import { skipOf } from '../../lib/skip.ts'
 import type { Named, Skip } from '../../lib/skip.ts'
@@ -30,7 +31,7 @@ import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../student
 import { cohorts } from '../cohorts/schema.ts'
 import { courseGaps } from '../offerings/nilai-math.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
-import { magang, magangPlaces } from './schema.ts'
+import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import { passed } from './nilai.ts'
 import { MagangBulkResult } from './service.ts'
 
@@ -125,17 +126,12 @@ export async function previewLaporan(studentProfileId: string, now = new Date())
 /**
  * Unggah laporan akhir: the PDF goes to Google Drive, named "NIM - Nama - D1 FBS - Laporan akhir.pdf", and the magang
  * keeps its Drive id, name and the WITA day it came in. A Training student's magang ends as Kembali on `returnedOn`. The
- * student stays In house, waiting for the nilai and Luluskan. A laporan already in (a revised one after its tugas akhir
+ * student stays In house, waiting for the nilai and Luluskan. A laporan already in (a revised one after its ujian laporan
  * failed) or a Lulus student's is replaced. A replaced file goes to the Drive trash once the new one is saved.
  */
 export async function uploadLaporan(input: { studentProfileId: string; file: File; returnedOn?: string }, actor: Actor, now = new Date()): Promise<LaporanResult> {
   const { file, studentProfileId: id } = input
-  if (file.size > MAX_FILE_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB')
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  // A PDF by name and by its first bytes, so a renamed image is refused
-  if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
-    throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', 'Laporan harus berupa file PDF')
-  }
+  const bytes = await pdfBytes(file, 'Laporan')
   const drive = getDrive()
   const today = witaDate(now)
   // A first look, outside any transaction: every refusal comes before the file goes to Drive, and no lock is held during the upload
@@ -143,50 +139,68 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   planOf(first, today, input.returnedOn)
   // The program is in the name: someone who continued to another program has two laporan under one NIM
   const uploaded = await drive.upload({ name: `${first.nim} - ${first.name} - ${first.level.toUpperCase()} ${first.jurusanCode} - Laporan akhir.pdf`, bytes, mimeType: 'application/pdf' })
-  let saved: { result: LaporanResult; replaced: string | null }
-  try {
-    saved = await db.transaction(async (tx) => {
-      // The rounds lock first, as in closing a gelombang and Simpan nilai, so none can each wait for what the other holds
-      await lockRounds(tx)
-      const [entry] = await tx.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
-      if (!entry) throw studentNotFound()
-      // Read again after the locks, so a Kembali, an Urungkan or a status change that got there first is seen
-      const look = await lookAt(tx, id)
-      const plan = planOf(look, today, input.returnedOn)
-      const m = look.latest!
-      const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
-      if (plan.kind === 'laporan' && plan.returnedOn) {
-        // Kembali on the return day, recorded by this upload: In house from that day
-        await recordAudit({
-          actorId: actor.id, action: 'magang.returned', entityType: 'student', entityId: id,
-          before: { status: look.period.status, statusSince: look.period.startedOn },
-          after: { status: 'in_house', statusSince: plan.returnedOn, magang: 'kembali' }, ip: actor.ip,
-        }, tx)
-        // The step ends the magang as Kembali, and only then may it hold a laporan (magang_laporan_kembali)
-        await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn, actor }, today)
-        await tx.update(magang).set({ ...laporan, endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
-      } else {
-        // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
-        await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn, laporanReceivedAt: m.laporanReceivedAt ?? now }) }).where(eq(magang.id, m.id))
-      }
-      const result: LaporanResult = { outcome: outcomeOf(plan, look) }
+  return keepInDrive(drive, uploaded, 'laporan', () => db.transaction(async (tx) => {
+    // The rounds lock first, as in closing a gelombang and Simpan nilai, so none can each wait for what the other holds
+    await lockRounds(tx)
+    const [entry] = await tx.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
+    if (!entry) throw studentNotFound()
+    // Read again after the locks, so a Kembali, an Urungkan or a status change that got there first is seen
+    const look = await lookAt(tx, id)
+    const plan = planOf(look, today, input.returnedOn)
+    const m = look.latest!
+    const laporan = { laporanDriveId: uploaded.id, laporanName: uploaded.name, updatedAt: new Date() }
+    if (plan.kind === 'laporan' && plan.returnedOn) {
+      // Kembali on the return day, recorded by this upload: In house from that day
       await recordAudit({
-        actorId: actor.id, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id,
-        before: m.laporanDriveId ? { laporanDriveId: m.laporanDriveId, laporanName: m.laporanName } : { status: look.period.status },
-        after: { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanReceivedOn: plan.kind === 'laporan' ? plan.receivedOn : m.laporanReceivedOn, outcome: result.outcome },
-        ip: actor.ip,
+        actorId: actor.id, action: 'magang.returned', entityType: 'student', entityId: id,
+        before: { status: look.period.status, statusSince: look.period.startedOn },
+        after: { status: 'in_house', statusSince: plan.returnedOn, magang: 'kembali' }, ip: actor.ip,
       }, tx)
-      return { result, replaced: m.laporanDriveId }
-    })
+      // The step ends the magang as Kembali, and only then may it hold a laporan (magang_laporan_kembali)
+      await addStep(tx, id, { status: 'in_house', startedOn: plan.returnedOn, actor }, today)
+      await tx.update(magang).set({ ...laporan, endedByLaporan: true, laporanReceivedOn: plan.receivedOn, laporanReceivedAt: now }).where(eq(magang.id, m.id))
+    } else {
+      // A laporan already in keeps the day and the moment it came in; a Lulus student's new file changes the file only
+      await tx.update(magang).set({ ...laporan, ...(plan.kind === 'laporan' && { laporanReceivedOn: plan.receivedOn, laporanReceivedAt: m.laporanReceivedAt ?? now }) }).where(eq(magang.id, m.id))
+    }
+    const result: LaporanResult = { outcome: outcomeOf(plan, look) }
+    await recordAudit({
+      actorId: actor.id, action: 'magang.laporan_uploaded', entityType: 'student', entityId: id,
+      before: m.laporanDriveId ? { laporanDriveId: m.laporanDriveId, laporanName: m.laporanName } : { status: look.period.status },
+      after: { laporanDriveId: uploaded.id, laporanName: uploaded.name, laporanReceivedOn: plan.kind === 'laporan' ? plan.receivedOn : m.laporanReceivedOn, outcome: result.outcome },
+      ip: actor.ip,
+    }, tx)
+    return { result, replaced: m.laporanDriveId }
+  }))
+}
+
+/** The upload's bytes, once it is a PDF of at most 10 MB by its name and by its first bytes, so a renamed image is refused */
+export async function pdfBytes(file: File, what: string): Promise<Uint8Array> {
+  if (file.size > MAX_FILE_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'Ukuran file maksimal 10 MB')
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (!file.name.toLowerCase().endsWith('.pdf') || sniffFileType(bytes.subarray(0, 8)) !== 'pdf') {
+    throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', `${what} harus berupa file PDF`)
+  }
+  return bytes
+}
+
+/**
+ * `uploaded` is in Drive already, sent outside any transaction; `save` records it in one and names the file it replaced.
+ * A failed save takes the new file back out, so Drive holds no file the system doesn't know; the replaced one goes to the
+ * trash once the save committed. `what` names the file in the log.
+ */
+export async function keepInDrive<T>(drive: Drive, uploaded: DriveFile, what: string, save: () => Promise<{ result: T; replaced: string | null }>): Promise<T> {
+  let saved: { result: T; replaced: string | null }
+  try {
+    saved = await save()
   } catch (err) {
-    // Saving failed after the file reached Drive: take it back out, so Drive holds no laporan the system doesn't know
-    await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, 'uploaded laporan not trashed after a failed save'))
+    await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, `uploaded ${what} not trashed after a failed save`))
     throw mapPgError(err)
   }
   if (saved.replaced) {
     // An error, not a warning: the dialog promised the old file goes to the trash, and nobody else will notice it stayed
     const { replaced } = saved
-    await drive.trash(replaced).catch((e: unknown) => logger.error({ err: e, driveId: replaced }, 'replaced laporan not trashed'))
+    await drive.trash(replaced).catch((e: unknown) => logger.error({ err: e, driveId: replaced }, `replaced ${what} not trashed`))
   }
   return saved.result
 }
@@ -297,7 +311,7 @@ async function laporanIsLatest(tx: DbOrTx, current: Period, magangId: string): P
 }
 
 // The rounds lock, then the entry: the order every wisuda write takes
-async function lockEntry(tx: DbOrTx, profileId: string) {
+export async function lockEntry(tx: DbOrTx, profileId: string) {
   await lockRounds(tx)
   const [entry] = await tx.select({ id: studentProfiles.id, alumniStatus: studentProfiles.alumniStatus }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
   if (!entry) throw studentNotFound()
@@ -325,6 +339,10 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       let current = look.period
       if (current.status === 'lulus') ({ removed, current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah'))
       else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
+      // A D3 tugas akhir stands on this laporan, the entry's own or one carried to the D3 entry (latest_magang)
+      const [ta] = await tx.select({ id: tugasAkhir.id }).from(tugasAkhir).innerJoin(latestMagang, eq(latestMagang.studentProfileId, tugasAkhir.studentProfileId))
+        .where(and(eq(latestMagang.magangId, m.id), isNotNull(tugasAkhir.driveId)))
+      if (ta) throw new AppError(409, 'TUGAS_AKHIR_ADA', 'Tugas akhirnya sudah diunggah. Urungkan unggah tugas akhir dulu, lalu urungkan unggah laporan.')
       // After the step checks, so a Lulus is named first (Urungkan lulus). The nilai were given for this laporan and this
       // magang; they are emptied first, by hand, so none is lost without a word
       if (m.ujianLaporanScore !== null || (m.endedByLaporan && m.magangScore !== null)) {

@@ -19,6 +19,7 @@ import type { AlumniStatus, Gender, StudentStatus } from '../src/modules/student
 import { hashPassword } from '../src/lib/passwords.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
+import { hasTugasAkhir } from '../src/types.ts'
 import type { AppEnv, IntakeWave, Level, Role } from '../src/types.ts'
 
 export { ownerDb } from './owner-db.ts'
@@ -242,7 +243,8 @@ export async function setStatus(profileId: string, status: StudentStatus, reason
 }
 
 /**
- * After the laporan is in: both nilai passed (the dosen penguji made here), then Luluskan, the one way to Lulus since
+ * After the laporan is in: both nilai passed (the dosen penguji made here), for D3 the tugas akhir uploaded and passed (the
+ * same dosen as its penguji), then Luluskan, the one way to Lulus since
  * 2026-11-28. Biaya kuliah must be lunas; the call fails the test when the student isn't made Lulus.
  */
 export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: string, scores: { magang?: number; ujianLaporan?: number } = {}): Promise<void> {
@@ -250,6 +252,16 @@ export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: str
   const examinerId = (await makeDosen({ name: 'Dosen Penguji' })).id
   const nilai = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, magangScore: scores.magang ?? 80, examinerId, ujianLaporanScore: scores.ujianLaporan ?? 80 } })
   if (nilai.status !== 200) throw new Error(`Simpan nilai: ${nilai.status} ${await nilai.text()}`)
+  if (hasTugasAkhir((await profileOf(profileId)).level)) {
+    // D3: Unggah tugas akhir, its dosen penguji and a passed nilai tugas akhir
+    const body = new FormData()
+    body.set('studentProfileId', profileId)
+    body.set('file', new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])], 'tugas-akhir.pdf'))
+    const ta = await app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
+    if (ta.status !== 200) throw new Error(`Unggah tugas akhir: ${ta.status} ${await ta.text()}`)
+    const taNilai = await call(app, 'PATCH', '/api/magang/tugas-akhir/nilai', { cookie, json: { studentProfileId: profileId, examinerId, score: 80 } })
+    if (taNilai.status !== 200) throw new Error(`Simpan nilai tugas akhir: ${taNilai.status} ${await taNilai.text()}`)
+  }
   const res = await call(app, 'POST', '/api/magang/luluskan', { cookie, json: { target: { ids: [profileId] } } })
   const body = await res.json()
   if (res.status !== 200 || body.changed !== 1) throw new Error(`Luluskan: ${res.status} ${JSON.stringify(body)}`)

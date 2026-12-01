@@ -13,7 +13,7 @@ import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { formatTanggal, formatWaktu, witaDate } from '../../lib/time.ts'
-import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
 import type { Actor, IntakeWave, Level } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -30,7 +30,7 @@ import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
-import { latestMagang, magang, magangEndEnum } from '../magang/schema.ts'
+import { latestMagang, magang, magangEndEnum, tugasAkhir } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
 import { insertMagang } from '../magang/service.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
@@ -42,6 +42,28 @@ import type { ScoreMove } from './classes.ts'
 import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
+
+// D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive, its dosen penguji tugas akhir and nilai tugas
+// akhir, each null until there. Here, not in the magang module, so the student schema needs no import back from it.
+export const TugasAkhir = z.object({
+  document: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+  examiner: z.object({ id: z.string(), name: z.string() }).nullable(),
+  score: z.number().nullable(),
+}).openapi('TugasAkhir')
+export type TugasAkhir = z.infer<typeof TugasAkhir>
+
+/** The entry's tugas akhir as the pages show it, all empty when there is none yet */
+export async function tugasAkhirOf(tx: DbOrTx, profileId: string): Promise<TugasAkhir> {
+  const [t] = await tx.select({ row: tugasAkhir, examinerName: users.name }).from(tugasAkhir).leftJoin(users, eq(users.id, tugasAkhir.examinerId))
+    .where(eq(tugasAkhir.studentProfileId, profileId))
+  if (!t) return { document: null, examiner: null, score: null }
+  const { driveId, name, receivedOn, examinerId, score } = t.row
+  return {
+    document: driveId && name && receivedOn ? { name, url: driveFileUrl(driveId), receivedOn } : null,
+    examiner: examinerId ? { id: examinerId, name: t.examinerName! } : null,
+    score: score === null ? null : Number(score),
+  }
+}
 
 export const StudentSummary = z.object({
   id: z.string(),
@@ -78,6 +100,8 @@ export const StudentSummary = z.object({
   // On one Lulus student's own answers: the kelas they graduated from, as Lulus ends the membership (the owner, 2026-11-27).
   // Lanjut program offers it first, so a D1 graduate going on to D2 stays with their classmates.
   leftCohort: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  // On one student's own answers: the tugas akhir, null for a program without one (PROGRAM_STRUCTURE, src/types.ts)
+  tugasAkhir: TugasAkhir.nullable().optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
   kasirSyncedAt: z.string().nullable(),
   email: z.string().nullable(),
@@ -350,7 +374,8 @@ async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undef
     ? await tx.select({ id: cohorts.id, name: cohorts.label }).from(cohortMemberships).innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
       .where(and(eq(cohortMemberships.studentProfileId, id), isNotNull(cohortMemberships.endedAt))).orderBy(desc(cohortMemberships.endedAt)).limit(1)
     : []
-  return { ...view(row), version: String(newest ?? 0), missingClasses: await missingOwnClasses(tx, id), courseGaps: await courseGaps(tx, id), ...(row.status === 'lulus' && { leftCohort: left ?? null }) }
+  return { ...view(row), version: String(newest ?? 0), missingClasses: await missingOwnClasses(tx, id), courseGaps: await courseGaps(tx, id),
+    tugasAkhir: hasTugasAkhir(row.level) ? await tugasAkhirOf(tx, id) : null, ...(row.status === 'lulus' && { leftCohort: left ?? null }) }
 }
 
 // Audit rows about any program entry of the student that `profileId` belongs to
@@ -610,6 +635,9 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
         // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
         || (await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
       if (used) throw continueInUse()
+      // A tugas akhir (on a magang carried from the earlier entry) is a step staff undo by hand; a penguji alone goes with the entry
+      const [ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id))
+      if (ta?.driveId) throw new AppError(409, 'TUGAS_AKHIR_ADA', 'Program baru ini sudah punya tugas akhir. Urungkan unggah tugas akhir dulu, lalu urungkan lanjut program.')
 
       // Back into the kelas it left only while that still fits: Tahun masuk stays editable on a Naik program entry
       const leftKelas = left ? locked.get(left.cohortId) : undefined
@@ -617,6 +645,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       if (restore) await lockActiveTerm(tx)
       // The newer entry goes first: the earlier one may study again only once it is gone (status_periods_one_studying)
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
+      if (ta) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
       await tx.delete(statusPeriods).where(eq(statusPeriods.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
       const back = restore ? (await removeLatestPeriod(tx, earlier.id, actor)).current : was
@@ -628,7 +657,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       }
       await recordAudit({
         actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
-        before: { profileId: id, level: newer.level }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }), ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) }, ip: actor.ip,
+        before: { profileId: id, level: newer.level, ...(ta && { tugasAkhirExaminerId: ta.examinerId }) }, after: { status, statusSince, ...(moved.joined && { classesJoined: moved.joined }), ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) }, ip: actor.ip,
       }, tx)
       return (await load(earlier.id, tx))!
     })

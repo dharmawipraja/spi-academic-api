@@ -5,8 +5,9 @@ import { db } from '../src/db/client.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import type { LulusVia } from '../src/modules/graduation/schema.ts'
 import type { RoundInput } from '../src/modules/graduation/rounds.ts'
-import { magang } from '../src/modules/magang/schema.ts'
+import { magang, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
+import { witaDate } from '../src/lib/time.ts'
 import type { AppEnv } from '../src/types.ts'
 import { call, makeDosen, makePartner, profileOf, setStatus } from './helpers.ts'
 
@@ -65,4 +66,11 @@ export async function closeAllHadir(app: OpenAPIHono<AppEnv>, cookie: string, ro
 export async function passNilai(profileId: string): Promise<void> {
   const [m] = await db.select({ id: magang.id, supervisorId: magang.supervisorId }).from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1)
   await db.update(magang).set({ magangScore: '80', ujianLaporanExaminerId: m.supervisorId, ujianLaporanScore: '80' }).where(eq(magang.id, m.id))
+}
+
+/** A D3 entry's tugas akhir in and passed, written straight to the database: a document, a new dosen as penguji, nilai 80 */
+export async function passTugasAkhir(profileId: string): Promise<void> {
+  const examinerId = (await makeDosen()).id
+  const values = { driveId: `drive-ta-${profileId}`, name: 'tugas-akhir.pdf', receivedOn: witaDate(new Date()), receivedAt: new Date(), examinerId, score: '80' }
+  await db.insert(tugasAkhir).values({ studentProfileId: profileId, ...values }).onConflictDoUpdate({ target: tugasAkhir.studentProfileId, set: values })
 }

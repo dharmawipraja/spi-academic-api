@@ -17,7 +17,7 @@ import { partners } from '../partners/schema.ts'
 import { currentPeriod } from '../students/periods.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { assertLecturer, hasDosenRole, mapPgError } from '../students/service.ts'
-import { latestMagang, magang } from './schema.ts'
+import { latestMagang, magang, tugasAkhir } from './schema.ts'
 
 export const passed = (score: number | null): boolean => score !== null && score > 0
 
@@ -26,20 +26,20 @@ export const Score = z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai p
   .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, 'Nilai paling banyak dua angka di belakang koma')
 
 // Only the fields sent change; null clears one
-// A dosen gives only their own nilai (the owner, 2026-11-28): the pembimbing the nilai magang, the penguji the nilai tugas
-// akhir. The penguji is picked by Staf Akademik, so it isn't in this body.
+// A dosen gives only their own nilai (the owner, 2026-11-28; SPI 2026-12-01): the pembimbing the nilai magang, the dosen
+// penguji laporan magang the nilai ujian laporan magang, the dosen penguji tugas akhir (D3) the nilai tugas akhir. Staf
+// Akademik picks the penguji, so neither is in this body.
 export const DosenNilaiBody = z.object({
   studentProfileId: z.uuid(),
-  magangScore: z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
-    .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, 'Nilai paling banyak dua angka di belakang koma').nullable().optional(),
-  ujianLaporanScore: z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
-    .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, 'Nilai paling banyak dua angka di belakang koma').nullable().optional(),
+  magangScore: Score.nullable().optional(),
+  ujianLaporanScore: Score.nullable().optional(),
+  tugasAkhirScore: Score.nullable().optional(),
 }).strict().openapi('DosenNilaiBody')
 
 export const NilaiBody = z.object({
   studentProfileId: z.uuid(),
   magangScore: Score.nullable().optional(),
-  // An active dosen, who examines the laporan akhir
+  // An active dosen, the dosen penguji laporan magang
   examinerId: z.uuid().nullable().optional(),
   ujianLaporanScore: Score.nullable().optional(),
 }).strict().openapi('NilaiBody')
@@ -75,26 +75,27 @@ export async function nilaiOf(tx: DbOrTx, profileId: string): Promise<Nilai> {
 }
 
 /**
- * Simpan nilai on the entry's latest magang, which must have ended Kembali: nilai magang, the dosen penguji and nilai
- * tugas akhir (which needs the laporan and a penguji). Locked once the entry is Lulus or Naik program, so a Lulus never
- * stands on a nilai changed after it; Urungkan lulus opens it again. With `dosenId` it is that dosen's own nilai: the
- * nilai magang only as the magang's pembimbing, the nilai ujian laporan magang only as its penguji; anything else is not found,
- * so a dosen learns nothing about other students.
+ * Simpan nilai on the entry's counted magang (countedMagang), which must have ended Kembali: nilai magang, the dosen
+ * penguji laporan magang and nilai ujian laporan magang (which needs the laporan and that penguji). Locked once the entry
+ * is Lulus or Naik program, so a Lulus never stands on a nilai changed after it; Urungkan lulus opens it again. A dosen's
+ * own nilai go through tugas-akhir.ts saveDosenNilai, into applyNilai with their id.
  */
-export async function saveNilai(input: z.infer<typeof NilaiBody>, actor: Actor, dosenId?: string): Promise<Nilai> {
+export async function saveNilai(input: z.infer<typeof NilaiBody>, actor: Actor): Promise<Nilai> {
   try {
     return await db.transaction(async (tx) => {
       // The rounds lock, then the entry: the order Luluskan and every wisuda write take
       await lockRounds(tx)
-      return applyNilai(tx, input, actor, dosenId)
+      return applyNilai(tx, input, actor)
     })
   } catch (err) {
     throw mapPgError(err)
   }
 }
 
-// One entry's Simpan nilai inside the caller's transaction, which holds the rounds lock; every refusal comes before a write
-async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: Actor, dosenId?: string): Promise<Nilai> {
+// One entry's Simpan nilai inside the caller's transaction, which holds the rounds lock; every refusal comes before a write.
+// With `dosenId` it is that dosen's own nilai: the nilai magang only as the magang's pembimbing, the nilai ujian laporan
+// magang only as its penguji; anything else is not found, so a dosen learns nothing about other students.
+export async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: Actor, dosenId?: string): Promise<Nilai> {
   const { studentProfileId: id } = input
   const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
   if (!entry) throw studentNotFound()
@@ -146,7 +147,8 @@ async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: A
   return nilaiOf(tx, id)
 }
 
-// What a dosen sees of a student to grade: no payment or wisuda data, and the laporan only as the penguji
+// What a dosen sees of a student to grade: no payment or wisuda data, the laporan only as its penguji and the tugas akhir
+// only as its penguji
 export const NilaiStudent = z.object({
   id: z.string(),
   nim: z.string(),
@@ -156,28 +158,35 @@ export const NilaiStudent = z.object({
   ojtPartner: z.string(),
   // The Kembali dari tempat magang day
   returnedOn: z.string().nullable(),
-  // Which nilai are this dosen's to give
+  // Which nilai are this dosen's to give: nilai magang, nilai ujian laporan magang, nilai tugas akhir (D3)
   pembimbing: z.boolean(),
   penguji: z.boolean(),
+  pengujiTugasAkhir: z.boolean(),
   laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+  tugasAkhir: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
   magangScore: z.number().nullable(),
   ujianLaporanScore: z.number().nullable(),
+  tugasAkhirScore: z.number().nullable(),
 }).openapi('NilaiStudent')
 export type NilaiStudent = z.infer<typeof NilaiStudent>
 
 /**
- * A dosen's students to grade: In house and back from their latest magang, which they supervised (nilai magang) or whose
- * laporan they examine (nilai ujian laporan magang). Those still missing one of this dosen's nilai come first, then by name.
+ * A dosen's students to grade: In house and back from their counted magang, which they supervised (nilai magang), whose
+ * laporan they examine (nilai ujian laporan magang) or whose D3 tugas akhir they examine (nilai tugas akhir), once that
+ * document is in. Those still missing one of this dosen's nilai come first, then by name.
  */
 export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
   const mineAsPembimbing = eq(magang.supervisorId, dosenId)
   const mineAsPenguji = and(eq(magang.ujianLaporanExaminerId, dosenId), isNotNull(magang.laporanDriveId))
-  const where = and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(mineAsPembimbing, mineAsPenguji))
-  const todo = sql<boolean>`(${magang.supervisorId} = ${dosenId} and ${magang.magangScore} is null) or (${magang.ujianLaporanExaminerId} = ${dosenId} and ${magang.laporanDriveId} is not null and ${magang.ujianLaporanScore} is null)`
+  const mineAsPengujiTugasAkhir = and(eq(tugasAkhir.examinerId, dosenId), isNotNull(tugasAkhir.driveId))
+  const where = and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(mineAsPembimbing, mineAsPenguji, mineAsPengujiTugasAkhir))
+  const todo = sql<boolean>`(${magang.supervisorId} = ${dosenId} and ${magang.magangScore} is null) or (${magang.ujianLaporanExaminerId} = ${dosenId} and ${magang.laporanDriveId} is not null and ${magang.ujianLaporanScore} is null)
+    or (${tugasAkhir.examinerId} = ${dosenId} and ${tugasAkhir.driveId} is not null and ${tugasAkhir.score} is null)`
   const [{ total }] = await db.select({ total: count() }).from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .innerJoin(magang, eq(magang.id, latestMagang.magangId))
+    .leftJoin(tugasAkhir, eq(tugasAkhir.studentProfileId, studentProfiles.id))
     .where(where)
   const rows = await db
     .select({
@@ -185,6 +194,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
       ojtPartner: partners.name, returnedOn: magang.endedOn, supervisorId: magang.supervisorId, examinerId: magang.ujianLaporanExaminerId,
       laporanDriveId: magang.laporanDriveId, laporanName: magang.laporanName, laporanReceivedOn: magang.laporanReceivedOn,
       magangScore: magang.magangScore, ujianLaporanScore: magang.ujianLaporanScore,
+      ta: { examinerId: tugasAkhir.examinerId, driveId: tugasAkhir.driveId, name: tugasAkhir.name, receivedOn: tugasAkhir.receivedOn, score: tugasAkhir.score },
     })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -194,16 +204,20 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
     .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .innerJoin(magang, eq(magang.id, latestMagang.magangId))
     .innerJoin(partners, eq(partners.id, latestMagang.partnerId))
+    .leftJoin(tugasAkhir, eq(tugasAkhir.studentProfileId, studentProfiles.id))
     .where(where)
     .orderBy(desc(todo), asc(users.name), asc(students.nim), asc(studentProfiles.id))
     .limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   const items: NilaiStudent[] = rows.map((r) => {
     const penguji = r.examinerId === dosenId && r.laporanDriveId !== null
+    const { ta } = r
+    const pengujiTugasAkhir = ta?.examinerId === dosenId && !!ta.driveId
     return {
       id: r.id, nim: r.nim, name: r.name, jurusan: r.jurusan, level: r.level, ojtPartner: r.ojtPartner, returnedOn: r.returnedOn,
-      pembimbing: r.supervisorId === dosenId, penguji,
+      pembimbing: r.supervisorId === dosenId, penguji, pengujiTugasAkhir,
       laporan: penguji && r.laporanDriveId && r.laporanName && r.laporanReceivedOn ? { name: r.laporanName, url: driveFileUrl(r.laporanDriveId), receivedOn: r.laporanReceivedOn } : null,
-      magangScore: score(r.magangScore), ujianLaporanScore: score(r.ujianLaporanScore),
+      tugasAkhir: pengujiTugasAkhir && ta.driveId && ta.name && ta.receivedOn ? { name: ta.name, url: driveFileUrl(ta.driveId), receivedOn: ta.receivedOn } : null,
+      magangScore: score(r.magangScore), ujianLaporanScore: score(r.ujianLaporanScore), tugasAkhirScore: score(ta?.score ?? null),
     }
   })
   return { items, page: q.page, pageSize: q.pageSize, total }
