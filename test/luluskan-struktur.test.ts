@@ -122,12 +122,12 @@ test('D2 to D3: the D2 magang counts, and the D2 entry\'s classes count by their
   expect(await broken()).toEqual([])
 })
 
-test('a D3 entry with a carried magang has no laporan of its own to upload', async () => {
+test('a D3 entry with a carried magang reads the D2 laporan: a new file replaces it', async () => {
   const d2 = await back('24FBS1001', 'd2')
   const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))
   const d3 = ((await res.json()) as { id: string }).id
   const preview = await call(app, 'GET', `/api/magang/laporan/preview?studentProfileId=${d3}`, { cookie: await cookieFor(app) })
-  expect([preview.status, ((await preview.json()) as { error: { code: string } }).error.code]).toEqual([409, 'MAGANG_REQUIRED'])
+  expect([preview.status, await preview.json()]).toEqual([200, { outcome: 'ganti_file', needsReturnDate: false }])
 })
 
 test('D3 joins the gelombang by its tugas akhir day', async () => {
