@@ -202,11 +202,11 @@ function luluskanSkip(r: Named, l: Look, gaps: Awaited<ReturnType<typeof courseG
   if (l.latest?.endedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
   if (!l.latest.laporanDriveId) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
   const magangScore = l.latest.magangScore === null ? null : Number(l.latest.magangScore)
-  const tugasAkhirScore = l.latest.ujianLaporanScore === null ? null : Number(l.latest.ujianLaporanScore)
+  const ujianLaporanScore = l.latest.ujianLaporanScore === null ? null : Number(l.latest.ujianLaporanScore)
   if (magangScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
   if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.`)
-  if (tugasAkhirScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.')
-  if (!passed(tugasAkhirScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${tugasAkhirScore}, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
+  if (ujianLaporanScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai ujian laporan magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
+  if (!passed(ujianLaporanScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai ujian laporan magangnya ${ujianLaporanScore}, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
   if (gaps.length) {
     const named = gaps.slice(0, 5).map((g) => `${g.code} ${g.name} (${g.final === null ? 'belum lengkap' : g.final})`).join(', ')
     const more = gaps.length > 5 ? ` dan ${gaps.length - 5} lainnya` : ''

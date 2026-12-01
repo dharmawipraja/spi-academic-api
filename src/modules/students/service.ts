@@ -96,10 +96,10 @@ export const StudentSummary = z.object({
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
     placeSince: z.string().nullable(),
     laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
-    // Nilai magang, the dosen penguji and nilai tugas akhir of the latest magang (magang/nilai.ts), each null until entered
+    // Nilai magang, the dosen penguji and nilai ujian laporan magang of the latest magang (magang/nilai.ts), each null until entered
     magangScore: z.number().nullable(),
     examiner: z.object({ id: z.string(), name: z.string() }).nullable(),
-    tugasAkhirScore: z.number().nullable(),
+    ujianLaporanScore: z.number().nullable(),
   }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
@@ -275,7 +275,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
       magangScore: latestMagangRow.magangScore,
       examiner: { id: examinerUser.id, name: examinerUser.name },
-      tugasAkhirScore: latestMagangRow.ujianLaporanScore,
+      ujianLaporanScore: latestMagangRow.ujianLaporanScore,
       graduation: {
         word: wisudaStatus.word,
         roundName: graduationRounds.name,
@@ -308,14 +308,14 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, magangScore, examiner, tugasAkhirScore, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, magangScore, examiner, ujianLaporanScore, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
     magangScore: magangScore === null ? null : Number(magangScore),
     examiner: examiner?.id ? { id: examiner.id, name: examiner.name } : null,
-    tugasAkhirScore: tugasAkhirScore === null ? null : Number(tugasAkhirScore),
+    ujianLaporanScore: ujianLaporanScore === null ? null : Number(ujianLaporanScore),
   },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }

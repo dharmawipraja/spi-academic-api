@@ -32,7 +32,7 @@ export const DosenNilaiBody = z.object({
   studentProfileId: z.uuid(),
   magangScore: z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
     .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, 'Nilai paling banyak dua angka di belakang koma').nullable().optional(),
-  tugasAkhirScore: z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
+  ujianLaporanScore: z.number().min(0, 'Nilai paling kecil 0').max(100, 'Nilai paling besar 100')
     .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, 'Nilai paling banyak dua angka di belakang koma').nullable().optional(),
 }).strict().openapi('DosenNilaiBody')
 
@@ -41,14 +41,14 @@ export const NilaiBody = z.object({
   magangScore: Score.nullable().optional(),
   // An active dosen, who examines the laporan akhir
   examinerId: z.uuid().nullable().optional(),
-  tugasAkhirScore: Score.nullable().optional(),
+  ujianLaporanScore: Score.nullable().optional(),
 }).strict().openapi('NilaiBody')
 
 // The latest magang's two nilai and its dosen penguji, as the student page shows them
 export const Nilai = z.object({
   magangScore: z.number().nullable(),
   examiner: z.object({ id: z.string(), name: z.string() }).nullable(),
-  tugasAkhirScore: z.number().nullable(),
+  ujianLaporanScore: z.number().nullable(),
 }).openapi('Nilai')
 export type Nilai = z.infer<typeof Nilai>
 
@@ -57,20 +57,28 @@ const nilaiError = (code: string, message: string) => new AppError(409, code, me
 
 const score = (v: string | null): number | null => (v === null ? null : Number(v))
 
-/** The latest magang's nilai and dosen penguji, or all empty when the entry has no magang */
+/** The magang an entry counts: its own latest, or after Naik program the earlier entry's (latest_magang); null when none */
+export async function countedMagang(tx: DbOrTx, profileId: string) {
+  const [m] = await tx.select({ row: magang }).from(latestMagang).innerJoin(magang, eq(magang.id, latestMagang.magangId)).where(eq(latestMagang.studentProfileId, profileId))
+  return m?.row ?? null
+}
+
+/** The counted magang's nilai and dosen penguji, or all empty when the entry has no magang */
 export async function nilaiOf(tx: DbOrTx, profileId: string): Promise<Nilai> {
-  const [m] = await tx.select({ magangScore: magang.magangScore, examinerId: magang.ujianLaporanExaminerId, examinerName: users.name, tugasAkhirScore: magang.ujianLaporanScore })
-    .from(magang).leftJoin(users, eq(users.id, magang.ujianLaporanExaminerId))
-    .where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1)
-  if (!m) return { magangScore: null, examiner: null, tugasAkhirScore: null }
-  return { magangScore: score(m.magangScore), examiner: m.examinerId ? { id: m.examinerId, name: m.examinerName! } : null, tugasAkhirScore: score(m.tugasAkhirScore) }
+  const counted = await countedMagang(tx, profileId)
+  const [m] = counted
+    ? await tx.select({ magangScore: magang.magangScore, examinerId: magang.ujianLaporanExaminerId, examinerName: users.name, ujianLaporanScore: magang.ujianLaporanScore })
+      .from(magang).leftJoin(users, eq(users.id, magang.ujianLaporanExaminerId)).where(eq(magang.id, counted.id))
+    : []
+  if (!m) return { magangScore: null, examiner: null, ujianLaporanScore: null }
+  return { magangScore: score(m.magangScore), examiner: m.examinerId ? { id: m.examinerId, name: m.examinerName! } : null, ujianLaporanScore: score(m.ujianLaporanScore) }
 }
 
 /**
  * Simpan nilai on the entry's latest magang, which must have ended Kembali: nilai magang, the dosen penguji and nilai
  * tugas akhir (which needs the laporan and a penguji). Locked once the entry is Lulus or Naik program, so a Lulus never
  * stands on a nilai changed after it; Urungkan lulus opens it again. With `dosenId` it is that dosen's own nilai: the
- * nilai magang only as the magang's pembimbing, the nilai tugas akhir only as its penguji; anything else is not found,
+ * nilai magang only as the magang's pembimbing, the nilai ujian laporan magang only as its penguji; anything else is not found,
  * so a dosen learns nothing about other students.
  */
 export async function saveNilai(input: z.infer<typeof NilaiBody>, actor: Actor, dosenId?: string): Promise<Nilai> {
@@ -91,16 +99,16 @@ async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: A
   const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
   if (!entry) throw studentNotFound()
   if (dosenId) {
-    const [own] = await tx.select({ supervisorId: magang.supervisorId, examinerId: magang.ujianLaporanExaminerId }).from(magang).where(eq(magang.studentProfileId, id)).orderBy(desc(magang.createdAt)).limit(1)
+    const own = await countedMagang(tx, id)
     // Their student first (as pembimbing or penguji), then each nilai sent must be their part
-    const mine = own && (own.supervisorId === dosenId || own.examinerId === dosenId)
-      && (input.magangScore === undefined || own.supervisorId === dosenId) && (input.tugasAkhirScore === undefined || own.examinerId === dosenId)
+    const mine = own && (own.supervisorId === dosenId || own.ujianLaporanExaminerId === dosenId)
+      && (input.magangScore === undefined || own.supervisorId === dosenId) && (input.ujianLaporanScore === undefined || own.ujianLaporanExaminerId === dosenId)
     if (!mine) throw studentNotFound()
   }
   const { status } = await currentPeriod(tx, id)
   if (status === 'lulus') throw nilaiError('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.')
   if (status === 'naik_program') throw nilaiError('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
-  const [m] = await tx.select().from(magang).where(eq(magang.studentProfileId, id)).orderBy(desc(magang.createdAt)).limit(1)
+  const m = await countedMagang(tx, id)
   if (!m || m.endedAs !== 'kembali') {
     throw nilaiError('MAGANG_BELUM_KEMBALI', m && !m.endedAs
       ? 'Masih magang. Catat Kembali dari tempat magang dulu, lalu isi nilainya.'
@@ -111,12 +119,12 @@ async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: A
   const wanted = {
     magangScore: input.magangScore === undefined ? score(m.magangScore) : input.magangScore,
     examinerId: input.examinerId === undefined ? m.ujianLaporanExaminerId : input.examinerId,
-    tugasAkhirScore: input.tugasAkhirScore === undefined ? score(m.ujianLaporanScore) : input.tugasAkhirScore,
+    ujianLaporanScore: input.ujianLaporanScore === undefined ? score(m.ujianLaporanScore) : input.ujianLaporanScore,
   }
-  if (wanted.tugasAkhirScore !== null && !m.laporanDriveId) throw nilaiError('LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai tugas akhir.')
-  if (wanted.tugasAkhirScore !== null && !wanted.examinerId) throw nilaiError('PENGUJI_BELUM_ADA', 'Pilih dosen penguji dulu, lalu isi nilai tugas akhir.')
+  if (wanted.ujianLaporanScore !== null && !m.laporanDriveId) throw nilaiError('LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai ujian laporan magang.')
+  if (wanted.ujianLaporanScore !== null && !wanted.examinerId) throw nilaiError('PENGUJI_BELUM_ADA', 'Pilih dosen penguji dulu, lalu isi nilai ujian laporan magang.')
 
-  const before = { magangScore: score(m.magangScore), examinerId: m.ujianLaporanExaminerId, tugasAkhirScore: score(m.ujianLaporanScore) }
+  const before = { magangScore: score(m.magangScore), examinerId: m.ujianLaporanExaminerId, ujianLaporanScore: score(m.ujianLaporanScore) }
   const keys = (Object.keys(wanted) as (keyof typeof wanted)[]).filter((k) => wanted[k] !== before[k])
   if (keys.length) {
     const now = new Date()
@@ -124,10 +132,10 @@ async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, actor: A
     await tx.update(magang).set({
       magangScore: wanted.magangScore?.toString() ?? null,
       ujianLaporanExaminerId: wanted.examinerId,
-      ujianLaporanScore: wanted.tugasAkhirScore?.toString() ?? null,
+      ujianLaporanScore: wanted.ujianLaporanScore?.toString() ?? null,
       // Who entered a nilai and when: kept while it stays, cleared with it
       ...(changed('magangScore') && { magangScoredById: wanted.magangScore === null ? null : actor.id, magangScoredAt: wanted.magangScore === null ? null : now }),
-      ...(changed('tugasAkhirScore') && { ujianLaporanScoredById: wanted.tugasAkhirScore === null ? null : actor.id, ujianLaporanScoredAt: wanted.tugasAkhirScore === null ? null : now }),
+      ...(changed('ujianLaporanScore') && { ujianLaporanScoredById: wanted.ujianLaporanScore === null ? null : actor.id, ujianLaporanScoredAt: wanted.ujianLaporanScore === null ? null : now }),
       updatedAt: now,
     }).where(eq(magang.id, m.id))
     await recordAudit({
@@ -153,13 +161,13 @@ export const NilaiStudent = z.object({
   penguji: z.boolean(),
   laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
   magangScore: z.number().nullable(),
-  tugasAkhirScore: z.number().nullable(),
+  ujianLaporanScore: z.number().nullable(),
 }).openapi('NilaiStudent')
 export type NilaiStudent = z.infer<typeof NilaiStudent>
 
 /**
  * A dosen's students to grade: In house and back from their latest magang, which they supervised (nilai magang) or whose
- * laporan they examine (nilai tugas akhir). Those still missing one of this dosen's nilai come first, then by name.
+ * laporan they examine (nilai ujian laporan magang). Those still missing one of this dosen's nilai come first, then by name.
  */
 export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
   const mineAsPembimbing = eq(magang.supervisorId, dosenId)
@@ -176,7 +184,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
       id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, level: studentProfiles.level,
       ojtPartner: partners.name, returnedOn: magang.endedOn, supervisorId: magang.supervisorId, examinerId: magang.ujianLaporanExaminerId,
       laporanDriveId: magang.laporanDriveId, laporanName: magang.laporanName, laporanReceivedOn: magang.laporanReceivedOn,
-      magangScore: magang.magangScore, tugasAkhirScore: magang.ujianLaporanScore,
+      magangScore: magang.magangScore, ujianLaporanScore: magang.ujianLaporanScore,
     })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -195,7 +203,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
       id: r.id, nim: r.nim, name: r.name, jurusan: r.jurusan, level: r.level, ojtPartner: r.ojtPartner, returnedOn: r.returnedOn,
       pembimbing: r.supervisorId === dosenId, penguji,
       laporan: penguji && r.laporanDriveId && r.laporanName && r.laporanReceivedOn ? { name: r.laporanName, url: driveFileUrl(r.laporanDriveId), receivedOn: r.laporanReceivedOn } : null,
-      magangScore: score(r.magangScore), tugasAkhirScore: score(r.tugasAkhirScore),
+      magangScore: score(r.magangScore), ujianLaporanScore: score(r.ujianLaporanScore),
     }
   })
   return { items, page: q.page, pageSize: q.pageSize, total }
@@ -208,7 +216,7 @@ export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'magangScore', header: 'Nilai magang', example: '82', optional: true, note: '0 sampai 100; lulus bila lebih dari 0. Kosong: tidak diubah.' },
   { key: 'examiner', header: 'Dosen penguji', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai. Kosong: tidak diubah.' },
-  { key: 'tugasAkhirScore', header: 'Nilai tugas akhir', example: '78', optional: true, note: 'Diisi setelah laporan akhir diterima, dengan dosen penguji. Kosong: tidak diubah.' },
+  { key: 'ujianLaporanScore', header: 'Nilai ujian laporan magang', example: '78', optional: true, note: 'Diisi setelah laporan akhir diterima, dengan dosen penguji. Kosong: tidak diubah.' },
 ]
 
 export const SCORE_MESSAGE = 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma'
@@ -220,7 +228,7 @@ const NilaiRow = z.object({
   level: z.string().trim().toLowerCase().pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3')),
   magangScore: ScoreCell,
   examiner: z.string().trim().min(1).max(200).optional(),
-  tugasAkhirScore: ScoreCell,
+  ujianLaporanScore: ScoreCell,
 })
 
 const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -239,7 +247,7 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
     const key = `${data.nim.toUpperCase()}|${data.level}`
     if (seen.has(key)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} ${data.level.toUpperCase()} muncul lebih dari sekali` })
     seen.add(key)
-    if (data.magangScore === undefined && data.examiner === undefined && data.tugasAkhirScore === undefined) extra.push({ row, column: header('magangScore'), message: 'Baris ini tidak berisi nilai atau dosen penguji' })
+    if (data.magangScore === undefined && data.examiner === undefined && data.ujianLaporanScore === undefined) extra.push({ row, column: header('magangScore'), message: 'Baris ini tidak berisi nilai atau dosen penguji' })
   }
   const nims = [...new Set(valid.map((v) => v.data.nim.toUpperCase()))]
   const entries = nims.length
@@ -268,7 +276,7 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
       }
       examinerId = active[0].id
     }
-    planned.push({ row, input: { studentProfileId: id, magangScore: data.magangScore, examinerId, tugasAkhirScore: data.tugasAkhirScore } })
+    planned.push({ row, input: { studentProfileId: id, magangScore: data.magangScore, examinerId, ujianLaporanScore: data.ujianLaporanScore } })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], NILAI_COLUMNS)
 

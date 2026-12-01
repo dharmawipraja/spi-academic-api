@@ -126,11 +126,11 @@ const nilaiRoute = createRoute({
   path: '/nilai',
   request: { body: { content: json(NilaiBody), required: true } },
   responses: {
-    200: { content: json(Nilai), description: 'Nilai magang, dosen penguji dan nilai tugas akhir magang terakhirnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan' },
+    200: { content: json(Nilai), description: 'Nilai magang, dosen penguji dan nilai ujian laporan magang di magang yang dihitungnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan' },
     ...authErrors,
     400: errors('Dosen penguji bukan dosen yang aktif (NOT_A_LECTURER)'),
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)'),
+    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -141,7 +141,7 @@ const luluskanRoute = createRoute({
   path: '/luluskan',
   request: { body: { content: json(MagangLuluskanBody), required: true } },
   responses: {
-    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai tugas akhirnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
+    200: { content: json(LuluskanResult), description: 'Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai ujian laporan magangnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir' },
     ...authErrors,
     422: errors('Data tidak valid'),
   },
@@ -333,7 +333,7 @@ const myNilaiStudentsRoute = createRoute({
   method: 'get',
   path: '/nilai-students',
   request: { query: PaginationQuery },
-  responses: { 200: { content: json(pageSchema(NilaiStudent).openapi('NilaiStudentPage')), description: 'Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai tugas akhir); yang belum dinilai lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(pageSchema(NilaiStudent).openapi('NilaiStudentPage')), description: 'Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai ujian laporan magang); yang belum dinilai lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const myNilaiRoute = createRoute({
@@ -342,10 +342,10 @@ const myNilaiRoute = createRoute({
   path: '/nilai',
   request: { body: { content: json(DosenNilaiBody), required: true } },
   responses: {
-    200: { content: json(Nilai), description: 'Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai tugas akhir sebagai dosen penguji' },
+    200: { content: json(Nilai), description: 'Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai ujian laporan magang sebagai dosen penguji' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan, atau nilai itu bukan bagian dosen ini'),
-    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA)'),
+    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA)'),
     422: errors('Data tidak valid'),
   },
 })

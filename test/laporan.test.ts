@@ -160,7 +160,7 @@ test('a student who isn\'t lunas keeps the laporan, stays In house and is listed
   expect(await db.select().from(wisudaRecords)).toEqual([])
   const waiting = await listed('magang=menunggu_lunas')
   expect(waiting.items.map((i) => i.id)).toEqual([s.profileId])
-  expect(waiting.items[0].magang).toMatchObject({ state: 'menunggu_lunas', laporan: { name: expect.stringContaining('Laporan akhir.pdf'), url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY }, magangScore: null, examiner: null, tugasAkhirScore: null })
+  expect(waiting.items[0].magang).toMatchObject({ state: 'menunggu_lunas', laporan: { name: expect.stringContaining('Laporan akhir.pdf'), url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY }, magangScore: null, examiner: null, ujianLaporanScore: null })
   expect((await listed('magang=menunggu_laporan')).items).toEqual([])
   expect((await listed('')).facets.magang).toEqual([
     { value: 'belum', count: 0 }, { value: 'sedang', count: 0 }, { value: 'menunggu_laporan', count: 0 }, { value: 'menunggu_lunas', count: 1 },
@@ -207,8 +207,8 @@ test('Luluskan makes a now-lunas student with both nilai Lulus today and skips t
   for (const s of [noNilai, noTa, failedMagang, failedTa]) expect((await send(s.profileId)).status).toBe(200)
   const penguji = (await makeDosen({ name: 'Bu Penguji' })).id
   expect((await nilai(noTa.profileId, { magangScore: 70 })).status).toBe(200)
-  expect((await nilai(failedMagang.profileId, { magangScore: 0, examinerId: penguji, tugasAkhirScore: 90 })).status).toBe(200)
-  expect((await nilai(failedTa.profileId, { magangScore: 55, examinerId: penguji, tugasAkhirScore: 0 })).status).toBe(200)
+  expect((await nilai(failedMagang.profileId, { magangScore: 0, examinerId: penguji, ujianLaporanScore: 90 })).status).toBe(200)
+  expect((await nilai(failedTa.profileId, { magangScore: 55, examinerId: penguji, ujianLaporanScore: 0 })).status).toBe(200)
   const again = await (await luluskanIds([a.profileId, inMagang.profileId, back.profileId, cuti.profileId, noNilai.profileId, noTa.profileId, failedMagang.profileId, failedTa.profileId])).json()
   expect(again.changed).toBe(0)
   const byId = (rows: string[][]) => rows.sort((x, y) => x[0].localeCompare(y[0]))
@@ -218,9 +218,9 @@ test('Luluskan makes a now-lunas student with both nilai Lulus today and skips t
     [back.profileId, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.'],
     [cuti.profileId, 'BUKAN_IN_HOUSE', 'Statusnya Cuti. Ubah statusnya ke In house dulu, lalu luluskan.'],
     [noNilai.profileId, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.'],
-    [noTa.profileId, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.'],
+    [noTa.profileId, 'NILAI_BELUM_ADA', 'Nilai ujian laporan magangnya belum diisi. Isi nilainya dulu, lalu luluskan.'],
     [failedMagang.profileId, 'NILAI_TIDAK_LULUS', 'Nilai magangnya 0, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.'],
-    [failedTa.profileId, 'NILAI_TIDAK_LULUS', 'Nilai tugas akhirnya 0, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.'],
+    [failedTa.profileId, 'NILAI_TIDAK_LULUS', 'Nilai ujian laporan magangnya 0, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.'],
   ]))
 })
 
@@ -232,7 +232,7 @@ test('Luluskan passes a nilai of 0.5 and skips a 0', async () => {
   const penguji = (await makeDosen({ name: 'Bu Penguji' })).id
   for (const [s, magangScore] of [[low, 0.5], [zero, 0]] as const) {
     expect((await send(s.profileId)).status).toBe(200)
-    expect((await nilai(s.profileId, { magangScore, examinerId: penguji, tugasAkhirScore: 1 })).status).toBe(200)
+    expect((await nilai(s.profileId, { magangScore, examinerId: penguji, ujianLaporanScore: 1 })).status).toBe(200)
   }
   const res = await (await luluskanIds([low.profileId, zero.profileId])).json()
   expect(res.changedIds).toEqual([low.profileId])
@@ -467,7 +467,7 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
   expect((await (await undoLulus(byLuluskan.profileId)).json()).changed).toBe(1)
   const kept = await undoUpload(byLuluskan.profileId)
   expect([kept.status, (await kept.json()).error]).toEqual([409, { code: 'NILAI_ADA', message: 'Nilainya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.' }])
-  expect((await nilai(byLuluskan.profileId, { tugasAkhirScore: null })).status).toBe(200)
+  expect((await nilai(byLuluskan.profileId, { ujianLaporanScore: null })).status).toBe(200)
   expect((await undoUpload(byLuluskan.profileId)).status).toBe(204)
   expect(await magangOf(byLuluskan.profileId)).toMatchObject([{ endedAs: 'kembali', laporanDriveId: null, magangScore: '80.00' }])
 })

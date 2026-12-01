@@ -328,7 +328,7 @@ test(`Luluskan and Simpan nilai failing the tugas akhir on one student: never Lu
     expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
     await passNilai(s.profileId)
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
-    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, tugasAkhirScore: 0 } })
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, ujianLaporanScore: 0 } })
     // Odd rounds hold Luluskan back, even rounds the nilai, so each gets to lock the student first
     const [lulus, nilai] = await Promise.all(i % 2 ? [after(i, press), fail()] : [press(), after(i, fail)])
     const answers = `${await lulus.clone().text()} ${await nilai.clone().text()}`

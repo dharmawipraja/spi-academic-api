@@ -2752,7 +2752,7 @@
               "name"
             ]
           },
-          "tugasAkhirScore": {
+          "ujianLaporanScore": {
             "type": [
               "number",
               "null"
@@ -2762,7 +2762,7 @@
         "required": [
           "magangScore",
           "examiner",
-          "tugasAkhirScore"
+          "ujianLaporanScore"
         ]
       },
       "NilaiBody": {
@@ -2787,7 +2787,7 @@
             ],
             "format": "uuid"
           },
-          "tugasAkhirScore": {
+          "ujianLaporanScore": {
             "type": [
               "number",
               "null"
@@ -3800,7 +3800,7 @@
               "null"
             ]
           },
-          "tugasAkhirScore": {
+          "ujianLaporanScore": {
             "type": [
               "number",
               "null"
@@ -3819,7 +3819,7 @@
           "penguji",
           "laporan",
           "magangScore",
-          "tugasAkhirScore"
+          "ujianLaporanScore"
         ]
       },
       "DosenNilaiBody": {
@@ -3837,7 +3837,7 @@
             "minimum": 0,
             "maximum": 100
           },
-          "tugasAkhirScore": {
+          "ujianLaporanScore": {
             "type": [
               "number",
               "null"
@@ -4851,7 +4851,7 @@
                   "name"
                 ]
               },
-              "tugasAkhirScore": {
+              "ujianLaporanScore": {
                 "type": [
                   "number",
                   "null"
@@ -4867,7 +4867,7 @@
               "laporan",
               "magangScore",
               "examiner",
-              "tugasAkhirScore"
+              "ujianLaporanScore"
             ]
           },
           "isActive": {
@@ -14201,7 +14201,7 @@
         },
         "responses": {
           "200": {
-            "description": "Nilai magang, dosen penguji dan nilai tugas akhir magang terakhirnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan",
+            "description": "Nilai magang, dosen penguji dan nilai ujian laporan magang di magang yang dihitungnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan",
             "content": {
               "application/json": {
                 "schema": {
@@ -14251,7 +14251,7 @@
             }
           },
           "409": {
-            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)",
+            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14295,7 +14295,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai tugas akhirnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
+            "description": "Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai ujian laporan magangnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
             "content": {
               "application/json": {
                 "schema": {
@@ -15532,7 +15532,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai tugas akhir); yang belum dinilai lebih dulu",
+            "description": "Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang) dan yang laporannya ia uji (nilai ujian laporan magang); yang belum dinilai lebih dulu",
             "content": {
               "application/json": {
                 "schema": {
@@ -15596,7 +15596,7 @@
         },
         "responses": {
           "200": {
-            "description": "Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai tugas akhir sebagai dosen penguji",
+            "description": "Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai ujian laporan magang sebagai dosen penguji",
             "content": {
               "application/json": {
                 "schema": {
@@ -15646,7 +15646,7 @@
             }
           },
           "409": {
-            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tugas akhir tanpa laporan (LAPORAN_BELUM_ADA)",
+            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA)",
             "content": {
               "application/json": {
                 "schema": {

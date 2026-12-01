@@ -75,7 +75,7 @@ async function build(state: State): Promise<Ctx> {
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
   // Simpan nilai as staff enter it, the dosen pembimbing as penguji; both passed unless the state says otherwise
   const nilai = (json: object) => ok(call(app, 'PATCH', '/api/magang/nilai', { cookie: staf, json: { studentProfileId: s.profileId, ...json } }), 'simpan nilai')
-  const passBoth = () => nilai({ magangScore: 80, examinerId: own.id, tugasAkhirScore: 80 })
+  const passBoth = () => nilai({ magangScore: 80, examinerId: own.id, ujianLaporanScore: 80 })
   if (studying) await ok(call(app, 'POST', '/api/magang/start', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerA.id, supervisorId: own.id, since: '2026-09-01' } }), 'mulai magang')
   if (state.startsWith('returned') || state === 'lulus_from_returned' || state === 'magang_gagal') await ok(call(app, 'POST', '/api/magang/return', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'kembali dari tempat magang')
   if (state === 'returned_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
@@ -105,7 +105,7 @@ async function build(state: State): Promise<Ctx> {
   if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas' || state === 'laporan_mk_gagal') await passBoth()
   // A mata kuliah of a semester already closed, its final 0
   if (state === 'laporan_mk_gagal') await tookCourse(s.profileId, { courseId: (await makeCourse('MK901')).id, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 0 })
-  if (state === 'laporan_ta_gagal') await nilai({ magangScore: 80, examinerId: own.id, tugasAkhirScore: 0 })
+  if (state === 'laporan_ta_gagal') await nilai({ magangScore: 80, examinerId: own.id, ujianLaporanScore: 0 })
   if (state === 'magang_gagal') await nilai({ magangScore: 0 })
   if (state === 'menunggu_lunas_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state.startsWith('diluluskan')) await ok(call(app, 'POST', '/api/magang/luluskan', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'luluskan')
@@ -229,10 +229,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'upload': return upload(c.staf, c.profileId, a.returnedOn)
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
     case 'nilai_by_dosen': return call(app, 'PATCH', '/api/me/nilai', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: {
-      studentProfileId: c.profileId, ...(a.magang !== undefined && { magangScore: a.magang }), ...(a.tugasAkhir !== undefined && { tugasAkhirScore: a.tugasAkhir }),
+      studentProfileId: c.profileId, ...(a.magang !== undefined && { magangScore: a.magang }), ...(a.ujianLaporan !== undefined && { ujianLaporanScore: a.ujianLaporan }),
     } })
     case 'nilai': return call(app, 'PATCH', '/api/magang/nilai', { cookie: c.staf, json: {
-      studentProfileId: c.profileId, ...(a.magang !== undefined && { magangScore: a.magang }), ...(a.tugasAkhir !== undefined && { tugasAkhirScore: a.tugasAkhir }),
+      studentProfileId: c.profileId, ...(a.magang !== undefined && { magangScore: a.magang }), ...(a.ujianLaporan !== undefined && { ujianLaporanScore: a.ujianLaporan }),
       ...(a.penguji && { examinerId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }),
     } })
     case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })

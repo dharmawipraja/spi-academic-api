@@ -245,10 +245,10 @@ export async function setStatus(profileId: string, status: StudentStatus, reason
  * After the laporan is in: both nilai passed (the dosen penguji made here), then Luluskan, the one way to Lulus since
  * 2026-11-28. Biaya kuliah must be lunas; the call fails the test when the student isn't made Lulus.
  */
-export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: string, scores: { magang?: number; tugasAkhir?: number } = {}): Promise<void> {
+export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: string, scores: { magang?: number; ujianLaporan?: number } = {}): Promise<void> {
   const cookie = await cookieFor(app)
   const examinerId = (await makeDosen({ name: 'Dosen Penguji' })).id
-  const nilai = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, magangScore: scores.magang ?? 80, examinerId, tugasAkhirScore: scores.tugasAkhir ?? 80 } })
+  const nilai = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, magangScore: scores.magang ?? 80, examinerId, ujianLaporanScore: scores.ujianLaporan ?? 80 } })
   if (nilai.status !== 200) throw new Error(`Simpan nilai: ${nilai.status} ${await nilai.text()}`)
   const res = await call(app, 'POST', '/api/magang/luluskan', { cookie, json: { target: { ids: [profileId] } } })
   const body = await res.json()

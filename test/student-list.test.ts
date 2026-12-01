@@ -135,7 +135,7 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima', 'Nilai magang', 'Dosen penguji', 'Nilai tugas akhir'])
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang'])
   expect(rows.slice(1).map((r) => [...r.slice(0, 11), ...r.slice(17, 21)])).toEqual([
     ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', 'Reguler', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
     ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
@@ -401,7 +401,7 @@ test('the Belum magang and Menunggu lunas exports have their own columns', async
   const lunas = await call(app, 'GET', '/api/students/export?magang=menunggu_lunas', { cookie })
   expect(lunas.headers.get('content-disposition')).toContain('magang-menunggu_lunas.xlsx')
   expect(await readXlsx(lunas)).toEqual([
-    ['NIM', 'Nama', 'Program', 'Jurusan', 'Kelas', 'Angkatan', 'Tempat magang', 'Dosen pembimbing', 'Laporan diterima', 'Nilai magang', 'Dosen penguji', 'Nilai tugas akhir', 'Biaya kuliah'],
+    ['NIM', 'Nama', 'Program', 'Jurusan', 'Kelas', 'Angkatan', 'Tempat magang', 'Dosen pembimbing', 'Laporan diterima', 'Nilai magang', 'Dosen penguji', 'Nilai ujian laporan magang', 'Biaya kuliah'],
     ['25HK2001', 'Citra Wulan', 'D2', 'HK', '', '25', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', '80', 'I Made Sudarma', '76.5', 'Lunas'],
     ['26FBS1001', 'Ayu Lestari', 'D1', 'FBS', '', '26', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', '', '', '', 'sisa Rp 4.500.000'],
     ['26HK1002', 'Eka Sari', 'D1', 'HK', '', '26', 'Ubud Garden Resort', 'I Made Sudarma', '2026-09-10', '', '', '', 'Total bayar belum diisi'],

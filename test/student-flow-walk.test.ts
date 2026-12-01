@@ -171,7 +171,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       // Simpan nilai: mostly both passed with a penguji, now and then a failing one (0 fails, anything above passes) or one emptied
       [10, 'nilai', async () => { const all = await students(); const laporan = await withLaporan(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
         const score = () => (r() < 0.85 ? 80 : r() < 0.5 ? 0 : null)
-        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, magangScore: score(), examinerId: pick([dosen1, dosen2])!.id, tugasAkhirScore: score() } }) }],
+        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, magangScore: score(), examinerId: pick([dosen1, dosen2])!.id, ujianLaporanScore: score() } }) }],
       // Isi nilai semua mata kuliah (spec 2026-11-29): every class a student holds, mostly one whose laporan is in, each
       // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet is refused
       [8, 'nilai-mata-kuliah', async () => { const all = await students()
