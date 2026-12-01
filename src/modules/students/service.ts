@@ -790,6 +790,11 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
         if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
       }
+      // A program with no tugas akhir keeps none: the document is undone by hand first, a penguji alone goes with the change
+      // (as Urungkan lanjut program does); the entry lock above holds the row still
+      const [ta] = keys.includes('level') && !hasTugasAkhir(next.level) ? await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id)) : []
+      if (ta?.driveId) throw new AppError(409, 'TUGAS_AKHIR_ADA', `Program ini sudah punya tugas akhir. Urungkan unggah tugas akhir dulu, lalu ubah programnya ke ${next.level.toUpperCase()}.`)
+      if (ta) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
       // A continued entry stays a higher program in the jurusan it came from; that entry's program is locked, so no lock here
       if (profile.previousProfileId && keys.some((k) => k === 'level' || k === 'jurusanId')) {
         const [earlier] = await tx.select({ level: studentProfiles.level, jurusanId: studentProfiles.jurusanId }).from(studentProfiles).where(eq(studentProfiles.id, profile.previousProfileId))
@@ -859,7 +864,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
-      const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
+      const before = { ...Object.fromEntries(keys.map((k) => [k, current[k]])), ...(ta && { tugasAkhirExaminerId: ta.examinerId }) }
       const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!

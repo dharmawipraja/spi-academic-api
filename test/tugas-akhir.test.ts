@@ -267,3 +267,15 @@ test('the nilai import takes a nilai tugas akhir for a D3 with the document and 
   expect((await taOf(ok.profileId)).score).toBe('85.50')
   expect((await imp([['24FBS1001', 'D3', null, null, null, null]])).status).toBe(422)
 })
+
+test('Program edit to a level with no tugas akhir: refused while the document is in; a penguji alone goes with it', async () => {
+  const s = await backWithLaporan()
+  expect((await send(s.profileId)).status).toBe(200)
+  const toD2 = async () => call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { level: 'd2' } })
+  expect(await error(await toD2())).toEqual([409, 'TUGAS_AKHIR_ADA'])
+  // Urungkan unggah tugas akhir leaves the penguji, which the change then removes
+  expect((await nilai(s.profileId, { examinerId: (await makeDosen()).id })).status).toBe(200)
+  expect((await post('/api/magang/tugas-akhir/undo', { studentProfileId: s.profileId })).status).toBe(204)
+  expect((await toD2()).status).toBe(200)
+  expect(await taOf(s.profileId)).toBeUndefined()
+})
