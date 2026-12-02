@@ -269,7 +269,7 @@ export type ScoreMove = { fromEnrollmentId: string; toEnrollmentId: string; befo
  * locks. Returns each copy with the target's scores before and after, for the audit row.
  */
 // Rows of an earlier entry the student sat on (moveClasses): `seatsLeft` read as their own rows left, `seatsJoined` as rows joined
-async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds: string[], joinedIds: string[], seatsLeft: string[] = [], seatsJoined: string[] = []): Promise<ScoreMove[]> {
+export async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds: string[], joinedIds: string[], seatsLeft: string[] = [], seatsJoined: string[] = []): Promise<ScoreMove[]> {
   const moves: ScoreMove[] = []
   if (!(leftIds.length || seatsLeft.length) || !(joinedIds.length || seatsJoined.length)) return moves
   const seatIds = [...seatsLeft, ...seatsJoined]
@@ -290,17 +290,22 @@ async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds
   return moves
 }
 
+/** Per course (or only `courseId`), the class of the term's moved row with a score that left last: the row whose scores a new row of the course takes (copyScores) */
+export async function lastLeftScored(tx: DbOrTx, profileId: string, termId: string, courseId?: string): Promise<string[]> {
+  return (await tx.selectDistinctOn([enrollments.courseId], { offeringId: enrollments.offeringId }).from(enrollments)
+    .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, termId), courseId ? eq(enrollments.courseId, courseId) : undefined, eq(enrollments.leftReason, 'moved'), or(...COMPONENTS.map((c) => isNotNull(score(c))))))
+    .orderBy(enrollments.courseId, desc(enrollments.leftAt))).map((r) => r.offeringId)
+}
+
 /** A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's; scores follow (copyScores) */
 export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number; scoresMoved: ScoreMove[] }> {
   const leftIds = from ? await leaveClasses(tx, profileId, 'moved', from) : []
   // Into a kelas from none while In house: rows an Urungkan of a Lulus or Naik program kept marked status, as their kelas no
   // longer fit, move on now as a return to In house moves them (followStatus); their scores follow below
   const active = to && !from ? (await openTerms(tx))?.active : null
-  // A move in two saves (A, then no kelas, then B): A's rows were left moved by the first save. Per course the row left
-  // last carries its scores, read before joinClasses revives any (a revived row keeps its own; an older one is stale)
-  const lastLeft = active ? (await tx.selectDistinctOn([enrollments.courseId], { offeringId: enrollments.offeringId }).from(enrollments)
-    .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, active), eq(enrollments.leftReason, 'moved'), or(...COMPONENTS.map((c) => isNotNull(score(c))))))
-    .orderBy(enrollments.courseId, desc(enrollments.leftAt))).map((r) => r.offeringId) : []
+  // A move in two saves (A, then no kelas, then B): A's rows were left moved by the first save. Read before joinClasses
+  // revives any (a revived row keeps its own; an older one is stale)
+  const lastLeft = active ? await lastLeftScored(tx, profileId, active) : []
   if (active) leftIds.push(...(await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, active), ne(enrollments.source, 'manual'))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId))
   const joinedIds = to ? await joinClasses(tx, profileId, to) : []
   const term = to ? (await openTerms(tx))?.active : null

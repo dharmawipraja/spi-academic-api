@@ -26,7 +26,8 @@ import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView 
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { roomInactive } from '../rooms/service.ts'
-import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, laterStatusSql, joinClasses, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
+import { continuedAsSql, copyScores, earlierEntries, heldRow, inOwnKurikulum, lastLeftScored, laterStatusSql, joinClasses, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
+import type { ScoreMove } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -794,9 +795,15 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     const members = await tx.select({ id: cohortMemberships.studentProfileId }).from(cohortMemberships)
       .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
       .where(and(eq(cohortMemberships.cohortId, locked.cohortId), isNull(cohortMemberships.endedAt), eq(currentPeriods.status, 'in_house')))
+    // and carry the nilai of the row of the course they left this term (a kelas move while this was cancelled), as a move would
     let joined = 0
-    for (const m of members) joined += (await joinClasses(tx, m.id, locked.cohortId, id)).length
-    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(joined ? { studentsJoined: joined } : {}), ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
+    const scoresMoved: ScoreMove[] = []
+    for (const m of members) {
+      const into = await joinClasses(tx, m.id, locked.cohortId, id)
+      joined += into.length
+      if (into.length) scoresMoved.push(...(await copyScores(tx, m.id, locked.termId, await lastLeftScored(tx, m.id, locked.termId, locked.courseId), into)))
+    }
+    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(joined ? { studentsJoined: joined } : {}), ...(scoresMoved.length ? { scoresMoved } : {}), ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
     // A dosen pengganti on one of its meetings to come is held to the same rule
     const fromMeetings = await dropInactiveMeetingLecturers(tx, id)
     await syncMeetings(tx, id, actor)
