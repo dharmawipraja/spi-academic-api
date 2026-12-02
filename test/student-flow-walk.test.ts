@@ -260,9 +260,13 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
           // Mostly a Tempat magang and dosen together (a Training student needs both); an In house one with both is back from it
           // (Kembali dari tempat magang, which its Sejak then follows), the rest now and then with one of them or the day alone
           const placed = st === 'Training' || r() < 0.4
-          const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': 2026, Program: level.toUpperCase(), Jurusan: code,
+          // In a kelas: a new intake entered by import, checked for Luluskan from semester 1. Without one, mostly a student
+          // from before the system (an intake before the first semester run here, R2 revised), as the import first brings in
+          const kelasName = r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : ''
+          const intake = kelasName || r() < 0.2 ? 2026 : 2025
+          const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': intake, Program: level.toUpperCase(), Jurusan: code,
             'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '',
-            Kelas: r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : '', Angkatan: r() < 0.95 ? 26 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat magang': placed || r() < 0.08 ? `Hotel ${seed}` : '', 'Dosen pembimbing': placed || r() < 0.08 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '',
+            Kelas: kelasName, Angkatan: r() < 0.95 ? intake - 2000 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat magang': placed || r() < 0.08 ? `Hotel ${seed}` : '', 'Dosen pembimbing': placed || r() < 0.08 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '',
             'Mulai magang': placed && r() < 0.6 ? '2026-02-01' : '',
             'Kembali dari tempat magang': (st === 'In house' && placed && r() < 0.8) || r() < 0.04 ? pick(['2026-03-01', '2026-10-20'])! : '' }
           return STUDENT_COLUMNS.map((c) => byHeader[c.header] ?? '') })
