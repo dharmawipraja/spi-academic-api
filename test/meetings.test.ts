@@ -113,6 +113,25 @@ test('a jadwal set for the first time mid-semester still creates the weeks alrea
   expect((await meetings(o.id))[0].date).toBe('2027-08-02')
 })
 
+test('a dosen or jadwal change in the morning reaches this afternoon\'s meeting, unless its absensi is already filled', async () => {
+  const { id, sari, actor } = await scheduled([{ ...SENIN, startsAt: '13:00', endsAt: '15:00' }])
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const change = async (userId: string, startsAt: string, endsAt: string, today: string) => {
+    await db.update(offeringLecturers).set({ userId }).where(eq(offeringLecturers.offeringId, id))
+    await db.update(offeringSlots).set({ startsAt, endsAt }).where(eq(offeringSlots.offeringId, id))
+    await syncMeetings(db, id, actor, today)
+    const m = at(await meetings(id), today)
+    return [await lecturersOf(m.id), m.startsAt]
+  }
+  // Monday 11 Oct, not held yet: it follows
+  expect(await change(andi.id, '15:00', '17:00', '2027-10-11')).toEqual([[andi.id], '15:00:00'])
+  expect(await lecturersOf(at(await meetings(id), '2027-10-04').id)).toEqual([sari.id])
+  // Monday 18 Oct, its absensi filled this morning (an early class): it stays as it was held
+  const s = await makeStudent({ nim: '27FBS2001', jurusan: 'FBS', level: 'd2' })
+  await db.insert(meetingAttendance).values({ meetingId: at(await meetings(id), '2027-10-18').id, studentProfileId: s.profileId, status: 'hadir' })
+  expect(await change(sari.id, '08:00', '10:00', '2027-10-18')).toEqual([[andi.id], '15:00:00'])
+})
+
 test('changing the mata kuliah dosen updates future unedited meetings only', async () => {
   const { id, sari, actor } = await scheduled()
   const andi = await makeDosen({ name: 'Pak Andi' })

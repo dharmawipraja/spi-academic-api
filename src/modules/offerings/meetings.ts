@@ -96,8 +96,9 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 /**
  * Make a mata kuliah's meetings match its weekly jadwal, its semester's dates and its dosen. Past meetings (date on or
  * before today, WITA), edited ones and cancelled ones are never changed; an edited one that no longer pairs is flagged
- * needsCheck instead of removed. Past weeks are only created while the mata kuliah has no past meeting yet: a jadwal set
- * late still starts at week 1, but moving a row mid-semester doesn't add past weeks next to those that happened.
+ * needsCheck instead of removed; today's meeting counts as past only once its absensi is filled. Past weeks are created
+ * for a row the jadwal gains (a jadwal set late still starts at week 1), but not when a row moved, leaving a past meeting
+ * of the old day unpaired: those weeks already happened.
  * Callers hold the class_offerings row lock and have checked the term is open.
  */
 export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor, today = witaDate(new Date())): Promise<SyncResult> {
@@ -122,14 +123,16 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
   const movedAway = pairs.some((p) => p.m && !p.e && p.m.originalDate <= today)
   for (const { e, m } of pairs) {
     if (m && e) {
-      if (m.date <= today || own(m)) {
+      // Today's meeting is still to come until its absensi is filled: a morning change reaches the afternoon class
+      const held = m.date < today || (m.date === today && (await hasAttendance(tx, m.id)))
+      if (held || own(m)) {
         if (m.needsCheck) {
           await tx.update(classMeetings).set({ needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, m.id))
           result.updated++
         }
         // A past meeting that never had a dosen (the jadwal was saved before the dosen) gets the mata kuliah's, so they can
         // fill its absensi; one that had a dosen keeps who taught it
-        if (m.date <= today && !own(m) && !dosenOf(m.id).length && dosen.length) {
+        if (held && !own(m) && !dosenOf(m.id).length && dosen.length) {
           await tx.insert(meetingLecturers).values(dosen.map((userId) => ({ meetingId: m.id, userId })))
           result.updated++
         }
@@ -391,7 +394,7 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
     // The order syncMeetings pairs in, so both agree on which meeting a week belongs to when two share an original date
     const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId)).orderBy(asc(classMeetings.originalDate), asc(classMeetings.originalStartsAt), asc(classMeetings.id))
     const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
-    if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau hapus pertemuan ini.')
+    if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau batalkan pertemuan ini.')
     if (e.originalDate > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
     await assertNoOverlap(tx, m.offeringId, id, { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt })
     await tx.update(classMeetings).set({ originalStartsAt: e.originalStartsAt, date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt, roomId: e.roomId, edited: false, cancelledReason: null, needsCheck: false, keptExtra: false, makeUpReason: null, updatedAt: new Date() }).where(eq(classMeetings.id, id))
