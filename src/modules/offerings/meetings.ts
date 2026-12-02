@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { witaDate } from '../../lib/time.ts'
+import { witaDate, witaTime } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
@@ -97,12 +97,13 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 /**
  * Make a mata kuliah's meetings match its weekly jadwal, its semester's dates and its dosen. Past meetings (date on or
  * before today, WITA), edited ones and cancelled ones are never changed; an edited one that no longer pairs is flagged
- * needsCheck instead of removed; today's meeting counts as past only once its absensi is filled. Past weeks are created
+ * needsCheck instead of removed; today's meeting counts as past once its start time (WITA `time`) has come or its absensi
+ * is filled. Past weeks are created
  * for a row the jadwal gains (a jadwal set late still starts at week 1), but not when a row moved, leaving a past meeting
  * of the old day unpaired: those weeks already happened.
  * Callers hold the class_offerings row lock and have checked the term is open.
  */
-export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor, today = witaDate(new Date())): Promise<SyncResult> {
+export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor, today = witaDate(new Date()), time = witaTime(new Date())): Promise<SyncResult> {
   const result: SyncResult = { created: 0, updated: 0, removed: 0, flagged: 0 }
   const [o] = await tx.select({ cancelledAt: classOfferings.cancelledAt, startsOn: terms.startsOn, endsOn: terms.endsOn })
     .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
@@ -124,8 +125,9 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
   const movedAway = pairs.some((p) => p.m && !p.e && p.m.originalDate <= today)
   for (const { e, m } of pairs) {
     if (m && e) {
-      // Today's meeting is still to come until its absensi is filled: a morning change reaches the afternoon class
-      const held = m.date < today || (m.date === today && (await hasAttendance(tx, m.id)))
+      // Today's meeting is still to come until it starts (or its absensi is filled early): a morning change reaches the
+      // afternoon class, but one that has begun keeps the dosen who teaches it, who fills its absensi later
+      const held = m.date < today || (m.date === today && (hhmm(m.startsAt) <= time || (await hasAttendance(tx, m.id))))
       if (held || own(m)) {
         if (m.needsCheck) {
           await tx.update(classMeetings).set({ needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, m.id))

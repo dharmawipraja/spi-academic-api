@@ -13,6 +13,11 @@ const WITA_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar', y
 /** The WITA calendar day of an instant, as `YYYY-MM-DD`. */
 export const witaDate = (d: Date): string => WITA_DAY.format(d)
 
+const WITA_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+/** The WITA time of day of an instant, as `HH:MM`. */
+export const witaTime = (d: Date): string => WITA_TIME.format(d)
+
 const TANGGAL = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
 
 /** A `YYYY-MM-DD` day as staff read it in a message: "3 Mar 2026". */
