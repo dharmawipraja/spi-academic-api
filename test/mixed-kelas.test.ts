@@ -596,3 +596,30 @@ test('the class list names the later program\'s status on a continued row: Cuti 
   await setStatus(d2.id, 'cuti')
   expect(await later()).toEqual([[d1.profileId, null, 'cuti']])
 })
+
+test('Nilai mata kuliah heads a semester with the student\'s own kelas\'s semester, not a retake\'s, and tags each row with its program', async () => {
+  const { kelas, term, d3, cookie } = await mixed()
+  const junior = await makeCohort({ code: 'FBS-27A', intakeYear: 2027 })
+  const other = await makeCohort({ code: 'FBS-25A', intakeYear: 2025 })
+  const offer = async (termId: string, cohortId: string, code: string, semester: number) =>
+    (await db.insert(classOfferings).values({ termId, cohortId, courseId: (await makeCourse(code)).id, semester }).returning())[0].id
+  const own = [await offer(term.id, kelas.id, 'MK301', 3), await offer(term.id, kelas.id, 'MK302', 3)]
+  const retake = await offer(term.id, junior.id, 'AA101', 1)
+  await db.insert(enrollments).values([...own.map((offeringId) => ({ studentProfileId: d3.profileId, offeringId })), { studentProfileId: d3.profileId, offeringId: retake, source: 'manual' as const }])
+  // A semester with retakes only: the highest one
+  const past = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
+  await db.insert(enrollments).values([
+    { studentProfileId: d3.profileId, offeringId: await offer(past.id, junior.id, 'AA102', 1), source: 'manual' as const },
+    { studentProfileId: d3.profileId, offeringId: await offer(past.id, other.id, 'AA201', 2), source: 'manual' as const },
+  ])
+  const t = (await (await call(app, 'GET', `/api/students/${d3.profileId}/course-nilai`, { cookie })).json()).terms as { termId: string; semester: number; courses: { code: string; level: string }[] }[]
+  expect(t.map((x) => [x.termId, x.semester])).toEqual([[past.id, 2], [term.id, 3]])
+  expect(t[1].courses.map((c) => [c.code, c.level])).toEqual([['AA101', 'd3'], ['MK301', 'd3'], ['MK302', 'd3']])
+})
+
+test('Nilai mata kuliah lists two programs\' rows of one course in one semester in the order they were made, each with its program', async () => {
+  const { b, d1, cookie } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  const t = (await (await call(app, 'GET', `/api/students/${d2.id}/course-nilai`, { cookie })).json()).terms as { courses: { code: string; level: string; counts: boolean }[] }[]
+  expect(t.map((x) => x.courses.map((c) => [c.code, c.level, c.counts]))).toEqual([[['MK101', 'd1', false], ['MK101', 'd2', true]]])
+})

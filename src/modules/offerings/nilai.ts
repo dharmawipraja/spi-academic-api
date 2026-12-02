@@ -320,9 +320,13 @@ export const StudentCourseNilai = z.object({
   terms: z.array(z.object({
     termId: z.string(),
     name: z.string(),
+    // The semester of the student's own kelas's classes that term (the most common, the higher on a tie), else the highest:
+    // a retake in a younger kelas doesn't name it
     semester: z.number().int(),
     courses: z.array(z.object({
       enrollmentId: z.string(), code: z.string(), name: z.string(), sks: z.number().int(),
+      // The program entry the row is of (the card covers every program of the person)
+      level: z.enum(LEVELS),
       final: z.number().nullable(),
       // The attempt Luluskan reads (courseGaps): not replaced by a later attempt of the course, and its semester has started
       counts: z.boolean(),
@@ -338,7 +342,7 @@ export async function studentCourseNilai(profileId: string): Promise<StudentCour
   // Same ordering as latestCourseNilai: the latest term wins, the newest row within it; unstarted semesters rank apart and never count
   const rows = await db
     .select({
-      enrollmentId: enrollments.id, term: terms, semester: classOfferings.semester, code: courses.code, name: courses.name,
+      enrollmentId: enrollments.id, term: terms, semester: classOfferings.semester, ownKelas: sql<boolean>`${enrollments.source} <> 'manual'`.mapWith(Boolean), level: studentProfiles.level, code: courses.code, name: courses.name,
       sks: sql<number>`coalesce(${classOfferings.sks}, ${courses.sks})`.mapWith(Number), final: finalScoreSql,
       counts: sql<boolean>`${termStartedSql} and row_number() over (partition by ${enrollments.courseId}, ${termStartedSql} order by ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, ${enrollments.createdAt} desc) = 1`,
     })
@@ -349,12 +353,19 @@ export async function studentCourseNilai(profileId: string): Promise<StudentCour
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     // A semester that hasn't started takes no nilai and counts for nothing, so it isn't listed
     .where(and(eq(studentProfiles.studentId, p.studentId), heldRow, termStartedSql))
-    .orderBy(asc(sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int`), asc(courses.code))
+    .orderBy(asc(sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int`), asc(courses.code), asc(enrollments.createdAt), asc(enrollments.id))
   const out: StudentCourseNilai['terms'] = []
   for (const r of rows) {
     let t = out.find((x) => x.termId === r.term.id)
     if (!t) out.push(t = { termId: r.term.id, name: termView(r.term).name, semester: r.semester, courses: [] })
-    t.courses.push({ enrollmentId: r.enrollmentId, code: r.code, name: r.name, sks: r.sks, final: num(r.final), counts: r.counts })
+    t.courses.push({ enrollmentId: r.enrollmentId, code: r.code, name: r.name, sks: r.sks, level: r.level, final: num(r.final), counts: r.counts })
+  }
+  // A row not added by hand is a class of the student's own kelas (source, ARCHITECTURE.md); a retake (manual) names the semester only when there is nothing else
+  for (const t of out) {
+    const of = rows.filter((r) => r.term.id === t.termId)
+    const own = of.filter((r) => r.ownKelas).map((r) => r.semester)
+    const n = (x: number) => own.filter((y) => y === x).length
+    t.semester = own.length ? own.reduce((best, x) => (n(x) > n(best) || (n(x) === n(best) && x > best) ? x : best)) : Math.max(...of.map((r) => r.semester))
   }
   return { terms: out }
 }
