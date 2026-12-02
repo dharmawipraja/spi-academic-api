@@ -71,10 +71,11 @@ export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists 
 /**
  * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
  * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters of its chain's
- * counted class rows (latestCourseNilai). A chain from before the system (its first entry imported, come from a program
- * elsewhere, or of an intake year before the first semester run here, or no semester run yet) counts only from the lowest
- * semester among those rows, and not at all with none (owner ruling R2, 2026-12-02). One column, semester; usable inside an
- * outer query against its entry column.
+ * counted class rows (latestCourseNilai). A chain from before the system (its first entry came from a program elsewhere,
+ * or is of an intake year before the first semester run here, or no semester has run yet) counts only from the lowest
+ * semester among those rows, and not at all with none (owner ruling R2, revised 2026-12-02). Run means started_at, set by
+ * Mulai only: a term closed by a later Mulai without running is not one. The Excel import is no sign, as new intakes come
+ * in by it too. One column, semester; usable inside an outer query against its entry column.
  */
 const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
   select k.semester from ${curriculumPackages} k join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
@@ -82,8 +83,8 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
   cross join lateral (with recursive up(id, prev) as (
       select r.id, r.previous_profile_id from ${studentProfiles} r where r.id = ${profileId}
       union all select r.id, r.previous_profile_id from ${studentProfiles} r join up on r.id = up.prev)
-    select r.from_import or r.came_from_level is not null
-      or coalesce(r.intake_year < (select min(${terms.academicYear}) from ${terms} where ${termStartedSql}), true) as before
+    select r.came_from_level is not null
+      or coalesce(r.intake_year < (select min(${terms.academicYear}) from ${terms} where ${terms.startedAt} is not null), true) as before
     from up join ${studentProfiles} r on r.id = up.id where up.prev is null) root
   where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken)
   and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`

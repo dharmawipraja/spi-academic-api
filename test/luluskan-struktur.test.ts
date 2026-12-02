@@ -83,10 +83,9 @@ test('D3 needs its tugas akhir', async () => {
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })
 
-// R2 (2026-12-02): only a chain from before the system (imported, came from a program elsewhere, or an intake before the
+// R2 (2026-12-02, revised): only a chain from before the system (came from a program elsewhere, or an intake before the
 // first semester run here) is checked from its first class; everyone else from semester 1
 test.each([
-  ['imported', { fromImport: true }],
   ['came from a D1 elsewhere', { cameFromLevel: 'd1' as const }],
   ['an intake before the first semester run here', { intakeYear: 2019 }],
 ])('from before the system (%s): no class rows means no kurikulum check, and only semesters from the first one taken count', async (_, before) => {
@@ -101,6 +100,20 @@ test.each([
   expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([6])
   await classes(s.profileId, [6])
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+})
+
+test('an imported student of an intake run here is checked from semester 1; a semester closed without ever starting is no first run', async () => {
+  await kurikulum('d3', [1, 2, 5])
+  const s = await back('24FBS1001', 'd3')
+  await makeTerm({ academicYear: 2020, kind: 'ganjil', closed: true })
+  // The Excel import is also how a new intake comes in
+  await db.update(studentProfiles).set({ fromImport: true, intakeYear: 2021 }).where(eq(studentProfiles.id, s.profileId))
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([1, 2, 5])
+  // Ganjil 2018 was closed by a later Mulai without running (started_at only marks a run): 2020 is still the first
+  await db.update(studentProfiles).set({ intakeYear: 2019 }).where(eq(studentProfiles.id, s.profileId))
+  const skipped = await makeTerm({ academicYear: 2018, kind: 'ganjil', closed: true })
+  await ownerDb.execute(sql`update terms set started_at = null where id = ${skipped.id}`)
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
 })
 
 test('a student who started here needs every kurikulum semester from 1: none taken, or a first class in semester 2 (late joiner, Cuti all of semester 1)', async () => {
