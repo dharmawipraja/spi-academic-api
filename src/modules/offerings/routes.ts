@@ -391,7 +391,7 @@ const saveAttendanceRoute = createRoute({
     ...authErrors,
     400: errors('Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST)'),
     404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'),
-    409: errors('Semester sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)'),
+    409: errors('Semester sudah lewat (TERM_CLOSED) atau belum dimulai (TERM_NOT_STARTED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)'),
     422: errors('Data tidak valid'),
   },
 })

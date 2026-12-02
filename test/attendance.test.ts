@@ -117,6 +117,17 @@ test('a future, cancelled, closed-semester or cancelled-mata-kuliah meeting can\
   expect((await (await read(staf, other.id)).json()).editable).toBe(false)
 })
 
+test('a meeting of a semester that never started can\'t be filled, as its nilai can\'t', async () => {
+  const { staf, term, enrol, meetingOn } = await setup()
+  const ayu = await enrol('Ayu', '26FBS1001')
+  // Prepared, its start date gone by, while the running semester is still another one
+  await ownerDb.execute(sql`update terms set is_active = false, started_at = null where id = ${term.id}`)
+  const held = await meetingOn(HELD)
+  const res = await save(staf, held.id, { materi: null, statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
+  expect([res.status, (await res.json()).error]).toEqual([409, { code: 'TERM_NOT_STARTED', message: 'Semester ini belum dimulai, jadi absensinya belum bisa diisi.' }])
+  expect(await (await read(staf, held.id)).json()).toMatchObject({ editable: false, readOnlyReason: 'Semester ini belum dimulai, jadi absensinya belum bisa diisi.' })
+})
+
 test('students from Buat kelas kuliah are on every meeting from the semester start; a later joiner from the day they joined', async () => {
   const { staf, enrol, meetingOn } = await setup()
   await enrol('Ayu', '26FBS1001')

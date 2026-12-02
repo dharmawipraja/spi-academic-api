@@ -10,7 +10,7 @@ import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { continuedSpansSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
-import { terms } from '../terms/schema.ts'
+import { termStarted, terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
 import { WeekMeeting, classCancelled, listedOn, meetingWithOffering } from './meetings.ts'
 import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers } from './schema.ts'
@@ -34,15 +34,15 @@ export type AttendanceInput = { materi?: string | null; statuses: { studentProfi
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
 
-type MeetingFacts = { id: string; offeringId: string; date: string; cancelledReason: string | null; materi: string | null; termStartsOn: string | null; termClosed: boolean; offeringCancelled: boolean }
+type MeetingFacts = { id: string; offeringId: string; date: string; cancelledReason: string | null; materi: string | null; termStartsOn: string | null; termClosed: boolean; termStarted: boolean; offeringCancelled: boolean }
 
 async function factsOf(tx: DbOrTx, meetingId: string): Promise<MeetingFacts | undefined> {
   const [r] = await tx.select({
     id: classMeetings.id, offeringId: classMeetings.offeringId, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason, materi: classMeetings.materi,
-    termStartsOn: terms.startsOn, closedAt: terms.closedAt, offeringCancelledAt: classOfferings.cancelledAt,
+    termStartsOn: terms.startsOn, closedAt: terms.closedAt, startedAt: terms.startedAt, isActive: terms.isActive, offeringCancelledAt: classOfferings.cancelledAt,
   }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId)).innerJoin(terms, eq(terms.id, classOfferings.termId))
     .where(eq(classMeetings.id, meetingId))
-  return r && { ...r, termClosed: r.closedAt !== null, offeringCancelled: r.offeringCancelledAt !== null }
+  return r && { ...r, termClosed: r.closedAt !== null, termStarted: termStarted(r), offeringCancelled: r.offeringCancelledAt !== null }
 }
 
 // Who fills a meeting's absensi: Staf Akademik any; a dosen one they are a dosen of (the mata kuliah's, or as dosen pengganti)
@@ -55,9 +55,13 @@ async function assertCanSee(tx: DbOrTx, meetingId: string, viewer: SessionUser):
   if (!(await canFill(tx, meetingId, viewer))) throw meetingNotFound()
 }
 
+// As nilai: nothing is written in a semester before Mulai, whose date guards (Ubah tanggal, TERM_STARTED) assume so
+const NOT_STARTED = 'Semester ini belum dimulai, jadi absensinya belum bisa diisi.'
+
 // Why a meeting can't be filled now, in the order the checks run; null when it can
 function readOnlyReason(f: MeetingFacts, today: string): string | null {
   if (f.termClosed) return 'Semester ini sudah lewat, jadi absensinya tidak bisa diubah lagi.'
+  if (!f.termStarted) return NOT_STARTED
   if (f.offeringCancelled) return 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi absensinya.'
   if (f.cancelledReason !== null) return 'Pertemuan ini dibatalkan, jadi tidak ada absensinya.'
   if (f.date > today) return 'Absensi diisi mulai tanggal pertemuannya.'
@@ -120,6 +124,7 @@ export async function saveAttendance(meetingId: string, input: AttendanceInput, 
     await tx.select({ id: classMeetings.id }).from(classMeetings).where(eq(classMeetings.id, meetingId)).for('update')
     const f = (await factsOf(tx, meetingId))!
     const today = witaDate(new Date())
+    if (!f.termStarted) throw new AppError(409, 'TERM_NOT_STARTED', NOT_STARTED)
     if (f.cancelledReason !== null) throw new AppError(409, 'MEETING_CANCELLED', 'Pertemuan ini dibatalkan, jadi tidak ada absensinya.')
     if (f.date > today) throw new AppError(409, 'MEETING_NOT_HELD', 'Absensi diisi mulai tanggal pertemuannya.')
 
