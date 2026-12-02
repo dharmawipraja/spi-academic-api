@@ -365,6 +365,20 @@ test('move back revives with the scores of the row left', async () => {
   expect([(await rowIn(a.id)).leftReason, (await rowIn(a.id)).scoreKehadiran]).toEqual([null, '90.00'])
 })
 
+test('a kelas move in two saves, through no kelas, carries the scores of the row left last', async () => {
+  const { a, b, rowIn, moveTo, score, cookie, profileId } = await twoKelas()
+  const noKelas = async () => expect((await call(app, 'PATCH', `/api/students/${profileId}`, { cookie, json: { cohortId: null } })).status).toBe(200)
+  await score(a.id, 50)
+  await noKelas()
+  await moveTo(b.id)
+  expect([(await rowIn(b.id)).leftReason, (await rowIn(b.id)).scoreKehadiran]).toEqual([null, '50.00'])
+  // Back to A the same way: A's row, left earlier with 50, comes back with B's newer 90, not its own
+  await score(b.id, 90)
+  await noKelas()
+  await moveTo(a.id)
+  expect([(await rowIn(a.id)).leftReason, (await rowIn(a.id)).scoreKehadiran]).toEqual([null, '90.00'])
+})
+
 test('move with no scores leaves the target as it is', async () => {
   const { a, b, rowIn, moveTo, score } = await twoKelas()
   await score(a.id, 50)
