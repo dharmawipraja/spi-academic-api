@@ -2405,11 +2405,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "isActive"
         ]
       },
       "KasirLookup": {
@@ -9036,7 +9040,7 @@
             }
           },
           "409": {
-            "description": "Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai atau sudah ditutup (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)",
+            "description": "Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai, atau untuk dosen sudah ditutup lebih dari 14 hari (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12875,11 +12879,22 @@
             "required": false,
             "name": "pageSize",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": false,
+            "name": "active",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Daftar ruang, urut nama",
+            "description": "Daftar ruang, urut nama; dengan active=1 hanya yang masih dipakai",
             "content": {
               "application/json": {
                 "schema": {
@@ -13045,18 +13060,18 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 50
+                  },
+                  "isActive": {
+                    "type": "boolean"
                   }
-                },
-                "required": [
-                  "name"
-                ]
+                }
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Ruang diganti namanya, di semua jadwal juga",
+            "description": "Ruang diganti namanya (di semua jadwal juga), dinonaktifkan atau diaktifkan lagi",
             "content": {
               "application/json": {
                 "schema": {
@@ -13573,7 +13588,7 @@
             }
           },
           "409": {
-            "description": "Semester sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)",
+            "description": "Semester sudah lewat (TERM_CLOSED) atau belum dimulai (TERM_NOT_STARTED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15940,7 +15955,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Kelas semester aktif yang diampu dosen",
+            "description": "Kelas semester aktif yang diampu dosen, lalu kelas semester yang ditutup kurang dari 14 hari lalu (nilainya masih bisa diisi dosen); semester tiap kelas ada di term-nya",
             "content": {
               "application/json": {
                 "schema": {
@@ -19394,7 +19409,7 @@
             }
           },
           "400": {
-            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES)",
+            "description": "Tanggal selesai tidak setelah tanggal mulai, lebih dari setahun, tahun tanggal mulai bukan tahun semester ini, atau bertumpuk dengan semester lain (TERM_DATES)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19424,7 +19439,7 @@
             }
           },
           "409": {
-            "description": "Semester ini sudah ada",
+            "description": "Semester ini sudah ada (TERM_EXISTS), atau lebih lama dari semester yang sudah berjalan (TERM_OLDER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19748,7 +19763,7 @@
             }
           },
           "400": {
-            "description": "Tanggal selesai tidak setelah tanggal mulai (TERM_DATES), atau tanggal mulai semester yang sudah berjalan diundur melewati hari ini, pertemuan yang sudah lewat atau pertemuan yang sudah ada absensinya (TERM_STARTED)",
+            "description": "Tanggal selesai tidak setelah tanggal mulai, lebih dari setahun, tahun tanggal mulai bukan tahun semester ini, atau bertumpuk dengan semester lain (TERM_DATES); atau tanggal mulai semester yang sudah berjalan diundur melewati hari ini, pertemuan yang sudah lewat atau pertemuan yang sudah ada absensinya, atau dimajukan sebelum hari ini (TERM_STARTED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19831,7 +19846,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Semester dihapus"
+            "description": "Semester dihapus; semester yang belum pernah dimulai ikut menghapus kelas kuliahnya bila semuanya dibatalkan dan tanpa absensi atau nilai"
           },
           "400": {
             "description": "Semester aktif tidak dapat dihapus",
@@ -19874,7 +19889,7 @@
             }
           },
           "409": {
-            "description": "Semester sudah memiliki mata kuliah",
+            "description": "Semester sudah memiliki kelas kuliah yang tidak bisa ikut dihapus (TERM_IN_USE)",
             "content": {
               "application/json": {
                 "schema": {
