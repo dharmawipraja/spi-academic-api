@@ -65,6 +65,15 @@ export const continuedAsSql = sql<Level | null>`(select n.level from ${studentPr
   where ${seatOf} limit 1)`
 
 /**
+ * For a row of `enrollments` in the outer query marked `status`: the current status of the student's newest program, when
+ * that is a later program than the row's (so a continued seat whose later program went on Cuti says Cuti, not Naik program); else null.
+ */
+export const laterStatusSql = sql<StudentStatus | null>`(select ncp.status from ${studentProfiles} n
+  join ${currentPeriods} ncp on ncp.student_profile_id = n.id
+  where ${enrollments}.left_reason = 'status' and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
+    and not exists (select 1 from ${studentProfiles} x where x.previous_profile_id = n.id))`
+
+/**
  * The days the student sat in the class on such a row: each In house period of the later program it counts for, as
  * [started_on, next period's started_on or null], else null. A later Cuti of that program keeps the days before it, and
  * the earlier program's own time away before the Lanjut is not among them (meetings.ts listedOn).

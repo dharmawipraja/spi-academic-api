@@ -585,3 +585,14 @@ test('the student page keeps a continued seat as attended until the later progra
   await setStatus(d2.id, 'cuti')
   expect(await historyClasses(cookie, d2.id)).toEqual([[d1.profileId, true]])
 })
+
+test('the class list names the later program\'s status on a continued row: Cuti once the later program is on Cuti', async () => {
+  const { kelas, d1, cookie, row } = await seatMeetings()
+  const later = async () => ((await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}`, { cookie })).json()).students as { studentProfileId: string; continuedAs: string | null; laterStatus: string | null }[])
+    .map((s) => [s.studentProfileId, s.continuedAs, s.laterStatus])
+  expect(await later()).toEqual([[d1.profileId, null, null]])
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect(await later()).toEqual([[d1.profileId, 'd2', 'in_house']])
+  await setStatus(d2.id, 'cuti')
+  expect(await later()).toEqual([[d1.profileId, null, 'cuti']])
+})
