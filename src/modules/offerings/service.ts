@@ -25,6 +25,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
+import { roomInactive } from '../rooms/service.ts'
 import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, joinClasses, passedBefore, seatRow } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
@@ -712,8 +713,12 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Pr
     const before = (await loadOffering(tx, id))!.slots
     // Each room's name is copied next to its id; a room deleted meanwhile is refused (the share lock keeps the rest)
     const ids = [...new Set(slots.map((s) => s.roomId).filter((r): r is string => !!r))]
-    const names = new Map(ids.length ? (await tx.select({ id: rooms.id, name: rooms.name }).from(rooms).where(inArray(rooms.id, ids)).for('share')).map((r) => [r.id, r.name]) : [])
+    const found = ids.length ? await tx.select({ id: rooms.id, name: rooms.name, isActive: rooms.isActive }).from(rooms).where(inArray(rooms.id, ids)).for('share') : []
+    const names = new Map(found.map((r) => [r.id, r.name]))
     if (names.size !== ids.length) throw new AppError(400, 'ROOM_NOT_FOUND', 'Ada ruang yang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
+    // A room switched off stays on the rows that already had it, and isn't chosen anew
+    const off = found.find((r) => !r.isActive && !before.some((b) => b.roomId === r.id))
+    if (off) throw roomInactive(off.name)
     await tx.delete(offeringSlots).where(eq(offeringSlots.offeringId, id))
     if (slots.length) await tx.insert(offeringSlots).values(slots.map((s) => ({ offeringId: id, ...s, room: s.roomId ? names.get(s.roomId)! : null })))
     await recordAudit({ actorId: actor.id, action: 'class_offering.schedule_changed', entityType: 'class_offering', entityId: id, before: { slots: before }, after: { slots }, ip: actor.ip }, tx)

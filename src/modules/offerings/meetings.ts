@@ -12,6 +12,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { rooms } from '../rooms/schema.ts'
+import { roomInactive } from '../rooms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
 import { continuedSpansSql } from '../students/classes.ts'
@@ -341,8 +342,11 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
     if (sameAsBefore && !m.needsCheck) return viewOf(tx, m)
     const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
     if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
-    if (input.roomId && !(await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')).length) {
-      throw new AppError(400, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
+    if (input.roomId) {
+      const [room] = await tx.select({ name: rooms.name, isActive: rooms.isActive }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')
+      if (!room) throw new AppError(400, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
+      // Switched off: kept where the meeting had it, never chosen anew
+      if (!room.isActive && input.roomId !== m.roomId) throw roomInactive(room.name)
     }
     // Only dosen newly put on it: a past meeting keeps the one who taught it, even if switched off since
     await assertActiveLecturers(tx, input.lecturerIds.filter((u) => !before.lecturerIds.includes(u)))

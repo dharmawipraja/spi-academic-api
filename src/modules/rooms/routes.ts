@@ -8,15 +8,19 @@ import { allow } from '../auth/middleware.ts'
 import { Room, createRoom, deleteRoom, listRooms, updateRoom } from './service.ts'
 
 const common = { tags: ['rooms'], security }
-const Body = z.object({ name: z.string().trim().min(1, 'Nama ruang wajib diisi').max(50, 'Nama ruang paling panjang 50 karakter') })
+const Name = z.string().trim().min(1, 'Nama ruang wajib diisi').max(50, 'Nama ruang paling panjang 50 karakter')
+const Body = z.object({ name: Name })
+// Ganti nama, Nonaktifkan or Aktifkan lagi: what is sent changes, the rest stays
+const Patch = z.object({ name: Name.optional(), isActive: z.boolean().optional() }).refine((b) => b.name !== undefined || b.isActive !== undefined, 'Tidak ada yang diubah')
 
 const listRoute = createRoute({
   ...common,
   middleware: allow(...STAFF_ROLES),
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery },
-  responses: { 200: { content: json(pageSchema(Room).openapi('RoomPage')), description: 'Daftar ruang, urut nama' }, ...authErrors, 422: errors('Data tidak valid') },
+  // active=1: only rooms still in use, for the pickers
+  request: { query: PaginationQuery.extend({ active: z.enum(['1']).optional() }) },
+  responses: { 200: { content: json(pageSchema(Room).openapi('RoomPage')), description: 'Daftar ruang, urut nama; dengan active=1 hanya yang masih dipakai' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const createRoomRoute = createRoute({
@@ -33,8 +37,8 @@ const updateRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'patch',
   path: '/{id}',
-  request: { params: IdParam, body: { content: json(Body), required: true } },
-  responses: { 200: { content: json(Room), description: 'Ruang diganti namanya, di semua jadwal juga' }, ...authErrors, 404: errors('Ruang tidak ditemukan'), 409: errors('Nama ruang sudah ada (ROOM_NAME_TAKEN)'), 422: errors('Data tidak valid') },
+  request: { params: IdParam, body: { content: json(Patch), required: true } },
+  responses: { 200: { content: json(Room), description: 'Ruang diganti namanya (di semua jadwal juga), dinonaktifkan atau diaktifkan lagi' }, ...authErrors, 404: errors('Ruang tidak ditemukan'), 409: errors('Nama ruang sudah ada (ROOM_NAME_TAKEN)'), 422: errors('Data tidak valid') },
 })
 
 const deleteRoute = createRoute({
