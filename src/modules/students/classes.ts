@@ -70,8 +70,10 @@ export const continuedAsSql = sql<Level | null>`(select n.level from ${studentPr
  */
 export const laterStatusSql = sql<StudentStatus | null>`(select ncp.status from ${studentProfiles} n
   join ${currentPeriods} ncp on ncp.student_profile_id = n.id
-  where ${enrollments}.left_reason = 'status' and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
-    and not exists (select 1 from ${studentProfiles} x where x.previous_profile_id = n.id))`
+  where ${enrollments}.left_reason = 'status'
+    and n.student_id = (select ep.student_id from ${studentProfiles} ep where ep.id = ${enrollments}.student_profile_id)
+    and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
+    and not exists (select 1 from ${studentProfiles} x where x.previous_profile_id = n.id) limit 1)`
 
 /**
  * The days the student sat in the class on such a row: each In house period of the later program it counts for, as

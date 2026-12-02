@@ -580,6 +580,9 @@ test('the student page marks a class the student stopped attending as left: anot
   const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
   expect(row.offeringId).not.toBe(inB.id)
   expect(await historyClasses(cookie, d2.id)).toEqual(expect.arrayContaining([[d2.id, false], [d1.profileId, true]]))
+  // The class list of the old kelas's class: left, no seat, the newest program In house (elsewhere)
+  const listed = (await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}`, { cookie })).json()).students
+  expect(listed.map((s: { left: boolean; continuedAs: string | null; laterStatus: string | null }) => [s.left, s.continuedAs, s.laterStatus])).toEqual([[true, null, 'in_house']])
   expect((await historyClasses(cookie, d2.id)).length).toBe(2)
 })
 
