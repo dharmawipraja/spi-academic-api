@@ -45,12 +45,19 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   fakeKasir.accounts = [{ nim: 'KASIR-LAIN', name: 'Bukan mahasiswa', totalFee: 1000, paidAmount: 0 }]
   for (let seed = 1; seed <= SEEDS; seed++) {
     const r = rng(seed)
-    // Each seed: one semester under way, one already over and one made ahead, later than the seed before's (a walk may
-    // Tutup and Mulai semester, so the seeds don't share them); the one before is closed past the API
+    // Each seed: one semester under way, one already over and four made ahead, later than the seed before's (a walk may
+    // Tutup and Mulai semester, so the seeds don't share them; 24 seeds end in 2098, under the table's 2100); the one before
+    // is closed past the API. The first seed's past one is of 2026, the walk students' intake, so they are no chain from
+    // before the system (R2 revised).
     await ownerDb.execute(sql`update terms set is_active = false, closed_at = coalesce(closed_at, now()) where is_active`)
-    const termPast = await makeTerm({ academicYear: 2024 + 2 * seed, kind: 'genap', closed: true })
-    const termNow = await makeTerm({ academicYear: 2025 + 2 * seed, kind: 'ganjil', isActive: true })
-    const termNext = await makeTerm({ academicYear: 2025 + 2 * seed, kind: 'genap' })
+    const termPast = await makeTerm({ academicYear: 2023 + 3 * seed, kind: 'genap', closed: true })
+    await makeTerm({ academicYear: 2024 + 3 * seed, kind: 'ganjil', isActive: true })
+    const ahead: { id: string }[] = []
+    for (const y of [2024, 2025, 2025, 2026]) ahead.push(await makeTerm({ academicYear: y + 3 * seed, kind: ahead.length % 2 ? 'ganjil' : 'genap' }))
+    const termNext = ahead[0]
+    // The running semester, and the next one made ahead (Mulai semester starts it); once all ran, none
+    const running = async () => (await q(sql`select id from terms where is_active`))[0] as { id: string } | undefined
+    const nextTerm = async () => (await q(sql`select id from terms where id in ${ahead.map((t) => t.id)} and started_at is null and closed_at is null order by academic_year, kind`))[0] as { id: string } | undefined
     const int = (n: number) => Math.floor(r() * n)
     const pick = <T>(xs: T[]): T | undefined => xs[int(xs.length)]
     const some = <T>(xs: T[]): T[] => xs.filter(() => r() < 0.3).slice(0, 5)
@@ -103,9 +110,11 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [7, 'kelas-move', async () => { const s = pick(await students()); if (!s) return
         const to = r() < 0.15 ? null : r() < 0.1 ? pick(kelas)!.id : pick(kelasOf(s.jurusan_id, s.level))!.id
         return patch(`/api/students/${s.id}`, { cohortId: to }) }],
-      [5, 'buat-kelas-kuliah', async () => post('/api/class-offerings/generate', {
-        termId: pick([termNow, termNow, termNext, termPast])!.id,
-        cohorts: [...new Set([pick(kelas)!.id, pick(kelas)!.id, pick(kelas)!.id])].map((cohortId) => ({ cohortId, semester: 1 })) })],
+      // Mostly kelas with students in them, as the Kelas page lists them
+      [5, 'buat-kelas-kuliah', async () => { const peopled = await q(sql`select distinct cohort_id as id from cohort_memberships where ended_at is null and cohort_id in ${kelas.map((k) => k.id)}`)
+        const one = () => (peopled.length && r() < 0.7 ? pick(peopled)! : pick(kelas)!).id as string
+        return post('/api/class-offerings/generate', { termId: (pick([await running(), await running(), await nextTerm(), termPast]) ?? termPast).id,
+          cohorts: [...new Set([one(), one(), one()])].map((cohortId) => ({ cohortId, semester: 1 })) }) }],
       // Staff add a student to a class by hand, now and then one of another kelas (a retake); the class rule allows that
       [4, 'hand-add', async () => { const s = pick(await students()); const k = pick(kelas); if (!s || !k) return
         const o = pick(await q(sql`select id from class_offerings where cohort_id = ${k.id}`)); if (!o) return
@@ -172,21 +181,62 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [10, 'nilai', async () => { const all = await students(); const laporan = await withLaporan(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
         const score = () => (r() < 0.85 ? 80 : r() < 0.5 ? 0 : null)
         return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, magangScore: score(), examinerId: pick([dosen1, dosen2])!.id, ujianLaporanScore: score() } }) }],
+      // A D3's tugas akhir (SPI, 2026-12-01), mostly for one on the Laporan diterima list: the document first (refused until
+      // both magang nilai pass), then its penguji and nilai (now and then 0, which fails), now and then Urungkan unggah
+      [3, 'tugas-akhir', async () => { const laporan = await withLaporan(); const all = await students()
+        const s = pick(r() < 0.85 ? all.filter((x) => x.level === 'd3' && x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
+        const [ta] = await q(sql`select drive_id, score from tugas_akhir where student_profile_id = ${s.id}`)
+        if (!ta?.drive_id) { const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'tugas-akhir.pdf'))
+          return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }
+        if (r() < 0.1) return post('/api/magang/tugas-akhir/undo', { studentProfileId: s.id })
+        return patch('/api/magang/tugas-akhir/nilai', { studentProfileId: s.id, examinerId: pick([dosen1, dosen2])!.id, score: r() < 0.85 ? 80 : 0 }) }],
       // Isi nilai semua mata kuliah (spec 2026-11-29): every class a student holds, mostly one whose laporan is in, each
-      // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet is refused
+      // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet or a class whose
+      // nilai are closed is refused, and the other classes still get theirs (the first refusal is the answer)
       [8, 'nilai-mata-kuliah', async () => { const all = await students()
         const laporan = await withLaporan()
         const s = pick(r() < 0.8 ? all.filter((x) => laporan.has(x.id)) : all); if (!s) return
         let res: Response | undefined
         for (const e of await q(sql`select id, offering_id from enrollments where student_profile_id = ${s.id} and (left_reason is null or left_reason = 'status')`)) {
           const v = r() < 0.85 ? 80 : 0
-          res = await call(app, 'PUT', `/api/class-offerings/${e.offering_id}/nilai`, { cookie, json: { rows: [{ enrollmentId: e.id, scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } }] } })
-          if (res.status !== 200) break
+          const out = await call(app, 'PUT', `/api/class-offerings/${e.offering_id}/nilai`, { cookie, json: { rows: [{ enrollmentId: e.id, scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } }] } })
+          if (!res || res.status === 200) res = out
         }
         return res }],
       // Tutup semester of the running one, then Mulai semester of the next (refused while the running one is open)
       [2, 'tutup-semester', async () => { const [t] = await q(sql`select id from terms where is_active`); if (!t) return; return post(`/api/terms/${t.id}/close`) }],
-      [1, 'mulai-semester', async () => post(`/api/terms/${termNext.id}/activate`)],
+      [3, 'mulai-semester', async () => post(`/api/terms/${((await nextTerm()) ?? termNext).id}/activate`)],
+      // Staff work down the Laporan diterima list: for one student, the first thing Luluskan would skip them for is put right,
+      // and once nothing is missing they press Luluskan. A magang nilai not given yet (dosen1 stays active; a failed one
+      // stays, as it means the magang again), for a D3 the tugas akhir and its nilai, then KURIKULUM_BELUM_SELESAI and
+      // NILAI_MATA_KULIAH as their messages say (R2 revised checks a chain of an intake run here from semester 1): a kurikulum
+      // semester with no kelas kuliah, or a mata kuliah without a passed nilai (a retake once its class closed), is taken in
+      // the running semester. Their kelas's kelas kuliah are made (they join them); with no kelas they are added by hand to a
+      // class of their program, or with none yet put in a kelas of it first. Then kasir records the rest paid, which Luluskan
+      // reads again
+      [3, 'lengkapi-syarat', async () => { const laporan = await withLaporan()
+        const s = pick((await students()).filter((x) => x.status === 'in_house' && laporan.has(x.id))); if (!s) return
+        const [m] = await q(sql`select m.magang_score, m.tugas_akhir_score from latest_magang lm join magang m on m.id = lm.magang_id where lm.student_profile_id = ${s.id}`)
+        if (m && (m.magang_score === null || m.tugas_akhir_score === null)) return patch('/api/magang/nilai', { studentProfileId: s.id, magangScore: m.magang_score === null ? 80 : Number(m.magang_score), examinerId: dosen1.id, ujianLaporanScore: m.tugas_akhir_score === null ? 80 : Number(m.tugas_akhir_score) })
+        if (s.level === 'd3') { const [ta] = await q(sql`select drive_id, score from tugas_akhir where student_profile_id = ${s.id}`)
+          if (!ta?.drive_id) { const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'tugas-akhir.pdf'))
+            return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }
+          if (ta.score === null) return patch('/api/magang/tugas-akhir/nilai', { studentProfileId: s.id, examinerId: dosen1.id, score: 80 }) }
+        const page = (await (await call(app, 'GET', `/api/students/${s.id}`, { cookie })).json()) as { kurikulumGaps: number[]; courseGaps: unknown[]; cohort: { id: string } | null }
+        if (page.kurikulumGaps.length || page.courseGaps.length) {
+          const [t] = await q(sql`select id from terms where is_active and closed_at is null`); if (!t) return
+          // shortcut: every paket here is of semester 1, so a retake is too; read the course's semester when the walk gets more
+          const semester = page.kurikulumGaps[0] ?? 1
+          if (!page.cohort) {
+            const o = pick(await q(sql`select id from class_offerings where term_id = ${t.id} and semester = ${semester} and cancelled_at is null and cohort_id in ${kelasOf(s.jurusan_id, s.level).map((k) => k.id)}`))
+            if (o) return post(`/api/class-offerings/${o.id}/enrollments`, { studentProfileId: s.id })
+          }
+          const cohortId = page.cohort?.id ?? pick(kelasOf(s.jurusan_id, s.level))!.id
+          if (!page.cohort) { const moved = await patch(`/api/students/${s.id}`, { cohortId }); if (moved.status !== 200) return moved }
+          return post('/api/class-offerings/generate', { termId: t.id, cohorts: [{ cohortId, semester }] })
+        }
+        fakeKasir.accounts = [...fakeKasir.accounts.filter((a) => a.nim !== s.nim), { nim: s.nim, name: 'Kasir', totalFee: 1000, paidAmount: 1000 }]
+        return post('/api/magang/luluskan', { target: { ids: [s.id] } }) }],
       // Mostly students whose laporan is in, as on the Laporan diterima list
       [5, 'luluskan', async () => { const all = await students(); const laporan = await withLaporan(); const ids = some(r() < 0.8 ? all.filter((x) => laporan.has(x.id)) : all).map((s) => s.id); if (!ids.length) return
         return post('/api/magang/luluskan', { target: { ids } }) }],
