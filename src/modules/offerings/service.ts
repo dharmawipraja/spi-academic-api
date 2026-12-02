@@ -546,6 +546,15 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       const earlier = await tx.select({ id: enrollments.id }).from(enrollments)
         .where(and(inArray(enrollments.studentProfileId, earlierEntries(studentProfileId)), eq(enrollments.offeringId, offeringId), heldRow))
       if (earlier.length || rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+      // A course of no kurikulum of the student's programs (this entry or an earlier one, its own jurusan and level, any
+      // semester) is a slip, which would then hold up Luluskan; a course the chain already held stays open for a retake
+      const chain = sql`(${studentProfileId}::uuid in (x.id) or x.id in ${earlierEntries(studentProfileId)})`
+      const [fits] = await tx.execute<{ ok: boolean }>(sql`select exists (select 1 from ${studentProfiles} x
+          join ${curriculumPackages} k on k.jurusan_id = x.jurusan_id and k.level = x.level
+          join ${curriculumPackageCourses} pc on pc.package_id = k.id where ${chain} and pc.course_id = ${offering.courseId})
+        or exists (select 1 from ${enrollments} e join ${studentProfiles} x on x.id = e.student_profile_id
+          where ${chain} and e.course_id = ${offering.courseId} and (e.left_reason is null or e.left_reason = 'status')) as ok`)
+      if (!fits.ok) throw new AppError(409, 'COURSE_NOT_IN_KURIKULUM', 'Mata kuliah ini tidak ada di kurikulum program mahasiswa ini.')
       // A retake (manual) is a hand add into a class of a kelas the student is not in, as invariants.ts reads it; one into
       // their own kelas's class is a kelas row and leaves with a later kelas move. Read under the student lock a kelas move takes.
       const [member] = await tx.select({ id: cohortMemberships.id }).from(cohortMemberships)

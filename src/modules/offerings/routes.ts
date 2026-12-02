@@ -160,7 +160,7 @@ const enrollRoute = createRoute({
   responses: {
     201: { content: json(ClassOfferingDetail), description: 'Mahasiswa ditambahkan ke mata kuliah' },
     400: errors('Mahasiswa tidak berstatus In house'), ...authErrors,
-    404: errors('Mata kuliah atau mahasiswa tidak ditemukan'), 409: errors('Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, mata kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid'),
+    404: errors('Mata kuliah atau mahasiswa tidak ditemukan'), 409: errors('Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, mata kuliah tidak ada di kurikulum programnya (COURSE_NOT_IN_KURIKULUM), mata kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid'),
   },
 })
 

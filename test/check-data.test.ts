@@ -50,7 +50,7 @@ test('a kelas kuliah added by hand from outside the kelas passes; one kept after
   const a = await makeCohort({ intakeYear: 2026, label: 'A' })
   const b = await makeCohort({ intakeYear: 2026, label: 'B' })
   const member = await makeStudent({ nim: '26FBS1001', cohortId: a.id })
-  const outsider = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
+  const outsider = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2' })
   expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: a.id, semester: 1 }] } })).status).toBe(200)
   const [offering] = [...(await ownerDb.execute(sql`select id from class_offerings where cohort_id = ${a.id}`))] as { id: string }[]
 

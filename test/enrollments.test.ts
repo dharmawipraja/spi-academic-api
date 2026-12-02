@@ -326,3 +326,23 @@ test('Buat kelas kuliah and a kelas join skip a course the student\'s programs p
   // (The bare Lulus D1 made here has no wisuda record or laporan; only the class rules matter)
   expect(await broken()).not.toContain('an In house kelas member with no row in any of the kelas\'s classes this term')
 })
+
+test('a hand add is refused for a course in no kurikulum of the student\'s programs, unless they already hold it', async () => {
+  const { term, a, sA, cookie, m1 } = await setup()
+  const [other] = await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await makeCourse('MK900')).id, semester: 1 }).returning()
+  const refused = await enroll(cookie, other.id, sA.profileId)
+  expect([refused.status, (await refused.json()).error]).toEqual([409, { code: 'COURSE_NOT_IN_KURIKULUM', message: 'Mata kuliah ini tidak ada di kurikulum program mahasiswa ini.' }])
+  // Another jurusan's student, into an FBS course
+  const hk = await makeStudent({ jurusan: 'HK', level: 'd2', nim: '26HK2001', statusSince: '2026-08-01' })
+  expect((await (await enroll(cookie, m1, hk.profileId)).json()).error.code).toBe('COURSE_NOT_IN_KURIKULUM')
+  // A D1 entry held MK900 (taken before the kurikulum changed): the D2 entry may retake it
+  const d1 = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS1001', status: 'lulus', statusSince: '2026-07-01' })
+  await tookCourse(d1.profileId, { courseId: other.courseId, termId: (await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })).id, score: 0 })
+  const d2 = await makeStudent({ jurusan: 'FBS', level: 'd2', nim: '26FBS1001', userId: d1.userId, statusSince: '2027-08-01' })
+  await db.update(studentProfiles).set({ previousProfileId: d1.profileId }).where(eq(studentProfiles.id, d2.profileId))
+  expect((await enroll(cookie, other.id, d2.profileId)).status).toBe(201)
+  // A D1 course passed on to D2 counts as the chain's: the D1 kurikulum has it
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK901')).id] })
+  const [d1Only] = await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await db.select().from(courses).where(eq(courses.code, 'MK901')))[0].id, semester: 1 }).returning()
+  expect((await enroll(cookie, d1Only.id, d2.profileId)).status).toBe(201)
+})
