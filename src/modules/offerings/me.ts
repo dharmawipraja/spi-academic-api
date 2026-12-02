@@ -1,4 +1,4 @@
-import { and, eq, exists, isNull } from 'drizzle-orm'
+import { and, desc, eq, exists, gte, isNotNull, isNull, or } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { studentProfiles, students } from '../students/schema.ts'
@@ -6,6 +6,7 @@ import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { classOfferings, enrollments, offeringLecturers } from './schema.ts'
 import { ClassOffering, ScheduleSlot, offeringViews } from './service.ts'
+import { nilaiGraceFrom } from './nilai.ts'
 
 const TermRef = z.object({ id: z.string(), name: z.string() })
 
@@ -22,6 +23,8 @@ export const MyKrs = z.object({
 }).openapi('MyKrs')
 export type MyKrs = z.infer<typeof MyKrs>
 
+// term: the running semester. items: its classes, then those of a closed semester still in its nilai days (R5); each
+// item's own `term` says which
 export const MyTeaching = z.object({ term: TermRef.nullable(), items: z.array(ClassOffering) }).openapi('MyTeaching')
 export type MyTeaching = z.infer<typeof MyTeaching>
 
@@ -44,9 +47,14 @@ export async function myKrs(userId: string): Promise<MyKrs> {
   return { term, items, totalSks: items.reduce((n, i) => n + i.course.sks, 0) }
 }
 
+/**
+ * A dosen's classes: the running semester's, then those of a closed semester still in its nilai days (R5), whose nilai
+ * they may still write; each item names its semester
+ */
 export async function myTeaching(userId: string): Promise<MyTeaching> {
   const term = await activeTerm()
-  if (!term) return { term: null, items: [] }
   const teaches = db.select().from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, classOfferings.id), eq(offeringLecturers.userId, userId)))
-  return { term, items: await offeringViews(db, and(eq(classOfferings.termId, term.id), isNull(classOfferings.cancelledAt), exists(teaches))) }
+  const inGrace = and(isNotNull(terms.startedAt), gte(terms.closedAt, nilaiGraceFrom()))
+  const items = await offeringViews(db, and(or(eq(terms.isActive, true), inGrace), isNull(classOfferings.cancelledAt), exists(teaches)), undefined, [desc(terms.isActive), desc(terms.academicYear), desc(terms.kind)])
+  return { term, items }
 }

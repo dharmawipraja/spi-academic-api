@@ -193,7 +193,7 @@ const saveNilaiRoute = createRoute({
     ...authErrors,
     400: errors('Ada mahasiswa yang tidak terdaftar di kelas kuliah ini (NOT_ON_LIST), atau komponennya berbobot 0 (KOMPONEN_TIDAK_DINILAI)'),
     404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'),
-    409: errors('Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai atau sudah ditutup (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)'),
+    409: errors('Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai, atau untuk dosen sudah ditutup lebih dari 14 hari (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -237,7 +237,7 @@ const teachingRoute = createRoute({
   tags: ['me'], security, middleware: allow('dosen'),
   method: 'get',
   path: '/teaching',
-  responses: { 200: { content: json(MyTeaching), description: 'Kelas semester aktif yang diampu dosen' }, ...authErrors },
+  responses: { 200: { content: json(MyTeaching), description: 'Kelas semester aktif yang diampu dosen, lalu kelas semester yang ditutup kurang dari 14 hari lalu (nilainya masih bisa diisi dosen); semester tiap kelas ada di term-nya' }, ...authErrors },
 })
 
 const myMeetingsRoute = createRoute({

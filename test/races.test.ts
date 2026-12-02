@@ -254,7 +254,8 @@ test('Simpan nilai waits while Tutup semester holds the class rows, then reads t
     pending = save().finally(() => { settled = true })
     await new Promise((done) => setTimeout(done, 300))
     expect(settled).toBe(false)
-    await tx.execute(sql`update terms set closed_at = now() where id = ${term.id}`)
+    // Closed past its 14 nilai days (R5), so the dosen's save it waited for must now be refused
+    await tx.execute(sql`update terms set closed_at = now() - interval '20 days' where id = ${term.id}`)
   })
   const res = await pending!
   expect([res.status, (await res.json()).error?.code]).toEqual([409, 'NILAI_DITUTUP'])
@@ -301,7 +302,8 @@ test('Ubah tanggal semester waits while a class change holds the class rows', as
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
 
-test(`Tutup semester and a dosen's Simpan nilai at once: the save lands first or is refused NILAI_DITUTUP (x${N})`, async () => {
+// A dosen writes nilai for 14 days after Tutup (R5), so the save lands whichever goes first, and neither waits forever
+test(`Tutup semester and a dosen's Simpan nilai at once: both go through, in either order (x${N})`, async () => {
   const staff = await cookieFor(app)
   for (let i = 0; i < N; i++) {
     const term = await makeTerm({ academicYear: 2050 + i, kind: 'ganjil', isActive: true })
@@ -309,12 +311,9 @@ test(`Tutup semester and a dosen's Simpan nilai at once: the save lands first or
     const close = () => call(app, 'POST', `/api/terms/${term.id}/close`, { cookie: staff })
     const [closed, saved] = await Promise.all(i % 2 ? [after(i, close), save()] : [close(), after(i, save)])
     const answers = `${await closed.clone().text()} ${await saved.clone().text()}`
-    expect(closed.status, answers).toBe(200)
-    const [t] = await db.select({ closedAt: terms.closedAt }).from(terms).where(eq(terms.id, term.id))
-    const [e] = await db.select({ ujian: enrollments.scoreUjian, scoredAt: enrollments.scoredAt }).from(enrollments).where(eq(enrollments.id, enrollmentId))
-    // Both stamps are JS milliseconds, so a save just before the close may share its millisecond; the test above holds the lock itself
-    if (saved.status === 200) expect(e.scoredAt!.getTime(), answers).toBeLessThanOrEqual(t.closedAt!.getTime())
-    else expect([saved.status, (await saved.json()).error.code, e.ujian], answers).toEqual([409, 'NILAI_DITUTUP', null])
+    expect([closed.status, saved.status], answers).toEqual([200, 200])
+    const [e] = await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId))
+    expect(e.ujian, answers).toBe('70.00')
     await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
   }
 }, TIMEOUT)

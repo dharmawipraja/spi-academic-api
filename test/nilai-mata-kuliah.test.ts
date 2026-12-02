@@ -11,12 +11,16 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
 import { finalOf } from '../src/modules/offerings/nilai-math.ts'
+import { NILAI_GRACE_DAYS } from '../src/modules/offerings/nilai.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, setStatus, sheetFile, upload, switchOffTerm } from './helpers.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import type { SessionUser } from '../src/types.ts'
 
 const app = createApp()
+// The WITA day `days` before today
+const witaDaysAgo = (days: number) => new Date(Date.parse(`${witaDate(new Date())}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10)
 
 async function setup() {
   const cohort = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A', currentSemester: 1 })
@@ -182,16 +186,38 @@ test('dosen removed from class loses access, scores stay', async () => {
   expect((await (await readSheet(staf, o.id)).json()).rows[0].scores.ujian).toBe(80)
 })
 
-test('dosen refused after close, staff allowed', async () => {
+// Owner ruling R5 (2026-12-02): the nilai period runs into the next semester, so a dosen keeps writing a closed semester's
+// nilai for NILAI_GRACE_DAYS WITA days after Tutup, also once the next one has started; then only Staf Akademik
+const closedDaysAgo = (termId: string, days: number, time = '00:00:00') =>
+  db.update(terms).set({ closedAt: new Date(`${witaDaysAgo(days)}T${time}+08:00`) }).where(eq(terms.id, termId))
+test('a dosen writes nilai for 14 days after Tutup semester, also after the next Mulai; then only staff', async () => {
   const { cohort, term, o, staf } = await sheetClass()
   const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
   const e = await enroll(o.id, s.profileId)
   const d = await teacher(o.id)
   expect((await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie: staf })).status).toBe(200)
+  expect((await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  expect((await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: staf })).status).toBe(200)
+  expect(await (await readSheet(d.cookie, o.id)).json()).toMatchObject({ editable: true, readOnlyReason: null })
+  // Closed late on the 14th WITA day before today: still today
+  await closedDaysAgo(term.id, NILAI_GRACE_DAYS, '23:59:00')
+  expect((await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 81 } }])).status).toBe(200)
+  // Closed on the 15th day before: over
+  await closedDaysAgo(term.id, NILAI_GRACE_DAYS + 1, '23:59:00')
   expect(await refusal(await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_TUTUP])
   expect(await (await readSheet(d.cookie, o.id)).json()).toMatchObject({ editable: false, readOnlyReason: MSG_TUTUP })
   expect(await (await readSheet(staf, o.id)).json()).toMatchObject({ editable: true, readOnlyReason: null })
   expect((await save(staf, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }])).status).toBe(200)
+})
+
+test('a semester closed by a later Mulai without ever running gives a dosen no days of nilai', async () => {
+  const { cohort, term, o } = await sheetClass({ isActive: false })
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001' })
+  const e = await enroll(o.id, s.profileId)
+  const d = await teacher(o.id)
+  await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, term.id))
+  expect(await refusal(await save(d.cookie, o.id, [{ enrollmentId: e, scores: { ujian: 80 } }]))).toEqual([409, 'NILAI_DITUTUP', MSG_TUTUP])
 })
 
 test('not started semester is read-only for staff too', async () => {
@@ -592,9 +618,11 @@ test('dosen of another class gets 404, template and import', async () => {
   expect((await importSheet(d.cookie, o.id, [['26FBS2001', '', null, null, null, null, 60]])).status).toBe(404)
 })
 
-test('dosen refused after close, staff allowed', async () => {
-  const { o, staf } = await twoStudents().then(async (x) => { await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, x.term.id)); return x })
+test('Unggah nilai: a dosen in the 14 days after close, refused after them; staff allowed', async () => {
+  const { o, staf, term } = await twoStudents().then(async (x) => { await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, x.term.id)); return x })
   const d = await teacher(o.id)
+  expect((await importSheet(d.cookie, o.id, [['26FBS2001', '', null, null, null, null, 61]])).status).toBe(200)
+  await closedDaysAgo(term.id, NILAI_GRACE_DAYS + 1)
   expect(await refusal(await importSheet(d.cookie, o.id, [['26FBS2001', '', null, null, null, null, 60]]))).toEqual([409, 'NILAI_DITUTUP', MSG_TUTUP])
   expect((await importSheet(staf, o.id, [['26FBS2001', '', null, null, null, null, 60]])).status).toBe(200)
 })
@@ -636,6 +664,28 @@ test('dosen teaching list has the same counts', async () => {
   const d = await teacher(o.id)
   const body = await (await call(app, 'GET', '/api/me/teaching', { cookie: d.cookie })).json()
   expect(body.items[0]).toMatchObject({ id: o.id, nilaiComplete: 1, nilaiTotal: 2 })
+})
+
+test('the dosen\'s list holds the running semester\'s classes and those of a closed one still in its 14 days, each with its semester', async () => {
+  const { o, term, staf } = await twoStudentClass()
+  const d = await teacher(o.id)
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2027, label: 'B' })
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const [now] = await db.insert(classOfferings).values({ termId: next.id, cohortId: kelas.id, courseId: (await makeCourse('MK301')).id, semester: 2 }).returning()
+  await db.insert(offeringLecturers).values({ offeringId: now.id, userId: d.id })
+  const mine = async () => (await (await call(app, 'GET', '/api/me/teaching', { cookie: d.cookie })).json()) as { term: { id: string } | null; items: { id: string; term: { id: string; name: string } }[] }
+  // Closed but still the active one: listed once
+  expect((await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie: staf })).status).toBe(200)
+  expect((await mine()).items.map((i) => i.id)).toEqual([o.id])
+  expect((await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: staf })).status).toBe(200)
+  const both = await mine()
+  expect([both.term?.id, both.items.map((i) => [i.id, i.term.name])]).toEqual([next.id, [[now.id, 'Genap 2027/2028'], [o.id, 'Ganjil 2027/2028']]])
+  await closedDaysAgo(term.id, NILAI_GRACE_DAYS + 1)
+  expect((await mine()).items.map((i) => i.id)).toEqual([now.id])
+  // With no running semester, the one in its days still shows
+  await closedDaysAgo(term.id, 1)
+  await db.update(terms).set({ isActive: false }).where(eq(terms.id, next.id))
+  expect(await mine()).toMatchObject({ term: null, items: [{ id: o.id }] })
 })
 
 test('close preview lists only classes with missing nilai', async () => {

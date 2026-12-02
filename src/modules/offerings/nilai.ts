@@ -6,6 +6,7 @@ import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
+import { witaDate, witaDayStart } from '../../lib/time.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
 import type { Actor, SessionUser } from '../../types.ts'
@@ -66,15 +67,33 @@ export type NilaiSheetInput = { rows: { enrollmentId: string; scores: Partial<Re
 const num = (v: string | null): number | null => (v === null ? null : Number(v))
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
 
+/**
+ * Days a dosen keeps writing nilai of a semester after Tutup semester, counted in WITA days, also once the next semester has
+ * started: the nilai period runs into the next one (owner ruling R5, 2026-12-02). Staf Akademik have no limit.
+ */
+export const NILAI_GRACE_DAYS = 14
+
+/** The earliest closed_at still in its days today: a semester closed at or after this instant (00:00 WITA, 14 days back) */
+export function nilaiGraceFrom(now = new Date()): Date {
+  return witaDayStart(new Date(Date.parse(`${witaDate(now)}T00:00:00Z`) - NILAI_GRACE_DAYS * 86_400_000).toISOString().slice(0, 10))
+}
+
+/**
+ * A closed semester a dosen still writes nilai of: it ran (Mulai set started_at; one a later Mulai closed without ever
+ * running gets none) and closed within NILAI_GRACE_DAYS
+ */
+export const inNilaiGrace = (t: { startedAt: Date | null; closedAt: Date | null }, now = new Date()): boolean =>
+  t.startedAt !== null && t.closedAt !== null && t.closedAt >= nilaiGraceFrom(now)
+
 /** Why nilai can't be written now (D6, D13), in this order; null when it can */
-export function nilaiWriteRefusal(f: { termActive: boolean; termClosed: boolean; termStarted: boolean; cancelled: boolean }, staff: boolean): string | null {
+export function nilaiWriteRefusal(f: { termActive: boolean; closedAt: Date | null; startedAt: Date | null; cancelled: boolean }, staff: boolean): string | null {
   if (f.cancelled) return 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi nilainya.'
   // A term never started still loses rows when a student leaves (leaveClasses, syncActiveTerm, Lulus)
-  if (!f.termStarted) return 'Semester ini belum dimulai, jadi nilainya belum bisa diisi.'
-  if (f.termClosed && !staff) return 'Semester ini sudah ditutup. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
+  if (!termStarted({ startedAt: f.startedAt, isActive: f.termActive, closedAt: f.closedAt })) return 'Semester ini belum dimulai, jadi nilainya belum bisa diisi.'
+  if (f.closedAt && !staff && !inNilaiGrace(f)) return 'Semester ini sudah ditutup. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
   // Started, then switched off without closing: only data from before Nonaktifkan semester was removed (2026-11-29), or a
   // rollback to v1.2.1, holds it. Its nilai stay, and only Staf Akademik corrects them
-  if (!f.termActive && !f.termClosed && !staff) return 'Semester ini sedang tidak berjalan. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
+  if (!f.termActive && !f.closedAt && !staff) return 'Semester ini sedang tidak berjalan. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
   return null
 }
 
@@ -108,7 +127,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     .where(and(eq(enrollments.offeringId, offeringId), heldRow))
     .orderBy(asc(users.name), asc(students.nim))
   const locked = await lockedByLulus(tx, [...new Set(rows.map((r) => r.studentProfileId))])
-  const reason = nilaiWriteRefusal({ termActive: o.termActive, termClosed: o.closedAt !== null, termStarted: termStarted({ startedAt: o.startedAt, isActive: o.termActive, closedAt: o.closedAt }), cancelled: o.cancelledAt !== null }, isStaff(viewer))
+  const reason = nilaiWriteRefusal({ termActive: o.termActive, closedAt: o.closedAt, startedAt: o.startedAt, cancelled: o.cancelledAt !== null }, isStaff(viewer))
   return {
     offeringId,
     weights: perComponent((c) => o.weights[c] ?? 0),
@@ -149,7 +168,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
   await assertTeaches(tx, offeringId, viewer)
   // Read, not locked: classRowsShared already keeps Tutup and Ubah tanggal semester out
   const [t] = await tx.select({ isActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt }).from(terms).where(eq(terms.id, o.termId))
-  const refused = nilaiWriteRefusal({ termActive: t.isActive, termClosed: t.closedAt !== null, termStarted: termStarted(t), cancelled: o.cancelledAt !== null }, isStaff(viewer))
+  const refused = nilaiWriteRefusal({ termActive: t.isActive, closedAt: t.closedAt, startedAt: t.startedAt, cancelled: o.cancelledAt !== null }, isStaff(viewer))
   if (refused) throw new AppError(409, 'NILAI_DITUTUP', refused)
 
   const held = await tx.select({ id: enrollments.id, studentProfileId: enrollments.studentProfileId, scores: perComponent(score) })
