@@ -198,7 +198,7 @@ export async function closeTerm(id: string, actor: Actor): Promise<Term> {
 }
 
 export async function deleteTerm(id: string, actor: Actor): Promise<void> {
-  const inUse = () => new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki kelas kuliah')
+  const inUse = (message = 'Semester sudah memiliki kelas kuliah') => new AppError(409, 'TERM_IN_USE', message)
   try {
     await db.transaction(async (tx) => {
       // Exclusive, as Tutup: no Pulihkan, Buat kelas kuliah or absensi lands between the checks and the delete
@@ -210,11 +210,13 @@ export async function deleteTerm(id: string, actor: Actor): Promise<void> {
       // absensi or nilai (as Buat kelas kuliah replaces a cancelled run); the cascade takes their rows, jadwal and meetings
       const classes = await tx.select({ id: classOfferings.id, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.termId, id))
       if (classes.length) {
-        if (termStarted(row) || classes.some((c) => !c.cancelledAt)) throw inUse()
+        if (termStarted(row)) throw inUse(`Semester ${termView(row).name} sudah pernah dimulai, jadi tidak bisa dihapus selama ada kelas kuliahnya.`)
+        if (classes.some((c) => !c.cancelledAt)) throw inUse('Semester ini masih punya kelas kuliah yang belum dibatalkan. Batalkan semuanya dulu bila semester ini memang salah dibuat.')
         const ids = classes.map((c) => c.id)
         const [filled] = await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(inArray(classMeetings.offeringId, ids)).limit(1)
         const [scored] = await tx.select({ id: enrollments.id }).from(enrollments).where(and(inArray(enrollments.offeringId, ids), or(...COMPONENTS.map((k) => isNotNull(score(k)))))).limit(1)
-        if (filled || scored) throw inUse()
+        if (filled) throw inUse('Kelas kuliah semester ini sudah ada absensinya, jadi semester ini tidak bisa dihapus.')
+        if (scored) throw inUse('Kelas kuliah semester ini sudah ada nilainya, jadi semester ini tidak bisa dihapus.')
         await tx.delete(classOfferings).where(eq(classOfferings.termId, id))
       }
       await tx.delete(terms).where(eq(terms.id, id))

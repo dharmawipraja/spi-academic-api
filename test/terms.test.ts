@@ -262,6 +262,7 @@ test('Hapus semester takes a never-started semester whose classes were all cance
   const s = await makeStudent({ nim: '27FBS1001', jurusan: 'FBS', level: 'd2' })
   const classIn = async (termId: string, cancelled: boolean) => (await db.insert(classOfferings).values({ termId, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: cancelled ? new Date() : null }).returning({ id: classOfferings.id }))[0].id
   const del = async (id: string) => { const r = await call(app, 'DELETE', `/api/terms/${id}`, { cookie }); return [r.status, r.status === 204 ? null : (await r.json()).error.code] }
+  const why = async (id: string) => (await (await call(app, 'DELETE', `/api/terms/${id}`, { cookie })).json()).error.message
 
   const typo = await makeTerm({ academicYear: 2030, kind: 'ganjil' })
   const o = await classIn(typo.id, true)
@@ -276,14 +277,22 @@ test('Hapus semester takes a never-started semester whose classes were all cance
   const live = await makeTerm({ academicYear: 2031, kind: 'ganjil' })
   await classIn(live.id, false)
   expect(await del(live.id)).toEqual([409, 'TERM_IN_USE'])
+  expect(await why(live.id)).toBe('Semester ini masih punya kelas kuliah yang belum dibatalkan. Batalkan semuanya dulu bila semester ini memang salah dibuat.')
   // So does absensi on a cancelled one
   const held = await makeTerm({ academicYear: 2032, kind: 'ganjil' })
   const h = await classIn(held.id, true)
   const [m] = await db.insert(classMeetings).values({ offeringId: h, originalDate: '2032-08-02', originalStartsAt: '08:00', date: '2032-08-02', startsAt: '08:00', endsAt: '10:00' }).returning()
   await db.insert(meetingAttendance).values({ meetingId: m.id, studentProfileId: s.profileId, status: 'hadir' })
   expect(await del(held.id)).toEqual([409, 'TERM_IN_USE'])
+  expect(await why(held.id)).toBe('Kelas kuliah semester ini sudah ada absensinya, jadi semester ini tidak bisa dihapus.')
+  // Or nilai
+  const scored = await makeTerm({ academicYear: 2034, kind: 'ganjil' })
+  const sc = await classIn(scored.id, true)
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: sc, termId: scored.id, courseId: mk.id, leftReason: 'cancelled', leftAt: new Date(), scoreUjian: '70' })
+  expect(await why(scored.id)).toBe('Kelas kuliah semester ini sudah ada nilainya, jadi semester ini tidak bisa dihapus.')
   // And a semester that was closed (skipped by a later Mulai), as it counts as started
   const skipped = await makeTerm({ academicYear: 2033, kind: 'ganjil', closed: true })
   await classIn(skipped.id, true)
   expect(await del(skipped.id)).toEqual([409, 'TERM_IN_USE'])
+  expect(await why(skipped.id)).toBe('Semester Ganjil 2033/2034 sudah pernah dimulai, jadi tidak bisa dihapus selama ada kelas kuliahnya.')
 })
