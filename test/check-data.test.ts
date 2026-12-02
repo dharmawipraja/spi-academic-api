@@ -465,6 +465,38 @@ test('a D1 Lulus whose later D2 classes have no nilai yet, a Lulus the upload ma
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 
+// R6: Buat kelas kuliah skips a course passed in an earlier term; a later change of that nilai to 0 or empty joins no one
+// (a retake is a hand add), so the class rule doesn't ask for a row of a course the chain took before, whatever the result
+test('the class rule passes a member skipped for a course taken in an earlier term, after its nilai drops to 0 or empty, and one whose classes were all passed', async () => {
+  const rule = RULES.filter((r) => r.name === 'an In house kelas member with no row in any of the kelas\'s classes this term')
+  const past = await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const [mk1, mk2] = [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id]
+  await makePackage({ semester: 1, courseIds: [mk1] })
+  const s = await makeStudent({ cohortId: k.id, nim: '26FBS2001' })
+  const cookie = await cookieFor(app)
+  const { enrollmentId, offeringId } = await tookCourse(s.profileId, { courseId: mk1, termId: past.id, score: 80, cohortId: k.id })
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: k.id, semester: 1 }] } })).status).toBe(200)
+  expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
+  for (const score of [0, null]) {
+    const put = await call(app, 'PUT', `/api/class-offerings/${offeringId}/nilai`, { cookie, json: { rows: [{ enrollmentId, scores: { kehadiran: score, tugas: score, sikap: score, praktik: score, ujian: score } }] } })
+    expect(put.status).toBe(200)
+    expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
+  }
+
+  // Every class of the kelas this term is a course both members passed before: R6 joins them to none, and the rule agrees
+  const k2 = await makeCohort({ intakeYear: 2026, label: 'B' })
+  await makePackage({ semester: 2, courseIds: [mk1, mk2] })
+  for (const nim of ['26FBS2002', '26FBS2003']) {
+    const m = await makeStudent({ cohortId: k2.id, nim })
+    for (const courseId of [mk1, mk2]) await tookCourse(m.profileId, { courseId, termId: past.id, score: 75 })
+  }
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: k2.id, semester: 2 }] } })).status).toBe(200)
+  expect(Number((await ownerDb.execute(sql`select count(*) from class_offerings where cohort_id = ${k2.id} and term_id = ${term.id}`))[0].count)).toBe(2)
+  expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
+})
+
 test('every rule in RULES has a broken case', () => {
   expect(RULES.filter((r) => !COVERED().has(r.name)).map((r) => r.name)).toEqual([])
   expect([...COVERED()].filter((name) => !RULES.some((r) => r.name === name))).toEqual([])

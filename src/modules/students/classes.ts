@@ -103,11 +103,16 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
  * are the seat rule's (earlierEntries).
  */
 export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`coalesce((select ${finalScoreOf('pe', 'po')} > 0
-  from ${enrollments} pe join ${classOfferings} po on po.id = pe.offering_id join ${terms} pt on pt.id = po.term_id
+  ${rowsBefore(profileId, courseId, termId)} and not ${noNilaiOf('pe')}
+  order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), false)`
+
+/** The chain has a row of the course in a started term before `termId`, whatever its nilai: R6 may have skipped it (invariants.ts). */
+export const takenBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`exists (select 1 ${rowsBefore(profileId, courseId, termId)})`
+
+const rowsBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`from ${enrollments} pe join ${classOfferings} po on po.id = pe.offering_id join ${terms} pt on pt.id = po.term_id
   where (pe.student_profile_id = ${profileId} or pe.student_profile_id in ${earlierEntries(profileId)}) and po.course_id = ${courseId}
   and (pe.left_reason is null or pe.left_reason = 'status') and (pt.started_at is not null or pt.is_active or pt.closed_at is not null)
-  and not ${noNilaiOf('pe')} and pt.academic_year * 2 + (pt.kind = 'genap')::int < (select ct.academic_year * 2 + (ct.kind = 'genap')::int from ${terms} ct where ct.id = ${termId})
-  order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), false)`
+  and pt.academic_year * 2 + (pt.kind = 'genap')::int < (select ct.academic_year * 2 + (ct.kind = 'genap')::int from ${terms} ct where ct.id = ${termId})`
 
 /**
  * The programs each kelas teaches: those of its members In house or on magang, who come back to its classes (SPI,
