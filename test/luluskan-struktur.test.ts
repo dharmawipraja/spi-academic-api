@@ -10,6 +10,7 @@ import { witaDate } from '../src/lib/time.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { magang, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/offerings/nilai-math.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
 import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
 import { makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
@@ -82,13 +83,34 @@ test('D3 needs its tugas akhir', async () => {
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })
 
-test('imported mid-program: no class rows means no kurikulum check, and only semesters from the first one taken count', async () => {
+// R2 (2026-12-02): only a chain from before the system (imported, came from a program elsewhere, or an intake before the
+// first semester run here) is checked from its first class; everyone else from semester 1
+test.each([
+  ['imported', { fromImport: true }],
+  ['came from a D1 elsewhere', { cameFromLevel: 'd1' as const }],
+  ['an intake before the first semester run here', { intakeYear: 2019 }],
+])('from before the system (%s): no class rows means no kurikulum check, and only semesters from the first one taken count', async (_, before) => {
   await kurikulum('d3', [1, 2, 5, 6])
   const s = await back('24FBS1001', 'd3')
+  // No semester run yet: nobody can have had classes here
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
+  await makeTerm({ academicYear: 2020, kind: 'genap', closed: true })
+  await db.update(studentProfiles).set(before).where(eq(studentProfiles.id, s.profileId))
   expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
   await classes(s.profileId, [5])
   expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([6])
   await classes(s.profileId, [6])
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+})
+
+test('a student who started here needs every kurikulum semester from 1: none taken, or a first class in semester 2 (late joiner, Cuti all of semester 1)', async () => {
+  await kurikulum('d3', [1, 2, 5])
+  const s = await back('24FBS1001', 'd3')
+  await makeTerm({ academicYear: 2019, kind: 'ganjil', closed: true })
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([1, 2, 5])
+  await classes(s.profileId, [2, 5])
+  expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 1 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
+  await classes(s.profileId, [1])
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })
 
