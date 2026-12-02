@@ -476,3 +476,15 @@ test('the Kelas facet offers Tanpa kelas with its count', async () => {
   expect(kelas.map((k) => [k.label, k.count])).toEqual([['FBS-26A', 2], ['Tanpa kelas', 1]])
   expect(kelas.at(-1)!.value).toBe('none')
 })
+
+test('a row from a semester that ended before the Lanjut program is history, not the later program\'s seat', async () => {
+  const { kelas, d1, cookie } = await mixed()
+  // Last semester the D1 went Cuti for good: its row there was marked, and that semester is over
+  const past = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
+  const [o] = await db.insert(classOfferings).values({ termId: past.id, cohortId: kelas.id, courseId: (await makeCourse('MK100')).id, semester: 1 }).returning()
+  await db.insert(enrollments).values({ studentProfileId: d1.profileId, offeringId: o.id, leftAt: new Date('2026-05-01T00:00:00Z'), leftReason: 'status' })
+  expect((await lanjutD2(cookie, d1.profileId, kelas.id)).status).toBe(201)
+  const detail = await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()
+  expect(detail.students.map((r: { continuedAs: string | null }) => r.continuedAs)).toEqual([null])
+  expect([detail.studentCount, detail.leftCount]).toEqual([0, 1])
+})

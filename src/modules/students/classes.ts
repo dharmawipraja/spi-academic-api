@@ -44,6 +44,8 @@ const seatOf = sql`${enrollments}.left_reason = 'status'
   and n.student_id = (select ep.student_id from ${studentProfiles} ep where ep.id = ${enrollments}.student_profile_id)
   and nm.cohort_id = (select eo.cohort_id from ${classOfferings} eo where eo.id = ${enrollments}.offering_id)
   and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
+  -- A semester that was over before the later program began is history: the row is no seat there
+  and coalesce((select t.ends_on from ${terms} t where t.id = ${enrollments}.term_id) >= (n.created_at at time zone 'Asia/Makassar')::date, true)
   and not exists (select 1 from ${enrollments} nx where nx.student_profile_id = n.id and nx.term_id = ${enrollments}.term_id
     and nx.course_id = ${enrollments}.course_id and (nx.left_reason is null or nx.left_reason = 'status'))`
 
