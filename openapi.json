@@ -8429,7 +8429,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, mata kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)",
+            "description": "Mahasiswa sudah terdaftar atau sudah mengambil mata kuliah ini, mata kuliah tidak ada di kurikulum programnya (COURSE_NOT_IN_KURIKULUM), mata kuliah dibatalkan (CLASS_CANCELLED), atau semesternya sudah lewat (TERM_CLOSED)",
             "content": {
               "application/json": {
                 "schema": {
