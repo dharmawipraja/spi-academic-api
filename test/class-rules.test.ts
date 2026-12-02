@@ -386,3 +386,16 @@ test('closed active term is frozen for status changes', async () => {
   expect((await call(app, 'POST', `/api/terms/${later.id}/activate`, { cookie })).status).toBe(200)
   expect(await rows()).toEqual([{ termId: term.id, left: null }, { termId: later.id, left: 'status' }])
 })
+
+test('a cancelled class\'s dosen and jadwal can\'t be changed until it is restored', async () => {
+  const { cookie, gen, kelas } = await setup()
+  await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
+  expect((await gen()).status).toBe(200)
+  const [o] = await db.select().from(classOfferings)
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
+  const dosen = await makeDosen({ name: 'Bu Sari' })
+  const lecturers = await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
+  const slots = await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [{ day: 2, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })
+  expect([await code(lecturers), await code(slots)]).toEqual([[409, 'CLASS_CANCELLED'], [409, 'CLASS_CANCELLED']])
+  expect(await db.select().from(offeringLecturers)).toEqual([])
+})

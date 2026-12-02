@@ -8095,7 +8095,7 @@
             }
           },
           "409": {
-            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8315,7 +8315,7 @@
             }
           },
           "409": {
-            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)",
             "content": {
               "application/json": {
                 "schema": {

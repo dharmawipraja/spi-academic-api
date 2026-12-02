@@ -24,6 +24,7 @@ const common = { tags: ['class-offerings'], security, middleware: allow('staf_ak
 const READERS = allow('staf_akademik', 'pimpinan')
 const READERS_AND_DOSEN = allow('staf_akademik', 'dosen', 'pimpinan')
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
+const closedOrCancelled = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)') }
 
 const planRoute = createRoute({
   ...common,
@@ -98,7 +99,7 @@ const lecturersRoute = createRoute({
       required: true,
     },
   },
-  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...closed, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...closedOrCancelled, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const fillLecturersRoute = createRoute({
@@ -114,7 +115,7 @@ const slotsRoute = createRoute({
   method: 'put',
   path: '/{id}/slots',
   request: { params: IdParam, body: { content: json(z.object({ slots: ClassWeek })), required: true } },
-  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closed, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closedOrCancelled, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const meetingsRoute = createRoute({

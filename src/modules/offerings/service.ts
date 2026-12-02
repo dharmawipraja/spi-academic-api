@@ -615,9 +615,10 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
-    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
+    if (locked.cancelledAt) throw cancelled()
     await assertActiveLecturers(tx, userIds)
     const before = await tx.select({ userId: offeringLecturers.userId }).from(offeringLecturers).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(offeringLecturers.userId))
     await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))
@@ -699,9 +700,10 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Pr
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
-    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
+    if (locked.cancelledAt) throw cancelled()
     const before = (await loadOffering(tx, id))!.slots
     // Each room's name is copied next to its id; a room deleted meanwhile is refused (the share lock keeps the rest)
     const ids = [...new Set(slots.map((s) => s.roomId).filter((r): r is string => !!r))]

@@ -174,9 +174,14 @@ test('a running semester\'s start can\'t move past a meeting already gone by, un
 test('a cancelled mata kuliah keeps its meetings; Pulihkan brings them back and syncs the future ones', async () => {
   const { id, cookie } = await scheduled()
   expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
-  expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, startsAt: '09:00', endsAt: '11:00' }] } })).status).toBe(200)
+  const nine = { slots: [{ ...SENIN, startsAt: '09:00', endsAt: '11:00' }] }
+  // Its jadwal can't change while cancelled (Pulihkan dulu)
+  const refused = await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: nine })
+  expect([refused.status, (await refused.json()).error.code]).toEqual([409, 'CLASS_CANCELLED'])
   expect((await meetings(id)).every((m) => m.startsAt === '08:00:00')).toBe(true)
   expect((await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })).status).toBe(200)
+  expect(await meetings(id)).toHaveLength(27)
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: nine })).status).toBe(200)
   const rows = await meetings(id)
   expect(rows).toHaveLength(27)
   expect(rows.every((m) => m.startsAt === '09:00:00')).toBe(true)
