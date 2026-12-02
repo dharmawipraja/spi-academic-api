@@ -310,11 +310,16 @@ test('Buat kelas kuliah and a kelas join skip a course the student\'s programs p
   const failed = await makeStudent({ cohortId: b.id, nim: '25FBS2011' })
   await tookCourse(passed.profileId, { courseId: k1, termId: past.id, score: 80 })
   await tookCourse(failed.profileId, { courseId: k1, termId: past.id, score: 0 })
+  // Passed, then put in it again by a run before the nilai was in: that empty row is no retake
+  const rejoined = await makeStudent({ cohortId: b.id, nim: '25FBS2012' })
+  await tookCourse(rejoined.profileId, { courseId: k1, termId: past.id, score: 80 })
+  await tookCourse(rejoined.profileId, { courseId: k1, termId: (await makeTerm({ academicYear: 2026, kind: 'genap', closed: true })).id, score: null })
   await gen(cookie, term.id, b.id)
   const codes = async (profileId: string) => (await db.select({ code: courses.code }).from(enrollments).innerJoin(courses, eq(courses.id, enrollments.courseId))
     .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, term.id), heldRow))).map((r) => r.code).sort()
   expect(await codes(passed.profileId)).toEqual(['MK102'])
   expect(await codes(failed.profileId)).toEqual(['MK101', 'MK102'])
+  expect(await codes(rejoined.profileId)).toEqual(['MK102'])
 
   // A D2 entry whose D1 passed both courses joins kelas A and takes neither; the nightly check doesn't miss its rows
   const d1 = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS1001', status: 'lulus', statusSince: '2026-07-01' })

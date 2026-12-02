@@ -1033,9 +1033,8 @@ test('D1 Lulus is not blocked by later D2 classes', async () => {
   await tookCourse(d2.id, { courseId: mk1, termId: d2Term.id, score: null })
   await tookCourse(d2.id, { courseId: mk2, termId: d2Term.id, score: null })
   expect(await db.transaction((tx) => courseGaps(tx, d1.profileId))).toEqual([])
-  expect(await db.transaction((tx) => courseGaps(tx, d2.id))).toEqual([
-    { code: 'MK101', name: 'Mata Kuliah MK101', final: null }, { code: 'MK102', name: 'Mata Kuliah MK102', final: null },
-  ])
+  // D1's passed MK101 still counts for D2 until D2's row of it has a nilai (R6 timing); MK102 is missing
+  expect(await db.transaction((tx) => courseGaps(tx, d2.id))).toEqual([{ code: 'MK102', name: 'Mata Kuliah MK102', final: null }])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 

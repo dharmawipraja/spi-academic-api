@@ -25,12 +25,19 @@ export const finalScoreOf = (e: string, o: string) => finalOver((c) => sql.raw(`
 // Lulus = final nilai above 0, never a fixed pass mark (D1, D15)
 export const passedSql: SQL<boolean> = sql`(${finalScoreSql}) > 0`
 
+// A row with no component entered at all (`noNilaiOf` takes an enrollments alias)
+const noNilaiOver = (s: (c: Component) => SQLWrapper): SQL<boolean> => sql`(${sql.join(COMPONENTS.map((c) => sql`${s(c)} is null`), sql` and `)})`
+export const noNilaiSql = noNilaiOver(score)
+export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_${c}`))
+
 /**
  * For each profile id `roots` selects: the latest counted class row (left_reason null or 'status') of every course that
  * entry or an earlier one in its chain (previous_profile_id, followed back) took, latest by term (academic year, then
  * genap after ganjil), with its final nilai. A later entry's classes never count (D9, D10), nor a semester not started yet,
- * which takes no nilai (termStartedSql, D13; Lulus drops such rows). Columns: root, code, name, final, and for the
- * transkrip sks, semester and term_id.
+ * which takes no nilai (termStartedSql, D13; Lulus drops such rows). A newer row with no nilai at all doesn't replace a
+ * passed one (R6 timing, 2026-12-02: joined before the dosen finished the earlier semester's nilai, it is no retake); one
+ * with any nilai, a 0 too, does. So the row read is the newest with any nilai when one of the rows passed, else the newest.
+ * Columns: root, code, name, final, and for the transkrip sks, semester and term_id.
  */
 export const latestCourseNilai = (roots: SQL): SQL => sql`
   with recursive chain(root, id, depth) as (
@@ -44,7 +51,8 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
   where (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}
-  order by chain.root, ${enrollments.courseId}, ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
+  order by chain.root, ${enrollments.courseId}, ${noNilaiSql} and bool_or((${finalScoreSql}) > 0) over (partition by chain.root, ${enrollments.courseId}),
+    ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
 
 /**
  * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took, in a semester

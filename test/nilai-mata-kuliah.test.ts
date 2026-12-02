@@ -10,10 +10,10 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { assertTeaches } from '../src/modules/offerings/service.ts'
-import { finalOf } from '../src/modules/offerings/nilai-math.ts'
+import { courseGaps, finalOf } from '../src/modules/offerings/nilai-math.ts'
 import { NILAI_GRACE_DAYS } from '../src/modules/offerings/nilai.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, setStatus, sheetFile, upload, switchOffTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, readXlsx, setStatus, sheetFile, tookCourse, upload, switchOffTerm } from './helpers.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import type { SessionUser } from '../src/types.ts'
@@ -726,6 +726,32 @@ test('student course nilai groups by semester and marks the retake that counts',
     [{ enrollmentId: e2, code: 'MK201', name: expect.any(String), sks: expect.any(Number), level: 'd2', final: 80, counts: true }],
   ])
   expect(t.flatMap((x: { courses: { enrollmentId: string }[] }) => x.courses.map((c) => c.enrollmentId))).not.toContain(e3)
+})
+
+// R6 timing: an empty row (no component entered) joined after the pass (a run before the dosen finished last semester's
+// nilai) is no retake; a newer row with any nilai, a 0 too, is one
+test('a newer row of a course with no nilai at all doesn\'t replace a passed one; one with any nilai does', async () => {
+  const mk = await makeCourse('MK301')
+  const [t1, t2, t3] = [await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true }), await makeTerm({ academicYear: 2025, kind: 'genap', closed: true }), await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })]
+  const staf = await cookieFor(app)
+  let n = 0
+  const rows = async (scores: (number | null | 'one')[]) => {
+    const s = await makeStudent({ jurusan: 'FBS', level: 'd2', nim: `25FBS20${String(++n).padStart(2, '0')}` })
+    const ids: string[] = []
+    for (const [i, score] of scores.entries()) {
+      const { enrollmentId } = await tookCourse(s.profileId, { courseId: mk.id, termId: [t1, t2, t3][i].id, score: score === 'one' ? null : score })
+      if (score === 'one') await db.update(enrollments).set({ scoreUjian: '70' }).where(eq(enrollments.id, enrollmentId))
+      ids.push(enrollmentId)
+    }
+    const card = (await (await call(app, 'GET', `/api/students/${s.profileId}/course-nilai`, { cookie: staf })).json()).terms
+      .flatMap((t: { courses: { enrollmentId: string; counts: boolean }[] }) => t.courses).filter((c: { counts: boolean }) => c.counts).map((c: { enrollmentId: string }) => ids.indexOf(c.enrollmentId))
+    return [(await courseGaps(db, s.profileId)).map((g) => g.final), card]
+  }
+  expect(await rows([80, null])).toEqual([[], [0]])
+  expect(await rows([80, 0])).toEqual([[0], [1]])
+  expect(await rows([80, 'one'])).toEqual([[null], [1]])
+  expect(await rows([80, 0, null])).toEqual([[0], [1]])
+  expect(await rows([0, null])).toEqual([[null], [1]])
 })
 
 test('unknown profile id is 404', async () => {

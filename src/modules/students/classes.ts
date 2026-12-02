@@ -7,7 +7,7 @@ import { recordAudit } from '../audit/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
-import { COMPONENTS, finalScoreOf, score } from '../offerings/nilai-math.ts'
+import { COMPONENTS, finalScoreOf, noNilaiOf, score } from '../offerings/nilai-math.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -99,13 +99,14 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
 /**
  * The entry `profileId` or an earlier one of its chain passed the course before the term: its latest counted final in a
  * started term ranked before `termId` is above 0. Buat kelas kuliah and a kelas join leave such a course out; a retake is
- * a hand add (owner ruling R6, 2026-12-02). Same-term rows are the seat rule's (earlierEntries).
+ * a hand add (owner ruling R6, 2026-12-02). A row with no nilai at all is no attempt (latestCourseNilai). Same-term rows
+ * are the seat rule's (earlierEntries).
  */
 export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`coalesce((select ${finalScoreOf('pe', 'po')} > 0
   from ${enrollments} pe join ${classOfferings} po on po.id = pe.offering_id join ${terms} pt on pt.id = po.term_id
   where (pe.student_profile_id = ${profileId} or pe.student_profile_id in ${earlierEntries(profileId)}) and po.course_id = ${courseId}
   and (pe.left_reason is null or pe.left_reason = 'status') and (pt.started_at is not null or pt.is_active or pt.closed_at is not null)
-  and pt.academic_year * 2 + (pt.kind = 'genap')::int < (select ct.academic_year * 2 + (ct.kind = 'genap')::int from ${terms} ct where ct.id = ${termId})
+  and not ${noNilaiOf('pe')} and pt.academic_year * 2 + (pt.kind = 'genap')::int < (select ct.academic_year * 2 + (ct.kind = 'genap')::int from ${terms} ct where ct.id = ${termId})
   order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), false)`
 
 /**
