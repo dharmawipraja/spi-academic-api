@@ -324,6 +324,11 @@ export type SlotInput = z.infer<typeof SlotInput>
 
 // A class's week: within the campus day, and no two rows of one class at overlapping times on the same day. Clashes with
 // other classes only warn (the owner, 2026-11-20), so they are the web's to show.
+// A row as the editor last saw it (`before` on PUT .../slots): checked only against the class's rows, so not against
+// today's rules, which an older row may not meet; the room's name the views carry is ignored
+export const SlotKey = z.object({ day: z.number().int(), startsAt: z.string().max(8), endsAt: z.string().max(8), roomId: z.string().max(64).nullable() }).openapi('SlotKey')
+export type SlotKey = z.infer<typeof SlotKey>
+
 export const ClassWeek = z.array(SlotInput).max(14)
   .refine((rows) => rows.every((r) => r.startsAt >= '06:00' && r.endsAt <= '22:00'), { message: 'Jadwal harus di antara jam 06.00 dan 22.00' })
   // Pairwise, so only on a list within the cap (zod runs refinements even after .max fails)
@@ -591,7 +596,16 @@ export async function offeringMeetings(id: string, viewer: SessionUser): Promise
   return listMeetings(db, id)
 }
 
-export async function setLecturers(id: string, userIds: string[], actor: Actor): Promise<ClassOffering> {
+// The list a jadwal or dosen editor started from (`expected`) no longer matches the class's: someone saved in between
+const staleClass = (what: 'Jadwal' | 'Dosen', expected: string[] | undefined, current: string[]) => {
+  const sorted = (l: string[]) => [...l].sort().join('\n')
+  if (expected && (expected.length !== current.length || sorted(expected) !== sorted(current))) {
+    throw new AppError(409, 'STALE_CLASS', `${what} kelas kuliah ini baru diubah orang lain. Muat ulang.`)
+  }
+}
+
+// `expected`: the dosen the editor started from; left out, the save replaces whatever is there
+export async function setLecturers(id: string, userIds: string[], actor: Actor, expected?: string[]): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
@@ -599,8 +613,9 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor):
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
     if (locked.cancelledAt) throw cancelled()
-    await assertActiveLecturers(tx, userIds)
     const before = await tx.select({ userId: offeringLecturers.userId }).from(offeringLecturers).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(offeringLecturers.userId))
+    staleClass('Dosen', expected, before.map((b) => b.userId))
+    await assertActiveLecturers(tx, userIds)
     await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))
     if (userIds.length) await tx.insert(offeringLecturers).values(userIds.map((userId) => ({ offeringId: id, userId })))
     await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_changed', entityType: 'class_offering', entityId: id, before: { userIds: before.map((b) => b.userId) }, after: { userIds: [...userIds].sort() }, ip: actor.ip }, tx)
@@ -676,7 +691,8 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
   })
 }
 
-export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Promise<ClassOffering> {
+// `expected`: the rows the editor started from; left out, the save replaces whatever is there
+export async function setSlots(id: string, slots: SlotInput[], actor: Actor, expected?: SlotKey[]): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
@@ -685,6 +701,8 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor): Pr
     await assertTermOpen(tx, locked.termId)
     if (locked.cancelledAt) throw cancelled()
     const before = (await loadOffering(tx, id))!.slots
+    const key = (r: SlotKey) => `${r.day} ${r.startsAt} ${r.endsAt} ${r.roomId ?? ''}`
+    staleClass('Jadwal', expected?.map(key), before.map(key))
     // Each room's name is copied next to its id; a room deleted meanwhile is refused (the share lock keeps the rest)
     const ids = [...new Set(slots.map((s) => s.roomId).filter((r): r is string => !!r))]
     const found = ids.length ? await tx.select({ id: rooms.id, name: rooms.name, isActive: rooms.isActive }).from(rooms).where(inArray(rooms.id, ids)).for('share') : []

@@ -6,7 +6,7 @@ import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
   ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, FillLecturersResult, GenerateClassesResult, LecturerOption,
-  RestoredOffering, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots, OFFERING_SORTS,
+  RestoredOffering, SlotKey, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots, OFFERING_SORTS,
 } from './service.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
@@ -24,7 +24,7 @@ const common = { tags: ['class-offerings'], security, middleware: allow('staf_ak
 const READERS = allow('staf_akademik', 'pimpinan')
 const READERS_AND_DOSEN = allow('staf_akademik', 'dosen', 'pimpinan')
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
-const closedOrCancelled = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)') }
+const staleOrClosed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), atau jadwal/dosennya baru diubah orang lain sejak daftar `before` dimuat (STALE_CLASS)') }
 
 const planRoute = createRoute({
   ...common,
@@ -95,11 +95,13 @@ const lecturersRoute = createRoute({
     body: {
       content: json(z.object({
         userIds: z.array(z.uuid()).max(10).refine((l) => new Set(l).size === l.length, 'Dosen tidak boleh diulang'),
+        // The dosen the editor started from; when the class's differ (in any order), 409 STALE_CLASS. Left out: no check.
+        before: z.array(z.string().max(64)).max(50).optional(),
       })),
       required: true,
     },
   },
-  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...closedOrCancelled, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Dosen pengampu diganti' }, 400: errors('Ada dosen pengampu yang bukan dosen aktif (NOT_A_LECTURER)'), ...authErrors, ...staleOrClosed, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const fillLecturersRoute = createRoute({
@@ -114,8 +116,9 @@ const slotsRoute = createRoute({
   ...common,
   method: 'put',
   path: '/{id}/slots',
-  request: { params: IdParam, body: { content: json(z.object({ slots: ClassWeek })), required: true } },
-  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closedOrCancelled, 400: errors('Ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan belum dipakai jadwal ini (ROOM_INACTIVE)'), 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  // before: the rows the editor started from; when the class's differ (in any order), 409 STALE_CLASS. Left out: no check.
+  request: { params: IdParam, body: { content: json(z.object({ slots: ClassWeek, before: z.array(SlotKey).max(50).optional() })), required: true } },
+  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...staleOrClosed, 400: errors('Ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan belum dipakai jadwal ini (ROOM_INACTIVE)'), 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const meetingsRoute = createRoute({
@@ -272,9 +275,9 @@ export const offeringRoutes = createRouter()
     return xlsxResponse(c, file, filename) as never
   })
   .openapi(getRoute, async (c) => c.json(await getOffering(c.req.valid('param').id, c.get('user')), 200))
-  .openapi(lecturersRoute, async (c) => c.json(await setLecturers(c.req.valid('param').id, c.req.valid('json').userIds, actorOf(c)), 200))
+  .openapi(lecturersRoute, async (c) => c.json(await setLecturers(c.req.valid('param').id, c.req.valid('json').userIds, actorOf(c), c.req.valid('json').before), 200))
   .openapi(fillLecturersRoute, async (c) => c.json(await fillLecturers(c.req.valid('json').termId, actorOf(c)), 200))
-  .openapi(slotsRoute, async (c) => c.json(await setSlots(c.req.valid('param').id, c.req.valid('json').slots, actorOf(c)), 200))
+  .openapi(slotsRoute, async (c) => c.json(await setSlots(c.req.valid('param').id, c.req.valid('json').slots, actorOf(c), c.req.valid('json').before), 200))
   .openapi(enrollRoute, async (c) => c.json(await enrollStudent(c.req.valid('param').id, c.req.valid('json').studentProfileId, actorOf(c)), 201))
   .openapi(unenrollRoute, async (c) => {
     const { id, enrollmentId } = c.req.valid('param')

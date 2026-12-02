@@ -399,3 +399,31 @@ test('a cancelled class\'s dosen and jadwal can\'t be changed until it is restor
   expect([await code(lecturers), await code(slots)]).toEqual([[409, 'CLASS_CANCELLED'], [409, 'CLASS_CANCELLED']])
   expect(await db.select().from(offeringLecturers)).toEqual([])
 })
+
+test('a jadwal or dosen save started from a list someone else changed since is refused (STALE_CLASS); order doesn\'t matter, and no before skips the check', async () => {
+  const { cookie, gen, kelas } = await setup()
+  await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
+  expect((await gen()).status).toBe(200)
+  const [o] = await db.select().from(classOfferings)
+  const put = (what: 'slots' | 'lecturers', json: object) => call(app, 'PUT', `/api/class-offerings/${o.id}/${what}`, { cookie, json })
+  const senin = { day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }
+  const rabu = { day: 3, startsAt: '08:00', endsAt: '10:00', roomId: null }
+  const selasa = { day: 2, startsAt: '08:00', endsAt: '10:00', roomId: null }
+  // A starts from the empty jadwal and saves two rows; B, also started from empty, is refused
+  expect((await put('slots', { slots: [senin, rabu], before: [] })).status).toBe(200)
+  const stale = await put('slots', { slots: [selasa], before: [] })
+  expect([stale.status, (await stale.json()).error]).toEqual([409, { code: 'STALE_CLASS', message: 'Jadwal kelas kuliah ini baru diubah orang lain. Muat ulang.' }])
+  const shown = (await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()).slots
+  expect(shown.map((s: { day: number }) => s.day)).toEqual([1, 3])
+  // The rows as the page shows them (with the room's name), in another order, are the current list
+  expect((await put('slots', { slots: [selasa], before: [...shown].reverse() })).status).toBe(200)
+  expect((await put('slots', { slots: [senin] })).status).toBe(200)
+
+  const [a, b] = [await makeDosen({ name: 'Bu Sari' }), await makeDosen({ name: 'Pak Made' })]
+  expect((await put('lecturers', { userIds: [a.id, b.id], before: [] })).status).toBe(200)
+  const staleDosen = await put('lecturers', { userIds: [a.id], before: [] })
+  expect([staleDosen.status, (await staleDosen.json()).error]).toEqual([409, { code: 'STALE_CLASS', message: 'Dosen kelas kuliah ini baru diubah orang lain. Muat ulang.' }])
+  expect((await put('lecturers', { userIds: [a.id], before: [b.id, a.id] })).status).toBe(200)
+  expect((await put('lecturers', { userIds: [b.id] })).status).toBe(200)
+  expect((await db.select().from(offeringLecturers)).map((l) => l.userId)).toEqual([b.id])
+})
