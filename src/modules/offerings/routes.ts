@@ -115,7 +115,7 @@ const slotsRoute = createRoute({
   method: 'put',
   path: '/{id}/slots',
   request: { params: IdParam, body: { content: json(z.object({ slots: ClassWeek })), required: true } },
-  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closedOrCancelled, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Jadwal diganti' }, ...authErrors, ...closedOrCancelled, 400: errors('Ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan belum dipakai jadwal ini (ROOM_INACTIVE)'), 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 const meetingsRoute = createRoute({
@@ -343,7 +343,7 @@ const changeMeetingRoute = createRoute({
   method: 'patch',
   path: '/{id}',
   request: { params: IdParam, body: { content: json(MeetingInput), required: true } },
-  responses: { ...done('Pertemuan diubah'), ...meetingErrors, 400: errors('Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau dosen tidak aktif (NOT_A_LECTURER)') },
+  responses: { ...done('Pertemuan diubah'), ...meetingErrors, 400: errors('Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan bukan ruang pertemuan ini (ROOM_INACTIVE), atau dosen tidak aktif (NOT_A_LECTURER)') },
 })
 const cancelMeetingRoute = createRoute({
   ...meeting,

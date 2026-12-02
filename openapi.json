@@ -8279,7 +8279,7 @@
             }
           },
           "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "description": "Ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan belum dipakai jadwal ini (ROOM_INACTIVE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13747,7 +13747,7 @@
             }
           },
           "400": {
-            "description": "Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau dosen tidak aktif (NOT_A_LECTURER)",
+            "description": "Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan bukan ruang pertemuan ini (ROOM_INACTIVE), atau dosen tidak aktif (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {

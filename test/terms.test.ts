@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { eq, sql } from 'drizzle-orm'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
@@ -103,6 +103,9 @@ test('Ubah tanggal is refused on a closed term and for dates in the wrong order'
 })
 
 test('a running semester\'s start can\'t move past today: its meetings so far would lose their students', async () => {
+  // Mid-year, so dates either side of today stay in the term's start year (TERM_DATES) whenever this runs
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00+08:00') })
+  onTestFinished(() => { vi.useRealTimers() })
   const cookie = await cookieFor(app)
   const today = witaDate(new Date())
   const t = await makeTerm({ academicYear: Number(today.slice(0, 4)) - 1, kind: 'genap', isActive: true })
@@ -237,6 +240,9 @@ test('a semester ranked before one already started can\'t be created', async () 
 })
 
 test('a running semester\'s start can\'t move earlier than today: those days would get meetings that never happened', async () => {
+  // Mid-year, so dates either side of today stay in the term's start year (TERM_DATES) whenever this runs
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00+08:00') })
+  onTestFinished(() => { vi.useRealTimers() })
   const cookie = await cookieFor(app)
   const today = witaDate(new Date())
   const [y, m, d] = today.split('-').map(Number)
