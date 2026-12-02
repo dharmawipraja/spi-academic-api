@@ -422,7 +422,12 @@ test('Urungkan lanjut program is refused once the new program has a nilai or abs
   // MK201 is D2's alone, made by a run now D2 is in the kelas
   await gen(cookie, term.id, kelas.id, 1)
   expect(await codesOf(d2.id)).toEqual(['MK201'])
+  // The student page says ahead whether Urungkan lanjut program would be refused, by the same check
+  const blocked = async () => (await (await call(app, 'GET', `/api/students/${d2.id}`, { cookie })).json()).cancelContinueBlocked
+  expect(await blocked()).toBe(false)
   await db.update(enrollments).set({ scoreTugas: '80' }).where(eq(enrollments.studentProfileId, d2.id))
+  expect(await blocked()).toBe(true)
+  expect((await (await call(app, 'GET', `/api/students/${d1.profileId}`, { cookie })).json()).cancelContinueBlocked).toBe(false)
   const undo = await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })
   expect([undo.status, (await undo.json()).error]).toEqual([409, { code: 'CONTINUE_IN_USE', message: 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.' }])
   expect(await codesOf(d2.id)).toEqual(['MK201'])

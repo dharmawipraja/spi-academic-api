@@ -105,6 +105,9 @@ export const StudentSummary = z.object({
   leftCohort: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   // On one student's own answers: the tugas akhir, null for a program without one (PROGRAM_STRUCTURE, src/types.ts)
   tugasAkhir: z.union([TugasAkhir, z.null()]).optional(),
+  // On one student's own answers: this continued entry is already in use, so Urungkan lanjut program would refuse it with
+  // CONTINUE_IN_USE (the same check). False for an entry not made by Lanjut program. TUGAS_AKHIR_ADA is a separate refusal.
+  cancelContinueBlocked: z.boolean().optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
   kasirSyncedAt: z.string().nullable(),
   email: z.string().nullable(),
@@ -379,7 +382,8 @@ async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undef
     : []
   return { ...view(row), version: String(newest ?? 0), missingClasses: await missingOwnClasses(tx, id), courseGaps: await courseGaps(tx, id),
     kurikulumGaps: await missingKurikulumSemesters(tx, id),
-    tugasAkhir: hasTugasAkhir(row.level) ? await tugasAkhirOf(tx, id) : null, ...(row.status === 'lulus' && { leftCohort: left ?? null }) }
+    tugasAkhir: hasTugasAkhir(row.level) ? await tugasAkhirOf(tx, id) : null, ...(row.status === 'lulus' && { leftCohort: left ?? null }),
+    cancelContinueBlocked: row.previous?.id ? await continueUsed(tx, id) : false }
 }
 
 // Audit rows about any program entry of the student that `profileId` belongs to
@@ -604,6 +608,21 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
 const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada lanjut program yang bisa diurungkan.')
 const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
 
+/** The continued entry `id` is in use, so Urungkan lanjut program refuses it (CONTINUE_IN_USE); the student page reads it too */
+async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
+  const newerPeriods = await periodsOf(tx, id)
+  return newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
+    // The classes it joined by itself (its kelas's, or Buat kelas kuliah's) go with it; a nilai, an absensi or a class
+    // added by hand is someone's work, so it stays and the undo waits (owner, 2026-12-01)
+    || !!(await tx.select({ id: enrollments.id }).from(enrollments).where(and(eq(enrollments.studentProfileId, id), or(
+      eq(enrollments.source, 'manual'), isNotNull(enrollments.scoreKehadiran), isNotNull(enrollments.scoreTugas), isNotNull(enrollments.scoreSikap),
+      isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
+    || !!(await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
+    || !!(await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
+    // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
+    || !!(await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
+}
+
 /**
  * Urungkan lanjut program: undoes Lanjut program while the new entry (`id`) is still untouched. The new entry goes, and
  * the earlier one comes back as it was: an In house or Cuti entry loses its Naik program period and gets its kelas (while the
@@ -632,18 +651,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       // delete (else the delete fails on the enrollments FK).
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const locked = await lockKelas(tx, [open?.cohortId, left?.cohortId])
-      const newerPeriods = await periodsOf(tx, id)
-      const used = newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
-        // The classes it joined by itself (its kelas's, or Buat kelas kuliah's) go with it; a nilai, an absensi or a class
-        // added by hand is someone's work, so it stays and the undo waits (owner, 2026-12-01)
-        || (await tx.select({ id: enrollments.id }).from(enrollments).where(and(eq(enrollments.studentProfileId, id), or(
-          eq(enrollments.source, 'manual'), isNotNull(enrollments.scoreKehadiran), isNotNull(enrollments.scoreTugas), isNotNull(enrollments.scoreSikap),
-          isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
-        || (await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
-        || (await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
-        // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
-        || (await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
-      if (used) throw continueInUse()
+      if (await continueUsed(tx, id)) throw continueInUse()
       // A tugas akhir (on a magang carried from the earlier entry) is a step staff undo by hand; a penguji alone goes with the entry
       const [ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id))
       if (ta?.driveId) throw new AppError(409, 'TUGAS_AKHIR_ADA', 'Program baru ini sudah punya tugas akhir. Urungkan unggah tugas akhir dulu, lalu urungkan lanjut program.')
