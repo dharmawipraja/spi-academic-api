@@ -303,7 +303,8 @@ test('with no active semester, a student who holds classes keeps their kelas unt
 // R6 (2026-12-02): a course the student's programs passed in an earlier semester isn't joined again; a retake is a hand add
 test('Buat kelas kuliah and a kelas join skip a course the student\'s programs passed in an earlier semester; a failed one is taken again', async () => {
   const { term, a, b, cookie, m1, m2 } = await setup()
-  const [k1, k2] = (await db.select({ courseId: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, [m1, m2]))).map((r) => r.courseId)
+  const [k1, k2] = (await db.select({ courseId: classOfferings.courseId }).from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId))
+    .where(inArray(classOfferings.id, [m1, m2])).orderBy(courses.code)).map((r) => r.courseId)
   const past = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const passed = await makeStudent({ cohortId: b.id, nim: '25FBS2010' })
   const failed = await makeStudent({ cohortId: b.id, nim: '25FBS2011' })
