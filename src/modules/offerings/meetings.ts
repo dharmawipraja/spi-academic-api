@@ -331,6 +331,11 @@ export type MeetingInput = { date: string; startsAt: string; endsAt: string; roo
 export async function changeMeeting(id: string, input: MeetingInput, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
     const { m, termId, before } = await lockMeeting(tx, id)
+    // A save that changes nothing doesn't make it edited, which would keep it from later dosen and jadwal changes. A
+    // flagged one is the exception: saving it as it is keeps it as an extra (keptExtra)
+    const sameAsBefore = before.date === input.date && before.startsAt === input.startsAt && before.endsAt === input.endsAt && before.roomId === input.roomId
+      && sameSet(before.lecturerIds, [...new Set(input.lecturerIds)])
+    if (sameAsBefore && !m.needsCheck) return viewOf(tx, m)
     const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
     if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
     if (input.roomId && !(await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')).length) {

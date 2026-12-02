@@ -263,6 +263,16 @@ test('Ubah pertemuan changes date, time, room and dosen of one meeting only, and
   expect([log.before.date, log.after.date]).toEqual(['2027-08-09', '2027-08-12'])
 })
 
+test('Simpan on a meeting with nothing changed leaves it unedited, so a later dosen or jadwal change still reaches it', async () => {
+  const { id, m, patch, cookie } = await firstMeeting()
+  const res = await patch({})
+  expect([res.status, (await res.json()).edited]).toEqual([200, false])
+  expect(await ownerDb.execute(sql`select 1 from audit_logs where action = 'class_meeting.changed'`)).toHaveLength(0)
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/lecturers`, { cookie, json: { userIds: [andi.id] } })).status).toBe(200)
+  expect(await lecturersOf(m.id)).toEqual([andi.id])
+})
+
 test('Ubah pertemuan refuses a date outside the semester, bad times, an overlap, an unknown room or an inactive dosen', async () => {
   const { id, m, patch, cookie } = await firstMeeting()
   expect(await code(await patch({ date: '2028-02-07' }))).toEqual([400, 'MEETING_DATE'])
