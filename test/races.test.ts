@@ -681,3 +681,35 @@ test(`Hapus semester of a never-started semester and Pulihkan of its one cancell
     else expect([deleted.status, restored.status, still], answers).toEqual([204, 404, undefined])
   }
 }, TIMEOUT)
+
+// Isi dosen otomatis locks the semester's classes in id order; Buat kelas kuliah locks each kelas's classes to check them.
+// The class of the kelas asked for first, with the higher id, is held here until both requests wait on it
+test(`Buat kelas kuliah for two kelas and Isi dosen otomatis on the same semester never deadlock (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('DL101')).id] })
+  await makePackage({ semester: 2, courseIds: [(await makeCourse('DL201')).id] })
+  for (let i = 0; i < N; i++) {
+    const pair: { kelas: string; classId: string }[] = []
+    for (const k of [0, 1]) {
+      const kelas = await makeCohort({ intakeYear: 2026, code: kelasCode(`D${k}`, i) })
+      await makeStudent({ cohortId: kelas.id, nim: `26FBS6${k}${String(i).padStart(3, '0')}` })
+      await call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+      pair.push({ kelas: kelas.id, classId: (await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelas.id)))[0].id })
+    }
+    pair.sort((a, b) => b.classId.localeCompare(a.classId))
+    let made: Promise<Response> | undefined
+    let filled: Promise<Response> | undefined
+    await ownerDb.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from class_offerings where id = ${pair[0].classId} for update`)
+      // Another semester number while the classes are live: each kelas is skipped once its classes are locked and read
+      made = call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: pair.map((p) => ({ cohortId: p.kelas, semester: 2 })) } })
+      await new Promise((done) => setTimeout(done, 150))
+      filled = call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie: two, json: { termId: term.id } })
+      await new Promise((done) => setTimeout(done, 150))
+    })
+    const [a, b] = await Promise.all([made!, filled!])
+    expect([a.status, b.status], `${await a.clone().text()} ${await b.clone().text()}`).toEqual([200, 200])
+  }
+}, TIMEOUT + N * 400)

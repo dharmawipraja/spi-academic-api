@@ -183,6 +183,9 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     const byId = new Map(locked.map((c) => [c.id, c]))
     if (byId.size !== new Set(ids).size) throw cohortNotFound()
     const programsOf = await kelasPrograms(tx, ids)
+    // Every class of these kelas this term, in one statement and id order, as Isi dosen otomatis locks the term's: locked kelas
+    // by kelas in request order, the two could deadlock
+    await tx.select({ id: classOfferings.id }).from(classOfferings).where(and(inArray(classOfferings.cohortId, ids), eq(classOfferings.termId, input.termId))).orderBy(asc(classOfferings.id)).for('update')
 
     const items: GenerateClassesResult['items'] = []
     for (const { cohortId, semester } of input.cohorts) {
@@ -214,9 +217,9 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const storedHere = history.find((h) => h.termId === input.termId)?.semester
       if (storedHere !== undefined && semester !== storedHere) {
         // Another semester number only once every class of that run is cancelled: those go, with the rows they had. Locked
-        // before the check, so a Pulihkan of one either lands first and is seen live here, or waits and finds it gone.
+        // above, before the check, so a Pulihkan of one either lands first and is seen live here, or waits and finds it gone.
         const made = await tx.select({ cancelledAt: classOfferings.cancelledAt }).from(classOfferings)
-          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId))).orderBy(asc(classOfferings.id)).for('update')
+          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))
         if (made.some((o) => !o.cancelledAt)) {
           skip(`Kelas kuliah di kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
           continue
