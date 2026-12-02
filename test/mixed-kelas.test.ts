@@ -354,6 +354,25 @@ test('a D1 row continued by a D2 entry that later went on Cuti stays on the abse
   expect(await listed()).toEqual([true, true, false])
 })
 
+test('Keluarkan of a continued seat, then Tambah mahasiswa of the later program, brings the same row back with its nilai and absensi days; a re-run leaves it out meanwhile', async () => {
+  const { kelas, d1, cookie, row, listed } = await seatMeetings()
+  await setStatus(d1.profileId, 'cuti')
+  await db.update(enrollments).set({ leftAt: nineOn(-15), ...scored }).where(eq(enrollments.id, row.id))
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect((await call(app, 'DELETE', `/api/class-offerings/${row.offeringId}/enrollments/${row.id}`, { cookie })).status).toBe(204)
+  // Taken out by hand: a re-run of Buat kelas kuliah doesn't put the D2 entry in with a row of its own
+  const term = (await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0].termId
+  await gen(cookie, term, kelas.id, 1)
+  expect(await rowsOf(d2.id)).toEqual([])
+  expect(await broken()).toEqual([])
+  expect((await call(app, 'POST', `/api/class-offerings/${row.offeringId}/enrollments`, { cookie, json: { studentProfileId: d2.id } })).status).toBe(201)
+  expect(await rowsOf(d2.id)).toEqual([])
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: '80.00' }])
+  expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, 'd2']])
+  expect(await listed()).toEqual([true, false, true])
+  expect(await broken()).toEqual([])
+})
+
 test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
   const { kelas, term, d1, cookie } = await mixed()
   const mk = await makeCourse('MK101')

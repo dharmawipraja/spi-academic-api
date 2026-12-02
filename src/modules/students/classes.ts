@@ -27,6 +27,9 @@ export const deletable = and(
 /** A row the student still counts in: in the class, or left In house mid-term and kept on its list, marked */
 export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
 
+/** An earlier program's row that keeps the later program out of its class: held (the seat), or taken out by hand, which Tambah mahasiswa brings back (enrollStudent) */
+export const seatRow = or(heldRow, eq(enrollments.leftReason, 'removed'))
+
 /**
  * The entries `profileId` continued from (previous_profile_id, followed back), not itself, as a subquery. Their rows held
  * this term (marked `status` by Naik program) stay on their sheets and count for the later entry (latestCourseNilai), so a
@@ -158,7 +161,7 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string, 
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
   const seats = new Set((await tx.select({ offeringId: enrollments.offeringId }).from(enrollments)
-    .where(and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), inArray(enrollments.termId, termIds), heldRow))).map((r) => r.offeringId))
+    .where(and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), inArray(enrollments.termId, termIds), seatRow))).map((r) => r.offeringId))
   const held = new Set(rows.filter((r) => r.leftReason === null || r.leftReason === 'status').map((r) => `${r.termId}:${r.courseId}`))
   const revive: string[] = []
   const reviveClasses: string[] = []

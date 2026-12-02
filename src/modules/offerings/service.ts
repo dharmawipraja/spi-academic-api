@@ -25,7 +25,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
-import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, joinClasses, passedBefore } from '../students/classes.ts'
+import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, joinClasses, passedBefore, seatRow } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -304,7 +304,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
-                  .where(and(or(eq(enrollments.studentProfileId, studentProfiles.id), and(inArray(enrollments.studentProfileId, earlierEntries(studentProfiles.id)), eq(held.id, classOfferings.id))), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId), heldRow)),
+                  .where(and(or(and(eq(enrollments.studentProfileId, studentProfiles.id), heldRow), and(inArray(enrollments.studentProfileId, earlierEntries(studentProfiles.id)), eq(held.id, classOfferings.id), seatRow)), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
               ),
               or(
                 madeNow,
@@ -550,6 +550,15 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       // their own kelas's class is a kelas row and leaves with a later kelas move. Read under the student lock a kelas move takes.
       const [member] = await tx.select({ id: cohortMemberships.id }).from(cohortMemberships)
         .where(and(eq(cohortMemberships.studentProfileId, studentProfileId), eq(cohortMemberships.cohortId, offering.cohortId), isNull(cohortMemberships.endedAt)))
+      // The earlier program's row taken out by hand from a class of the student's kelas was their seat: it comes back as
+      // the seat (marked status, as Naik program left it), with its nilai, rather than a new empty row (removeEnrollment
+      // kept its left_at, so its absensi days are as before)
+      const [seat] = member && !own ? await tx.update(enrollments).set({ leftReason: 'status' }).where(and(inArray(enrollments.studentProfileId, earlierEntries(studentProfileId)),
+        eq(enrollments.offeringId, offeringId), eq(enrollments.leftReason, 'removed'))).returning({ id: enrollments.id }) : []
+      if (seat) {
+        await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: seat.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
+        return (await loadDetail(tx, offeringId))!
+      }
       const source = member && own?.source !== 'manual' ? 'kelas' : 'manual'
       // Taken out earlier (by hand, a kelas move or a cancel): the same row comes back, so its history stays in one place
       const [created] = own
@@ -575,7 +584,8 @@ export async function removeEnrollment(offeringId: string, enrollmentId: string,
     await assertTermOpen(tx, offering.termId)
     // The row stays, marked: a re-run of Buat kelas kuliah and a kelas rejoin then know staff took the student out
     const [row] = await tx
-      .update(enrollments).set({ leftAt: sql`now()`, leftReason: 'removed' })
+      // A row already marked keeps the day it left (a continued seat's absensi days come back with it, enrollStudent)
+      .update(enrollments).set({ leftAt: sql`coalesce(${enrollments.leftAt}, now())`, leftReason: 'removed' })
       .where(and(eq(enrollments.id, enrollmentId), eq(enrollments.offeringId, offeringId), heldRow))
       .returning({ studentProfileId: enrollments.studentProfileId })
     if (!row) throw new AppError(404, 'ENROLLMENT_NOT_FOUND', 'Data KRS tidak ditemukan')

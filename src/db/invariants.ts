@@ -202,10 +202,11 @@ export const RULES: Rule[] = [
       and not ${passedBefore(sql`m.student_profile_id`, sql`o.course_id`, sql`o.term_id`)})
     and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
       where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)
-    -- A class of the kelas an earlier program holds is the member's seat there, so they take no row of their own (joinClasses)
+    -- A class of the kelas an earlier program holds is the member's seat there, so they take no row of their own (joinClasses);
+    -- that row taken out by hand keeps them out too (seatRow)
     and not exists (select 1 from enrollments e join class_offerings k on k.id = e.offering_id and k.cohort_id = m.cohort_id
       join terms t on t.id = e.term_id
-      where e.student_profile_id in ${earlierEntries(sql`m.student_profile_id`)} and (e.left_reason is null or e.left_reason = 'status') and t.is_active)` },
+      where e.student_profile_id in ${earlierEntries(sql`m.student_profile_id`)} and (e.left_reason is null or e.left_reason in ('status', 'removed')) and t.is_active)` },
   // A dosen is replaced on their classes before being switched off or losing the role (users/service.ts assertNotTeaching)
   { name: 'a class of a term that is not over taught by someone who is not an active dosen', broken: sql`
     select o.id from offering_lecturers l join class_offerings o on o.id = l.offering_id join terms t on t.id = o.term_id
