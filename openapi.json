@@ -756,6 +756,21 @@
                         "d3",
                         null
                       ]
+                    },
+                    "laterStatus": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "in_house",
+                        "training",
+                        "cuti",
+                        "keluar",
+                        "lulus",
+                        "naik_program",
+                        null
+                      ]
                     }
                   },
                   "required": [
@@ -766,7 +781,8 @@
                     "cohortName",
                     "status",
                     "left",
-                    "continuedAs"
+                    "continuedAs",
+                    "laterStatus"
                   ]
                 }
               }
@@ -818,6 +834,35 @@
               "null"
             ],
             "format": "uuid"
+          }
+        },
+        "required": [
+          "day",
+          "startsAt",
+          "endsAt",
+          "roomId"
+        ]
+      },
+      "SlotKey": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "integer"
+          },
+          "startsAt": {
+            "type": "string",
+            "maxLength": 8
+          },
+          "endsAt": {
+            "type": "string",
+            "maxLength": 8
+          },
+          "roomId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
           }
         },
         "required": [
@@ -3213,6 +3258,10 @@
           },
           "lama6": {
             "type": "boolean"
+          },
+          "notInOffering": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -4896,6 +4945,9 @@
               }
             ]
           },
+          "cancelContinueBlocked": {
+            "type": "boolean"
+          },
           "kasirSyncedAt": {
             "type": [
               "string",
@@ -5584,6 +5636,14 @@
                       "sks": {
                         "type": "integer"
                       },
+                      "level": {
+                        "type": "string",
+                        "enum": [
+                          "d1",
+                          "d2",
+                          "d3"
+                        ]
+                      },
                       "final": {
                         "type": [
                           "number",
@@ -5599,6 +5659,7 @@
                       "code",
                       "name",
                       "sks",
+                      "level",
                       "final",
                       "counts"
                     ]
@@ -5827,6 +5888,9 @@
                     "name"
                   ]
                 },
+                "left": {
+                  "type": "boolean"
+                },
                 "lecturers": {
                   "type": "array",
                   "items": {
@@ -5858,6 +5922,7 @@
                 "level",
                 "term",
                 "course",
+                "left",
                 "lecturers",
                 "slots"
               ]
@@ -8038,6 +8103,14 @@
                       "format": "uuid"
                     },
                     "maxItems": 10
+                  },
+                  "before": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "maxItems": 50
                   }
                 },
                 "required": [
@@ -8099,7 +8172,7 @@
             }
           },
           "409": {
-            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), atau jadwal/dosennya baru diubah orang lain sejak daftar `before` dimuat (STALE_CLASS)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8258,6 +8331,13 @@
                       "$ref": "#/components/schemas/SlotInput"
                     },
                     "maxItems": 14
+                  },
+                  "before": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SlotKey"
+                    },
+                    "maxItems": 50
                   }
                 },
                 "required": [
@@ -8319,7 +8399,7 @@
             }
           },
           "409": {
-            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), atau jadwal/dosennya baru diubah orang lain sejak daftar `before` dimuat (STALE_CLASS)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17238,6 +17318,15 @@
           {
             "schema": {
               "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "notInOffering",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "nim",
                 "name",
@@ -17819,6 +17908,15 @@
             },
             "required": false,
             "name": "lama6",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "notInOffering",
             "in": "query"
           },
           {
