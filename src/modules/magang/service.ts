@@ -14,6 +14,7 @@ import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
 import type { BulkTarget } from '../students/bulk.ts'
 import { addStep, currentPeriod, moveMagangDay, periodOwner, removeLatestPeriod } from '../students/periods.ts'
+import { lockOpenKelas } from '../students/classes.ts'
 import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
@@ -160,6 +161,7 @@ export async function returnMagang(target: BulkTarget, input: { on?: string }, a
         else if (m.place.startedOn && on < m.place.startedOn) skipped.push(skipOf(r, 'TANGGAL_KEMBALI', `Mulai di ${m.place.name} ${day(m.place.startedOn)}. Pilih tanggal kembali pada atau setelahnya.`))
         else returning.push(r)
       }
+      await lockOpenKelas(tx, returning.map((r) => r.id))
       for (const r of returning) {
         // In house from that day ends the running magang as Kembali
         await addStep(tx, r.id, { status: 'in_house', startedOn: on, actor })
@@ -286,6 +288,8 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
       if (input.supervisorId) await assertLecturer(tx, input.supervisorId)
       // Locked before the step is read: an upload or another undo of the same student goes first or waits
       const rows = await targets({ ids: input.ids }, tx, true)
+      // Undoing Mulai magang brings a student back In house, which locks their kelas (students/classes.ts lockOpenKelas)
+      if (input.step === 'mulai') await lockOpenKelas(tx, rows.map((r) => r.id))
       const skipped: Skip[] = []
       const changed: typeof rows = []
       for (const r of rows) {

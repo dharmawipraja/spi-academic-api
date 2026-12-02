@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { SQLWrapper } from 'drizzle-orm'
 import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
@@ -174,9 +174,10 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string, 
   const t = await openTerms(tx)
   if (!t) return []
   const termIds = t.active ? [t.active, ...t.later] : t.later
+  // Share-locked: a Batalkan running now either lands first and leaves the class out, or waits for this join and marks its row
   const classes = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings)
     .where(and(eq(classOfferings.cohortId, kelas), only ? eq(classOfferings.id, only) : undefined, inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId),
-      sql`not ${passedBefore(profileId, classOfferings.courseId, classOfferings.termId)}`))
+      sql`not ${passedBefore(profileId, classOfferings.courseId, classOfferings.termId)}`)).orderBy(asc(classOfferings.id)).for('share')
   if (!classes.length) return []
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
@@ -272,6 +273,18 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
 }
 
 /**
+ * Share-locks the open kelas of these entries in id order, the order Buat kelas kuliah locks them in (for update), so a
+ * return to In house (followStatus) and a run for that kelas never cross: the join waits for the run's new classes, or the
+ * run sees the student In house. A step over many students takes them all first, so the lock each one's followStatus then
+ * takes is held already and never waits out of order.
+ */
+export async function lockOpenKelas(tx: DbOrTx, profileIds: string[]): Promise<void> {
+  if (!profileIds.length) return
+  await tx.select({ id: cohorts.id }).from(cohorts).where(inArray(cohorts.id, tx.select({ id: cohortMemberships.cohortId }).from(cohortMemberships)
+    .where(and(inArray(cohortMemberships.studentProfileId, profileIds), isNull(cohortMemberships.endedAt))))).orderBy(asc(cohorts.id)).for('share')
+}
+
+/**
  * Classes follow a status change (the owner, 2026-11-20): leaving In house keeps this term's classes on their lists, marked;
  * coming back In house, from Cuti, from the tempat magang or by an undo, brings them back and joins the kelas's classes.
  * Called by every status step and undo (addStep, removeLatestPeriod); what moved is audited as student.classes_followed,
@@ -298,6 +311,7 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
   let scoresMoved: ScoreMove[] = []
   if (from === 'in_house') left = await leaveClasses(tx, profileId, 'status')
   else if (to === 'in_house') {
+    await lockOpenKelas(tx, [profileId])
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
     const t = await openTerms(tx)
     // Back from Lulus or Naik program into no kelas (it no longer fits): its classes stay left, marked status and still

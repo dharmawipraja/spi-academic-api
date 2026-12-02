@@ -17,6 +17,7 @@ import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
 import { addStep, statusRefusal } from './periods.ts'
+import { lockOpenKelas } from './classes.ts'
 import type { StatusRefusal } from './periods.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -199,6 +200,7 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     // Every skip is decided before anything is written
     const { since, changing, skipped } = decide(rows, await studyingOf(tx, rows), body)
     // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the status day
+    if (body.status === 'in_house') await lockOpenKelas(tx, changing.map((r) => r.id))
     for (const r of changing) await addStep(tx, r.id, { status: body.status, startedOn: since, reason, actor })
     // A student who has left can't sign in, so the sessions they still hold end here
     if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)

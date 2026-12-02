@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
+import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
@@ -593,3 +594,72 @@ test('Urungkan kembali that lands during the upload: the laporan ends the reopen
   expect([...(await ownerDb.execute(sql`select ended_by_laporan from magang where student_profile_id = ${s.profileId}`))]).toEqual([{ ended_by_laporan: true }])
   expect(await broken()).toEqual([])
 })
+
+test(`Buat kelas kuliah with a new semester number and Pulihkan of one of the kelas's cancelled classes: never a restored class deleted (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('RS101')).id] })
+  await makePackage({ semester: 2, courseIds: [(await makeCourse('RS201')).id] })
+  for (let i = 0; i < N; i++) {
+    const kelas = await makeCohort({ intakeYear: 2026, code: kelasCode('RS', i) })
+    await makeStudent({ cohortId: kelas.id, nim: `26FBS5${String(i).padStart(4, '0')}` })
+    const generate = (semester: number) => call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester }] } })
+    await generate(1)
+    const [x] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelas.id))
+    await call(app, 'POST', `/api/class-offerings/${x.id}/cancel`, { cookie: one })
+    const restore = () => call(app, 'POST', `/api/class-offerings/${x.id}/restore`, { cookie: two })
+    const [made, restored] = await Promise.all(i % 2 ? [after(i, () => generate(2)), restore()] : [generate(2), after(i, restore)])
+    expect(made.status).toBe(200)
+    const [still] = await db.select().from(classOfferings).where(eq(classOfferings.id, x.id))
+    // Pulihkan landed first, and the run left the live class alone; or the run replaced it first, and Pulihkan found nothing
+    expect([restored.status, !!still && !still.cancelledAt], await restored.clone().text()).toEqual(restored.status === 200 ? [200, true] : [404, false])
+  }
+}, TIMEOUT)
+
+test(`a Cuti student back In house during Buat kelas kuliah of a new course for their kelas joins the new class (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const pkg = await makePackage({ semester: 1, courseIds: [(await makeCourse('RB101')).id] })
+  const added = (await makeCourse('RB102')).id
+  const kelasIds: string[] = []
+  const students: string[] = []
+  for (let i = 0; i < N; i++) {
+    const kelas = await makeCohort({ intakeYear: 2026, code: kelasCode('RB', i) })
+    // On magang: keeps the kelas's program in the run while the other is on Cuti (Cuti members don't, SPI 2026-11-27)
+    await setStatus((await makeStudent({ cohortId: kelas.id, nim: `26FBS6${String(i).padStart(4, '0')}` })).profileId, 'training')
+    const s = await makeStudent({ cohortId: kelas.id, nim: `26FBS4${String(i).padStart(4, '0')}` })
+    await call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+    await setStatus(s.profileId, 'cuti')
+    kelasIds.push(kelas.id)
+    students.push(s.profileId)
+  }
+  await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: added })
+  for (let i = 0; i < N; i++) {
+    const generate = () => call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: kelasIds[i], semester: 1 }] } })
+    const back = () => call(app, 'PATCH', `/api/students/${students[i]}`, { cookie: two, json: { status: 'in_house' } })
+    const [made, ret] = await Promise.all(i % 2 ? [after(i, generate), back()] : [generate(), after(i, back)])
+    expect([made.status, ret.status]).toEqual([200, 200])
+    expect(await count(sql`select 1 from enrollments where student_profile_id = ${students[i]} and course_id = ${added} and left_reason is null`)).toBe(1)
+  }
+}, TIMEOUT)
+
+test(`a kelas move into a kelas while one of its classes is cancelled never leaves a counted row in the cancelled class (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('RC101')).id, (await makeCourse('RC102')).id] })
+  for (let i = 0; i < N; i++) {
+    const b = await makeCohort({ intakeYear: 2026, code: kelasCode('RC', i) })
+    await makeStudent({ cohortId: b.id, nim: `26FBS3${String(i).padStart(4, '0')}` })
+    await call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: b.id, semester: 1 }] } })
+    const [x] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+    const s = await makeStudent({ jurusan: 'FBS', level: 'd2', nim: `26FBS2${String(i).padStart(4, '0')}`, statusSince: '2027-08-01' })
+    const move = () => call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: two, json: { cohortId: b.id } })
+    const cancel = () => call(app, 'POST', `/api/class-offerings/${x.id}/cancel`, { cookie: one })
+    const [moved, cancelled] = await Promise.all(i % 2 ? [after(i, move), cancel()] : [move(), after(i, cancel)])
+    expect([moved.status, cancelled.status]).toEqual([200, 200])
+    expect(await count(sql`select 1 from enrollments where offering_id = ${x.id} and left_reason is null`)).toBe(0)
+  }
+}, TIMEOUT)

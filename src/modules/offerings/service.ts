@@ -241,10 +241,11 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .where(eq(classOfferings.cohortId, cohortId))
       const storedHere = history.find((h) => h.termId === input.termId)?.semester
       if (storedHere !== undefined && semester !== storedHere) {
-        // Another semester number only once every class of that run is cancelled: those go, with the rows they had
-        const live = await tx.select({ id: classOfferings.id }).from(classOfferings)
-          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId), isNull(classOfferings.cancelledAt))).limit(1)
-        if (live.length) {
+        // Another semester number only once every class of that run is cancelled: those go, with the rows they had. Locked
+        // before the check, so a Pulihkan of one either lands first and is seen live here, or waits and finds it gone.
+        const made = await tx.select({ cancelledAt: classOfferings.cancelledAt }).from(classOfferings)
+          .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId))).orderBy(asc(classOfferings.id)).for('update')
+        if (made.some((o) => !o.cancelledAt)) {
           skip(`Kelas kuliah di kelas ini sudah dibuat untuk semester ke-${storedHere}. Batalkan semua kelas kuliahnya dulu untuk menggantinya ke semester ke-${semester}.`)
           continue
         }
