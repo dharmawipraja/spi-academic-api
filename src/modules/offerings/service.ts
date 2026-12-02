@@ -735,7 +735,8 @@ export async function cancelOffering(id: string, actor: Actor): Promise<ClassOff
     if (locked.cancelledAt) return (await loadOffering(tx, id))!
     const before = (await loadDetail(tx, id))!
     await tx.update(classOfferings).set({ cancelledAt: sql`now()`, updatedAt: new Date() }).where(eq(classOfferings.id, id))
-    await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'cancelled' }).where(and(eq(enrollments.offeringId, id), heldRow))
+    // A row already marked status keeps its day (F10), which Pulihkan puts back with it
+    await tx.update(enrollments).set({ leftAt: sql`coalesce(${enrollments.leftAt}, now())`, leftReason: 'cancelled' }).where(and(eq(enrollments.offeringId, id), heldRow))
     await recordAudit({ actorId: actor.id, action: 'class_offering.cancelled', entityType: 'class_offering', entityId: id, before, ip: actor.ip }, tx)
     return (await loadOffering(tx, id))!
   })

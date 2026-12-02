@@ -6,7 +6,7 @@ import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
-import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
 const app = createApp()
 
@@ -58,4 +58,21 @@ test('Pulihkan puts into the class a student who joined the kelas while it was c
   const inClass = (await db.select().from(enrollments).where(and(eq(enrollments.offeringId, o.id), isNull(enrollments.leftReason)))).map((r) => r.studentProfileId).sort()
   expect(inClass).toEqual([s.profileId, mover.profileId, fresh.profileId].sort())
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+test('Batalkan then Pulihkan keeps the day a student left the class, so absensi doesn\'t list them again for the days in between', async () => {
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026 })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS2001' })
+  const cookie = await cookieFor(app)
+  await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+  const [o] = await db.select().from(classOfferings)
+  await setStatus(s.profileId, 'cuti')
+  const leftAt = new Date('2026-09-01T00:00:00+08:00')
+  await ownerDb.update(enrollments).set({ leftAt, leftReason: 'status' }).where(eq(enrollments.studentProfileId, s.profileId))
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
+  expect((await db.select().from(enrollments))[0].leftAt).toEqual(leftAt)
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie })).status).toBe(200)
+  expect((await db.select({ leftAt: enrollments.leftAt, leftReason: enrollments.leftReason }).from(enrollments))).toEqual([{ leftAt, leftReason: 'status' }])
 })
