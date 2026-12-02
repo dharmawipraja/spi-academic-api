@@ -346,3 +346,19 @@ test('a hand add is refused for a course in no kurikulum of the student\'s progr
   const [d1Only] = await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await db.select().from(courses).where(eq(courses.code, 'MK901')))[0].id, semester: 1 }).returning()
   expect((await enroll(cookie, d1Only.id, d2.profileId)).status).toBe(201)
 })
+
+test('a class added mid-semester lists a student who joined the kelas after the first run from the day they joined', async () => {
+  const { term, a, sA, cookie } = await setup()
+  const body = { name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd2', jurusanId: await jurusanId('FBS'), phone: '081234567890', cohortId: a.id }
+  const late = await (await call(app, 'POST', '/api/students', { cookie, json: { ...body, nim: '26FBS2020' } })).json()
+  const joinedAt = new Date('2027-09-01T02:00:00Z')
+  await db.update(enrollments).set({ createdAt: joinedAt }).where(eq(enrollments.studentProfileId, late.id))
+  const [pkg] = await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1))
+  const added = await makeCourse('MK103', 2)
+  await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: added.id })
+  expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
+  const rowOf = async (profileId: string) => (await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.courseId, added.id))))[0]
+  expect((await rowOf(sA.profileId)).source).toBe('generated')
+  const lateRow = await rowOf(late.id)
+  expect([lateRow.source, lateRow.createdAt]).toEqual(['kelas', joinedAt])
+})

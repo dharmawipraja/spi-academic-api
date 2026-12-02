@@ -282,17 +282,22 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const held = alias(classOfferings, 'held')
       const ofKelas = alias(classOfferings, 'of_kelas')
       const madeNow = created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined
+      // A member who came into the kelas after its first run this term holds only kelas rows here: a class added now lists
+      // them from when they joined (meetings.ts listedOn), as their other classes do, not from the semester's start
+      const joined = sql`(select case when bool_or(je.source = 'generated') then null else min(je.created_at) end
+        from ${enrollments} je join ${classOfferings} jo on jo.id = je.offering_id
+        where je.student_profile_id = ${studentProfiles.id} and jo.cohort_id = ${cohortId} and jo.term_id = ${input.termId} and je.source <> 'manual')`
       const enrolled = await tx
         .insert(enrollments)
         .select(
           tx
             .select({
               id: sql<string>`gen_random_uuid()`.as('id'), studentProfileId: studentProfiles.id, offeringId: classOfferings.id,
-              termId: classOfferings.termId, courseId: classOfferings.courseId, source: sql<'generated'>`'generated'::enrollment_source`.as('source'),
+              termId: classOfferings.termId, courseId: classOfferings.courseId, source: sql<'generated' | 'kelas'>`(case when ${joined} is null then 'generated' else 'kelas' end)::enrollment_source`.as('source'),
               leftAt: sql<null>`null::timestamptz`.as('left_at'), leftReason: sql<null>`null::enrollment_left`.as('left_reason'),
               scoreKehadiran: sql<null>`null::numeric`.as('score_kehadiran'), scoreTugas: sql<null>`null::numeric`.as('score_tugas'), scoreSikap: sql<null>`null::numeric`.as('score_sikap'),
               scorePraktik: sql<null>`null::numeric`.as('score_praktik'), scoreUjian: sql<null>`null::numeric`.as('score_ujian'),
-              scoredById: sql<null>`null::uuid`.as('scored_by_id'), scoredAt: sql<null>`null::timestamptz`.as('scored_at'), createdAt: sql<Date>`now()`.as('created_at'),
+              scoredById: sql<null>`null::uuid`.as('scored_by_id'), scoredAt: sql<null>`null::timestamptz`.as('scored_at'), createdAt: sql<Date>`coalesce(${joined}, now())`.as('created_at'),
             })
             .from(studentProfiles)
             .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), eq(cohortMemberships.cohortId, cohortId), isNull(cohortMemberships.endedAt)))
