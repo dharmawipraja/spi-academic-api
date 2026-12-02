@@ -239,7 +239,7 @@ test('a semester ranked before one already started can\'t be created', async () 
   expect((await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'genap') })).status).toBe(201)
 })
 
-test('a running semester\'s start can\'t move earlier than today: those days would get meetings that never happened', async () => {
+test('a running semester\'s start can move earlier than today, to correct a start typed too late', async () => {
   // Mid-year, so dates either side of today stay in the term's start year (TERM_DATES) whenever this runs
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00+08:00') })
   onTestFinished(() => { vi.useRealTimers() })
@@ -247,12 +247,10 @@ test('a running semester\'s start can\'t move earlier than today: those days wou
   const today = witaDate(new Date())
   const [y, m, d] = today.split('-').map(Number)
   const day = (n: number) => new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
-  // A genap whose start year is today's year, starting in a week (Mulai came early) and running some months
+  // Typed a week late, Mulai pressed after the real start
   const t = await makeTerm({ academicYear: y - 1, kind: 'genap', isActive: true })
-  await db.update(terms).set({ startsOn: day(7), endsOn: day(150) }).where(eq(terms.id, t.id))
-  const early = await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(-1), endsOn: day(150) } })
-  expect([early.status, (await early.json()).error]).toEqual([400, { code: 'TERM_STARTED', message: 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa dimajukan sebelum hari ini.' }])
-  expect((await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(0), endsOn: day(150) } })).status).toBe(200)
+  await db.update(terms).set({ startsOn: day(-2), endsOn: day(150) }).where(eq(terms.id, t.id))
+  expect((await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(-9), endsOn: day(150) } })).status).toBe(200)
 })
 
 test('Hapus semester takes a never-started semester whose classes were all cancelled, with them; any other with classes stays', async () => {

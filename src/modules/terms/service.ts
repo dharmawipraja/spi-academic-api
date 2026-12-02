@@ -123,10 +123,6 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
     if (!row) throw notFound()
     await assertTermOpen(tx, id)
     await assertTermDates(tx, row, input)
-    // An earlier start before today would make meetings, with everyone on the list, for days that went by without them
-    if (termStarted(row) && row.startsOn && input.startsOn < row.startsOn && input.startsOn < witaDate(new Date())) {
-      throw new AppError(400, 'TERM_STARTED', 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa dimajukan sebelum hari ini.')
-    }
     // Class rows made by Buat kelas kuliah are on every list from startsOn: a later start would drop them off meetings already held
     if (termStarted(row) && row.startsOn && input.startsOn > row.startsOn) {
       const today = witaDate(new Date())
