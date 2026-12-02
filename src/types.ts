@@ -23,6 +23,15 @@ export const SEMESTER_KINDS: Record<Level, readonly SemesterKind[]> = {
 export const SEMESTER_KIND_LABELS: Record<SemesterKind, string> = { kuliah: 'kuliah', magang: 'magang', tugas_akhir: 'tugas akhir' }
 // undefined past the program's last semester
 export const semesterKind = (level: Level, semester: number): SemesterKind | undefined => SEMESTER_KINDS[level][semester - 1]
+// Students back on campus after terms with no classes (a D3's magang 3-4) are in the semester those terms reach, when one of
+// the kelas's programs has kuliah in it (a D3 kelas goes from 2 to 5); otherwise the plain next semester, which Buat kelas
+// kuliah skips as a magang semester. Counted in terms gone by, as the students are still In house when the term right after
+// semester 2 is prepared. `before`: the kelas's latest earlier classes (term rank and semester); `rank`: the term's.
+// Siapkan semester's plan and a student's missingClasses (students/classes.ts) both read it.
+export const nextKuliah = (before: { rank: number; semester: number }, rank: number, programs: Level[], inHouse: number) => {
+  const elapsed = before.semester + rank - before.rank
+  return inHouse > 0 && programs.some((l) => semesterKind(l, elapsed) === 'kuliah') ? elapsed : before.semester + 1
+}
 // SPI's structure, 2026-12-01, the same for every jurusan
 export const PROGRAM_STRUCTURE: Record<Level, { magangSemester: number; tugasAkhirSemester: number | null }> = {
   d1: { magangSemester: 2, tugasAkhirSemester: null },

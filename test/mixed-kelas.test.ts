@@ -484,6 +484,27 @@ test('a D2 entry continued into a kelas whose classes were made without D2 is to
   expect((await studentOf(cookie, d2.id)).missingClasses).toBe(0)
 })
 
+test('a D1 kelas with no classes in its magang semester tells a student who continued to D2 that it needs a run, at the plan\'s semester', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  const d1 = await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '26FBS1002' })
+  const ganjil = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  await makePackage({ level: 'd2', semester: 2, courseIds: [(await makeCourse('MK202')).id, (await makeCourse('MK203')).id] })
+  expect((await gen(cookie, ganjil.id, kelas.id, 1)).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${ganjil.id}/close`, { cookie })).status).toBe(200)
+  const genap = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  expect((await call(app, 'POST', `/api/terms/${genap.id}/activate`, { cookie })).status).toBe(200)
+  // Semester 2 is the D1 magang semester: no classes this term
+  expect((await studentOf(cookie, d1.profileId)).missingClasses).toBe(0)
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect(d2.missingClasses).toBe(2)
+  const plan = await planOf(cookie, genap.id)
+  expect(plan).toMatchObject({ programs: ['d2'], proposedSemester: 2, generated: false })
+  expect((await (await gen(cookie, genap.id, kelas.id, plan.proposedSemester)).json()).items[0]).toMatchObject({ offeringsCreated: 2, skipped: null })
+  expect((await studentOf(cookie, d2.id)).missingClasses).toBe(0)
+})
+
 test('a kelas\'s semester stops at the longest program among its students', async () => {
   const cookie = await cookieFor(app)
   const onlyD1 = await makeCohort({ code: 'FBS-26A', intakeYear: 2026 })

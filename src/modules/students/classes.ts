@@ -12,6 +12,7 @@ import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import type { Level } from '../../types.ts'
+import { LEVELS, nextKuliah } from '../../types.ts'
 
 // How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
 // so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
@@ -97,21 +98,62 @@ export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrappe
   order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), false)`
 
 /**
- * How many courses of an In house student's own kurikulum their kelas has no class for this term, once Buat kelas kuliah
- * has made its classes. A kelas mixes programs, so a student whose program joined it after the run (Lanjut program, a
- * program fix, back from Cuti, a new student) needs it run again. 0 with no active term, kelas or classes yet. A
+ * The programs each kelas teaches: those of its members In house or on magang, who come back to its classes (SPI,
+ * 2026-11-27: a kelas mixes programs). A program with members only on Cuti gets no classes (the owner, 2026-11-27): Siapkan
+ * semester names it, and a run after one comes back adds them. Lulus and Keluar members don't count, so once the D1
+ * students are gone a kelas goes on with the longer programs only.
+ */
+const TAUGHT: StudentStatus[] = ['in_house', 'training']
+export async function kelasPrograms(tx: Pick<DbOrTx, 'selectDistinct'>, ids: string[], statuses = TAUGHT): Promise<Map<string, Level[]>> {
+  const rows = ids.length
+    ? await tx.selectDistinct({ cohortId: cohortMemberships.cohortId, level: studentProfiles.level })
+      .from(cohortMemberships)
+      .innerJoin(studentProfiles, eq(studentProfiles.id, cohortMemberships.studentProfileId))
+      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
+      .where(and(inArray(cohortMemberships.cohortId, ids), isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, statuses)))
+    : []
+  const out = new Map<string, Level[]>()
+  for (const r of rows) out.set(r.cohortId, [...(out.get(r.cohortId) ?? []), r.level].sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b)))
+  return out
+}
+
+/**
+ * How many courses of an In house student's own kurikulum their kelas has no class for this term. A kelas mixes programs,
+ * so a student whose program joined it after the run (Lanjut program, a program fix, back from Cuti, a new student) needs
+ * it run again. Before any run this term, the courses of the semester Siapkan semester's plan proposes for the kelas
+ * (nextKuliah over its latest earlier classes, else its starting semester), so a kelas in its D1 magang term still says so
+ * for a student who continued to D2. 0 with no active open term or kelas, and in a semester with no kuliah for them. A
  * cancelled class counts as made: a run never makes it again.
  */
 export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<number> {
-  const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n from ${cohortMemberships} m
+  const [k] = await tx.execute<{ cohort_id: string; jurusan_id: string; level: Level; term_id: string; academic_year: number; kind: string; current_semester: number; made: boolean }>(sql`
+    select m.cohort_id, sp.jurusan_id, sp.level, t.id as term_id, t.academic_year, t.kind, c.current_semester,
+      exists (select 1 from ${classOfferings} o where o.cohort_id = m.cohort_id and o.term_id = t.id) as made
+    from ${cohortMemberships} m
     join ${studentProfiles} sp on sp.id = m.student_profile_id
     join ${currentPeriods} cp on cp.student_profile_id = sp.id and cp.status = 'in_house'
+    join ${cohorts} c on c.id = m.cohort_id
     join ${terms} t on t.is_active and t.closed_at is null
-    join (select distinct o.cohort_id, o.term_id, o.semester from ${classOfferings} o) k on k.cohort_id = m.cohort_id and k.term_id = t.id
-    join ${curriculumPackages} p on p.jurusan_id = sp.jurusan_id and p.level = sp.level and p.semester = k.semester
+    where m.student_profile_id = ${profileId} and m.ended_at is null`)
+  if (!k) return 0
+  if (k.made) {
+    const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n
+      from (select distinct o.semester from ${classOfferings} o where o.cohort_id = ${k.cohort_id} and o.term_id = ${k.term_id}) ks
+      join ${curriculumPackages} p on p.jurusan_id = ${k.jurusan_id} and p.level = ${k.level} and p.semester = ks.semester
+      join ${curriculumPackageCourses} pc on pc.package_id = p.id
+      where not exists (select 1 from ${classOfferings} o where o.cohort_id = ${k.cohort_id} and o.term_id = ${k.term_id} and o.course_id = pc.course_id)`)
+    return row?.n ?? 0
+  }
+  const rank = termRank({ academicYear: k.academic_year, kind: k.kind })
+  const [last] = await tx.select({ semester: classOfferings.semester, academicYear: terms.academicYear, kind: terms.kind }).from(classOfferings)
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .where(and(eq(classOfferings.cohortId, k.cohort_id), sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int < ${rank}`))
+    .orderBy(desc(terms.academicYear), desc(terms.kind)).limit(1)
+  // The student is In house, so the kelas has one (the plan's inHouse count)
+  const semester = last ? nextKuliah({ rank: termRank(last), semester: last.semester }, rank, (await kelasPrograms(tx, [k.cohort_id])).get(k.cohort_id) ?? [], 1) : k.current_semester
+  const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n from ${curriculumPackages} p
     join ${curriculumPackageCourses} pc on pc.package_id = p.id
-    where m.student_profile_id = ${profileId} and m.ended_at is null
-    and not exists (select 1 from ${classOfferings} o where o.cohort_id = m.cohort_id and o.term_id = t.id and o.course_id = pc.course_id)`)
+    where p.jurusan_id = ${k.jurusan_id} and p.level = ${k.level} and p.semester = ${semester}`)
   return row?.n ?? 0
 }
 

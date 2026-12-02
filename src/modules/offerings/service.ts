@@ -9,7 +9,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, semesterKind } from '../../types.ts'
+import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, nextKuliah, semesterKind } from '../../types.ts'
 import type { Actor, Level, SessionUser } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
@@ -26,7 +26,7 @@ import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView 
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { roomInactive } from '../rooms/service.ts'
-import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, joinClasses, passedBefore, seatRow } from '../students/classes.ts'
+import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, joinClasses, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -79,37 +79,8 @@ const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak 
 
 const pkgKey = (jurusanId: string, level: string, semester: number) => `${jurusanId}|${level}|${semester}`
 
-/**
- * The programs each kelas teaches: those of its members In house or on magang, who come back to its classes (SPI,
- * 2026-11-27: a kelas mixes programs). A program with members only on Cuti gets no classes (the owner, 2026-11-27): Siapkan
- * semester names it, and a run after one comes back adds them. Lulus and Keluar members don't count, so once the D1
- * students are gone a kelas goes on with the longer programs only.
- */
-const TAUGHT: StudentStatus[] = ['in_house', 'training']
-async function kelasPrograms(tx: Pick<typeof db, 'selectDistinct'>, ids: string[], statuses = TAUGHT): Promise<Map<string, Level[]>> {
-  const rows = ids.length
-    ? await tx.selectDistinct({ cohortId: cohortMemberships.cohortId, level: studentProfiles.level })
-      .from(cohortMemberships)
-      .innerJoin(studentProfiles, eq(studentProfiles.id, cohortMemberships.studentProfileId))
-      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
-      .where(and(inArray(cohortMemberships.cohortId, ids), isNull(cohortMemberships.endedAt), inArray(currentPeriods.status, statuses)))
-    : []
-  const out = new Map<string, Level[]>()
-  for (const r of rows) out.set(r.cohortId, [...(out.get(r.cohortId) ?? []), r.level].sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b)))
-  return out
-}
-
 // The last semester any of the programs has; a kelas with none studying shows the longest program's
 const lastSemester = (programs: Level[]) => programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LEVEL_SEMESTERS.d3
-
-// Students back on campus after terms with no classes (a D3's magang 3-4) are in the semester those terms reach, when one of
-// the kelas's programs has kuliah in it (a D3 kelas goes from 2 to 5); otherwise the plain next semester, which Buat kelas
-// kuliah skips as a magang semester. Counted in terms gone by, as the students are still In house when the term right after
-// semester 2 is prepared.
-const nextKuliah = (before: { rank: number; semester: number }, rank: number, programs: Level[], inHouse: number) => {
-  const elapsed = before.semester + rank - before.rank
-  return inHouse > 0 && programs.some((l) => semesterKind(l, elapsed) === 'kuliah') ? elapsed : before.semester + 1
-}
 
 export async function planClasses(termId: string): Promise<ClassPlan> {
   const [term] = await db.select().from(terms).where(eq(terms.id, termId))
