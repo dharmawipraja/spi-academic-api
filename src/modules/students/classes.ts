@@ -233,9 +233,13 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
   // The earlier program's row the student sat on in a class of the old kelas (continuedAsSql) is left as their own rows are,
   // marked moved, once the new kelas gave them a class of that course; its scores follow there. Kept marked status otherwise,
   // so it still counts for Luluskan (latestCourseNilai) with nowhere else to sit.
-  const seats = term && from ? await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(
-    inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), ne(enrollments.source, 'manual'),
-    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, from))),
+  const seatOfOld = term && from ? and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), ne(enrollments.source, 'manual'),
+    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, from)))) : undefined
+  // The seat ends with the move, so the row's absensi runs to today (meetings.ts listedOn reads left_at once it is no seat).
+  // Only a row the Lanjut program itself marked: one left earlier (the earlier program's Cuti) keeps its day.
+  if (seatOfOld && from !== to) await tx.update(enrollments).set({ leftAt: sql`now()` }).where(and(seatOfOld,
+    sql`${enrollments.leftAt} >= (select n.created_at from ${studentProfiles} n where n.id = ${profileId})`))
+  const seats = seatOfOld ? await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(seatOfOld,
     inArray(enrollments.courseId, tx.select({ id: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, joinedIds))),
   )).returning({ id: enrollments.id }) : []
   // Onto a class of the new kelas where an earlier program's row sits (joinClasses skips it as the student's seat there):

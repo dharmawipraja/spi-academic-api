@@ -354,6 +354,24 @@ test('a D1 row continued by a D2 entry that later went on Cuti stays on the abse
   expect(await listed()).toEqual([true, true, false])
 })
 
+test.each([[true], [false]])('a kelas move some days after Lanjut program keeps the D1 row on the absensi of the days in between (new kelas has the course: %s)', async (hasCourse) => {
+  const { kelas, d1, cookie, row, listed } = await seatMeetings()
+  const b = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  if (hasCourse) {
+    await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002' })
+    await gen(cookie, (await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0].termId, b.id, 1)
+  }
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  // The Lanjut was 15 days ago
+  await db.update(enrollments).set({ leftAt: nineOn(-15) }).where(eq(enrollments.id, row.id))
+  await ownerDb.execute(sql`update student_profiles set created_at = ${nineOn(-15).toISOString()}::timestamptz where id = ${d2.id}`)
+  await ownerDb.execute(sql`update status_periods set started_on = ${dayFrom(-15)} where student_profile_id = ${d2.id}`)
+  expect(await listed()).toEqual([true, true, true])
+  expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
+  expect(await listed()).toEqual([true, true, false])
+  expect(await broken()).toEqual([])
+})
+
 test('Keluarkan of a continued seat, then Tambah mahasiswa of the later program, brings the same row back with its nilai and absensi days; a re-run leaves it out meanwhile', async () => {
   const { kelas, d1, cookie, row, listed } = await seatMeetings()
   await setStatus(d1.profileId, 'cuti')
