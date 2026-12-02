@@ -10,6 +10,8 @@ import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_WORDS, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MagangState, NilaiState, magangStateSql, nilaiStateSql } from '../magang/state.ts'
+import { enrollments } from '../offerings/schema.ts'
+import { earlierEntries, heldRow } from './classes.ts'
 import { alumniStatusEnum, cohortMemberships, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
@@ -52,6 +54,9 @@ export const StudentFilter = z.object({
   angkatan: z.array(z.number().int()).optional(),
   // A running magang whose Mulai is more than 6 months ago, or unknown: it may be as long, so staff check it (ruling R8)
   lama6: z.boolean().optional(),
+  // Leaves out a student who already sits in this kelas kuliah: a held row of the entry, or of an earlier entry it continued
+  // from (its seat there, students/classes.ts earlierEntries). Tambah mahasiswa's list.
+  notInOffering: z.uuid().optional(),
 }).openapi('StudentFilter')
 export type StudentFilter = z.infer<typeof StudentFilter>
 
@@ -76,6 +81,7 @@ export const StudentFilterQuery = z.object({
   // A string in the query like Tahun masuk (z.coerce.number() would show in the OpenAPI as integer or null)
   angkatan: many(z.string().regex(/^\d{1,3}$/).transform(Number)),
   lama6: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+  notInOffering: z.uuid().optional(),
 })
 
 export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'nilai' | 'partner' | 'kelas' | 'angkatan'
@@ -131,6 +137,8 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     ) : undefined,
     angkatan ? inArray(studentProfiles.angkatan, angkatan) : undefined,
     f.lama6 ? longMagang : undefined,
+    f.notInOffering ? notExists(db.select({ x: sql`1` }).from(enrollments).where(and(eq(enrollments.offeringId, f.notInOffering), heldRow,
+      or(eq(enrollments.studentProfileId, studentProfiles.id), inArray(enrollments.studentProfileId, earlierEntries(studentProfiles.id)))))) : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,
     intakeWave ? inArray(studentProfiles.intakeWave, intakeWave) : undefined,

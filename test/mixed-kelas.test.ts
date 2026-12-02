@@ -628,3 +628,19 @@ test('Nilai mata kuliah lists two programs\' rows of one course in one semester 
   const t = (await (await call(app, 'GET', `/api/students/${d2.id}/course-nilai`, { cookie })).json()).terms as { courses: { code: string; level: string; counts: boolean }[] }[]
   expect(t.map((x) => x.courses.map((c) => [c.code, c.level, c.counts]))).toEqual([[['MK101', 'd1', false], ['MK101', 'd2', true]]])
 })
+
+test('the student list leaves out who already sits in a class (notInOffering), a continued seat included, and counts the rest', async () => {
+  const { kelas, d1, cookie, row, inB } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  const page = async (offeringId: string) => {
+    const body = await (await call(app, 'GET', `/api/students?status=in_house&sort=nim&notInOffering=${offeringId}`, { cookie })).json()
+    return [(body.items as { nim: string; level: string }[]).map((s) => `${s.nim}/${s.level}`), body.total]
+  }
+  // The D2 entry sits on the D1 row in A's class; B's D1 student is in B's class
+  expect(await page(row.offeringId)).toEqual([['26FBS1002/d1', '26FBS3001/d3'], 2])
+  expect(await page(inB.id)).toEqual([['26FBS1001/d2', '26FBS3001/d3'], 2])
+  // Taken out by hand, the seat is offered again (Tambah mahasiswa brings the row back)
+  expect((await call(app, 'DELETE', `/api/class-offerings/${row.offeringId}/enrollments/${row.id}`, { cookie })).status).toBe(204)
+  expect(await page(row.offeringId)).toEqual([['26FBS1001/d2', '26FBS1002/d1', '26FBS3001/d3'], 3])
+  expect(d2.level).toBe('d2')
+})
