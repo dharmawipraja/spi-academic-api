@@ -14,7 +14,7 @@ import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { ClassOffering, offeringViews } from '../offerings/service.ts'
 import { partners } from '../partners/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
-import { heldRow } from './classes.ts'
+import { continuedAsSql, heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
 
@@ -42,6 +42,9 @@ export const StudentHistory = z.object({
     // started: Mulai semester has run (termStartedSql); a term not started yet holds the classes made ahead for it
     term: z.object({ academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), started: z.boolean() }),
     course: z.object({ code: z.string(), name: z.string() }),
+    // The student stopped attending mid-term (magang, Cuti, Keluar, or Lanjut program into another kelas): the row is kept,
+    // marked, as the class list shows it ("berhenti ikut"). A row a later program still sits on (continuedAs) is not left.
+    left: z.boolean(),
     lecturers: ClassOffering.shape.lecturers,
     slots: ClassOffering.shape.slots,
   })),
@@ -103,6 +106,7 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   const rows = await db
     .select({
       enrollmentId: enrollments.id, profileId: enrollments.studentProfileId, offeringId: enrollments.offeringId, term: { academicYear: terms.academicYear, kind: terms.kind, started: sql<boolean>`${termStartedSql}`.mapWith(Boolean) }, course: { code: courses.code, name: courses.name },
+      left: sql<boolean>`coalesce(${enrollments.leftReason} = 'status' and ${continuedAsSql} is null, false)`.mapWith(Boolean),
     })
     .from(enrollments)
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))

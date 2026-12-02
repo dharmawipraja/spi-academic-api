@@ -565,3 +565,23 @@ test('a row from a semester that ended before the Lanjut program is history, not
   expect(detail.students.map((r: { continuedAs: string | null }) => r.continuedAs)).toEqual([null])
   expect([detail.studentCount, detail.leftCount]).toEqual([0, 1])
 })
+
+// The student page's Kelas kuliah: [course, level, left] of the classes a program's history lists
+const historyClasses = async (cookie: string, id: string) => ((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).classes as { course: { code: string }; level: string; left: boolean; profileId: string }[])
+  .map((c) => [c.profileId, c.left])
+
+test('the student page marks a class the student stopped attending as left: another kelas after Lanjut, or the later program on Cuti', async () => {
+  const { b, d1, cookie, row, inB } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  expect(row.offeringId).not.toBe(inB.id)
+  expect(await historyClasses(cookie, d2.id)).toEqual(expect.arrayContaining([[d2.id, false], [d1.profileId, true]]))
+  expect((await historyClasses(cookie, d2.id)).length).toBe(2)
+})
+
+test('the student page keeps a continued seat as attended until the later program goes on Cuti', async () => {
+  const { kelas, d1, cookie } = await seatMeetings()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  expect(await historyClasses(cookie, d2.id)).toEqual([[d1.profileId, false]])
+  await setStatus(d2.id, 'cuti')
+  expect(await historyClasses(cookie, d2.id)).toEqual([[d1.profileId, true]])
+})
