@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -7,7 +7,10 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { heldRow } from '../src/modules/students/classes.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus, switchOffTerm } from './helpers.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { courses } from '../src/modules/courses/schema.ts'
+import { checkData } from '../src/db/invariants.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, tookCourse } from './helpers.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohortId: string) =>
@@ -38,6 +41,7 @@ async function setup() {
 }
 const enroll = (cookie: string, offeringId: string, studentProfileId: string) =>
   call(app, 'POST', `/api/class-offerings/${offeringId}/enrollments`, { cookie, json: { studentProfileId } })
+const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const audits = (action: string) => db.select().from(auditLogs).where(eq(auditLogs.action, action))
 
 test('staff can add a retake student from another kelas, once', async () => {
@@ -294,4 +298,30 @@ test('with no active semester, a student who holds classes keeps their kelas unt
   expect((await move(cookie, sA.profileId, c.id)).status).toBe(200)
   const after = await heldBy(sA.profileId)
   expect([after(term.id, a.id), after(term.id, c.id)]).toEqual([0, 2])
+})
+
+// R6 (2026-12-02): a course the student's programs passed in an earlier semester isn't joined again; a retake is a hand add
+test('Buat kelas kuliah and a kelas join skip a course the student\'s programs passed in an earlier semester; a failed one is taken again', async () => {
+  const { term, a, b, cookie, m1, m2 } = await setup()
+  const [k1, k2] = (await db.select({ courseId: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, [m1, m2]))).map((r) => r.courseId)
+  const past = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const passed = await makeStudent({ cohortId: b.id, nim: '25FBS2010' })
+  const failed = await makeStudent({ cohortId: b.id, nim: '25FBS2011' })
+  await tookCourse(passed.profileId, { courseId: k1, termId: past.id, score: 80 })
+  await tookCourse(failed.profileId, { courseId: k1, termId: past.id, score: 0 })
+  await gen(cookie, term.id, b.id)
+  const codes = async (profileId: string) => (await db.select({ code: courses.code }).from(enrollments).innerJoin(courses, eq(courses.id, enrollments.courseId))
+    .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, term.id), heldRow))).map((r) => r.code).sort()
+  expect(await codes(passed.profileId)).toEqual(['MK102'])
+  expect(await codes(failed.profileId)).toEqual(['MK101', 'MK102'])
+
+  // A D2 entry whose D1 passed both courses joins kelas A and takes neither; the nightly check doesn't miss its rows
+  const d1 = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS1001', status: 'lulus', statusSince: '2026-07-01' })
+  for (const courseId of [k1, k2]) await tookCourse(d1.profileId, { courseId, termId: past.id, score: 75 })
+  const d2 = await makeStudent({ jurusan: 'FBS', level: 'd2', nim: '26FBS1001', userId: d1.userId, statusSince: '2026-08-01' })
+  await db.update(studentProfiles).set({ previousProfileId: d1.profileId }).where(eq(studentProfiles.id, d2.profileId))
+  expect((await move(cookie, d2.profileId, a.id)).status).toBe(200)
+  expect(await codes(d2.profileId)).toEqual([])
+  // (The bare Lulus D1 made here has no wisuda record or laporan; only the class rules matter)
+  expect(await broken()).not.toContain('an In house kelas member with no row in any of the kelas\'s classes this term')
 })

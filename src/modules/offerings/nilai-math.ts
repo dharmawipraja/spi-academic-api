@@ -17,7 +17,10 @@ export const weight = (c: Component) => classOfferings[`weight${cap(c)}` as 'wei
 
 // Final nilai (spec D3) over enrollments joined to class_offerings: null while any component with weight > 0 is not entered,
 // else the weighted mean rounded to 2 decimals (numeric round goes half away from zero)
-export const finalScoreSql: SQL<string | null> = sql`case when ${sql.join(COMPONENTS.map((c) => sql`(${weight(c)} > 0 and ${score(c)} is null)`), sql` or `)} then null else round((${sql.join(COMPONENTS.map((c) => sql`coalesce(${score(c)}, 0) * ${weight(c)}`), sql` + `)}) / 100.0, 2) end`
+// `finalScoreOf` takes the aliases of an enrollments and a class_offerings row, for a query that already has both tables
+const finalOver = (s: (c: Component) => SQLWrapper, w: (c: Component) => SQLWrapper): SQL<string | null> => sql`case when ${sql.join(COMPONENTS.map((c) => sql`(${w(c)} > 0 and ${s(c)} is null)`), sql` or `)} then null else round((${sql.join(COMPONENTS.map((c) => sql`coalesce(${s(c)}, 0) * ${w(c)}`), sql` + `)}) / 100.0, 2) end`
+export const finalScoreSql = finalOver(score, weight)
+export const finalScoreOf = (e: string, o: string) => finalOver((c) => sql.raw(`${e}.score_${c}`), (c) => sql.raw(`${o}.weight_${c}`))
 
 // Lulus = final nilai above 0, never a fixed pass mark (D1, D15)
 export const passedSql: SQL<boolean> = sql`(${finalScoreSql}) > 0`

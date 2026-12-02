@@ -25,7 +25,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
-import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum } from '../students/classes.ts'
+import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, passedBefore } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -275,8 +275,9 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       // row in any of them yet: a re-run must not put back a student taken out by hand. Kelas moves and status changes
       // keep rows in step themselves (students/classes.ts). Cancelled classes take nobody.
       // The insert-select names every enrollments column in table order (drizzle requires it); revisit it when the table changes.
-      // The first notExists skips students already holding the course in this term (any kelas), or whose earlier program holds
-      // this very class (students/classes.ts earlierEntries), which also keeps re-runs idempotent.
+      // A course the student's programs passed in an earlier term is left out (passedBefore). The first notExists skips students
+      // already holding the course in this term (any kelas), or whose earlier program holds this very class
+      // (students/classes.ts earlierEntries), which also keeps re-runs idempotent.
       const held = alias(classOfferings, 'held')
       const ofKelas = alias(classOfferings, 'of_kelas')
       const madeNow = created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined
@@ -299,6 +300,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
             .where(and(
               inArray(currentPeriods.status, STUDYING_STATUSES),
               inOwnKurikulum(studentProfiles.id),
+              sql`not ${passedBefore(studentProfiles.id, classOfferings.courseId, classOfferings.termId)}`,
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))

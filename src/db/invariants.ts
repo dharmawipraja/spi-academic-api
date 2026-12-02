@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { DbOrTx } from './client.ts'
 import { latestCourseNilai } from '../modules/offerings/nilai-math.ts'
-import { earlierEntries } from '../modules/students/classes.ts'
+import { earlierEntries, passedBefore } from '../modules/students/classes.ts'
 import { LEVELS, hasTugasAkhir } from '../types.ts'
 
 // The levels whose program ends with a tugas akhir (PROGRAM_STRUCTURE), as a SQL list
@@ -197,7 +197,9 @@ export const RULES: Rule[] = [
     and exists (select 1 from class_offerings o join terms t on t.id = o.term_id
       join curriculum_packages pk on pk.jurusan_id = p.jurusan_id and pk.level = p.level and pk.semester = o.semester
       join curriculum_package_courses pc on pc.package_id = pk.id and pc.course_id = o.course_id
-      where o.cohort_id = m.cohort_id and t.is_active and t.closed_at is null and o.cancelled_at is null)
+      where o.cohort_id = m.cohort_id and t.is_active and t.closed_at is null and o.cancelled_at is null
+      -- nor one of a course passed in an earlier term (passedBefore): it isn't joined again
+      and not ${passedBefore(sql`m.student_profile_id`, sql`o.course_id`, sql`o.term_id`)})
     and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
       where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)
     -- A class of the kelas an earlier program holds is the member's seat there, so they take no row of their own (joinClasses)

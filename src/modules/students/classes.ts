@@ -7,6 +7,7 @@ import { recordAudit } from '../audit/service.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
+import { finalScoreOf } from '../offerings/nilai-math.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -81,6 +82,18 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
   where sp.id = ${profileId} and p.semester = ${classOfferings.semester} and pc.course_id = ${classOfferings.courseId})`
 
 /**
+ * The entry `profileId` or an earlier one of its chain passed the course before the term: its latest counted final in a
+ * started term ranked before `termId` is above 0. Buat kelas kuliah and a kelas join leave such a course out; a retake is
+ * a hand add (owner ruling R6, 2026-12-02). Same-term rows are the seat rule's (earlierEntries).
+ */
+export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`coalesce((select ${finalScoreOf('pe', 'po')} > 0
+  from ${enrollments} pe join ${classOfferings} po on po.id = pe.offering_id join ${terms} pt on pt.id = po.term_id
+  where (pe.student_profile_id = ${profileId} or pe.student_profile_id in ${earlierEntries(profileId)}) and po.course_id = ${courseId}
+  and (pe.left_reason is null or pe.left_reason = 'status') and (pt.started_at is not null or pt.is_active or pt.closed_at is not null)
+  and pt.academic_year * 2 + (pt.kind = 'genap')::int < (select ct.academic_year * 2 + (ct.kind = 'genap')::int from ${terms} ct where ct.id = ${termId})
+  order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), false)`
+
+/**
  * How many courses of an In house student's own kurikulum their kelas has no class for this term, once Buat kelas kuliah
  * has made its classes. A kelas mixes programs, so a student whose program joined it after the run (Lanjut program, a
  * program fix, back from Cuti, a new student) needs it run again. 0 with no active term, kelas or classes yet. A
@@ -129,8 +142,8 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
 }
 
 /**
- * The student joins their kelas's classes in this term and later ones, those of their own program's kurikulum. A row that left with the kelas or with a status
- * comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term, or a class an
+ * The student joins their kelas's classes in this term and later ones, those of their own program's kurikulum and not
+ * passed before (passedBefore). A row that left with the kelas or with a status comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term, or a class an
  * earlier entry of theirs holds (its row is their seat, continuedAsSql), is skipped.
  * Returns how many classes they are in again or anew.
  */
@@ -139,7 +152,8 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string):
   if (!t) return []
   const termIds = t.active ? [t.active, ...t.later] : t.later
   const classes = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings)
-    .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId)))
+    .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId),
+      sql`not ${passedBefore(profileId, classOfferings.courseId, classOfferings.termId)}`))
   if (!classes.length) return []
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
