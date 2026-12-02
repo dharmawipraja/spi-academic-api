@@ -80,7 +80,7 @@ async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: str
  * entry in the open gelombang (only the latest step is undone, rulings R12 and R15) when nothing depends on them, and the
  * period before it is current again. The caller holds the rounds lock and then the entry's row, as for becomeLulus.
  */
-export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia) {
+export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia, actor: Actor) {
   // Locked, as every wisuda action locks it
   const [record] = await tx.select({ lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
     .from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)).for('update')
@@ -90,5 +90,5 @@ export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: s
   // Only an open gelombang's entry is left: one in a closed gelombang refused above (UNDO_ATTENDED)
   await tx.delete(wisudaEntries).where(eq(wisudaEntries.studentProfileId, profileId))
   await tx.delete(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
-  return removeLatestPeriod(tx, profileId)
+  return removeLatestPeriod(tx, profileId, actor)
 }

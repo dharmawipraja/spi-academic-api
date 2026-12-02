@@ -1218,3 +1218,16 @@ test('a laporan carried from a Lulus D2 entry is not changed through the D3 entr
   const next = await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))
   expect((await (await preview(((await next.json()) as { id: string }).id)).json()).error.code).toBe('MAGANG_REQUIRED')
 })
+
+test('Urungkan lulus while a semester runs audits the classes it brings back under who pressed it', async () => {
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026 })
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', cohortId: kelas.id, ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  expect(await (await send(s.profileId)).json()).toEqual({ outcome: 'diterima' })
+  expect((await post('/api/class-offerings/generate', { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] })).status).toBe(200)
+  await lulusNow(s.profileId)
+  expect((await (await undoLulus(s.profileId)).json()).changed).toBe(1)
+  const [last] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.classes_followed'), eq(auditLogs.entityId, s.profileId))).orderBy(desc(auditLogs.id)).limit(1)
+  expect([last.after, last.actorId === null]).toEqual([expect.objectContaining({ from: 'lulus', to: 'in_house' }), false])
+})

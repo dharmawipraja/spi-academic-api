@@ -342,7 +342,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       if (!m?.laporanDriveId) throw stepChanged()
       let removed: Period | undefined
       let current = look.period
-      if (current.status === 'lulus') ({ removed, current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah'))
+      if (current.status === 'lulus') ({ removed, current } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah', actor))
       else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
       // A D3 tugas akhir stands on this laporan, the entry's own or one carried to the D3 entry (latest_magang)
       const [ta] = await tx.select({ id: tugasAkhir.id }).from(tugasAkhir).innerJoin(latestMagang, eq(latestMagang.studentProfileId, tugasAkhir.studentProfileId))
@@ -413,7 +413,7 @@ export async function undoLulus(input: z.infer<typeof LulusUndoBody>, actor: Act
         try {
           const was = await currentPeriod(tx, r.id)
           if (was.status !== 'lulus') throw stepChanged()
-          const { current } = await removeLulus(tx, r.id, r.alumniStatus, 'luluskan')
+          const { current } = await removeLulus(tx, r.id, r.alumniStatus, 'luluskan', actor)
           await recordAudit({
             actorId: actor.id, action: 'student.lulus_undone', entityType: 'student', entityId: r.id,
             before: { status: 'lulus', statusSince: was.startedOn }, after: { status: current.status, statusSince: current.startedOn }, ip: actor.ip,
