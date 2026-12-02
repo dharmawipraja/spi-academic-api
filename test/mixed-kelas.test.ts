@@ -373,6 +373,65 @@ test.each([[true], [false]])('a kelas move some days after Lanjut program keeps 
   expect(await broken()).toEqual([])
 })
 
+// The seat after Lanjut program follows a kelas move made in two saves (through no kelas) or while the later program is
+// not In house, as a one-save move: its absensi days stay, and its nilai go to the new kelas's class
+async function seatToMove() {
+  const { kelas, d1, cookie, row, listed } = await seatMeetings()
+  const b = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002' })
+  const term = (await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0].termId
+  await gen(cookie, term, b.id, 1)
+  const [inB] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  // The Lanjut was 15 days ago, and the dosen gave the nilai on the D1 row, D2's seat
+  await db.update(enrollments).set({ leftAt: nineOn(-15), ...scored }).where(eq(enrollments.id, row.id))
+  await ownerDb.execute(sql`update student_profiles set created_at = ${nineOn(-15).toISOString()}::timestamptz where id = ${d2.id}`)
+  await ownerDb.execute(sql`update status_periods set started_on = ${dayFrom(-15)} where student_profile_id = ${d2.id}`)
+  expect(await listed()).toEqual([true, true, true])
+  const patch = async (json: object) => { const r = await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json }); expect(r.status, await r.clone().text()).toBe(200) }
+  return { b, d1, d2, row, inB, listed, patch }
+}
+
+test('a kelas move in two saves, through no kelas, after Lanjut program keeps the seat\'s absensi days and carries its nilai', async () => {
+  const { b, d1, d2, row, inB, listed, patch } = await seatToMove()
+  await patch({ cohortId: null })
+  expect(await listed()).toEqual([true, true, false])
+  await patch({ cohortId: b.id })
+  expect(await listed()).toEqual([true, true, false])
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'moved', scoreUjian: '80.00' }])
+  expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: '80.00' }])
+  expect(await broken()).toEqual([])
+})
+
+test('a kelas move after Lanjut program while the later program is on Cuti keeps the seat\'s absensi days up to the Cuti, and its nilai follow on the return', async () => {
+  const { b, d1, d2, row, inB, listed, patch } = await seatToMove()
+  await patch({ status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-5) })
+  expect(await listed()).toEqual([true, true, false])
+  await patch({ cohortId: b.id })
+  expect(await listed()).toEqual([true, true, false])
+  await patch({ status: 'in_house' })
+  expect(await listed()).toEqual([true, true, false])
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'moved', scoreUjian: '80.00' }])
+  expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: '80.00' }])
+  expect(await broken()).toEqual([])
+})
+
+test('a move in two saves after a Lanjut program into another kelas leaves the earlier program\'s row in its own kelas as history', async () => {
+  const { kelas, b, term, d1, cookie, row, inB } = await twoKelas()
+  await db.update(enrollments).set(scored).where(eq(enrollments.id, row.id))
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  const c = await makeCohort({ code: 'FBS-26C', intakeYear: 2026 })
+  await makeStudent({ cohortId: c.id, level: 'd1', nim: '26FBS1003' })
+  await gen(cookie, term.id, c.id, 1)
+  const [inC] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, c.id))
+  for (const cohortId of [null, c.id]) expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId } })).status).toBe(200)
+  expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: '80.00' }])
+  expect((await rowsOf(d2.id)).sort((x, y) => x.offeringId === inB.id ? -1 : y.offeringId === inB.id ? 1 : 0))
+    .toEqual([{ offeringId: inB.id, leftReason: 'moved', scoreUjian: null }, { offeringId: inC.id, leftReason: null, scoreUjian: null }])
+  expect(kelas.id).not.toBe(c.id)
+  expect(await broken()).toEqual([])
+})
+
 test('a Cuti recorded with an earlier Sejak takes the student off the absensi from that day, and Perbaiki of the day moves it', async () => {
   const { kelas, d1, cookie, listed } = await seatMeetings()
   const cuti = await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-15) } })

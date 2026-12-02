@@ -298,36 +298,68 @@ export async function lastLeftScored(tx: DbOrTx, profileId: string, termId: stri
     .orderBy(enrollments.courseId, desc(enrollments.leftAt))).map((r) => r.offeringId)
 }
 
+/** The kelas the entry left last (its latest ended membership), unless that is `except` */
+async function lastKelas(tx: DbOrTx, profileId: string, except: string): Promise<string | null> {
+  const [m] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
+    .where(and(eq(cohortMemberships.studentProfileId, profileId), isNotNull(cohortMemberships.endedAt))).orderBy(desc(cohortMemberships.endedAt)).limit(1)
+  return m && m.cohortId !== except ? m.cohortId : null
+}
+
+/**
+ * The earlier program's rows the student sat on in classes of `kelas` this term (continuedAsSql): marked status, not added
+ * by hand, of a course the student holds no row of their own of (then the row was no seat). Read before a move or a
+ * return changes the student's own rows.
+ */
+async function seatsIn(tx: DbOrTx, profileId: string, term: string, kelas: string): Promise<string[]> {
+  return (await tx.select({ id: enrollments.id }).from(enrollments).where(and(
+    inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), ne(enrollments.source, 'manual'),
+    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))),
+    sql`not exists (select 1 from ${enrollments} own where own.student_profile_id = ${profileId} and own.term_id = ${term}
+      and own.course_id = ${enrollments}.course_id and (own.left_reason is null or own.left_reason = 'status'))`,
+  ))).map((r) => r.id)
+}
+
+// Such seats leave, marked moved as the student's own rows, once the new kelas gave the student a class of their course;
+// copyScores then carries their nilai there. Kept marked status otherwise, so they still count for Luluskan
+// (latestCourseNilai) with nowhere else to sit.
+async function leaveSeats(tx: DbOrTx, seats: string[], joinedIds: string[]): Promise<string[]> {
+  if (!seats.length || !joinedIds.length) return []
+  return (await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(inArray(enrollments.id, seats),
+    inArray(enrollments.courseId, tx.select({ id: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, joinedIds))),
+  )).returning({ id: enrollments.id })).map((r) => r.id)
+}
+
 /** A student who changes kelas leaves the old kelas's classes and, if `to` is given, joins the new one's; scores follow (copyScores) */
 export async function moveClasses(tx: DbOrTx, profileId: string, from: string | null, to: string | null): Promise<{ left: number; joined: number; scoresMoved: ScoreMove[] }> {
+  const term = from || to ? (await openTerms(tx))?.active : null
+  // The seats in the old kelas; from no kelas (the second save of a move in two), in the kelas the first save left
+  const seatKelas = term ? from ?? (to ? await lastKelas(tx, profileId, to) : null) : null
+  const behind = term && seatKelas ? await seatsIn(tx, profileId, term, seatKelas) : []
   const leftIds = from ? await leaveClasses(tx, profileId, 'moved', from) : []
   // Into a kelas from none while In house: rows an Urungkan of a Lulus or Naik program kept marked status, as their kelas no
   // longer fit, move on now as a return to In house moves them (followStatus); their scores follow below
-  const active = to && !from ? (await openTerms(tx))?.active : null
+  const active = to && !from ? term : null
   // A move in two saves (A, then no kelas, then B): A's rows were left moved by the first save. Read before joinClasses
   // revives any (a revived row keeps its own; an older one is stale)
   const lastLeft = active ? await lastLeftScored(tx, profileId, active) : []
   if (active) leftIds.push(...(await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, active), ne(enrollments.source, 'manual'))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId))
   const joinedIds = to ? await joinClasses(tx, profileId, to) : []
-  const term = to ? (await openTerms(tx))?.active : null
-  // The earlier program's row the student sat on in a class of the old kelas (continuedAsSql) is left as their own rows are,
-  // marked moved, once the new kelas gave them a class of that course; its scores follow there. Kept marked status otherwise,
-  // so it still counts for Luluskan (latestCourseNilai) with nowhere else to sit.
-  const seatOfOld = term && from ? and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), ne(enrollments.source, 'manual'),
-    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, from)))) : undefined
-  // The seat ends with the move, so the row's absensi runs to today (meetings.ts listedOn reads left_at once it is no seat).
-  // Only a row the Lanjut program itself marked: one left earlier (the earlier program's Cuti) keeps its day.
-  if (seatOfOld && from !== to) await tx.update(enrollments).set({ leftAt: sql`now()` }).where(and(seatOfOld,
-    sql`(${enrollments.leftAt} at time zone 'Asia/Makassar')::date >= (select (n.created_at at time zone 'Asia/Makassar')::date from ${studentProfiles} n where n.id = ${profileId})`))
-  const seats = seatOfOld ? await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(seatOfOld,
-    inArray(enrollments.courseId, tx.select({ id: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, joinedIds))),
-  )).returning({ id: enrollments.id }) : []
+  // The seat ends with the move (no kelas in between counts), so the row's absensi runs to today, or to the day the later
+  // program left In house (meetings.ts listedOn reads left_at once it is no seat). Only a row the Lanjut program itself
+  // marked: one left earlier (the earlier program's Cuti) keeps its day.
+  if (behind.length && from && from !== to) {
+    const end = sql`case when (select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${profileId}) = 'in_house' then now()
+      else ${leftOn(sql`(select p.started_on from ${statusPeriods} p where p.student_profile_id = ${profileId} and p.current)`)} end`
+    await tx.update(enrollments).set({ leftAt: end }).where(and(inArray(enrollments.id, behind),
+      sql`(${enrollments.leftAt} at time zone 'Asia/Makassar')::date >= (select (n.created_at at time zone 'Asia/Makassar')::date from ${studentProfiles} n where n.id = ${profileId})`))
+  }
+  const seats = await leaveSeats(tx, behind, joinedIds)
   // Onto a class of the new kelas where an earlier program's row sits (joinClasses skips it as the student's seat there):
   // the scores the student had in the old kelas go onto that row
   const seatsTo = term && to && from !== to ? await tx.select({ id: enrollments.id }).from(enrollments).where(and(
     inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term),
     inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, to))))) : []
-  const scoresMoved = term && (leftIds.length || lastLeft.length || seats.length) ? await copyScores(tx, profileId, term, [...leftIds, ...lastLeft], joinedIds, seats.map((r) => r.id), seatsTo.map((r) => r.id)) : []
+  const scoresMoved = term && (leftIds.length || lastLeft.length || seats.length) ? await copyScores(tx, profileId, term, [...leftIds, ...lastLeft], joinedIds, seats, seatsTo.map((r) => r.id)) : []
   return { left: leftIds.length + seats.length, joined: joinedIds.length, scoresMoved }
 }
 
@@ -373,6 +405,9 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
     await lockOpenKelas(tx, [profileId])
     const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, profileId), isNull(cohortMemberships.endedAt)))
     const t = await openTerms(tx)
+    // A kelas move made while away gave the seats in the kelas left nowhere to go (moveClasses): they follow now
+    const lastOther = open && t?.active ? await lastKelas(tx, profileId, open.cohortId) : null
+    const behind = t?.active && lastOther ? await seatsIn(tx, profileId, t.active, lastOther) : []
     // Back from Lulus or Naik program into no kelas (it no longer fits): its classes stay left, marked status and still
     // counted, or they would sit in a kelas it is not in
     if (t?.active && (open || (from !== 'lulus' && from !== 'naik_program'))) {
@@ -385,7 +420,7 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
       joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null }).where(away).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
     }
     if (open) joined = [...new Set([...joined, ...(await joinClasses(tx, profileId, open.cohortId))])]
-    if (t?.active) scoresMoved = await copyScores(tx, profileId, t.active, left, joined)
+    if (t?.active) scoresMoved = await copyScores(tx, profileId, t.active, left, joined, await leaveSeats(tx, behind, joined))
   }
   // A Lulus entry's rows in every semester never started go, also while no semester is active (leaveClasses then moves
   // nothing): they can never take nilai, and Mulai of that semester would mark them left and counted for Luluskan
