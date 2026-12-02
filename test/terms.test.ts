@@ -112,7 +112,7 @@ test('a running semester\'s start can\'t move past today: its meetings so far wo
   expect([late.status, (await late.json()).error?.code]).toEqual([400, 'TERM_STARTED'])
   expect((await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(0), endsOn: day(150) } })).status).toBe(200)
   // Not started yet, any start date goes
-  const next = await makeTerm({ academicYear: Number(today.slice(0, 4)) + 3 })
+  const next = await makeTerm({ academicYear: Number(day(400).slice(0, 4)) })
   expect((await call(app, 'PATCH', `/api/terms/${next.id}`, { cookie, json: { startsOn: day(400), endsOn: day(500) } })).status).toBe(200)
 })
 
@@ -202,3 +202,48 @@ test('the started_at migration marks active, closed and once-activated terms, fr
   expect(rows[never.id]).toBeNull()
 })
 
+
+test('a semester starts in its own year and never shares a day with another; meeting head to tail is fine', async () => {
+  const cookie = await cookieFor(app)
+  const post = async (json: object) => { const r = await call(app, 'POST', '/api/terms', { cookie, json }); return [r.status, (await r.json()).error ?? 'ok'] }
+  // "Genap 2026" typed as the even half of calendar 2026: Genap 2026/2027 starts in 2027
+  expect(await post({ academicYear: 2026, kind: 'genap', startsOn: '2026-02-01', endsOn: '2026-07-31' }))
+    .toEqual([400, { code: 'TERM_DATES', message: 'Semester Genap 2026/2027 mulai di tahun 2027. Periksa tahun tanggal mulai.' }])
+  expect(await post({ academicYear: 2026, kind: 'ganjil', startsOn: '2027-08-01', endsOn: '2028-01-31' }))
+    .toEqual([400, { code: 'TERM_DATES', message: 'Semester Ganjil 2026/2027 mulai di tahun 2026. Periksa tahun tanggal mulai.' }])
+  expect(await post(body(2026, 'ganjil'))).toEqual([201, 'ok'])
+  // Genap starting the day after Ganjil ends meets it head to tail
+  expect(await post(body(2026, 'genap'))).toEqual([201, 'ok'])
+  // Ganjil 2027 starting on the day Genap 2026/2027 ends shares that day
+  expect(await post({ academicYear: 2027, kind: 'ganjil', startsOn: '2027-07-31', endsOn: '2028-01-31' }))
+    .toEqual([400, { code: 'TERM_DATES', message: 'Tanggalnya bertumpuk dengan semester Genap 2026/2027 (1 Feb 2027 sampai 31 Jul 2027).' }])
+  // Ubah tanggal checks the same against the other terms
+  const [ganjil] = await db.select().from(terms).where(eq(terms.kind, 'ganjil'))
+  const patch = await call(app, 'PATCH', `/api/terms/${ganjil.id}`, { cookie, json: { startsOn: '2026-08-01', endsOn: '2027-02-15' } })
+  expect([patch.status, (await patch.json()).error.code]).toEqual([400, 'TERM_DATES'])
+  const year = await call(app, 'PATCH', `/api/terms/${ganjil.id}`, { cookie, json: { startsOn: '2025-08-01', endsOn: '2026-01-31' } })
+  expect([year.status, (await year.json()).error.code]).toEqual([400, 'TERM_DATES'])
+  expect((await call(app, 'PATCH', `/api/terms/${ganjil.id}`, { cookie, json: { startsOn: '2026-08-03', endsOn: '2027-01-30' } })).status).toBe(200)
+})
+
+test('a semester ranked before one already started can\'t be created', async () => {
+  const cookie = await cookieFor(app)
+  await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const res = await call(app, 'POST', '/api/terms', { cookie, json: body(2025, 'genap') })
+  expect([res.status, (await res.json()).error]).toEqual([409, { code: 'TERM_OLDER', message: 'Semester Genap 2025/2026 lebih lama dari semester yang sudah berjalan, jadi tidak bisa dibuat.' }])
+  // One ranked after it, not yet started, still goes
+  expect((await call(app, 'POST', '/api/terms', { cookie, json: body(2026, 'genap') })).status).toBe(201)
+})
+
+test('a running semester\'s start can\'t move earlier than today: those days would get meetings that never happened', async () => {
+  const cookie = await cookieFor(app)
+  const today = witaDate(new Date())
+  const [y, m, d] = today.split('-').map(Number)
+  const day = (n: number) => new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
+  // A genap whose start year is today's year, starting in a week (Mulai came early) and running some months
+  const t = await makeTerm({ academicYear: y - 1, kind: 'genap', isActive: true })
+  await db.update(terms).set({ startsOn: day(7), endsOn: day(150) }).where(eq(terms.id, t.id))
+  const early = await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(-1), endsOn: day(150) } })
+  expect([early.status, (await early.json()).error]).toEqual([400, { code: 'TERM_STARTED', message: 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa dimajukan sebelum hari ini.' }])
+  expect((await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(0), endsOn: day(150) } })).status).toBe(200)
+})

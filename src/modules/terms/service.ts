@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, isNull, lte, min } from 'drizzle-orm'
+import { and, count, desc, eq, gte, inArray, isNull, lte, min, ne } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -78,17 +78,33 @@ export async function listTerms(q: { page: number; pageSize: number; sort?: (typ
   return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
 
-// At most a year (366 days on), so a mistyped year can't turn every weekly jadwal into thousands of meetings
+// At most a year (366 days on), so a mistyped year can't turn every weekly jadwal into thousands of meetings. A ganjil
+// starts in its academic year and a genap in the next (termRank orders them so), and no two terms share a day: meeting
+// head to tail (31 Jan, 1 Feb) is fine. Run under classRowsExclusive, so two saves can't both pass the overlap check.
 const MAX_TERM_DAYS = 366
-function assertTermDates(d: { startsOn: string; endsOn: string }): void {
+async function assertTermDates(tx: DbOrTx, t: { id?: string; academicYear: number; kind: 'ganjil' | 'genap' }, d: { startsOn: string; endsOn: string }): Promise<void> {
   if (d.endsOn <= d.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
   if (Date.parse(d.endsOn) - Date.parse(d.startsOn) > MAX_TERM_DAYS * 24 * 60 * 60 * 1000) throw new AppError(400, 'TERM_DATES', 'Satu semester paling lama satu tahun. Periksa tahun tanggal selesai.')
+  const year = t.kind === 'ganjil' ? t.academicYear : t.academicYear + 1
+  if (Number(d.startsOn.slice(0, 4)) !== year) throw new AppError(400, 'TERM_DATES', `Semester ${nameOf(t)} mulai di tahun ${year}. Periksa tahun tanggal mulai.`)
+  const [other] = await tx.select().from(terms)
+    .where(and(t.id ? ne(terms.id, t.id) : undefined, lte(terms.startsOn, d.endsOn), gte(terms.endsOn, d.startsOn))).orderBy(terms.startsOn).limit(1)
+  if (other) throw new AppError(400, 'TERM_DATES', `Tanggalnya bertumpuk dengan semester ${termView(other).name} (${formatTanggal(other.startsOn!)} sampai ${formatTanggal(other.endsOn!)}).`)
 }
 
 export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap'; startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
-  assertTermDates(input)
   try {
     return await db.transaction(async (tx) => {
+      // As Ubah tanggal and Mulai: one at a time, so the date and rank checks see every other term
+      await classRowsExclusive(tx)
+      const all = await tx.select().from(terms)
+      // The same semester again overlaps itself: say what it is
+      if (all.some((t) => t.academicYear === input.academicYear && t.kind === input.kind)) throw exists()
+      await assertTermDates(tx, input, input)
+      // Mulai refuses it (TERM_OLDER) and Hapus once it has classes: made now, it would be a dead end
+      if (all.some((t) => termStarted(t) && termRank(t) > termRank(input))) {
+        throw new AppError(409, 'TERM_OLDER', `Semester ${nameOf(input)} lebih lama dari semester yang sudah berjalan, jadi tidak bisa dibuat.`)
+      }
       const [row] = await tx.insert(terms).values(input).returning()
       await recordAudit({ actorId: actor.id, action: 'term.created', entityType: 'term', entityId: row.id, after: input, ip: actor.ip }, tx)
       return termView(row)
@@ -105,7 +121,11 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
     const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
     if (!row) throw notFound()
     await assertTermOpen(tx, id)
-    assertTermDates(input)
+    await assertTermDates(tx, row, input)
+    // An earlier start before today would make meetings, with everyone on the list, for days that went by without them
+    if (termStarted(row) && row.startsOn && input.startsOn < row.startsOn && input.startsOn < witaDate(new Date())) {
+      throw new AppError(400, 'TERM_STARTED', 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa dimajukan sebelum hari ini.')
+    }
     // Class rows made by Buat kelas kuliah are on every list from startsOn: a later start would drop them off meetings already held
     if (termStarted(row) && row.startsOn && input.startsOn > row.startsOn) {
       const today = witaDate(new Date())

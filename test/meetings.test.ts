@@ -162,7 +162,8 @@ test('a running semester\'s start can\'t move past a meeting already gone by, un
   const { id, term } = await offering()
   const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
   const day = (n: number) => new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
-  await db.update(terms).set({ startsOn: day(-30), endsOn: day(120) }).where(eq(terms.id, term.id))
+  // A ganjil starts in its own academic year (TERM_DATES), so the fixture's year follows the dates it is moved to
+  await db.update(terms).set({ academicYear: Number(day(-10).slice(0, 4)), startsOn: day(-30), endsOn: day(120) }).where(eq(terms.id, term.id))
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: weekdayOf(day(-20)) }] } })).status).toBe(200)
   const move = () => call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: day(-10), endsOn: day(120) } })
   const late = await move()
