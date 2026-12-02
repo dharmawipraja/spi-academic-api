@@ -104,13 +104,17 @@ async function build(state: State): Promise<Ctx> {
     await ownerDb.execute(sql`update magang set ended_on = '2026-10-15', laporan_received_on = '2026-10-20', laporan_received_at = '2026-10-20T03:00:00Z' where student_profile_id = ${s.profileId}`)
     await ownerDb.execute(sql`update status_periods set started_on = '2026-10-15' where student_profile_id = ${s.profileId} and current`)
   }
-  if (state === 'menunggu_lunas_paid' || state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_ta_gagal' || state === 'laporan_mk_gagal') {
+  if (state === 'menunggu_lunas_paid' || state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_ta_gagal' || state === 'laporan_mk_gagal' || state === 'laporan_kurikulum_belum') {
     await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
     ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
   }
   // Nilai: both passed (ready, and the Lulus states), passed while biaya kuliah still owes, the tugas akhir failed, or
   // only a failed nilai magang (back from magang, no laporan yet)
-  if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas' || state === 'laporan_mk_gagal') await passBoth()
+  if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas' || state === 'laporan_mk_gagal' || state === 'laporan_kurikulum_belum') await passBoth()
+  if (state === 'laporan_kurikulum_belum') {
+    await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+    await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  }
   // A mata kuliah of a semester already closed, its final 0
   // D3: nilai passed, then the tugas akhir in and, for _nilai, its penguji and nilai
   if (d3 && state !== 'd3_magang_belum_lulus') await passBoth()
@@ -139,6 +143,10 @@ async function build(state: State): Promise<Ctx> {
       await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Sakit' } }), 'cuti')
     }
     if (state.endsWith('_no_term')) await switchOffTerm(kelas.term.id)
+    if (state === 'kelas_no_classes_passed') {
+      const past = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+      for (const c of await q(sql`select id from courses where code in ('MK101', 'MK102')`)) await tookCourse(s.profileId, { courseId: c.id as string, termId: past.id, score: 80, left: 'status' })
+    }
   }
   // Upgraded the way staff do it: Lanjut program on the In house D1
   if (state.startsWith('naik')) ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
