@@ -663,3 +663,22 @@ test(`a kelas move into a kelas while one of its classes is cancelled never leav
     expect(await count(sql`select 1 from enrollments where offering_id = ${x.id} and left_reason is null`)).toBe(0)
   }
 }, TIMEOUT)
+
+test(`Hapus semester of a never-started semester and Pulihkan of its one cancelled class: never a live class deleted (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const mk = await makeCourse('HS101')
+  const kelas = await makeCohort({ intakeYear: 2026, code: 'HS1' })
+  for (let i = 0; i < N; i++) {
+    const term = await makeTerm({ academicYear: 2060 + i, kind: 'ganjil' })
+    const [x] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: new Date() }).returning()
+    const del = () => call(app, 'DELETE', `/api/terms/${term.id}`, { cookie: one })
+    const restore = () => call(app, 'POST', `/api/class-offerings/${x.id}/restore`, { cookie: two })
+    const [deleted, restored] = await Promise.all(i % 2 ? [after(i, del), restore()] : [del(), after(i, restore)])
+    const answers = `${await deleted.clone().text()} ${await restored.clone().text()}`
+    const [still] = await db.select().from(classOfferings).where(eq(classOfferings.id, x.id))
+    // Pulihkan landed first: the semester has a live class and stays; or Hapus did, and Pulihkan found nothing
+    if (restored.status === 200) expect([deleted.status, !!still && !still.cancelledAt], answers).toEqual([409, true])
+    else expect([deleted.status, restored.status, still], answers).toEqual([204, 404, undefined])
+  }
+}, TIMEOUT)

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNull, lte, min, ne } from 'drizzle-orm'
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lte, min, ne, or } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -13,6 +13,7 @@ import { deletable, syncActiveTerm } from '../students/classes.ts'
 import { termStarted, terms } from './schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
+import { COMPONENTS, score } from '../offerings/nilai-math.ts'
 
 // Which semesters are over is read from the active one, so what depends on it waits while none is active
 export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TERM', message)
@@ -197,15 +198,29 @@ export async function closeTerm(id: string, actor: Actor): Promise<Term> {
 }
 
 export async function deleteTerm(id: string, actor: Actor): Promise<void> {
+  const inUse = () => new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki kelas kuliah')
   try {
     await db.transaction(async (tx) => {
+      // Exclusive, as Tutup: no Pulihkan, Buat kelas kuliah or absensi lands between the checks and the delete
+      await classRowsExclusive(tx)
       const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
       if (!row) throw notFound()
       if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
+      // A semester made by mistake that never started goes with its classes once every one is cancelled and none holds
+      // absensi or nilai (as Buat kelas kuliah replaces a cancelled run); the cascade takes their rows, jadwal and meetings
+      const classes = await tx.select({ id: classOfferings.id, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.termId, id))
+      if (classes.length) {
+        if (termStarted(row) || classes.some((c) => !c.cancelledAt)) throw inUse()
+        const ids = classes.map((c) => c.id)
+        const [filled] = await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(inArray(classMeetings.offeringId, ids)).limit(1)
+        const [scored] = await tx.select({ id: enrollments.id }).from(enrollments).where(and(inArray(enrollments.offeringId, ids), or(...COMPONENTS.map((k) => isNotNull(score(k)))))).limit(1)
+        if (filled || scored) throw inUse()
+        await tx.delete(classOfferings).where(eq(classOfferings.termId, id))
+      }
       await tx.delete(terms).where(eq(terms.id, id))
-      await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: termView(row), ip: actor.ip }, tx)
+      await recordAudit({ actorId: actor.id, action: 'term.deleted', entityType: 'term', entityId: id, before: termView(row), ...(classes.length && { after: { classesDeleted: classes.length } }), ip: actor.ip }, tx)
     })
   } catch (err) {
-    throw pgError(err).code === '23503' ? new AppError(409, 'TERM_IN_USE', 'Semester sudah memiliki kelas kuliah') : err
+    throw pgError(err).code === '23503' ? inUse() : err
   }
 }

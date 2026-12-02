@@ -71,11 +71,11 @@ const deleteRoute = createRoute({
   path: '/{id}',
   request: { params: IdParam },
   responses: {
-    204: { description: 'Semester dihapus' },
+    204: { description: 'Semester dihapus; semester yang belum pernah dimulai ikut menghapus kelas kuliahnya bila semuanya dibatalkan dan tanpa absensi atau nilai' },
     400: errors('Semester aktif tidak dapat dihapus'),
     ...authErrors,
     404: errors('Semester tidak ditemukan'),
-    409: errors('Semester sudah memiliki mata kuliah'),
+    409: errors('Semester sudah memiliki kelas kuliah yang tidak bisa ikut dihapus (TERM_IN_USE)'),
     422: errors('Data tidak valid'),
   },
 })

@@ -5,9 +5,10 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance } from '../src/modules/offerings/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, makeCohort, makeCourse, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
 const body = (academicYear: number, kind: 'ganjil' | 'genap') => ({ academicYear, kind, ...usualTermDates(academicYear, kind) })
@@ -246,4 +247,37 @@ test('a running semester\'s start can\'t move earlier than today: those days wou
   const early = await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(-1), endsOn: day(150) } })
   expect([early.status, (await early.json()).error]).toEqual([400, { code: 'TERM_STARTED', message: 'Semester ini sudah berjalan, jadi tanggal mulainya tidak bisa dimajukan sebelum hari ini.' }])
   expect((await call(app, 'PATCH', `/api/terms/${t.id}`, { cookie, json: { startsOn: day(0), endsOn: day(150) } })).status).toBe(200)
+})
+
+test('Hapus semester takes a never-started semester whose classes were all cancelled, with them; any other with classes stays', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ intakeYear: 2027, label: 'A' })
+  const mk = await makeCourse('MK101', 3)
+  const s = await makeStudent({ nim: '27FBS1001', jurusan: 'FBS', level: 'd2' })
+  const classIn = async (termId: string, cancelled: boolean) => (await db.insert(classOfferings).values({ termId, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: cancelled ? new Date() : null }).returning({ id: classOfferings.id }))[0].id
+  const del = async (id: string) => { const r = await call(app, 'DELETE', `/api/terms/${id}`, { cookie }); return [r.status, r.status === 204 ? null : (await r.json()).error.code] }
+
+  const typo = await makeTerm({ academicYear: 2030, kind: 'ganjil' })
+  const o = await classIn(typo.id, true)
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o, termId: typo.id, courseId: mk.id, leftReason: 'cancelled', leftAt: new Date() })
+  await db.insert(classMeetings).values({ offeringId: o, originalDate: '2030-08-05', originalStartsAt: '08:00', date: '2030-08-05', startsAt: '08:00', endsAt: '10:00' })
+  expect(await del(typo.id)).toEqual([204, null])
+  expect(await db.select().from(classOfferings).where(eq(classOfferings.id, o))).toHaveLength(0)
+  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.deleted'))
+  expect(audit.after).toEqual({ classesDeleted: 1 })
+
+  // A live class keeps it
+  const live = await makeTerm({ academicYear: 2031, kind: 'ganjil' })
+  await classIn(live.id, false)
+  expect(await del(live.id)).toEqual([409, 'TERM_IN_USE'])
+  // So does absensi on a cancelled one
+  const held = await makeTerm({ academicYear: 2032, kind: 'ganjil' })
+  const h = await classIn(held.id, true)
+  const [m] = await db.insert(classMeetings).values({ offeringId: h, originalDate: '2032-08-02', originalStartsAt: '08:00', date: '2032-08-02', startsAt: '08:00', endsAt: '10:00' }).returning()
+  await db.insert(meetingAttendance).values({ meetingId: m.id, studentProfileId: s.profileId, status: 'hadir' })
+  expect(await del(held.id)).toEqual([409, 'TERM_IN_USE'])
+  // And a semester that was closed (skipped by a later Mulai), as it counts as started
+  const skipped = await makeTerm({ academicYear: 2033, kind: 'ganjil', closed: true })
+  await classIn(skipped.id, true)
+  expect(await del(skipped.id)).toEqual([409, 'TERM_IN_USE'])
 })
