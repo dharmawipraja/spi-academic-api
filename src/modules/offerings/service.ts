@@ -25,7 +25,7 @@ import type { StudentStatus } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
-import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, passedBefore } from '../students/classes.ts'
+import { continuedAsSql, earlierEntries, heldRow, inOwnKurikulum, joinClasses, passedBefore } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
@@ -717,7 +717,7 @@ export async function cancelOffering(id: string, actor: Actor): Promise<ClassOff
   })
 }
 
-/** Pulihkan: the class is back, with the students it had when cancelled, except any who took the course elsewhere since */
+/** Pulihkan: the class is back, with the students it had when cancelled, except any who took the course elsewhere since, and the kelas's In house members who joined meanwhile */
 // droppedLecturers: names of the dosen taken off because they were switched off (or lost the Dosen role) while it was cancelled
 export const RestoredOffering = ClassOffering.extend({ droppedLecturers: z.array(z.string()) }).openapi('RestoredOffering')
 
@@ -761,7 +761,14 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     const back = await tx.update(enrollments)
       .set({ leftAt: sql`case when ${reason} is null then null else ${enrollments.leftAt} end`, leftReason: reason })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere), lulus.length ? or(ne(enrollments.source, 'manual'), notInArray(enrollments.studentProfileId, lulus)) : undefined)).returning({ id: enrollments.id })
-    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
+    // In house members who came into the kelas while it was cancelled join it now, as a live class would have taken them
+    // (joinClasses: one taken out by hand stays out, an earlier program's row restored above is their seat)
+    const members = await tx.select({ id: cohortMemberships.studentProfileId }).from(cohortMemberships)
+      .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
+      .where(and(eq(cohortMemberships.cohortId, locked.cohortId), isNull(cohortMemberships.endedAt), eq(currentPeriods.status, 'in_house')))
+    let joined = 0
+    for (const m of members) joined += (await joinClasses(tx, m.id, locked.cohortId, id)).length
+    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(joined ? { studentsJoined: joined } : {}), ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
     // A dosen pengganti on one of its meetings to come is held to the same rule
     const fromMeetings = await dropInactiveMeetingLecturers(tx, id)
     await syncMeetings(tx, id, actor)

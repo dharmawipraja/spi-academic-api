@@ -144,15 +144,15 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
 /**
  * The student joins their kelas's classes in this term and later ones, those of their own program's kurikulum and not
  * passed before (passedBefore). A row that left with the kelas or with a status comes back; one taken out by hand or of a cancelled class stays out; a course they already hold that term, or a class an
- * earlier entry of theirs holds (its row is their seat, continuedAsSql), is skipped.
- * Returns how many classes they are in again or anew.
+ * earlier entry of theirs holds (its row is their seat, continuedAsSql), is skipped. `only` limits it to one class (Pulihkan).
+ * Returns the classes they are in again or anew.
  */
-export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string): Promise<string[]> {
+export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string, only?: string): Promise<string[]> {
   const t = await openTerms(tx)
   if (!t) return []
   const termIds = t.active ? [t.active, ...t.later] : t.later
   const classes = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, courseId: classOfferings.courseId }).from(classOfferings)
-    .where(and(eq(classOfferings.cohortId, kelas), inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId),
+    .where(and(eq(classOfferings.cohortId, kelas), only ? eq(classOfferings.id, only) : undefined, inArray(classOfferings.termId, termIds), isNull(classOfferings.cancelledAt), inOwnKurikulum(profileId),
       sql`not ${passedBefore(profileId, classOfferings.courseId, classOfferings.termId)}`))
   if (!classes.length) return []
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })

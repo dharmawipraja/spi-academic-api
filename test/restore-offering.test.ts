@@ -1,9 +1,11 @@
 // Pulihkan (restoring a cancelled class) once brought back every row it had, even of a student no longer In house
+import { and, eq, isNull } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { classOfferings } from '../src/modules/offerings/schema.ts'
+import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { courses } from '../src/modules/courses/schema.ts'
 import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
@@ -32,5 +34,28 @@ test('Pulihkan doesn\'t put back into the class a student who went on Cuti or ch
   expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie })).status).toBe(200)
   expect(await list()).toEqual([])
+  expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+test('Pulihkan puts into the class a student who joined the kelas while it was cancelled; one taken out by hand stays out', async () => {
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026 })
+  const other = await makeCohort({ intakeYear: 2026, code: 'FBS-26B' })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('MK101')).id, (await makeCourse('MK102')).id] })
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS2001' })
+  const out = await makeStudent({ cohortId: kelas.id, nim: '26FBS2002' })
+  const mover = await makeStudent({ cohortId: other.id, nim: '26FBS2003' })
+  const cookie = await cookieFor(app)
+  await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+  const [o] = await db.select().from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).where(eq(courses.code, 'MK101')).then((r) => r.map((x) => x.class_offerings))
+  const [own] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, o.id), eq(enrollments.studentProfileId, out.profileId)))
+  expect((await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${own.id}`, { cookie })).status).toBe(204)
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
+  // Into the kelas while MK101 is cancelled: a kelas move and a new student
+  expect((await call(app, 'PATCH', `/api/students/${mover.profileId}`, { cookie, json: { cohortId: kelas.id } })).status).toBe(200)
+  const fresh = await makeStudent({ cohortId: kelas.id, nim: '26FBS2004' })
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie })).status).toBe(200)
+  const inClass = (await db.select().from(enrollments).where(and(eq(enrollments.offeringId, o.id), isNull(enrollments.leftReason)))).map((r) => r.studentProfileId).sort()
+  expect(inClass).toEqual([s.profileId, mover.profileId, fresh.profileId].sort())
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })
