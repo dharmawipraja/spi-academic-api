@@ -230,6 +230,23 @@ test('a semester starts in its own year and never shares a day with another; mee
   expect((await call(app, 'PATCH', `/api/terms/${ganjil.id}`, { cookie, json: { startsOn: '2026-08-03', endsOn: '2027-01-30' } })).status).toBe(200)
 })
 
+test('Ubah tanggal on dates stored before the rule: the year is checked only when the start moves, and only an overlap the new dates add is refused', async () => {
+  const cookie = await cookieFor(app)
+  const patch = async (id: string, json: object) => { const r = await call(app, 'PATCH', `/api/terms/${id}`, { cookie, json }); return [r.status, (await r.json()).error ?? 'ok'] }
+  await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  await makeTerm({ academicYear: 2027, kind: 'ganjil' })
+  // Stored before the rule: it shares a week with the closed Ganjil 2026/2027
+  const [genap] = await db.insert(terms).values({ academicYear: 2026, kind: 'genap', startsOn: '2027-01-25', endsOn: '2027-07-31' }).returning()
+  expect(await patch(genap.id, { startsOn: '2027-01-25', endsOn: '2027-07-20' })).toEqual([200, 'ok'])
+  expect(await patch(genap.id, { startsOn: '2027-01-20', endsOn: '2027-07-20' })).toEqual([200, 'ok'])
+  expect(await patch(genap.id, { startsOn: '2027-01-20', endsOn: '2027-08-05' }))
+    .toEqual([400, { code: 'TERM_DATES', message: 'Tanggalnya bertumpuk dengan semester Ganjil 2027/2028 (1 Agu 2027 sampai 31 Jan 2028).' }])
+  // Stored in the wrong year: its end can still change, its start only into the right year
+  const [late] = await db.insert(terms).values({ academicYear: 2028, kind: 'genap', startsOn: '2028-02-01', endsOn: '2028-07-31' }).returning()
+  expect(await patch(late.id, { startsOn: '2028-02-01', endsOn: '2028-07-15' })).toEqual([200, 'ok'])
+  expect((await patch(late.id, { startsOn: '2028-02-05', endsOn: '2028-07-15' }))[1]).toMatchObject({ code: 'TERM_DATES', message: 'Semester Genap 2028/2029 mulai di tahun 2029. Periksa tahun tanggal mulai.' })
+})
+
 test('a semester ranked before one already started can\'t be created', async () => {
   const cookie = await cookieFor(app)
   await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })

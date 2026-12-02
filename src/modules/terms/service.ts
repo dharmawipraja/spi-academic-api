@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lte, min, ne, or } from 'drizzle-orm'
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, min, ne, or } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -82,14 +82,18 @@ export async function listTerms(q: { page: number; pageSize: number; sort?: (typ
 // At most a year (366 days on), so a mistyped year can't turn every weekly jadwal into thousands of meetings. A ganjil
 // starts in its academic year and a genap in the next (termRank orders them so), and no two terms share a day: meeting
 // head to tail (31 Jan, 1 Feb) is fine. Run under classRowsExclusive, so two saves can't both pass the overlap check.
+// Ubah tanggal passes the stored dates: data from before these rules may break them, and a save is refused only for what
+// it changes (the start's year when the start moves, a term it newly overlaps), so such a term's dates never get stuck.
 const MAX_TERM_DAYS = 366
-async function assertTermDates(tx: DbOrTx, t: { id?: string; academicYear: number; kind: 'ganjil' | 'genap' }, d: { startsOn: string; endsOn: string }): Promise<void> {
+async function assertTermDates(tx: DbOrTx, t: { id?: string; academicYear: number; kind: 'ganjil' | 'genap' }, d: { startsOn: string; endsOn: string }, stored?: { startsOn: string | null; endsOn: string | null }): Promise<void> {
   if (d.endsOn <= d.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
   if (Date.parse(d.endsOn) - Date.parse(d.startsOn) > MAX_TERM_DAYS * 24 * 60 * 60 * 1000) throw new AppError(400, 'TERM_DATES', 'Satu semester paling lama satu tahun. Periksa tahun tanggal selesai.')
   const year = t.kind === 'ganjil' ? t.academicYear : t.academicYear + 1
-  if (Number(d.startsOn.slice(0, 4)) !== year) throw new AppError(400, 'TERM_DATES', `Semester ${nameOf(t)} mulai di tahun ${year}. Periksa tahun tanggal mulai.`)
+  if (d.startsOn !== stored?.startsOn && Number(d.startsOn.slice(0, 4)) !== year) throw new AppError(400, 'TERM_DATES', `Semester ${nameOf(t)} mulai di tahun ${year}. Periksa tahun tanggal mulai.`)
+  const old = stored?.startsOn && stored.endsOn ? stored as { startsOn: string; endsOn: string } : undefined
   const [other] = await tx.select().from(terms)
-    .where(and(t.id ? ne(terms.id, t.id) : undefined, lte(terms.startsOn, d.endsOn), gte(terms.endsOn, d.startsOn))).orderBy(terms.startsOn).limit(1)
+    .where(and(t.id ? ne(terms.id, t.id) : undefined, lte(terms.startsOn, d.endsOn), gte(terms.endsOn, d.startsOn),
+      old ? or(gt(terms.startsOn, old.endsOn), lt(terms.endsOn, old.startsOn)) : undefined)).orderBy(terms.startsOn).limit(1)
   if (other) throw new AppError(400, 'TERM_DATES', `Tanggalnya bertumpuk dengan semester ${termView(other).name} (${formatTanggal(other.startsOn!)} sampai ${formatTanggal(other.endsOn!)}).`)
 }
 
@@ -122,7 +126,7 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
     const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
     if (!row) throw notFound()
     await assertTermOpen(tx, id)
-    await assertTermDates(tx, row, input)
+    await assertTermDates(tx, row, input, row)
     // Class rows made by Buat kelas kuliah are on every list from startsOn: a later start would drop them off meetings already held
     if (termStarted(row) && row.startsOn && input.startsOn > row.startsOn) {
       const today = witaDate(new Date())
