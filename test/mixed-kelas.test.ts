@@ -6,6 +6,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
+import { statusPeriods } from '../src/modules/students/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
@@ -369,6 +370,24 @@ test.each([[true], [false]])('a kelas move some days after Lanjut program keeps 
   expect(await listed()).toEqual([true, true, true])
   expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
   expect(await listed()).toEqual([true, true, false])
+  expect(await broken()).toEqual([])
+})
+
+test('a Cuti recorded with an earlier Sejak takes the student off the absensi from that day, and Perbaiki of the day moves it', async () => {
+  const { kelas, d1, cookie, listed } = await seatMeetings()
+  const cuti = await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-15) } })
+  expect(cuti.status, await cuti.clone().text()).toBe(200)
+  expect(await listed()).toEqual([true, false, false])
+  const [period] = await db.select().from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, d1.profileId), eq(statusPeriods.current, true)))
+  expect((await call(app, 'PATCH', `/api/students/${d1.profileId}/periods/${period.id}`, { cookie, json: { startedOn: dayFrom(-5) } })).status).toBe(200)
+  expect(await listed()).toEqual([true, true, false])
+  // A row added later (kelas) never leaves before it was made
+  const late = await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '26FBS1009', statusSince: dayFrom(-30) })
+  expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { cohortId: null } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { cohortId: kelas.id } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-15) } })).status).toBe(200)
+  const [row] = await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, late.profileId), eq(enrollments.leftReason, 'status')))
+  expect([row.source, row.leftAt!.getTime() >= row.createdAt.getTime()]).toEqual(['kelas', true])
   expect(await broken()).toEqual([])
 })
 

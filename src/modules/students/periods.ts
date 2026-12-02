@@ -12,7 +12,7 @@ import { CURRENT_STATUSES, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries } from './service.ts'
 import type { StudentSummary } from './service.ts'
-import { followStatus } from './classes.ts'
+import { followStatus, moveLeftDay } from './classes.ts'
 
 export type Period = { id: string; seq: number; status: StudentStatus; startedOn: string | null; reason: string | null; magangId: string | null }
 
@@ -120,6 +120,7 @@ export async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: st
   const to = near.find((n) => n.seq > p.seq)?.startedOn ?? null
   if (startedOn < (from ?? FLOOR) || startedOn > (to ?? witaDate(new Date()))) throw periodDate(from, to)
   await tx.update(statusPeriods).set({ startedOn }).where(eq(statusPeriods.id, periodId))
+  await moveLeftDay(tx, p.profileId, p.seq, startedOn)
 }
 
 const laporanBeforeEnd = (on: string) => new AppError(400, 'LAPORAN_BEFORE_END', `Laporan akhirnya diterima ${formatTanggal(on)}. Pilih tanggal kembali pada atau sebelum itu.`)

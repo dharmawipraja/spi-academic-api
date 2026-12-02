@@ -126,6 +126,24 @@ async function openTerms(tx: DbOrTx): Promise<{ active: string | null; anchor: s
   return active ? { active: active.closedAt ? null : active.id, anchor: active.id, later: all.filter((t) => termRank(t) > termRank(active)).map((t) => t.id) } : null
 }
 
+// When a status took the student out of In house, as left_at (meetings.ts listedOn reads its WITA day): the period's Sejak
+// at WITA midnight, as staff may backdate it, but not after now, nor before a row listed from its own day was made
+const leftOn = (day: SQLWrapper) => sql`least(now(), (select case when ${enrollments.source} = 'generated' then d else greatest(${enrollments.createdAt}, d) end
+  from (select coalesce((${day})::timestamp at time zone 'Asia/Makassar', now()) as d) x))`
+
+/**
+ * Perbaiki moved the day of period `seq`: when that period took the entry out of In house and it hasn't been back since,
+ * the rows it marked in the running term (leaveClasses) take the new day too
+ */
+export async function moveLeftDay(tx: DbOrTx, profileId: string, seq: number, startedOn: string): Promise<void> {
+  const periods = await tx.select({ seq: statusPeriods.seq, status: statusPeriods.status }).from(statusPeriods).where(eq(statusPeriods.studentProfileId, profileId))
+  if (periods.find((p) => p.seq === seq - 1)?.status !== 'in_house' || periods.some((p) => p.seq >= seq && p.status === 'in_house')) return
+  const t = await openTerms(tx)
+  if (!t?.active) return
+  await tx.update(enrollments).set({ leftAt: leftOn(sql`${startedOn}::date`) })
+    .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, t.active)))
+}
+
 /**
  * The student leaves their classes (only `kelas`'s, when given): this term's rows still in stay on the list marked `reason`,
  * later terms' go (for `moved` also those already marked `status`). This term's rows marked `status` stay so (controller
@@ -139,7 +157,9 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
     eq(enrollments.studentProfileId, profileId),
     kelas ? inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))) : undefined,
   )
-  const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: reason }).where(and(mine, isNull(enrollments.leftReason), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId }) : []
+  // A status leaves from the day of the period it just began (the current one)
+  const leftAt = reason === 'status' ? leftOn(sql`(select p.started_on from ${statusPeriods} p where p.student_profile_id = ${profileId} and p.current)`) : sql`now()`
+  const marked = t.active ? await tx.update(enrollments).set({ leftAt, leftReason: reason }).where(and(mine, isNull(enrollments.leftReason), eq(enrollments.termId, t.active))).returning({ offeringId: enrollments.offeringId }) : []
   const gone = t.later.length ? await tx.delete(enrollments).where(and(mine, reason === 'status' ? isNull(enrollments.leftReason) : heldRow, inArray(enrollments.termId, t.later), deletable)).returning({ offeringId: enrollments.offeringId }) : []
   return [...marked, ...gone].map((r) => r.offeringId)
 }
@@ -238,7 +258,7 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
   // The seat ends with the move, so the row's absensi runs to today (meetings.ts listedOn reads left_at once it is no seat).
   // Only a row the Lanjut program itself marked: one left earlier (the earlier program's Cuti) keeps its day.
   if (seatOfOld && from !== to) await tx.update(enrollments).set({ leftAt: sql`now()` }).where(and(seatOfOld,
-    sql`${enrollments.leftAt} >= (select n.created_at from ${studentProfiles} n where n.id = ${profileId})`))
+    sql`(${enrollments.leftAt} at time zone 'Asia/Makassar')::date >= (select (n.created_at at time zone 'Asia/Makassar')::date from ${studentProfiles} n where n.id = ${profileId})`))
   const seats = seatOfOld ? await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(seatOfOld,
     inArray(enrollments.courseId, tx.select({ id: classOfferings.courseId }).from(classOfferings).where(inArray(classOfferings.id, joinedIds))),
   )).returning({ id: enrollments.id }) : []
