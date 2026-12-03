@@ -206,11 +206,12 @@ export async function deleteTerm(id: string, actor: Actor): Promise<void> {
       const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
       if (!row) throw notFound()
       if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
+      // A semester that ran stays, classes or not: Luluskan reads the first one run here (R2)
+      if (termStarted(row)) throw inUse(`Semester ${termView(row).name} sudah pernah dimulai, jadi tidak bisa dihapus.`)
       // A semester made by mistake that never started goes with its classes once every one is cancelled and none holds
       // absensi or nilai (as Buat kelas kuliah replaces a cancelled run); the cascade takes their rows, jadwal and meetings
       const classes = await tx.select({ id: classOfferings.id, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.termId, id))
       if (classes.length) {
-        if (termStarted(row)) throw inUse(`Semester ${termView(row).name} sudah pernah dimulai, jadi tidak bisa dihapus selama ada kelas kuliahnya.`)
         if (classes.some((c) => !c.cancelledAt)) throw inUse('Semester ini masih punya kelas kuliah yang belum dibatalkan. Batalkan semuanya dulu bila semester ini memang salah dibuat.')
         const ids = classes.map((c) => c.id)
         const [filled] = await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(inArray(classMeetings.offeringId, ids)).limit(1)

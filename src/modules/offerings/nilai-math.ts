@@ -72,7 +72,8 @@ export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists 
  * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
  * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters of its chain's
  * counted class rows (latestCourseNilai). A chain from before the system (its first entry came from a program elsewhere,
- * or is of an intake year before the first semester run here, or no semester has run yet) counts only from the lowest
+ * or its intake began before the first semester run here: Reguler in the Ganjil of its year, Non-reguler in the Genap;
+ * or no semester has run yet) counts only from the lowest
  * semester among those rows, and not at all with none (owner ruling R2, revised 2026-12-02). Run means started_at, set by
  * Mulai only: a term closed by a later Mulai without running is not one. The Excel import is no sign, as new intakes come
  * in by it too. One column, semester; usable inside an outer query against its entry column.
@@ -84,7 +85,8 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
       select r.id, r.previous_profile_id from ${studentProfiles} r where r.id = ${profileId}
       union all select r.id, r.previous_profile_id from ${studentProfiles} r join up on r.id = up.prev)
     select r.came_from_level is not null
-      or coalesce(r.intake_year < (select min(${terms.academicYear}) from ${terms} where ${terms.startedAt} is not null), true) as before
+      or coalesce(r.intake_year * 2 + (r.intake_wave = 'non_reguler')::int
+        < (select min(${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int) from ${terms} where ${terms.startedAt} is not null), true) as before
     from up join ${studentProfiles} r on r.id = up.id where up.prev is null) root
   where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken)
   and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`

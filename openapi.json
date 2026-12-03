@@ -19944,7 +19944,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Semester dihapus; semester yang belum pernah dimulai ikut menghapus kelas kuliahnya bila semuanya dibatalkan dan tanpa absensi atau nilai"
+            "description": "Semester yang belum pernah dimulai dihapus, dan kelas kuliahnya ikut terhapus bila semuanya dibatalkan dan tanpa absensi atau nilai"
           },
           "400": {
             "description": "Semester aktif tidak dapat dihapus",
@@ -19987,7 +19987,7 @@
             }
           },
           "409": {
-            "description": "Semester sudah memiliki kelas kuliah yang tidak bisa ikut dihapus (TERM_IN_USE)",
+            "description": "Semester sudah pernah dimulai, atau memiliki kelas kuliah yang tidak bisa ikut dihapus (TERM_IN_USE)",
             "content": {
               "application/json": {
                 "schema": {

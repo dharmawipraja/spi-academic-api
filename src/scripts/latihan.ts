@@ -19,6 +19,7 @@ import { startFakeKasir } from './fake-kasir.ts'
 import { DEFAULT_COURSE_WEIGHTS } from '../modules/courses/schema.ts'
 import { kelasCode } from '../modules/cohorts/service.ts'
 import { syncMeetings } from '../modules/offerings/meetings.ts'
+import { kurikulumMissingSql } from '../modules/offerings/nilai-math.ts'
 import { applyAction } from '../modules/graduation/actions.ts'
 import { closeRound } from '../modules/graduation/attendance.ts'
 import { createRound } from '../modules/graduation/rounds.ts'
@@ -124,12 +125,13 @@ async function seedScenario(db: Db) {
   const [term] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil', isActive: true, ...usualTermDates(2026, 'ganjil'), startedAt: new Date() }).returning({ id: terms.id })
   const j = Object.fromEntries((await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan)).map((r) => [r.code, r.id]))
   const mk = await db.insert(courses).values([
-    { code: 'MK101', name: 'Pengantar Hospitality', sks: 2 },
-    { code: 'MK102', name: 'Bahasa Inggris Hotel', sks: 2 },
-    { code: 'MK103', name: 'Dasar Food & Beverage', sks: 3 },
+    // Each has its Indonesian name too, as Ubah mata kuliah asks for one
+    { code: 'MK101', name: 'Pengantar Hospitality', nameIndonesian: 'Pengantar Perhotelan', sks: 2 },
+    { code: 'MK102', name: 'Bahasa Inggris Hotel', nameIndonesian: 'Bahasa Inggris Perhotelan', sks: 2 },
+    { code: 'MK103', name: 'Dasar Food & Beverage', nameIndonesian: 'Dasar Makanan dan Minuman', sks: 3 },
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
-  // Semester 1 is the same for D1 and D2; the D2 students in the 2026 kelas carry Tugas 13 (D1's semester 2 is magang)
-  for (const code of ['FBS', 'FBP', 'HK']) for (const level of ['d1', 'd2'] as const) {
+  // Semester 1 is the same for D1, D2 and D3; the D2 students in the 2026 kelas carry Tugas 13 (D1's semester 2 is magang)
+  for (const code of ['FBS', 'FBP', 'HK']) for (const level of ['d1', 'd2', 'd3'] as const) {
     const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level, semester: 1 }).returning({ id: curriculumPackages.id })
     await db.insert(curriculumPackageCourses).values(mk.map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
@@ -225,13 +227,13 @@ async function seedScenario(db: Db) {
   }
   // Every class with a jadwal gets its meetings (pertemuan), as saving a jadwal in the app does
   for (const o of await db.select({ id: classOfferings.id }).from(classOfferings)) await syncMeetings(db, o.id, actor)
-  // Tugas 13 prepares Genap: D2 semester 2 has a paket for F&B Service and F&B Product, none for Housekeeping
+  // Tugas 13 prepares Genap: D2 (and D3, the same up to its magang) semester 2 has a paket for F&B Service and F&B Product, none for Housekeeping
   const mk2 = await db.insert(courses).values([
-    { code: 'MK201', name: 'Bahasa Inggris Hotel II', sks: 2 },
-    { code: 'MK202', name: 'Restaurant Service', sks: 3 },
+    { code: 'MK201', name: 'Bahasa Inggris Hotel II', nameIndonesian: 'Bahasa Inggris Perhotelan II', sks: 2 },
+    { code: 'MK202', name: 'Restaurant Service', nameIndonesian: 'Pelayanan Restoran', sks: 3 },
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
-  for (const code of ['FBS', 'FBP']) {
-    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level: 'd2', semester: 2 }).returning({ id: curriculumPackages.id })
+  for (const code of ['FBS', 'FBP']) for (const level of ['d2', 'd3'] as const) {
+    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level, semester: 2 }).returning({ id: curriculumPackages.id })
     // MK103 (Dasar Food & Beverage) is in semester 2 too, already taught by a dosen who has it on their list: "Isi dosen otomatis" has something to fill
     await db.insert(curriculumPackageCourses).values([...mk2, mk[2]].map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
@@ -257,7 +259,8 @@ async function seedScenario(db: Db) {
   const wulan = await student({ nim: '25HK1004', name: 'Wulan Sari', gender: 'p', code: 'HK', year: 2025, paid: 15_000_000 })
   await mulai(wulan, 1, 120)
   await seedLaporan(db, { profileId: wulan, uploadedOn: ago(10), laporanName: '25HK1004 - Wulan Sari - D1 HK - Laporan akhir.pdf' })
-  // Ibu Made Sari, her dosen pembimbing, examined it; Luluskan then stops only at biaya kuliah
+  // Ibu Made Sari, her dosen pembimbing, examined it. Her intake (Reguler 2025) began before Genap 2025/2026, the first
+  // semester run here, so the kurikulum isn't checked and Luluskan stops only at biaya kuliah
   await db.update(magang).set({ magangScore: '82', ujianLaporanExaminerId: dosen[0], ujianLaporanScore: '78' }).where(eq(magang.studentProfileId, wulan))
   await student({ nim: '25FBS1005', name: 'Surya Dharma', gender: 'l', code: 'FBS', year: 2025 }, { place: 2, dosen: 1 })
 
@@ -357,6 +360,7 @@ async function selfCheck(db: Db) {
     ['A closed gelombang with one Tidak hadir (Koreksi kehadiran)', sql`select count(*) as n from wisuda_entries e join graduation_rounds g on g.id = e.round_id where g.closed_at is not null and e.outcome = 'tidak_hadir'`, 1],
     ['Mitra and dosen to pick', sql`select least((select count(*) from partners), (select count(*) from user_roles where role = 'dosen')) as n`, 3],
     ['An active semester with classes (pindah kelas moves classes)', sql`select count(*) as n from class_offerings o join terms t on t.id = o.term_id where t.is_active`, 12],
+    ['Laporan diterima, held up only by biaya kuliah (Luluskan)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join latest_magang lm on lm.student_profile_id = p.id where cp.status = 'in_house' and lm.laporan_drive_id is not null and not ${kurikulumMissingSql(sql`p.id`)}`, 1],
     ['Rooms to pick in a jadwal (Tugas 14)', sql`select count(*) as n from rooms`, 5],
     ['FBS B\'s MK103 with no dosen and no jadwal (Tugas 14)', sql`select count(*) as n from class_offerings o join courses c on c.id = o.course_id where c.code = 'MK103' and not exists (select 1 from offering_lecturers l where l.offering_id = o.id) and not exists (select 1 from offering_slots s where s.offering_id = o.id)`, 1],
     ['Classes with a jadwal for the Kalender (Tugas 16)', sql`select count(*) as n from offering_slots`, 11],

@@ -116,6 +116,18 @@ test('an imported student of an intake run here is checked from semester 1; a se
   expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
 })
 
+test('a first semester run that is a Genap: that year\'s Reguler intake began before it (pre-system), its Non-reguler intake with it', async () => {
+  await kurikulum('d3', [1, 2, 5])
+  const s = await back('24FBS1001', 'd3')
+  await makeTerm({ academicYear: 2020, kind: 'genap', closed: true })
+  // Reguler 2020 had its semester 1 in Ganjil 2020/2021, before the app ran
+  await db.update(studentProfiles).set({ intakeYear: 2020, intakeWave: 'reguler' }).where(eq(studentProfiles.id, s.profileId))
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
+  // Non-reguler 2020 starts in Genap 2020/2021, the first run here
+  await db.update(studentProfiles).set({ intakeWave: 'non_reguler' }).where(eq(studentProfiles.id, s.profileId))
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([1, 2, 5])
+})
+
 test('a student who started here needs every kurikulum semester from 1: none taken, or a first class in semester 2 (late joiner, Cuti all of semester 1)', async () => {
   await kurikulum('d3', [1, 2, 5])
   const s = await back('24FBS1001', 'd3')
