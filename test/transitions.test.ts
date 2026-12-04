@@ -229,7 +229,7 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'kembali_magang': return post('/api/magang/return', { target: { ids: [c.profileId] }, ...(a.on ? { on: '2026-09-15' } : {}) })
     case 'pindah_tempat': return post('/api/magang/move', { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB, ...(a.on ? { on: '2026-08-01' } : {}) })
     case 'ganti_pembimbing': return post('/api/magang/supervisor', { target: { ids: [c.profileId] }, supervisorId: (await q(sql`select id from users where name = ${a.same ? 'Dosen Pembimbing' : 'Dosen Lain'}`))[0].id })
-    case 'pindah_by_dosen': return call(app, 'POST', '/api/me/supervised-students/move', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: { ids: [c.profileId], ojtPartnerId: c.partnerB } })
+    case 'pindah_by_dosen': return call(app, 'POST', '/api/magang/move', { cookie: c.dosenOwn, json: { target: { ids: [c.profileId] }, ojtPartnerId: c.partnerB } })
     case 'urungkan_magang': return post('/api/magang/undo', { ids: [c.profileId], step: a.step, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
     case 'sejak': return call(app, 'PATCH', `/api/students/${c.profileId}`, { cookie: c.staf, json: { statusSince: '2026-08-20' } })
     case 'perbaiki_status': {

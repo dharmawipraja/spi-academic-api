@@ -4,7 +4,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { driveFileUrl } from '../../lib/google-drive.ts'
+import { studentDocumentUrl } from '../students/service.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
@@ -91,7 +91,7 @@ const toCandidate = ({ outstandingBalance, laporan: l, round, feePaidAt, ...r }:
     ...r,
     missing: missingOf({ feePaidAt, lunas: r.lunas, sisa }),
     feePaidAt: feePaidAt?.toISOString() ?? null,
-    laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
+    laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: studentDocumentUrl(r.studentProfileId, 'laporan'), receivedOn: l.receivedOn } : null,
     sisa,
     round: round?.id ? round : null,
     outcome: null,

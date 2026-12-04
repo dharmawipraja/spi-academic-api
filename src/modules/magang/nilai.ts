@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { driveFileUrl } from '../../lib/google-drive.ts'
+import { driveDocument } from '../../lib/pdf-download.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
@@ -151,8 +151,9 @@ export async function applyNilai(tx: DbOrTx, input: z.infer<typeof NilaiBody>, a
   return nilaiOf(tx, id)
 }
 
-// What a dosen sees of a student to grade: no payment or wisuda data, the laporan only as its penguji and the tugas akhir
-// only as its penguji
+// What a dosen sees of a student to grade: no payment or wisuda data. The laporan and the tugas akhir, once in, are there
+// for every dosen the student is listed for (pembimbing or penguji, owner 2026-12-04), as a download through the API
+// (`url`), so no dosen needs the Drive folder, which holds every student's
 export const NilaiStudent = z.object({
   id: z.string(),
   nim: z.string(),
@@ -179,11 +180,16 @@ export type NilaiStudent = z.infer<typeof NilaiStudent>
  * laporan they examine (nilai ujian laporan magang) or whose D3 tugas akhir they examine (nilai tugas akhir), once that
  * document is in. Those still missing one of this dosen's nilai come first, then by name.
  */
-export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
+// The students on a dosen's Nilai page; the query joins current_periods, latest_magang, magang and tugas_akhir
+const listedFor = (dosenId: string) => {
   const mineAsPembimbing = eq(magang.supervisorId, dosenId)
   const mineAsPenguji = and(eq(magang.ujianLaporanExaminerId, dosenId), isNotNull(magang.laporanDriveId))
   const mineAsPengujiTugasAkhir = and(eq(tugasAkhir.examinerId, dosenId), isNotNull(tugasAkhir.driveId))
-  const where = and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(mineAsPembimbing, mineAsPenguji, mineAsPengujiTugasAkhir))
+  return and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(mineAsPembimbing, mineAsPenguji, mineAsPengujiTugasAkhir))
+}
+
+export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
+  const where = listedFor(dosenId)
   const todo = sql<boolean>`(${magang.supervisorId} = ${dosenId} and ${magang.magangScore} is null) or (${magang.ujianLaporanExaminerId} = ${dosenId} and ${magang.laporanDriveId} is not null and ${magang.ujianLaporanScore} is null)
     or (${tugasAkhir.examinerId} = ${dosenId} and ${tugasAkhir.driveId} is not null and ${tugasAkhir.score} is null)`
   const [{ total }] = await db.select({ total: count() }).from(studentProfiles)
@@ -219,12 +225,29 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
     return {
       id: r.id, nim: r.nim, name: r.name, jurusan: r.jurusan, level: r.level, ojtPartner: r.ojtPartner, returnedOn: r.returnedOn,
       pembimbing: r.supervisorId === dosenId, penguji, pengujiTugasAkhir,
-      laporan: penguji && r.laporanDriveId && r.laporanName && r.laporanReceivedOn ? { name: r.laporanName, url: driveFileUrl(r.laporanDriveId), receivedOn: r.laporanReceivedOn } : null,
-      tugasAkhir: pengujiTugasAkhir && ta.driveId && ta.name && ta.receivedOn ? { name: ta.name, url: driveFileUrl(ta.driveId), receivedOn: ta.receivedOn } : null,
+      laporan: r.laporanDriveId && r.laporanName && r.laporanReceivedOn ? { name: r.laporanName, url: documentUrl(r.id, 'laporan'), receivedOn: r.laporanReceivedOn } : null,
+      tugasAkhir: ta?.driveId && ta.name && ta.receivedOn ? { name: ta.name, url: documentUrl(r.id, 'tugas-akhir'), receivedOn: ta.receivedOn } : null,
       magangScore: score(r.magangScore), ujianLaporanScore: score(r.ujianLaporanScore), tugasAkhirScore: score(ta?.score ?? null),
     }
   })
   return { items, page: q.page, pageSize: q.pageSize, total }
+}
+
+export const NILAI_DOCUMENTS = ['laporan', 'tugas-akhir'] as const
+export type NilaiDocument = (typeof NILAI_DOCUMENTS)[number]
+const documentUrl = (id: string, doc: NilaiDocument) => `/api/me/nilai-students/${id}/${doc}`
+
+/** The laporan or tugas akhir PDF of a student on this dosen's Nilai page, read from Drive; 404 for anyone else's */
+export async function nilaiDocumentOf(dosenId: string, profileId: string, doc: NilaiDocument) {
+  const [r] = await db
+    .select({ laporan: { id: magang.laporanDriveId, name: magang.laporanName }, ta: { id: tugasAkhir.driveId, name: tugasAkhir.name } })
+    .from(studentProfiles)
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .innerJoin(magang, eq(magang.id, latestMagang.magangId))
+    .leftJoin(tugasAkhir, eq(tugasAkhir.studentProfileId, studentProfiles.id))
+    .where(and(eq(studentProfiles.id, profileId), listedFor(dosenId)))
+  return driveDocument(doc === 'laporan' ? r?.laporan : r?.ta)
 }
 
 export const SCORE_MESSAGE = 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma'

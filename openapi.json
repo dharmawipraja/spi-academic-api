@@ -4092,33 +4092,6 @@
         ],
         "additionalProperties": false
       },
-      "SupervisedMoveBody": {
-        "type": "object",
-        "properties": {
-          "ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "minItems": 1,
-            "maxItems": 2000
-          },
-          "ojtPartnerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "on": {
-            "type": "string",
-            "format": "date"
-          }
-        },
-        "required": [
-          "ids",
-          "ojtPartnerId"
-        ],
-        "additionalProperties": false
-      },
       "Overview": {
         "type": "object",
         "properties": {
@@ -16233,6 +16206,114 @@
         }
       }
     },
+    "/api/me/nilai-students/{id}/{doc}": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "laporan",
+                "tugas-akhir"
+              ]
+            },
+            "required": true,
+            "name": "doc",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF laporan akhir atau tugas akhir mahasiswa di halaman Nilai dosen ini, diambil dari Google Drive",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dokumen tidak ada atau mahasiswanya tidak dinilai dosen ini (DOKUMEN_TIDAK_ADA), atau filenya sudah dihapus di Google Drive (DRIVE_FILE_GONE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur atau perlu diatur ulang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/nilai": {
       "patch": {
         "tags": [
@@ -16306,90 +16387,6 @@
           },
           "409": {
             "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/me/supervised-students/move": {
-      "post": {
-        "tags": [
-          "me"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SupervisedMoveBody"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Mahasiswa Magang bimbingan dosen ini pindah ke tempat magang baru; mahasiswa lain (bukan bimbingannya atau bukan Magang) dilewati tanpa disebut, kecuali tempat sama atau tanggal tidak setelah awal tempat sekarang",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MagangBulkResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mitra (tempat magang) tidak ditemukan",
             "content": {
               "application/json": {
                 "schema": {
@@ -16765,8 +16762,8 @@
         }
       }
     },
-    "/api/partners/{id}": {
-      "patch": {
+    "/api/partners/{id}/mou": {
+      "get": {
         "tags": [
           "partners"
         ],
@@ -16786,56 +16783,14 @@
             "in": "path"
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "type": {
-                    "type": "string",
-                    "enum": [
-                      "restaurant",
-                      "hotel"
-                    ]
-                  },
-                  "startDate": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "endDate": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Mitra diperbarui",
+            "description": "PDF dokumen MoU mitra, diambil dari Google Drive",
             "content": {
-              "application/json": {
+              "application/pdf": {
                 "schema": {
-                  "$ref": "#/components/schemas/Partner"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Tanggal berakhir sebelum tanggal mulai",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -16861,17 +16816,7 @@
             }
           },
           "404": {
-            "description": "Mitra tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Nama mitra sudah dipakai",
+            "description": "Mitra tidak ditemukan atau MoU-nya belum diunggah (DOKUMEN_TIDAK_ADA), atau filenya sudah dihapus di Google Drive (DRIVE_FILE_GONE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16889,11 +16834,29 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur atau perlu diatur ulang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
-      }
-    },
-    "/api/partners/{id}/mou": {
+      },
       "post": {
         "tags": [
           "partners"
@@ -17026,6 +16989,134 @@
           },
           "503": {
             "description": "Google Drive belum diatur, aksesnya perlu diatur ulang, atau penyimpanannya penuh",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/partners/{id}": {
+      "patch": {
+        "tags": [
+          "partners"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "restaurant",
+                      "hotel"
+                    ]
+                  },
+                  "startDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "endDate": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mitra diperbarui",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Partner"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Tanggal berakhir sebelum tanggal mulai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mitra tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nama mitra sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -19336,6 +19427,198 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/laporan": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF laporan akhir mahasiswa, diambil dari Google Drive",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan atau laporan akhirnya belum diterima (DOKUMEN_TIDAK_ADA), atau filenya sudah dihapus di Google Drive (DRIVE_FILE_GONE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur atau perlu diatur ulang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/tugas-akhir": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF tugas akhir mahasiswa, diambil dari Google Drive",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan atau tugas akhirnya belum diterima (DOKUMEN_TIDAK_ADA), atau filenya sudah dihapus di Google Drive (DRIVE_FILE_GONE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Drive tidak bisa dihubungi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google Drive belum diatur atau perlu diatur ulang",
             "content": {
               "application/json": {
                 "schema": {

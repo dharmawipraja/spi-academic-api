@@ -22,7 +22,6 @@ const cases = (): Case[] => [
   ['magang undo', 'POST', '/api/magang/undo', { ids: [id], step: 'mulai' }, 'staf_akademik'],
   ['magang place fix', 'PATCH', `/api/magang/places/${id}`, { startedOn: day }, 'staf_akademik'],
   ['magang fix', 'PATCH', `/api/magang/${id}`, { endedOn: day }, 'staf_akademik'],
-  ['magang supervised move', 'POST', '/api/me/supervised-students/move', { ids: [id], ojtPartnerId: id }, 'dosen'],
   ['wisuda action', 'POST', '/api/graduation-candidates/actions', { action: 'tandai_bayar', ids: [id] }, 'staf_akademik'],
   ['wisuda action tidak_ikut', 'POST', '/api/graduation-candidates/actions', { action: 'tidak_ikut', ids: [id], reason: 'Sakit' }, 'staf_akademik'],
   ['wisuda action batal', 'POST', '/api/graduation-candidates/actions', { action: 'batal', ids: [id], reason: 'Sakit' }, 'staf_akademik'],

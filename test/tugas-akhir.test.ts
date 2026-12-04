@@ -56,7 +56,14 @@ test('D3 uploads a tugas akhir once the magang passed, and uploading again repla
   expect(fakeDrive.trashed).toEqual(['drive-2'])
   // The student page shows it
   const student = await (await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: await cookieFor(app) })).json()
-  expect(student.tugasAkhir).toEqual({ document: { name: second.name, url: 'https://drive.google.com/file/d/drive-3/view', receivedOn: TODAY }, examiner: null, score: null })
+  expect(student.tugasAkhir).toEqual({ document: { name: second.name, url: `/api/students/${s.profileId}/tugas-akhir`, receivedOn: TODAY }, examiner: null, score: null })
+  // ...as a download through the app, never a Drive link (owner, 2026-12-04), for whoever reads the student page
+  for (const role of ['staf_akademik', 'pimpinan'] as const) {
+    const res = await call(app, 'GET', student.tugasAkhir.document.url, { cookie: await cookieFor(app, role) })
+    expect([res.status, res.headers.get('content-type'), res.headers.get('content-disposition')]).toEqual([200, 'application/pdf', expect.stringContaining('Tugas%20akhir.pdf')])
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(fakeDrive.uploads.at(-1)!.bytes)
+  }
+  expect((await call(app, 'GET', student.tugasAkhir.document.url, { cookie: await cookieFor(app, 'dosen') })).status).toBe(403)
 })
 
 test('refused before the magang passed, and for D1 and D2', async () => {
@@ -95,8 +102,11 @@ test('penguji then nilai: staff pick the penguji, who gives their own nilai on t
   // The penguji sees the student with the document, and saves their own nilai
   const cookie = await loginAs(app, penguji)
   const list = await (await call(app, 'GET', '/api/me/nilai-students', { cookie })).json()
-  expect(list.items).toMatchObject([{ id: s.profileId, pembimbing: false, penguji: false, pengujiTugasAkhir: true, laporan: null, tugasAkhirScore: null,
-    tugasAkhir: { name: '24FBS1001 - Ayu - D3 FBS - Tugas akhir.pdf', url: 'https://drive.google.com/file/d/drive-2/view', receivedOn: TODAY } }])
+  // Both documents, downloaded through the API, for any dosen the student is listed for (owner, 2026-12-04)
+  expect(list.items).toMatchObject([{ id: s.profileId, pembimbing: false, penguji: false, pengujiTugasAkhir: true, laporan: { url: `/api/me/nilai-students/${s.profileId}/laporan` }, tugasAkhirScore: null,
+    tugasAkhir: { name: '24FBS1001 - Ayu - D3 FBS - Tugas akhir.pdf', url: `/api/me/nilai-students/${s.profileId}/tugas-akhir`, receivedOn: TODAY } }])
+  const ta = await call(app, 'GET', `/api/me/nilai-students/${s.profileId}/tugas-akhir`, { cookie })
+  expect([ta.status, ta.headers.get('content-type'), ta.headers.get('content-disposition')]).toEqual([200, 'application/pdf', expect.stringContaining('Tugas%20akhir.pdf')])
   const own = await call(app, 'PATCH', '/api/me/nilai', { cookie, json: { studentProfileId: s.profileId, tugasAkhirScore: 82.5 } })
   expect(own.status).toBe(200)
   expect(await taOf(s.profileId)).toMatchObject({ score: '82.50', scoredById: penguji.id })

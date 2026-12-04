@@ -180,21 +180,15 @@ export async function returnMagang(target: BulkTarget, input: { on?: string }, a
 /**
  * Pindah tempat: a new place from `on` (today when left out); the student stays Training under the same dosen
  * pembimbing, so Urungkan pindah undoes exactly one step (a new dosen is Ganti dosen pembimbing, ruling R12).
- * With `supervisorOf`, only that dosen's Training students are in scope and the rest are dropped without a word, so a dosen
- * is never told another dosen's student's NIM or name.
+ * Staf Akademik only: a dosen's own Pindah tempat was taken away (owner, 2026-12-04).
  */
-export async function moveMagang(
-  target: BulkTarget, input: { ojtPartnerId: string; on?: string }, actor: Actor, supervisorOf?: string,
-): Promise<MagangBulkResult> {
+export async function moveMagang(target: BulkTarget, input: { ojtPartnerId: string; on?: string }, actor: Actor): Promise<MagangBulkResult> {
   const on = input.on ?? witaDate(new Date())
   try {
     return await db.transaction(async (tx) => {
       await assertPartner(tx, input.ojtPartnerId)
-      const scope = supervisorOf ? and(eq(latestMagang.supervisorId, supervisorOf), eq(currentPeriods.status, 'training')) : undefined
-      const locked = await targets(target, tx, true, scope)
-      const running = await runningOf(tx, locked.filter((r) => r.status === 'training').map((r) => r.id))
-      // The scope read the dosen as it was before the lock; a Ganti dosen pembimbing that went first shows only here
-      const rows = supervisorOf ? locked.filter((r) => running.get(r.id)?.supervisorId === supervisorOf) : locked
+      const rows = await targets(target, tx, true)
+      const running = await runningOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
       const skipped: Skip[] = []
       const moving: typeof rows = []
       for (const r of rows) {
@@ -206,7 +200,7 @@ export async function moveMagang(
       }
       for (const r of moving) {
         const m = running.get(r.id)!
-        await tx.insert(magangPlaces).values({ magangId: m.id, partnerId: input.ojtPartnerId, startedOn: on, movedById: supervisorOf ? actor.id : null })
+        await tx.insert(magangPlaces).values({ magangId: m.id, partnerId: input.ojtPartnerId, startedOn: on })
         await recordAudit({
           actorId: actor.id, action: 'magang.moved', entityType: 'student', entityId: r.id,
           before: { ojtPartnerId: m.place.partnerId }, after: { ojtPartnerId: input.ojtPartnerId, startedOn: on }, ip: actor.ip,

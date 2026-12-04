@@ -496,35 +496,18 @@ test('move skips the same Tempat magang, and refuses an unknown one and a dosen 
   expect((await magangOf(s.profileId))[0].supervisor_id).toBe(dosen.id)
 })
 
-test('dosen moves only own Training students and gets no name of another dosen\'s student', async () => {
+test('only Staf Akademik moves the tempat magang; the history names no one for a move (owner, 2026-12-04)', async () => {
   const { hotel, dosen: me } = await setup()
-  const other = await makeDosen({ name: 'Pak Lain' })
   const b = await makePartner('Hotel B')
   const mine = await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: me.id })
-  const theirs = await makeStudent({ nim: '26FBS1002', ...fbs, name: 'Rahasia', status: 'training', statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: other.id })
-  const inHouse = await makeStudent({ nim: '26FBS1003', ...fbs, name: 'Rumah' })
   const cookie = await loginAs(app, me)
-  const move = (ids: string[], on = '2026-10-10') => post('/api/me/supervised-students/move', { ids, ojtPartnerId: b.id, on }, cookie)
-
-  // Another dosen's student, and one not in Training: dropped without a word
-  const res = await move([theirs.profileId, inHouse.profileId])
-  expect(res.status).toBe(200)
-  expect(await res.json()).toEqual({ changed: 0, changedIds: [], skipped: [] })
-  expect(await profile(theirs.profileId)).toMatchObject({ ojtPartnerId: hotel.id })
-  expect(await places(theirs.profileId)).toHaveLength(1)
-  // Own student moves, mixed with the other's, and the answer names only the own one
-  expect(await (await move([mine.profileId, theirs.profileId])).json()).toEqual({ changed: 1, changedIds: [mine.profileId], skipped: [] })
-  expect(await profile(mine.profileId)).toMatchObject({ status: 'training', ojtPartnerId: b.id })
-  // Own student, same place: named (it is theirs)
-  expect(await (await move([mine.profileId])).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(mine, '26FBS1001', 'TEMPAT_SAMA', 'Sudah di Hotel B. Pilih tempat magang lain.')] })
-  // Only a dosen
-  expect((await post('/api/me/supervised-students/move', { ids: [mine.profileId], ojtPartnerId: hotel.id })).status).toBe(403)
-  // The history says who moved the place: the dosen's own move names them, the first place and staff's moves name no one (R26)
-  const hist = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}/history`, { cookie: await cookieFor(app) })).json()).magang[0].places.map((p: { movedBy: unknown }) => p.movedBy)
-  expect(await hist(mine.profileId)).toEqual([null, { name: 'Bu Sari' }])
-  const c = await makePartner('Hotel C')
-  expect((await post('/api/magang/move', { target: { ids: [mine.profileId] }, ojtPartnerId: c.id, on: '2026-10-12' })).status).toBe(200)
-  expect(await hist(mine.profileId)).toEqual([null, { name: 'Bu Sari' }, null])
+  // The dosen's own Pindah tempat is gone, and the staff route refuses them
+  expect((await post('/api/me/supervised-students/move', { ids: [mine.profileId], ojtPartnerId: b.id }, cookie)).status).toBe(404)
+  expect((await post('/api/magang/move', { target: { ids: [mine.profileId] }, ojtPartnerId: b.id }, cookie)).status).toBe(403)
+  expect(await profile(mine.profileId)).toMatchObject({ ojtPartnerId: hotel.id })
+  expect((await post('/api/magang/move', { target: { ids: [mine.profileId] }, ojtPartnerId: b.id, on: '2026-10-12' })).status).toBe(200)
+  const hist = await (await call(app, 'GET', `/api/students/${mine.profileId}/history`, { cookie: await cookieFor(app) })).json()
+  expect(hist.magang[0].places.map((p: { movedBy: unknown }) => p.movedBy)).toEqual([null, null])
   // The list the dosen reads carries Mulai and the day of the move
   const list = await (await call(app, 'GET', '/api/me/supervised-students', { cookie })).json()
   expect(list.items).toMatchObject([{ id: mine.profileId, startedOn: '2026-09-01', placeSince: '2026-10-12' }])

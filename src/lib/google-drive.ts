@@ -14,14 +14,14 @@ export type Drive = {
   upload(file: { name: string; bytes: Uint8Array; mimeType: string }): Promise<DriveFile>
   /** Moves a file to the Drive trash, where the account owner can still restore it for 30 days */
   trash(id: string): Promise<void>
+  /** The file's bytes, for a dosen who may read it but has no access to the Drive folder */
+  download(id: string): Promise<Uint8Array>
   /** Uses the sign-in once: Google drops a refresh token left unused for six months */
   ping(): Promise<void>
   /** The folder's link, making the path if it isn't there yet */
   folderUrl(): Promise<string>
 }
 export type DriveConfig = { clientId: string; clientSecret: string; refreshToken: string; folderPath: string }
-
-export const driveFileUrl = (id: string): string => `https://drive.google.com/file/d/${id}/view`
 
 const unavailable = () => new AppError(502, 'DRIVE_UNAVAILABLE', 'Google Drive tidak bisa dihubungi. Coba lagi sebentar lagi, atau hubungi admin.')
 const reauth = () => new AppError(503, 'DRIVE_REAUTH_NEEDED', 'Akses Google Drive perlu diatur ulang. Hubungi admin.')
@@ -125,6 +125,12 @@ export function createGoogleDrive(
     },
     async trash(id) {
       await authed('trash', `${API}/${encodeURIComponent(id)}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) })
+    },
+    async download(id) {
+      const res = await authed('download', `${API}/${encodeURIComponent(id)}?alt=media`, {}, { timeout: uploadTimeoutMs, allow404: true })
+      // Deleted or emptied from the trash in Drive itself: Google is fine, the file isn't there
+      if (res.status === 404) throw new AppError(404, 'DRIVE_FILE_GONE', 'File ini sudah tidak ada di Google Drive. Minta Staf Akademik mengunggahnya lagi.')
+      return new Uint8Array(await res.arrayBuffer())
     },
     async ping() {
       token = null

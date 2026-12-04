@@ -6,7 +6,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { driveFileUrl } from '../../lib/google-drive.ts'
+import { driveDocument } from '../../lib/pdf-download.ts'
 import { AngkatanCell, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
@@ -52,6 +52,21 @@ export const TugasAkhir = z.object({
 }).openapi('TugasAkhir')
 export type TugasAkhir = z.infer<typeof TugasAkhir>
 
+export const STUDENT_DOCUMENTS = ['laporan', 'tugas-akhir'] as const
+export type StudentDocument = (typeof STUDENT_DOCUMENTS)[number]
+// Never a Drive link (owner, 2026-12-04): the file comes through the app, from studentDocumentOf
+export const studentDocumentUrl = (profileId: string, doc: StudentDocument) => `/api/students/${profileId}/${doc}`
+
+/** The laporan akhir (of the latest magang, as the student page shows it) or the D3 tugas akhir PDF, read from Drive */
+export async function studentDocumentOf(profileId: string, doc: StudentDocument) {
+  if (doc === 'laporan') {
+    const [m] = await db.select({ id: latestMagang.laporanDriveId, name: latestMagang.laporanName }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId))
+    return driveDocument(m)
+  }
+  const [t] = await db.select({ id: tugasAkhir.driveId, name: tugasAkhir.name }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
+  return driveDocument(t)
+}
+
 /** The entry's tugas akhir as the pages show it, all empty when there is none yet */
 export async function tugasAkhirOf(tx: DbOrTx, profileId: string): Promise<TugasAkhir> {
   const [t] = await tx.select({ row: tugasAkhir, examinerName: users.name }).from(tugasAkhir).leftJoin(users, eq(users.id, tugasAkhir.examinerId))
@@ -59,7 +74,7 @@ export async function tugasAkhirOf(tx: DbOrTx, profileId: string): Promise<Tugas
   if (!t) return { document: null, examiner: null, score: null }
   const { driveId, name, receivedOn, examinerId, score } = t.row
   return {
-    document: driveId && name && receivedOn ? { name, url: driveFileUrl(driveId), receivedOn } : null,
+    document: driveId && name && receivedOn ? { name, url: studentDocumentUrl(profileId, 'tugas-akhir'), receivedOn } : null,
     examiner: examinerId ? { id: examinerId, name: t.examinerName! } : null,
     score: score === null ? null : Number(score),
   }
@@ -342,7 +357,7 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
-    laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: driveFileUrl(l.driveId), receivedOn: l.receivedOn } : null,
+    laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: studentDocumentUrl(r.id, 'laporan'), receivedOn: l.receivedOn } : null,
     magangScore: magangScore === null ? null : Number(magangScore),
     examiner: examiner?.id ? { id: examiner.id, name: examiner.name } : null,
     ujianLaporanScore: ujianLaporanScore === null ? null : Number(ujianLaporanScore),

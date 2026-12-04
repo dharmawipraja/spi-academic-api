@@ -58,13 +58,33 @@ test('the MoU goes to Google Drive, and uploading again replaces it', async () =
   const res = await sendMou(cookie, p.id)
   expect(res.status).toBe(200)
   const name = 'MoU - Hotel Mulia Bali (2026-01-01 sd 2027-12-31).pdf'
-  expect((await res.json()).mou).toEqual({ name, url: 'https://drive.google.com/file/d/drive-1/view', uploadedAt: expect.any(String) })
+  expect((await res.json()).mou).toEqual({ name, url: `/api/partners/${p.id}/mou`, uploadedAt: expect.any(String) })
   expect(fakeDrive.uploads.map((u) => [u.name, u.bytes.length])).toEqual([[name, PDF.length]])
 
-  expect((await (await sendMou(cookie, p.id)).json()).mou.url).toBe('https://drive.google.com/file/d/drive-2/view')
+  expect((await (await sendMou(cookie, p.id)).json()).mou.url).toBe(`/api/partners/${p.id}/mou`)
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'partner.mou_uploaded'))
   expect(logs.map((l) => l.before)).toEqual([null, { driveId: 'drive-1', name }])
+  // Admin Sistem's audit list doesn't show the Drive file id
+  const audit = await (await call(app, 'GET', `/api/audit-logs?entityId=${p.id}&action=partner.mou_uploaded`, { cookie: await cookieFor(app, 'admin_sistem') })).json()
+  expect(audit.items.map((i: { after: unknown }) => i.after)).toEqual([{ name }, { name }])
+  expect(JSON.stringify(audit)).not.toMatch(/drive-\d/)
+})
+
+test('the MoU downloads through the app for Staf Akademik and Pimpinan, never as a Drive link', async () => {
+  const cookie = await cookieFor(app)
+  const p = await add(cookie)
+  const mou = (who: string) => call(app, 'GET', `/api/partners/${p.id}/mou`, { cookie: who })
+  expect((await mou(cookie)).status).toBe(404)
+  await sendMou(cookie, p.id)
+  for (const who of [cookie, await cookieFor(app, 'pimpinan')]) {
+    const res = await mou(who)
+    expect([res.status, res.headers.get('content-type'), res.headers.get('content-disposition')]).toEqual([200, 'application/pdf', expect.stringContaining('MoU%20-%20Hotel%20Mulia%20Bali')])
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PDF)
+  }
+  expect((await mou(await cookieFor(app, 'dosen'))).status).toBe(403)
+  const list = await (await call(app, 'GET', '/api/partners', { cookie })).json()
+  expect(JSON.stringify(list)).not.toContain('drive')
 })
 
 test('a MoU whose save fails goes back out of Drive, and a replaced one left in Drive is logged as an error', async () => {

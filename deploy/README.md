@@ -126,7 +126,7 @@ Then, on your laptop (it needs a browser):
 
 5. In `academic-api/.env`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and run `pnpm drive:auth`. Open the link it prints, sign in with **the Google account whose Drive should hold the laporan**, and allow access, with the Google Drive box ticked. The script makes the folder, uploads a test file and moves it to the trash, then prints the folder's link and `GOOGLE_REFRESH_TOKEN=...`. Don't put that token in your laptop's `.env`: with it, your dev API would upload into the real folder.
 6. In Coolify, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` in the API resource's environment variables and redeploy it. The token is a password: keep it out of chats and repos.
-7. Share **Akademik/Laporan-Mahasiswa** with whoever should open laporan, as **Viewer**: every laporan is in it, and an Editor could delete them. The Wisuda page's "Buka di Drive" links work for them. Share **Akademik/MoU-Mitra** the same way with whoever should read the MoUs.
+7. Don't share **Akademik/Laporan-Mahasiswa** or **Akademik/MoU-Mitra** with anyone. People get the laporan, tugas akhir and MoU from the app's Unduh buttons, which fetch the file with the app's own Drive sign-in, and no page shows a Drive link. Someone the folder is shared with can browse every file in it, and an Editor could delete them. If the folders were shared before, take that sharing off in Drive.
 
 Keep in mind:
 

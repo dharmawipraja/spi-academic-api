@@ -5,7 +5,8 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { env } from '../../env.ts'
 import { AppError } from '../../lib/errors.ts'
-import { driveFileUrl, getDrive, keepInDrive } from '../../lib/google-drive.ts'
+import { getDrive, keepInDrive } from '../../lib/google-drive.ts'
+import { driveDocument } from '../../lib/pdf-download.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
@@ -65,7 +66,7 @@ const view = (r: typeof partners.$inferSelect): Partner => ({
   type: r.type,
   startDate: r.startDate,
   endDate: r.endDate,
-  mou: r.mouDriveId && r.mouName && r.mouUploadedAt ? { name: r.mouName, url: driveFileUrl(r.mouDriveId), uploadedAt: r.mouUploadedAt.toISOString() } : null,
+  mou: r.mouDriveId && r.mouName && r.mouUploadedAt ? { name: r.mouName, url: `/api/partners/${r.id}/mou`, uploadedAt: r.mouUploadedAt.toISOString() } : null,
 })
 
 export const PARTNER_SORTS = ['name', 'type', 'startDate', 'endDate', 'activeMagang'] as const
@@ -152,4 +153,10 @@ export async function uploadMou(id: string, file: File, actor: Actor): Promise<P
     await recordAudit({ actorId: actor.id, action: 'partner.mou_uploaded', entityType: 'partner', entityId: id, before, after: { driveId: uploaded.id, name: uploaded.name }, ip: actor.ip }, tx)
     return { result: view(row), replaced: current.mouDriveId }
   }))
+}
+
+/** The partner's MoU PDF, read from Drive: never a Drive link (owner, 2026-12-04) */
+export async function mouOf(id: string) {
+  const [p] = await db.select({ id: partners.mouDriveId, name: partners.mouName }).from(partners).where(eq(partners.id, id))
+  return driveDocument(p)
 }

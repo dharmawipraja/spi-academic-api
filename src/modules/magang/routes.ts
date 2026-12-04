@@ -5,12 +5,13 @@ import { StatusSince } from '../../lib/fields.ts'
 import { importRoutes, uploadLimit } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
+import { pdfDownload, pdfResponses } from '../../lib/pdf-download.ts'
 import { actorOf } from '../../lib/request.ts'
 import type { AppEnv } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { BulkTarget } from '../students/bulk.ts'
 import { LaporanPreview, LaporanResult, LaporanUndoBody, LuluskanResult, LulusUndoBody, luluskan, previewLaporan, undoLaporan, undoLulus, uploadLaporan } from './laporan.ts'
-import { DosenNilaiBody, Nilai, NilaiBody, NilaiStudent, nilaiStudentsOf, saveNilai } from './nilai.ts'
+import { DosenNilaiBody, NILAI_DOCUMENTS, Nilai, NilaiBody, NilaiStudent, nilaiDocumentOf, nilaiStudentsOf, saveNilai } from './nilai.ts'
 import { TugasAkhir } from '../students/service.ts'
 import { NILAI_COLUMNS, importNilai } from './nilai-import.ts'
 import { TugasAkhirNilaiBody, TugasAkhirUndoBody, saveDosenNilai, saveTugasAkhirNilai, undoTugasAkhir, uploadTugasAkhir } from './tugas-akhir.ts'
@@ -48,12 +49,6 @@ export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId:
 
 const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Mahasiswa yang sama dipilih dua kali.')
 
-// A dosen moves their own students only: ids of anyone else are dropped without a word
-export const SupervisedMoveBody = z.object({
-  ids: Ids,
-  ojtPartnerId: z.uuid(),
-  on: StatusSince.optional(),
-}).strict().openapi('SupervisedMoveBody')
 
 // Urungkan the last magang step of these students; `step` is the one the screen offered, so a student whose last step
 // has changed since is skipped (LANGKAH_BERUBAH). `supervisorId`: an active dosen who takes over a magang that Urungkan
@@ -325,18 +320,6 @@ const fixRoute = createRoute({
   },
 })
 
-const supervisedMoveRoute = createRoute({
-  tags: ['me'], security, middleware: allow('dosen'),
-  method: 'post',
-  path: '/supervised-students/move',
-  request: { body: { content: json(SupervisedMoveBody), required: true } },
-  responses: {
-    200: { content: json(MagangBulkResult), description: 'Mahasiswa Magang bimbingan dosen ini pindah ke tempat magang baru; mahasiswa lain (bukan bimbingannya atau bukan Magang) dilewati tanpa disebut, kecuali tempat sama atau tanggal tidak setelah awal tempat sekarang' },
-    ...authErrors,
-    404: errors('Mitra (tempat magang) tidak ditemukan'),
-    422: errors('Data tidak valid'),
-  },
-})
 
 export const magangRoutes = createRouter()
   .openapi(laporanPreviewRoute, async (c) => c.json(await previewLaporan(c.req.valid('query').studentProfileId), 200))
@@ -412,11 +395,16 @@ const myNilaiRoute = createRoute({
   },
 })
 
+const myNilaiDocumentRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'get',
+  path: '/nilai-students/{id}/{doc}',
+  request: { params: z.object({ id: z.uuid(), doc: z.enum(NILAI_DOCUMENTS) }) },
+  responses: { ...authErrors, ...pdfResponses('PDF laporan akhir atau tugas akhir mahasiswa di halaman Nilai dosen ini', 'Dokumen tidak ada atau mahasiswanya tidak dinilai dosen ini') },
+})
+
 // Mounted under /me beside the student routes, so the dosen's own page keeps one prefix
 export const magangMeRoutes = createRouter()
   .openapi(myNilaiStudentsRoute, async (c) => c.json(await nilaiStudentsOf(c.get('user').id, c.req.valid('query')), 200))
+  .openapi(myNilaiDocumentRoute, async (c) => pdfDownload(c, await nilaiDocumentOf(c.get('user').id, c.req.valid('param').id, c.req.valid('param').doc)))
   .openapi(myNilaiRoute, async (c) => c.json(await saveDosenNilai(c.req.valid('json'), actorOf(c), c.get('user').id), 200))
-  .openapi(supervisedMoveRoute, async (c) => {
-    const { ids, ...input } = c.req.valid('json')
-    return c.json(await moveMagang({ ids }, input, actorOf(c), c.get('user').id), 200)
-  })

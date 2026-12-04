@@ -156,7 +156,8 @@ const HIDDEN: Record<string, readonly string[]> = {
   graduation_round: [],
   user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [],
   // A meeting's absensi per student is student data; its Materi note is not
-  class_meeting: ['students'], partner: [], room: [],
+  // The MoU's Drive file id: files reach people only through the app (owner, 2026-12-04)
+  class_meeting: ['students'], partner: ['driveId'], room: [],
 }
 // Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
 // (the `magang` filter stays visible: Laporan diterima is a laporan fact, the laporan being in, not a kasir one)

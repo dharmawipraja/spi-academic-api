@@ -4,6 +4,7 @@ import { Angkatan, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, docxPdfContent, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
+import { pdfDownload, pdfResponses } from '../../lib/pdf-download.ts'
 import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { INTAKE_WAVES, LEVELS } from '../../types.ts'
@@ -19,7 +20,8 @@ import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { fixStudentPeriod } from './periods.ts'
 import { DOCUMENTS, FORMATS, studentDocument } from './documents.ts'
-import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, updateStudent } from './service.ts'
+import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, studentDocumentOf, updateStudent } from './service.ts'
+import type { StudentDocument } from './service.ts'
 
 const common = { tags: ['students'], security }
 // Who reads the Mahasiswa list and one student's page: Pimpinan only reads (owner, 2026-11-30); every change and the Excel
@@ -208,6 +210,19 @@ const courseNilaiRoute = createRoute({
   responses: { 200: { content: json(StudentCourseNilai), description: 'Nilai mata kuliah mahasiswa per semester, semester terlama dulu' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
 })
 
+// The laporan akhir and the D3 tugas akhir, for whoever reads the student page; never a Drive link (owner, 2026-12-04)
+const studentDocumentRoute = (doc: StudentDocument, what: string) =>
+  createRoute({
+    ...common,
+    middleware: allow(...STUDENT_READERS),
+    method: 'get',
+    path: `/{id}/${doc}`,
+    request: { params: IdParam },
+    responses: { ...authErrors, ...pdfResponses(`PDF ${what} mahasiswa`, `Mahasiswa tidak ditemukan atau ${what}nya belum diterima`) },
+  })
+const laporanRoute = studentDocumentRoute('laporan', 'laporan akhir')
+const tugasAkhirRoute = studentDocumentRoute('tugas-akhir', 'tugas akhir')
+
 // Dokumen kelulusan of a Lulus program (owner, 2026-12-01): Staf Akademik only, like the Excel downloads
 const documentRoute = createRoute({
   ...common,
@@ -337,6 +352,8 @@ export const studentRoutes = createRouter()
   .openapi(historyRoute, async (c) => c.json(await studentHistory(c.req.valid('param').id), 200))
   .openapi(changesRoute, async (c) => c.json(await studentChanges(c.req.valid('param').id, c.req.valid('query')), 200))
   .openapi(getRoute, async (c) => c.json(await getStudent(c.req.valid('param').id), 200))
+  .openapi(laporanRoute, async (c) => pdfDownload(c, await studentDocumentOf(c.req.valid('param').id, 'laporan')))
+  .openapi(tugasAkhirRoute, async (c) => pdfDownload(c, await studentDocumentOf(c.req.valid('param').id, 'tugas-akhir')))
 
 export const studentMeRoutes = createRouter()
   .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))

@@ -96,10 +96,21 @@ test('a dosen sees the students they grade and gives only their own nilai: pembi
   // The ones still missing this dosen's nilai first
   const mine = await list(asPembimbing)
   expect([mine.total, mine.items.map((i: { nim: string }) => i.nim)]).toEqual([2, ['24FBS1002', '24FBS1001']])
-  expect(mine.items[1]).toMatchObject({ pembimbing: true, penguji: false, laporan: null, magangScore: 70, ujianLaporanScore: null })
+  // Pembimbing and penguji both get the laporan, as a download through the API (owner, 2026-12-04)
+  expect(mine.items[1]).toMatchObject({ pembimbing: true, penguji: false, laporan: { url: `/api/me/nilai-students/${graded.profileId}/laporan` }, tugasAkhir: null, magangScore: 70, ujianLaporanScore: null })
   const examined = await list(asPenguji)
-  expect(examined.items[0]).toMatchObject({ pembimbing: false, penguji: true, laporan: { url: expect.stringContaining('drive.google.com') } })
+  expect(examined.items[0]).toMatchObject({ pembimbing: false, penguji: true, laporan: { url: `/api/me/nilai-students/${examined.items[0].id}/laporan` } })
   expect((await list(asOther)).items).toEqual([])
+  const download = (cookie: string, id: string, doc = 'laporan') => call(app, 'GET', `/api/me/nilai-students/${id}/${doc}`, { cookie })
+  for (const cookie of [asPembimbing, asPenguji]) {
+    const res = await download(cookie, todo.profileId)
+    expect([res.status, res.headers.get('content-type'), res.headers.get('content-disposition')]).toEqual([200, 'application/pdf', expect.stringMatching(/^attachment; filename\*=UTF-8''24FBS1002%20-%20.*Laporan%20akhir\.pdf$/)])
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PDF)
+  }
+  // Another dosen's student, a document not in yet, or staff on the dosen route: not found or refused
+  expect((await download(asOther, todo.profileId)).status).toBe(404)
+  expect((await download(asPembimbing, todo.profileId, 'tugas-akhir')).status).toBe(404)
+  expect((await download(await cookieFor(app), todo.profileId)).status).toBe(403)
 
   const give = (cookie: string, json: object) => call(app, 'PATCH', '/api/me/nilai', { cookie, json: { studentProfileId: todo.profileId, ...json } })
   expect(await (await give(asPembimbing, { magangScore: 81.5 })).json()).toMatchObject({ magangScore: 81.5, ujianLaporanScore: null })

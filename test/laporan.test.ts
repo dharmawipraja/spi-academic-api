@@ -144,7 +144,19 @@ test('a lunas student\'s laporan waits for the nilai; Luluskan then makes them L
   expect(await candidateOf(s.profileId)).toMatchObject({ roundId: round.id, word: 'belum_bayar', feePaidAt: null, lulusVia: 'luluskan' })
   // The gelombang lists them with the laporan
   const list = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
-  expect(list).toMatchObject([{ studentProfileId: s.profileId, word: 'belum_bayar', laporan: { name: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY } }])
+  expect(list).toMatchObject([{ studentProfileId: s.profileId, word: 'belum_bayar', laporan: { name: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', url: `/api/students/${s.profileId}/laporan`, receivedOn: TODAY } }])
+  // The laporan downloads through the app, never as a Drive link (owner, 2026-12-04): Staf Akademik and Pimpinan, not dosen
+  for (const role of ['staf_akademik', 'pimpinan'] as const) {
+    const res = await call(app, 'GET', list[0].laporan.url, { cookie: await cookieFor(app, role) })
+    expect([res.status, res.headers.get('content-type'), res.headers.get('content-disposition')]).toEqual([200, 'application/pdf', expect.stringContaining('Laporan%20akhir.pdf')])
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PDF)
+  }
+  expect((await call(app, 'GET', list[0].laporan.url, { cookie: await cookieFor(app, 'dosen') })).status).toBe(403)
+  expect((await call(app, 'GET', `/api/students/${s.profileId}/tugas-akhir`, { cookie: await cookieFor(app) })).status).toBe(404)
+  // No page data carries a Drive link or file id
+  for (const path of [`/api/students/${s.profileId}`, `/api/graduation-rounds/${round.id}/candidates`, '/api/students', `/api/students/${s.profileId}/changes`]) {
+    expect(JSON.stringify(await (await call(app, 'GET', path, { cookie: await cookieFor(app) })).json())).not.toMatch(/drive/i)
+  }
   const audited = await db.select({ action: auditLogs.action, entityId: auditLogs.entityId }).from(auditLogs).where(inArray(auditLogs.action, ['magang.laporan_uploaded', 'student.lulus'])).orderBy(auditLogs.id)
   expect(audited).toEqual([{ action: 'magang.laporan_uploaded', entityId: s.profileId }, { action: 'student.lulus', entityId: s.profileId }])
 })
@@ -160,7 +172,7 @@ test('a student who isn\'t lunas keeps the laporan, stays In house and is listed
   expect(await db.select().from(wisudaRecords)).toEqual([])
   const waiting = await listed('magang=menunggu_lunas')
   expect(waiting.items.map((i) => i.id)).toEqual([s.profileId])
-  expect(waiting.items[0].magang).toMatchObject({ state: 'menunggu_lunas', laporan: { name: expect.stringContaining('Laporan akhir.pdf'), url: 'https://drive.google.com/file/d/drive-1/view', receivedOn: TODAY }, magangScore: null, examiner: null, ujianLaporanScore: null })
+  expect(waiting.items[0].magang).toMatchObject({ state: 'menunggu_lunas', laporan: { name: expect.stringContaining('Laporan akhir.pdf'), url: `/api/students/${s.profileId}/laporan`, receivedOn: TODAY }, magangScore: null, examiner: null, ujianLaporanScore: null })
   expect((await listed('magang=menunggu_laporan')).items).toEqual([])
   expect((await listed('')).facets.magang).toEqual([
     { value: 'belum', count: 0 }, { value: 'sedang', count: 0 }, { value: 'menunggu_laporan', count: 0 }, { value: 'tugas_akhir', count: 0 }, { value: 'menunggu_lunas', count: 1 },

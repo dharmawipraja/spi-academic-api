@@ -536,26 +536,6 @@ test(`Luluskan and Pulihkan of a cancelled class the student was in: never Lulus
   }
 }, TIMEOUT)
 
-// The dosen's Pindah tempat reads who supervises the student from the magang, not from the student's locked row: a
-// Ganti pembimbing that commits while the move waits for that lock must still keep the old dosen out
-test(`a dosen's Pindah tempat never moves a student Ganti pembimbing gave to another dosen at that moment (x${N})`, async () => {
-  const staff = await cookieFor(app)
-  const [hotel, next] = [await makePartner('Hotel A'), await makePartner('Hotel B')]
-  for (let i = 0; i < N; i++) {
-    const [from, to] = [await makeDosen({ name: `Dosen C${i}` }), await makeDosen({ name: `Dosen D${i}` })]
-    const s = await makeStudent({ nim: `26FBS6${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: hotel.id, supervisorId: from.id })
-    const dosen = await loginAs(app, from)
-    const move = () => call(app, 'POST', '/api/me/supervised-students/move', { cookie: dosen, json: { ids: [s.profileId], ojtPartnerId: next.id } })
-    const change = () => call(app, 'POST', '/api/magang/supervisor', { cookie: staff, json: { target: { ids: [s.profileId] }, supervisorId: to.id } })
-    // Odd rounds hold the move back, even rounds the Ganti, so each gets to lock the student first
-    const [moved, changed] = await Promise.all(i % 2 ? [after(i, move), change()] : [move(), after(i, change)])
-    expect([moved.status, changed.status], `${await moved.clone().text()} ${await changed.clone().text()}`).toEqual([200, 200])
-    // Whichever went first, the move never comes after the student had another pembimbing
-    expect(await count(sql`select 1 from audit_logs m join audit_logs g on g.entity_id = m.entity_id
-      where m.entity_id = ${s.profileId} and m.action = 'magang.moved' and g.action = 'magang.supervisor_changed' and m.id > g.id`)).toBe(0)
-    expect(await broken()).toEqual([])
-  }
-}, TIMEOUT)
 
 // The two magang pairs above made certain: the other request runs while the laporan is on its way to Drive, after the
 // upload's first look and before its transaction

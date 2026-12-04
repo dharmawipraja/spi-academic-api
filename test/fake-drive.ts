@@ -32,6 +32,11 @@ export const fakeDriveClient: Drive = {
   async trash(id) {
     fakeDrive.trashed.push(id)
   },
+  async download(id) {
+    const file = fakeDrive.uploads.find((u) => u.id === id)
+    if (!file) throw new Error(`no fake drive file ${id}`)
+    return file.bytes
+  },
   async ping() {},
   async folderUrl() {
     return 'https://drive.google.com/drive/folders/fake'

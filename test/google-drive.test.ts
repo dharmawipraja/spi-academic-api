@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { createGoogleDrive, driveFromEnv, driveFileUrl } from '../src/lib/google-drive.ts'
+import { createGoogleDrive, driveFromEnv } from '../src/lib/google-drive.ts'
 
 const config = { clientId: 'cid', clientSecret: 'secret', refreshToken: 'rt', folderPath: 'Akademik/Laporan-Mahasiswa' }
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31])
@@ -35,6 +35,7 @@ function fakeGoogle(opts: {
       return opts.start?.(n) ?? json({}, 200, { Location: `https://upload.test/session/${n}` })
     }
     if (url.startsWith('https://upload.test/session/')) return json({ id: 'doc1', name: 'saved.pdf' })
+    if (url.includes('alt=media')) return url.includes('/gone?') ? json({ error: { errors: [{ reason: 'notFound' }] } }, 404) : new Response(new Uint8Array([37, 80, 68, 70]))
     if (init?.method === 'PATCH') return json({ id: 'doc1' })
     if (init?.method === 'POST') return json({ id: `folder${++count.folders}` })
     const name = /name = '([^']+)'/.exec(decodeURIComponent(new URL(url).searchParams.get('q') ?? ''))?.[1] ?? ''
@@ -123,6 +124,15 @@ test('trash moves a file to the Drive trash', async () => {
   expect([call.method, new URL(call.url).pathname, JSON.parse(call.body)]).toEqual(['PATCH', '/drive/v3/files/doc1', { trashed: true }])
 })
 
+test('download reads the file bytes by id, as the account the app signed in with', async () => {
+  const g = fakeGoogle()
+  expect(await createGoogleDrive(config, g.fetchImpl).download('doc1')).toEqual(new Uint8Array([37, 80, 68, 70]))
+  const call = g.calls.at(-1)!
+  expect([call.method, new URL(call.url).pathname, new URL(call.url).searchParams.get('alt'), call.headers.get('authorization')]).toEqual(['GET', '/drive/v3/files/doc1', 'media', 'Bearer at1'])
+  // A file deleted in Drive itself is gone, not an outage
+  await expect(createGoogleDrive(config, g.fetchImpl).download('gone')).rejects.toMatchObject({ status: 404, code: 'DRIVE_FILE_GONE' })
+})
+
 test('an outage at Google says Drive is unreachable', async () => {
   for (const g of [fakeGoogle({ token: () => json({ error: 'backendError' }, 500) }), fakeGoogle({ existing: EXISTING, start: () => json({ error: { errors: [{ reason: 'backendError' }] } }, 500) })]) {
     await expect(createGoogleDrive(config, g.fetchImpl).upload(file())).rejects.toMatchObject({ status: 502, code: 'DRIVE_UNAVAILABLE' })
@@ -148,5 +158,4 @@ test('a Google that never answers times out instead of hanging', async () => {
 
 test('without the Google settings, uploads say Drive is not set up', () => {
   expect(() => driveFromEnv({ GOOGLE_DRIVE_FOLDER: 'Akademik/Laporan-Mahasiswa' })).toThrow(expect.objectContaining({ status: 503, code: 'DRIVE_NOT_CONFIGURED' }))
-  expect(driveFileUrl('doc1')).toBe('https://drive.google.com/file/d/doc1/view')
 })
