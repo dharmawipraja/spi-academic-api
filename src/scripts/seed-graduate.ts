@@ -1,8 +1,11 @@
-import { eq, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, ne } from 'drizzle-orm'
 import type { DbOrTx } from '../db/client.ts'
+import { userRoles, users } from '../modules/auth/schema.ts'
 import { recordAudit } from '../modules/audit/service.ts'
 import { wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
-import { magang, tugasAkhir } from '../modules/magang/schema.ts'
+import { EXAM_WEIGHTS } from '../modules/magang/grades.ts'
+import type { Exam } from '../modules/magang/grades.ts'
+import { examGrades, magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { addStep, currentPeriod } from '../modules/students/periods.ts'
 import { studentProfiles } from '../modules/students/schema.ts'
 import type { AlumniStatus } from '../modules/students/schema.ts'
@@ -11,10 +14,32 @@ import { hasTugasAkhir } from '../types.ts'
 type Tx = Parameters<Parameters<DbOrTx['transaction']>[0]>[0]
 
 /**
+ * An exam passed by its three graders, every part 80 (weights frozen as the first saved part freezes them). The ujian
+ * laporan's pembimbing is the magang's supervisor (no dosen on the row); its penguji 1 and 2, and a tugas akhir's three,
+ * are other dosen than the supervisor, picked by email.
+ */
+async function passExam(tx: Tx, exam: Exam, id: string, supervisorId: string, scoredAt: Date) {
+  const others = (await tx.select({ id: users.id }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
+    .where(and(ne(users.id, supervisorId), eq(users.isActive, true))).orderBy(asc(users.email))).map((u) => u.id)
+  if (others.length < 2) throw new Error('The seeds need at least three dosen to grade an exam')
+  const w = EXAM_WEIGHTS[exam]
+  const weights = { weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian }
+  const scores = { scoreKehadiran: '80', scoreTugas: '80', scoreSikap: '80', scorePraktik: '80', scoreUjian: '80', scoredAt }
+  const target = exam === 'ujian_laporan' ? { exam, magangId: id } as const : { exam, tugasAkhirId: id } as const
+  if (exam === 'ujian_laporan') await tx.update(magang).set(weights).where(and(eq(magang.id, id), isNull(magang.weightKehadiran)))
+  else await tx.update(tugasAkhir).set(weights).where(and(eq(tugasAkhir.id, id), isNull(tugasAkhir.weightKehadiran)))
+  await tx.insert(examGrades).values([
+    { ...target, role: 'pembimbing', dosenId: exam === 'ujian_laporan' ? null : supervisorId, ...scores },
+    { ...target, role: 'penguji_1', dosenId: others[0], ...scores },
+    { ...target, role: 'penguji_2', dosenId: others[1], ...scores },
+  ])
+}
+
+/**
  * The laporan comes in on `uploadedOn`: the step to `status` that day ends the Training magang as Kembali, and the magang
  * keeps its laporan (ended by it). Inside the caller's transaction, the student's row locked.
  */
-// passed: both nilai passed with the dosen pembimbing as penguji, as Luluskan needs (written in the same update)
+// passed: the nilai ujian laporan magang passed by its three graders, as Luluskan needs
 async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, laporanName: string, status: 'in_house' | 'lulus', passed = false) {
   await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
   const p = await currentPeriod(tx, profileId)
@@ -24,8 +49,11 @@ async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, lap
   const receivedAt = new Date(`${uploadedOn}T02:00:00Z`)
   await tx.update(magang).set({
     laporanDriveId: `seed-${profileId}`, laporanName, laporanReceivedOn: uploadedOn, laporanReceivedAt: receivedAt, endedByLaporan: true,
-    ...(passed && { magangScore: '80', magangScoredAt: receivedAt, ujianLaporanExaminerId: sql`${magang.supervisorId}`, ujianLaporanScore: '82', ujianLaporanScoredAt: receivedAt }),
   }).where(eq(magang.id, magangId))
+  if (passed) {
+    const [{ supervisorId }] = await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId))
+    await passExam(tx, 'ujian_laporan', magangId, supervisorId, receivedAt)
+  }
   await recordAudit({
     actorId: null, action: 'magang.returned', entityType: 'student', entityId: profileId,
     before: { status: p.status, statusSince: p.startedOn }, after: { status, statusSince: uploadedOn, magang: 'kembali' }, ip: null,
@@ -38,7 +66,7 @@ async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, lap
  * A Training student's laporan akhir before its nilai and Luluskan (Laporan diterima): the magang ends as Kembali on the
  * upload day with its laporan, and the student stays In house, waiting for Luluskan. Not a real Drive file.
  */
-// passed: both nilai passed too, as for a D3 who studies on to semester 5 and its tugas akhir
+// passed: its nilai passed too, as for a D3 who studies on to semester 5 and its tugas akhir
 export async function seedLaporan(db: DbOrTx, g: { profileId: string; uploadedOn: string; laporanName: string; passed?: boolean }): Promise<void> {
   await db.transaction(async (tx) => {
     await receiveLaporan(tx, g.profileId, g.uploadedOn, g.laporanName, 'in_house', g.passed)
@@ -46,7 +74,7 @@ export async function seedLaporan(db: DbOrTx, g: { profileId: string; uploadedOn
 }
 
 /**
- * A lunas Training student who graduated, for the seeds, which can't reach Drive: the laporan, both nilai and Luluskan
+ * A lunas Training student who graduated, for the seeds, which can't reach Drive: the laporan, its nilai and Luluskan
  * all on the upload day (the magang ends as Kembali that day with its laporan, and Lulus begins), placed in `round` when the upload
  * day is on or before its Pendaftaran tutup, else waiting for the next one (its word follows from the fee tick and kasir); then the settled state the seed wants. The student must be Training with an ongoing magang, started through
  * `startMagang`. Not real Drive files: their "Buka di Drive" links lead nowhere.
@@ -65,7 +93,7 @@ export async function seedGraduate(db: DbOrTx, g: {
   alumni?: { status: AlumniStatus; since: string; workplace: string | null }
 }): Promise<void> {
   await db.transaction(async (tx) => {
-    // Lulus through Luluskan, as every Lulus is since 2026-11-28: both nilai passed, the dosen pembimbing as penguji
+    // Lulus through Luluskan, as every Lulus is since 2026-11-28: the nilai ujian laporan magang passed
     const early = g.laporanOn !== undefined && g.laporanOn < g.uploadedOn
     const { magangId } = await receiveLaporan(tx, g.profileId, early ? g.laporanOn! : g.uploadedOn, g.laporanName, early ? 'in_house' : 'lulus', true)
     const receivedAt = new Date(`${g.uploadedOn}T02:00:00Z`)
@@ -77,8 +105,8 @@ export async function seedGraduate(db: DbOrTx, g: {
     const [{ level }] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, g.profileId))
     if (hasTugasAkhir(level)) {
       const [{ supervisorId }] = await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId))
-      await tx.insert(tugasAkhir).values({ studentProfileId: g.profileId, driveId: `seed-ta-${g.profileId}`, name: `Tugas akhir ${g.laporanName}`, receivedOn: g.uploadedOn, receivedAt,
-        examinerId: supervisorId, score: '82', scoredAt: receivedAt })
+      const [{ id: tugasAkhirId }] = await tx.insert(tugasAkhir).values({ studentProfileId: g.profileId, driveId: `seed-ta-${g.profileId}`, name: `Tugas akhir ${g.laporanName}`, receivedOn: g.uploadedOn, receivedAt }).returning({ id: tugasAkhir.id })
+      await passExam(tx, 'tugas_akhir', tugasAkhirId, supervisorId, receivedAt)
     }
     await tx.insert(wisudaRecords).values({ studentProfileId: g.profileId, lulusVia: 'luluskan', feePaidAt: g.feePaidAt ?? null })
     if (g.round && g.uploadedOn <= g.round.registrationClosesOn) {

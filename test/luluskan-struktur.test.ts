@@ -2,18 +2,18 @@
 // kurikulum semester from the first one taken here, a magang carried from D2 to D3, and the tugas akhir day deciding the
 // D3 gelombang
 import { expect, test } from 'vitest'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
-import { magang, tugasAkhir } from '../src/modules/magang/schema.ts'
+import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/offerings/nilai-math.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
-import { makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
+import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -29,7 +29,7 @@ const uploadLaporan = async (studentProfileId: string, returnedOn?: string) => {
   return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
 }
 
-// Back from magang with the laporan in and both nilai passed; a D3 also its tugas akhir passed unless `ta` is false. Lunas.
+// Back from magang with the laporan in and its nilai ujian laporan magang passed; a D3 also its tugas akhir passed unless `ta` is false. Lunas.
 async function back(nim: string, level: Level, o: { ta?: boolean; returnedOn?: string } = {}) {
   const s = await makeStudent({ nim, jurusan: 'FBS', level, status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   expect((await uploadLaporan(s.profileId, o.returnedOn)).status).toBe(200)
@@ -75,11 +75,12 @@ test('D3 needs its tugas akhir', async () => {
   const s = await back('24FBS1001', 'd3', { ta: false })
   expect(await skipOf(s.profileId)).toEqual([['TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diterima. Unggah tugas akhir dulu, lalu luluskan.']])
   await passTugasAkhir(s.profileId)
-  await db.update(tugasAkhir).set({ score: null }).where(eq(tugasAkhir.studentProfileId, s.profileId))
-  expect(await skipOf(s.profileId)).toEqual([['NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.']])
-  await db.update(tugasAkhir).set({ score: '0' }).where(eq(tugasAkhir.studentProfileId, s.profileId))
+  // One of its three dosen has no parts yet: the average waits
+  await db.delete(examGrades).where(and(eq(examGrades.exam, 'tugas_akhir'), eq(examGrades.role, 'penguji_2')))
+  expect(await skipOf(s.profileId)).toEqual([['NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum lengkap (2 dari 3 dosen). Isi nilainya dulu, lalu luluskan.']])
+  await gradeAll(s.profileId, 'tugas_akhir', 0)
   expect(await skipOf(s.profileId)).toEqual([['NILAI_TIDAK_LULUS', 'Nilai tugas akhirnya 0, jadi tidak lulus. Unggah tugas akhir yang sudah diperbaiki, lalu isi nilainya yang baru.']])
-  await db.update(tugasAkhir).set({ score: '61.5' }).where(eq(tugasAkhir.studentProfileId, s.profileId))
+  await gradeAll(s.profileId, 'tugas_akhir', 61.5)
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })
 

@@ -4,10 +4,12 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, createUser, gradeExam, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
 import { checkData } from '../src/db/invariants.ts'
+import { examAverageSql } from '../src/modules/magang/exam-sql.ts'
+import { latestMagang, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
@@ -177,19 +179,22 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'laporan.pdf'))
         if (r() < 0.3) body.set('returnedOn', pick(['2026-02-01', '2026-03-01'])!)
         return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
-      // Simpan nilai: mostly both passed with a penguji, now and then a failing one (0 fails, anything above passes) or one emptied
+      // Simpan nilai of one grader of the ujian laporan magang: mostly passing parts, now and then a failing one (0 fails,
+      // anything above passes) or the parts emptied; a penguji with one of the two dosen (refused when it is the pembimbing)
       [10, 'nilai', async () => { const all = await students(); const laporan = await withLaporan(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
-        const score = () => (r() < 0.85 ? 80 : r() < 0.5 ? 0 : null)
-        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, magangScore: score(), examinerId: pick([dosen1, dosen2])!.id, ujianLaporanScore: score() } }) }],
+        const v = r() < 0.85 ? 80 : r() < 0.5 ? 0 : null
+        const role = pick(['pembimbing', 'penguji_1', 'penguji_2'] as const)!
+        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, exam: 'ujian_laporan', role, ...(role !== 'pembimbing' && { dosenId: pick([dosen1, dosen2])!.id }), scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } } }) }],
       // A D3's tugas akhir (SPI, 2026-12-01), mostly for one on the Laporan diterima list: the document first (refused until
-      // both magang nilai pass), then its penguji and nilai (now and then 0, which fails), now and then Urungkan unggah
+      // the ujian laporan magang passes), then one of its three dosen and their parts (now and then 0), now and then Urungkan unggah
       [3, 'tugas-akhir', async () => { const laporan = await withLaporan(); const all = await students()
         const s = pick(r() < 0.85 ? all.filter((x) => x.level === 'd3' && x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
         const [ta] = await q(sql`select drive_id, score from tugas_akhir where student_profile_id = ${s.id}`)
         if (!ta?.drive_id) { const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'tugas-akhir.pdf'))
           return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }
         if (r() < 0.1) return post('/api/magang/tugas-akhir/undo', { studentProfileId: s.id })
-        return patch('/api/magang/tugas-akhir/nilai', { studentProfileId: s.id, examinerId: pick([dosen1, dosen2])!.id, score: r() < 0.85 ? 80 : 0 }) }],
+        const v = r() < 0.85 ? 80 : 0
+        return patch('/api/magang/nilai', { studentProfileId: s.id, exam: 'tugas_akhir', role: pick(['pembimbing', 'penguji_1', 'penguji_2'] as const)!, dosenId: pick([dosen1, dosen2])!.id, scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } }) }],
       // Isi nilai semua mata kuliah (spec 2026-11-29): every class a student holds, mostly one whose laporan is in, each
       // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet or a class whose
       // nilai are closed is refused, and the other classes still get theirs (the first refusal is the answer)
@@ -207,8 +212,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [2, 'tutup-semester', async () => { const [t] = await q(sql`select id from terms where is_active`); if (!t) return; return post(`/api/terms/${t.id}/close`) }],
       [3, 'mulai-semester', async () => post(`/api/terms/${((await nextTerm()) ?? termNext).id}/activate`)],
       // Staff work down the Laporan diterima list: for one student, the first thing Luluskan would skip them for is put right,
-      // and once nothing is missing they press Luluskan. A magang nilai not given yet (dosen1 stays active; a failed one
-      // stays, as it means the magang again), for a D3 the tugas akhir and its nilai, then KURIKULUM_BELUM_SELESAI and
+      // and once nothing is missing they press Luluskan. The nilai ujian laporan magang not complete yet (its three
+      // dosen; a failed one stays as it is), for a D3 the tugas akhir and its nilai, then KURIKULUM_BELUM_SELESAI and
       // NILAI_MATA_KULIAH as their messages say (R2 revised checks a chain of an intake run here from semester 1): a kurikulum
       // semester with no kelas kuliah, or a mata kuliah without a passed nilai (a retake once its class closed), is taken in
       // the running semester. Their kelas's kelas kuliah are made (they join them); with no kelas they are added by hand to a
@@ -216,12 +221,12 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       // reads again
       [3, 'lengkapi-syarat', async () => { const laporan = await withLaporan()
         const s = pick((await students()).filter((x) => x.status === 'in_house' && laporan.has(x.id))); if (!s) return
-        const [m] = await q(sql`select m.magang_score, m.tugas_akhir_score from latest_magang lm join magang m on m.id = lm.magang_id where lm.student_profile_id = ${s.id}`)
-        if (m && (m.magang_score === null || m.tugas_akhir_score === null)) return patch('/api/magang/nilai', { studentProfileId: s.id, magangScore: m.magang_score === null ? 80 : Number(m.magang_score), examinerId: dosen1.id, ujianLaporanScore: m.tugas_akhir_score === null ? 80 : Number(m.tugas_akhir_score) })
-        if (s.level === 'd3') { const [ta] = await q(sql`select drive_id, score from tugas_akhir where student_profile_id = ${s.id}`)
+        const [m] = await q(sql`select ${examAverageSql('ujian_laporan', latestMagang.magangId)} as average from ${latestMagang} where ${latestMagang.studentProfileId} = ${s.id}`)
+        if (m && m.average === null) return gradeExam(app, s.id, 'ujian_laporan')
+        if (s.level === 'd3') { const [ta] = await q(sql`select ${tugasAkhir.driveId} as drive_id, ${examAverageSql('tugas_akhir', tugasAkhir.id)} as average from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${s.id}`)
           if (!ta?.drive_id) { const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'tugas-akhir.pdf'))
             return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }
-          if (ta.score === null) return patch('/api/magang/tugas-akhir/nilai', { studentProfileId: s.id, examinerId: dosen1.id, score: 80 }) }
+          if (ta.average === null) return gradeExam(app, s.id, 'tugas_akhir') }
         const page = (await (await call(app, 'GET', `/api/students/${s.id}`, { cookie })).json()) as { kurikulumGaps: number[]; courseGaps: unknown[]; cohort: { id: string } | null }
         if (page.kurikulumGaps.length || page.courseGaps.length) {
           const [t] = await q(sql`select id from terms where is_active and closed_at is null`); if (!t) return
@@ -341,8 +346,6 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     for (const s of await q(sql`select cp.status || coalesce('/' || w.word, '') || coalesce('/' || p.alumni_status::text, '') as k from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join wisuda_status w on w.student_profile_id = p.id`)) reached.add(s.k)
     if ((await q(sql`select 1 from student_profiles group by student_id having count(*) > 1`)).length) reached.add('two-programs-one-person')
     if ((await q(sql`select 1 from graduation_rounds where closed_at is not null`)).length) reached.add('closed-round')
-    // A failed nilai magang, then Mulai magang again (the owner, 2026-11-28)
-    if ((await q(sql`select 1 from magang a join magang b on b.student_profile_id = a.student_profile_id and b.created_at > a.created_at where a.ended_as = 'kembali' and a.magang_score <= 0 limit 1`)).length) reached.add('magang-repeated')
     // Koreksi kehadiran's two ways out of the open gelombang question: joined it (to Tidak hadir) or left it (to Hadir)
     for (const x of await q(sql`select distinct case when after ? 'joinedRoundId' then 'koreksi-joined' when after ? 'leftRoundId' then 'koreksi-left' else 'koreksi-' || (after->>'outcome') end as k
       from audit_logs where action = 'graduation.attendance_fixed'`)) reached.add(x.k)
@@ -369,5 +372,5 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
   expect(tally.size).toBeGreaterThan(20)
   // A long walk reaches the paths that need a run of steps: Urungkan under a replacement dosen, Koreksi to Tidak hadir while a
   // gelombang is open (the student joins it), a row imported back from the tempat magang
-  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang', 'magang-repeated', 'in-classes', 'next-semester-started']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
+  if (SEEDS * STEPS >= 10_000) for (const k of ['undone-under-replacement-dosen', 'koreksi-joined', 'imported-back-from-magang', 'in-classes', 'next-semester-started']) expect(reached.has(k), `the walk never reached ${k}`).toBe(true)
 }, 1_800_000)

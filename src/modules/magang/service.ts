@@ -18,6 +18,7 @@ import { lockOpenKelas } from '../students/classes.ts'
 import { CURRENT_STATUSES, STUDENT_STATUS_LABELS, currentPeriods, statusPeriods, studentProfiles } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, isFinal, mapPgError } from '../students/service.ts'
+import { clearPembimbingGrade, deleteEmptyGraders, hasGradeParts, pembimbingClash } from './grades.ts'
 import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import type { MagangUndoStep } from './state.ts'
 
@@ -36,8 +37,8 @@ const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'trainin
   : isAway(r.status) ? `Statusnya ${label(r.status)}. Ubah statusnya ke In house dulu, lalu mulai magang.`
     : r.status === 'lulus' ? 'Sudah Lulus, jadi tidak magang lagi di program ini. Untuk program berikutnya, pakai Lanjut program.'
       : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
-// Back from magang, Menunggu laporan or Laporan diterima: no new magang (owner, 2026-11-19), unless its nilai magang failed
-// (owner, 2026-11-28): then the student repeats it. The screens offer Mulai for Belum magang and for a failed nilai magang.
+// Back from magang, Menunggu laporan or Laporan diterima: no new magang (owner, 2026-11-19), a failing nilai ujian laporan
+// magang included (spec 2026-12-05-nilai-tiga-dosen: staff change the nilai instead). The screens offer Mulai for Belum magang.
 const backFromMagang = (r: Row, laporanIn: boolean) => skipOf(r, 'SUDAH_KEMBALI', laporanIn
   ? 'Laporan akhirnya sudah diterima: isi nilainya, lalu luluskan.'
   : 'Sudah kembali dari tempat magang dan menunggu laporan akhir: unggah laporannya. Bila ia pindah ke tempat lain, bukan kembali, pakai Urungkan kembali lalu Pindah tempat.')
@@ -107,7 +108,7 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
       // Share-locks the dosen: switching them off waits for this and then counts these students, or goes first
       await assertLecturer(tx, input.supervisorId)
       const rows = await targets(target, tx, true)
-      // A D3 tugas akhir stands on the magang (only reachable once a nilai magang is changed to failing): undone by hand first
+      // A D3 tugas akhir stands on the magang, undone by hand first (a safety net: a magang back as Kembali is skipped above)
       const withTugasAkhir = new Set(rows.length
         ? (await tx.select({ id: tugasAkhir.studentProfileId }).from(tugasAkhir).where(and(inArray(tugasAkhir.studentProfileId, rows.map((r) => r.id)), isNotNull(tugasAkhir.driveId)))).map((t) => t.id)
         : [])
@@ -115,7 +116,7 @@ export async function startMagang(target: BulkTarget, input: { ojtPartnerId: str
       const starting: typeof rows = []
       for (const r of rows) {
         if (r.status !== 'in_house') { skipped.push(notInHouse(r)); continue }
-        if (r.magangEndedAs === 'kembali' && !r.magangFailed) { skipped.push(backFromMagang(r, r.laporanIn)); continue }
+        if (r.magangEndedAs === 'kembali') { skipped.push(backFromMagang(r, r.laporanIn)); continue }
         if (withTugasAkhir.has(r.id)) { skipped.push(skipOf(r, 'TUGAS_AKHIR_ADA', 'Tugas akhirnya sudah diunggah. Urungkan unggah tugas akhir dulu, lalu mulai magang lagi.')); continue }
         // The later of the two: the period the latest magang's end began starts on that end, and later ones after it
         const bound = [r.magangEndedOn, r.statusSince].filter((d): d is string => !!d).sort().at(-1)
@@ -224,15 +225,23 @@ export async function changeSupervisor(target: BulkTarget, input: { supervisorId
       await assertLecturer(tx, input.supervisorId)
       const rows = await targets(target, tx, true)
       const running = await runningOf(tx, rows.filter((r) => r.status === 'training').map((r) => r.id))
-      const changing = rows.filter((r) => running.has(r.id) && running.get(r.id)!.supervisorId !== input.supervisorId)
+      const skipped: Skip[] = rows.filter((r) => !running.has(r.id)).map(notInMagang)
+      const changing: typeof rows = []
+      for (const r of rows.filter((x) => running.has(x.id) && running.get(x.id)!.supervisorId !== input.supervisorId)) {
+        // A penguji picked before an Urungkan kembali stays on the magang; the three dosen penilai are different people
+        const clash = await pembimbingClash(tx, running.get(r.id)!.id, input.supervisorId)
+        if (clash) skipped.push(skipOf(r, 'DOSEN_SAMA', clash))
+        else changing.push(r)
+      }
       for (const r of changing) {
         await tx.update(magang).set({ supervisorId: input.supervisorId, updatedAt: new Date() }).where(eq(magang.id, running.get(r.id)!.id))
+        await clearPembimbingGrade(tx, running.get(r.id)!.id, actor)
         await recordAudit({
           actorId: actor.id, action: 'magang.supervisor_changed', entityType: 'student', entityId: r.id,
           before: { supervisorId: running.get(r.id)!.supervisorId }, after: { supervisorId: input.supervisorId }, ip: actor.ip,
         }, tx)
       }
-      return result(changing, rows.filter((r) => !running.has(r.id)).map(notInMagang))
+      return result(changing, skipped)
     })
   } catch (err) {
     throw mapPgError(err)
@@ -298,8 +307,13 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
           continue
         }
         const { p, m } = last
-        // A nilai magang was given for this Kembali: it is emptied first, by hand, so it isn't lost without a word
-        if (last.step === 'kembali' && m.magangScore !== null) { skipped.push(skipOf(r, 'NILAI_ADA', 'Nilai magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan kembali.')); continue }
+        // A nilai ujian laporan magang given on this magang is emptied first, by hand, so it isn't lost without a word; dosen
+        // picked alone stay with a reopened magang and go with a deleted one
+        const ujian = { exam: 'ujian_laporan' as const, magangId: m.id }
+        if ((last.step === 'kembali' || last.step === 'mulai') && await hasGradeParts(tx, ujian)) {
+          skipped.push(skipOf(r, 'NILAI_ADA', `Nilai ujian laporan magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan ${last.step === 'mulai' ? 'mulai magang' : 'kembali'}.`))
+          continue
+        }
         let replacement: string | undefined
         if (last.step === 'kembali' || last.step === 'berhenti') {
           // Training needs an active dosen pembimbing. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.
@@ -312,6 +326,8 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
               skipped.push(skipOf(r, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`))
               continue
             }
+            const clash = await pembimbingClash(tx, m.id, input.supervisorId)
+            if (clash) { skipped.push(skipOf(r, 'DOSEN_SAMA', clash)); continue }
             replacement = input.supervisorId
           }
         }
@@ -328,9 +344,14 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         // Every step but Pindah began the current period: it goes, and the one before is current again with its own day.
         // Before the magang is deleted, which the period names.
         const back = last.step === 'pindah' ? undefined : (await removeLatestPeriod(tx, r.id, actor)).current
-        if (last.step === 'mulai') await tx.delete(magang).where(eq(magang.id, m.id))
-        else if (last.step === 'pindah') await tx.delete(magangPlaces).where(eq(magangPlaces.id, place.id))
-        else await tx.update(magang).set({ endedOn: null, endedAs: null, ...(replacement && { supervisorId: replacement }), updatedAt: new Date() }).where(eq(magang.id, m.id))
+        if (last.step === 'mulai') {
+          await deleteEmptyGraders(tx, ujian)
+          await tx.delete(magang).where(eq(magang.id, m.id))
+        } else if (last.step === 'pindah') await tx.delete(magangPlaces).where(eq(magangPlaces.id, place.id))
+        else {
+          await tx.update(magang).set({ endedOn: null, endedAs: null, ...(replacement && { supervisorId: replacement }), updatedAt: new Date() }).where(eq(magang.id, m.id))
+          if (replacement) await clearPembimbingGrade(tx, m.id, actor)
+        }
         // A Keluar student's sessions ended with the Keluar; they sign in again, so nothing comes back
         await recordAudit({
           actorId: actor.id, action: 'magang.undone', entityType: 'student', entityId: r.id,
@@ -455,7 +476,10 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
         const [dosen] = await tx.select({ name: users.name, role: userRoles.role }).from(users)
           .leftJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))).where(eq(users.id, supervisorId))
         if (!dosen?.role) throw notADosen(dosen?.name)
+        const clash = await pembimbingClash(tx, m.id, supervisorId)
+        if (clash) throw new AppError(409, 'DOSEN_SAMA', clash)
         await tx.update(magang).set({ supervisorId, updatedAt: new Date() }).where(eq(magang.id, m.id))
+        await clearPembimbingGrade(tx, m.id, actor)
       }
       // The end moves with the period it began, not before the last place began nor after the laporan came in
       const periods = endedOn ? await moveMagangDay(tx, m.id, 'end', endedOn) : []

@@ -243,23 +243,40 @@ export async function setStatus(profileId: string, status: StudentStatus, reason
 }
 
 /**
- * After the laporan is in: both nilai passed (the dosen penguji made here), for D3 the tugas akhir uploaded and passed (the
- * same dosen as its penguji), then Luluskan, the one way to Lulus since
- * 2026-11-28. Biaya kuliah must be lunas; the call fails the test when the student isn't made Lulus.
+ * Every grader of the exam scored `score` on each of the five parts through PATCH /api/magang/nilai: two new dosen as
+ * penguji 1 and 2 (never the magang's dosen pembimbing), and for the tugas akhir a new dosen as its pembimbing too. Answers
+ * the first refusal, else the last answer.
  */
-export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: string, scores: { magang?: number; ujianLaporan?: number } = {}): Promise<void> {
+export async function gradeExam(app: OpenAPIHono<AppEnv>, profileId: string, exam: 'ujian_laporan' | 'tugas_akhir', score = 80): Promise<Response> {
   const cookie = await cookieFor(app)
-  const examinerId = (await makeDosen({ name: 'Dosen Penguji' })).id
-  const nilai = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, magangScore: scores.magang ?? 80, examinerId, ujianLaporanScore: scores.ujianLaporan ?? 80 } })
-  if (nilai.status !== 200) throw new Error(`Simpan nilai: ${nilai.status} ${await nilai.text()}`)
+  const scores = { kehadiran: score, tugas: score, sikap: score, praktik: score, ujian: score }
+  let res!: Response
+  for (const role of ['pembimbing', 'penguji_1', 'penguji_2'] as const) {
+    // The ujian laporan pembimbing is the magang's dosen pembimbing: nothing to pick
+    const dosenId = exam === 'ujian_laporan' && role === 'pembimbing' ? undefined : (await makeDosen({ name: `Dosen ${role.replace('_', ' ')}` })).id
+    res = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, exam, role, ...(dosenId && { dosenId }), scores } })
+    if (res.status !== 200) return res
+  }
+  return res
+}
+
+/**
+ * After the laporan is in: the nilai ujian laporan magang passed (three dosen, every part `scores.ujianLaporan`, 80 by
+ * default), for D3 the tugas akhir uploaded and its three dosen passed the same way (`scores.tugasAkhir`), then Luluskan, the
+ * one way to Lulus since 2026-11-28. Biaya kuliah must be lunas; the call fails the test when the student isn't made Lulus.
+ */
+export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: string, scores: { ujianLaporan?: number; tugasAkhir?: number } = {}): Promise<void> {
+  const cookie = await cookieFor(app)
+  const nilai = await gradeExam(app, profileId, 'ujian_laporan', scores.ujianLaporan)
+  if (nilai.status !== 200) throw new Error(`Simpan nilai ujian laporan magang: ${nilai.status} ${await nilai.text()}`)
   if (hasTugasAkhir((await profileOf(profileId)).level)) {
-    // D3: Unggah tugas akhir, its dosen penguji and a passed nilai tugas akhir
+    // D3: Unggah tugas akhir, then its three dosen
     const body = new FormData()
     body.set('studentProfileId', profileId)
     body.set('file', new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])], 'tugas-akhir.pdf'))
     const ta = await app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body })
     if (ta.status !== 200) throw new Error(`Unggah tugas akhir: ${ta.status} ${await ta.text()}`)
-    const taNilai = await call(app, 'PATCH', '/api/magang/tugas-akhir/nilai', { cookie, json: { studentProfileId: profileId, examinerId, score: 80 } })
+    const taNilai = await gradeExam(app, profileId, 'tugas_akhir', scores.tugasAkhir)
     if (taNilai.status !== 200) throw new Error(`Simpan nilai tugas akhir: ${taNilai.status} ${await taNilai.text()}`)
   }
   const res = await call(app, 'POST', '/api/magang/luluskan', { cookie, json: { target: { ids: [profileId] } } })

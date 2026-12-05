@@ -73,12 +73,10 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
       // A Training student's current place, and the day it began
       placeName: partners.name,
       placeSince: latestMagang.placeSince,
-      // The latest magang's end: Mulai magang can't start before it, nor at all after a Kembali (unless its nilai magang failed)
+      // The latest magang's end: Mulai magang can't start before it, nor at all after a Kembali
       magangEndedOn: latestMagang.endedOn,
       magangEndedAs: latestMagang.endedAs,
       laporanIn: sql<boolean>`${latestMagang.laporanDriveId} is not null`,
-      // Its nilai magang is below the pass mark: the student repeats magang, so Mulai magang is open again (owner, 2026-11-28)
-      magangFailed: sql<boolean>`coalesce((select m.magang_score <= 0 from magang m where m.id = ${latestMagang.magangId}), false)`,
       // The step that made a Lulus entry Lulus: the Urungkan that takes it back
       lulusVia: wisudaRecords.lulusVia,
       alumniStatus: studentProfiles.alumniStatus,

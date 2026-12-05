@@ -6,14 +6,15 @@ import { FacetCount } from '../../lib/pagination.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { witaDate } from '../../lib/time.ts'
-import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_WORDS, WISUDA_WORD_LABELS, rupiah, tuitionLunas, wisudaStatus } from '../graduation/words.ts'
-import { latestMagang } from '../magang/schema.ts'
+import { examAverageSql, examDoneSql } from '../magang/exam-sql.ts'
+import { latestMagang, tugasAkhir } from '../magang/schema.ts'
 import { MAGANG_STATES, NILAI_STATES, magangStateSql, nilaiStateSql } from '../magang/state.ts'
 import type { MagangState } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
@@ -225,9 +226,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'magangStart', header: 'Mulai magang', example: '' },
   { key: 'magangEnd', header: 'Kembali dari tempat magang', example: '' },
   { key: 'laporan', header: 'Laporan diterima', example: '' },
-  { key: 'magangScore', header: 'Nilai magang', example: '' },
-  { key: 'examiner', header: 'Dosen penguji laporan magang', example: '' },
-  { key: 'ujianLaporanScore', header: 'Nilai ujian laporan magang', example: '' },
+  { key: 'ujianLaporanNilai', header: 'Nilai ujian laporan magang', example: '' },
 ]
 
 const col = (key: string, header: string): Column => ({ key, header, example: '' })
@@ -235,11 +234,16 @@ const col = (key: string, header: string): Column => ({ key, header, example: ''
 const MAGANG_EXPORT: Record<MagangState, Column[]> = {
   belum: [col('stoppedAt', 'Pernah berhenti di')],
   sedang: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangStart', 'Mulai magang'), col('months', 'Lama (bulan)')],
-  menunggu_laporan: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangEnd', 'Kembali dari tempat magang'), col('magangScore', 'Nilai magang'), col('tuition', 'Biaya kuliah')],
+  // No nilai yet: the ujian laporan magang is graded once the laporan is in
+  menunggu_laporan: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangEnd', 'Kembali dari tempat magang'), col('tuition', 'Biaya kuliah')],
   // D3 with the laporan in and the tugas akhir still to come: the same columns as Menunggu lunas
-  tugas_akhir: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji laporan magang'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
-  menunggu_lunas: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('magangScore', 'Nilai magang'), col('examiner', 'Dosen penguji laporan magang'), col('ujianLaporanScore', 'Nilai ujian laporan magang'), col('tuition', 'Biaya kuliah')],
+  tugas_akhir: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('ujianLaporanNilai', 'Nilai ujian laporan magang'), col('tugasAkhirNilai', 'Nilai tugas akhir'), col('tuition', 'Biaya kuliah')],
+  menunggu_lunas: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('laporan', 'Laporan diterima'), col('ujianLaporanNilai', 'Nilai ujian laporan magang'), col('tugasAkhirNilai', 'Nilai tugas akhir'), col('tuition', 'Biaya kuliah')],
 }
+// An exam's nilai in a file: the average of its three dosen, or how many of them are done
+const nilaiText = (n: { average: number | null; done: number }) => n.average ?? `${n.done} dari 3 dosen`
+// The ujian laporan once the magang ended Kembali (before that there is none to grade)
+const ujianLaporanText = (s: StudentSummary) => (s.magang.endedAs === 'kembali' ? nilaiText(s.magang.ujianLaporan) : '')
 const MAGANG_BASE = [col('nim', 'NIM'), col('name', 'Nama'), col('level', 'Program'), col('jurusan', 'Jurusan'), col('cohort', 'Kelas'), col('angkatan', 'Angkatan')]
 
 // Whole months from the WITA day `from` to today
@@ -265,6 +269,11 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
   await recordAudit({ actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip })
   const list = q.magang?.length === 1 ? q.magang[0] : undefined
   if (list) {
+    // The tugas akhir nilai, for the lists that show it. shortcut: reads every tugas_akhir row (D3 only, a few hundred), filter by the listed ids if it grows
+    const ta = list === 'tugas_akhir' || list === 'menunggu_lunas'
+      ? new Map((await db.select({ id: tugasAkhir.studentProfileId, average: examAverageSql('tugas_akhir', tugasAkhir.id), done: examDoneSql('tugas_akhir', tugasAkhir.id) }).from(tugasAkhir))
+        .map((t) => [t.id, { average: t.average === null ? null : Number(t.average), done: t.done }]))
+      : new Map()
     const file = await writeSheet([...MAGANG_BASE, ...MAGANG_EXPORT[list]], rows.map((s) => ({
       nim: s.nim,
       name: s.name,
@@ -279,9 +288,8 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
       months: s.magang.startedOn ? monthsSince(s.magang.startedOn) : '',
       magangEnd: s.magang.endedAs === 'kembali' ? s.magang.endedOn ?? '' : '',
       laporan: s.magang.laporan?.receivedOn ?? '',
-      magangScore: s.magang.magangScore ?? '',
-      examiner: s.magang.examiner?.name ?? '',
-      ujianLaporanScore: s.magang.ujianLaporanScore ?? '',
+      ujianLaporanNilai: ujianLaporanText(s),
+      tugasAkhirNilai: hasTugasAkhir(s.level) ? nilaiText(ta.get(s.id) ?? { average: null, done: 0 }) : '',
       tuition: tuitionLunas(s) ? 'Lunas' : s.totalFee === null || s.outstandingBalance === null ? 'Total bayar belum diisi' : `sisa ${rupiah(s.outstandingBalance)}`,
     })))
     return { file, filename: `magang-${list}.xlsx` }
@@ -316,9 +324,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     magangStart: s.magang.startedOn ?? '',
     magangEnd: s.magang.endedAs === 'kembali' ? s.magang.endedOn ?? '' : '',
     laporan: s.magang.laporan?.receivedOn ?? '',
-    magangScore: s.magang.magangScore ?? '',
-    examiner: s.magang.examiner?.name ?? '',
-    ujianLaporanScore: s.magang.ujianLaporanScore ?? '',
+    ujianLaporanNilai: ujianLaporanText(s),
   })))
   return { file, filename: 'database-mahasiswa.xlsx' }
 }

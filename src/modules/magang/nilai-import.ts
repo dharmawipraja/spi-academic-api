@@ -9,48 +9,72 @@ import { LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
+import { COMPONENTS } from '../offerings/nilai-math.ts'
+import type { Component } from '../offerings/nilai-math.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { hasDosenRole, mapPgError } from '../students/service.ts'
-import { NilaiBody, ScoreCell, applyNilai } from './nilai.ts'
-import { applyTugasAkhirNilai } from './tugas-akhir.ts'
+import { applyGrade } from './grades.ts'
+import type { Exam, GradeBody, GraderRole } from './grades.ts'
+import { ScoreCell, countedMagang } from './nilai.ts'
 
-// The Excel import of nilai (Staf Akademik): one row per program entry, found by NIM and Program (one person may hold
-// several programs under one NIM). An empty cell leaves that value as it is, so a file may carry only the nilai magang.
+// The Excel import of nilai (Staf Akademik, spec 2026-12-05-nilai-tiga-dosen): one row per program entry, exam and grader.
+// The entry is found by NIM and Program (one person may hold several programs under one NIM). An empty cell leaves that
+// value as it is, so a file may carry only some parts, or only the dosen.
+const EXAM_CELLS: Record<string, Exam> = { 'Ujian laporan magang': 'ujian_laporan', 'Tugas akhir': 'tugas_akhir' }
+const ROLE_CELLS: Record<string, GraderRole> = { Pembimbing: 'pembimbing', 'Penguji 1': 'penguji_1', 'Penguji 2': 'penguji_2' }
+const PART_HEADERS: Record<Component, string> = { kehadiran: 'Kehadiran', tugas: 'Tugas', sikap: 'Sikap', praktik: 'Praktik', ujian: 'Ujian (nilai)' }
 export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'nim', header: 'NIM', example: '26FBS1001', text: true },
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
-  { key: 'magangScore', header: 'Nilai magang', example: '82', optional: true, note: '0 sampai 100; lulus bila lebih dari 0. Kosong: tidak diubah.' },
-  { key: 'examiner', header: 'Dosen penguji laporan magang', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai. Kosong: tidak diubah.' },
-  { key: 'ujianLaporanScore', header: 'Nilai ujian laporan magang', example: '78', optional: true, note: 'Diisi setelah laporan akhir diterima, dengan dosen penguji. Kosong: tidak diubah.' },
-  { key: 'tugasAkhirScore', header: 'Nilai tugas akhir', example: '85', optional: true, note: 'Hanya untuk program D3, setelah tugas akhir diunggah dan dosen penguji tugas akhir dipilih di aplikasi. Kosong: tidak diubah.' },
+  { key: 'exam', header: 'Ujian', example: 'Ujian laporan magang', options: Object.keys(EXAM_CELLS) },
+  { key: 'role', header: 'Peran', example: 'Penguji 1', options: Object.keys(ROLE_CELLS) },
+  { key: 'dosen', header: 'Dosen', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai: memilih Penguji 1 dan 2, dan Pembimbing tugas akhir. Pembimbing ujian laporan magang adalah dosen pembimbing magangnya, jadi kosongkan. Kosong: tidak diubah.' },
+  ...COMPONENTS.map((c, i): Column => ({ key: c, header: PART_HEADERS[c], example: ['85', '80', '90', '78', '82'][i], optional: true, note: '0 sampai 100; ujian laporan magang setelah laporan akhir diterima, tugas akhir setelah diunggah. Kosong: tidak diubah.' })),
 ]
+
+const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
+const either = (words: string[]) => `${words.slice(0, -1).join(', ')} atau ${words.at(-1)}`
+// One of the cell's options, whatever the casing and spacing
+const optionCell = <T>(cells: Record<string, T>, header: string) => {
+  const byKey = new Map(Object.entries(cells).map(([k, v]) => [nameKey(k), v]))
+  return z.string().transform((v, ctx): T => {
+    const found = byKey.get(nameKey(v))
+    if (found === undefined) ctx.issues.push({ code: 'custom', message: `${header} harus ${either(Object.keys(cells))}`, input: v })
+    return found as T
+  })
+}
 
 const NilaiRow = z.object({
   nim: z.string().trim().min(1),
   level: z.string().trim().toLowerCase().pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3')),
-  magangScore: ScoreCell,
-  examiner: z.string().trim().min(1).max(200).optional(),
-  ujianLaporanScore: ScoreCell,
-  tugasAkhirScore: ScoreCell,
+  exam: optionCell(EXAM_CELLS, 'Ujian'),
+  role: optionCell(ROLE_CELLS, 'Peran'),
+  dosen: z.string().trim().min(1).max(200).optional(),
+  ...Object.fromEntries(COMPONENTS.map((c) => [c, ScoreCell])) as Record<Component, typeof ScoreCell>,
 })
 
-const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
+// Refusals of Simpan nilai that are about the grader's dosen, named on the Dosen column
+const DOSEN_CODES = new Set(['DOSEN_SAMA', 'PENGUJI_BELUM_ADA', 'NOT_A_LECTURER'])
 
 /**
- * Impor nilai: every row is checked, then all go in or none (an import can't be undone). Each row is one Simpan nilai,
- * with its rules and its audit row; a refusal names the row. A dry run checks everything inside the transaction and
- * rolls it back.
+ * Impor nilai: every row is checked, then all go in or none (an import can't be undone). Each row is one Simpan nilai of
+ * one grader (applyGrade), with its rules and its audit row; a refusal names the row. A dry run checks everything inside
+ * the transaction and rolls it back.
  */
 export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, NILAI_COLUMNS, NilaiRow)
   const header = (key: string) => NILAI_COLUMNS.find((c) => c.key === key)!.header
+  const examCell = (e: Exam) => Object.keys(EXAM_CELLS).find((k) => EXAM_CELLS[k] === e)!
+  const roleCell = (r: GraderRole) => Object.keys(ROLE_CELLS).find((k) => ROLE_CELLS[k] === r)!
+  // The ujian laporan pembimbing is the magang's own dosen pembimbing: a Dosen there is checked against it, not looked up
+  const isPembimbingUjian = (d: { exam: Exam; role: GraderRole }) => d.exam === 'ujian_laporan' && d.role === 'pembimbing'
   const extra: ImportError[] = []
   const seen = new Set<string>()
   for (const { row, data } of valid) {
-    const key = `${data.nim.toUpperCase()}|${data.level}`
-    if (seen.has(key)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} ${data.level.toUpperCase()} muncul lebih dari sekali` })
+    const key = `${data.nim.toUpperCase()}|${data.level}|${data.exam}|${data.role}`
+    if (seen.has(key)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} ${data.level.toUpperCase()} ${examCell(data.exam)} ${roleCell(data.role)} muncul lebih dari sekali` })
     seen.add(key)
-    if (data.magangScore === undefined && data.examiner === undefined && data.ujianLaporanScore === undefined && data.tugasAkhirScore === undefined) extra.push({ row, column: header('magangScore'), message: 'Baris ini tidak berisi nilai atau dosen penguji' })
+    if (data.dosen === undefined && COMPONENTS.every((c) => data[c] === undefined)) extra.push({ row, column: header('dosen'), message: 'Baris ini tidak berisi dosen atau nilai' })
   }
   const nims = [...new Set(valid.map((v) => v.data.nim.toUpperCase()))]
   const entries = nims.length
@@ -58,28 +82,29 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
     : []
   const entryOf = new Map(entries.map((e) => [`${e.nim.toUpperCase()}|${e.level}`, e.id]))
   // Active dosen only: a switched-off one is told apart from a typo
-  const dosen = valid.some((v) => v.data.examiner) ? await db.select({ id: users.id, name: users.name, isActive: users.isActive }).from(users).where(hasDosenRole) : []
-  const planned: { row: number; input: z.infer<typeof NilaiBody>; tugasAkhirScore?: number }[] = []
+  const dosen = valid.some((v) => v.data.dosen && !isPembimbingUjian(v.data)) ? await db.select({ id: users.id, name: users.name, isActive: users.isActive }).from(users).where(hasDosenRole) : []
+  const planned: { row: number; input: GradeBody; pembimbingName?: string }[] = []
   for (const { row, data } of valid) {
     const id = entryOf.get(`${data.nim.toUpperCase()}|${data.level}`)
     if (!id) {
       extra.push({ row, column: header('nim'), message: `Tidak ada mahasiswa ${data.nim} di program ${data.level.toUpperCase()}` })
       continue
     }
-    let examinerId: string | undefined
-    if (data.examiner) {
-      const found = dosen.filter((d) => nameKey(d.name) === nameKey(data.examiner!))
+    let dosenId: string | undefined
+    if (data.dosen && !isPembimbingUjian(data)) {
+      const found = dosen.filter((d) => nameKey(d.name) === nameKey(data.dosen!))
       const active = found.filter((d) => d.isActive)
       if (active.length !== 1) {
-        extra.push({ row, column: header('examiner'), message: active.length > 1
-          ? `Ada dua dosen bernama ${data.examiner}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
-          : found.length ? `Dosen ${data.examiner} tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen penguji lain, lalu impor lagi.`
-            : `Tidak ada dosen bernama ${data.examiner} di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.` })
+        extra.push({ row, column: header('dosen'), message: active.length > 1
+          ? `Ada dua dosen bernama ${data.dosen}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
+          : found.length ? `Dosen ${data.dosen} tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen lain, lalu impor lagi.`
+            : `Tidak ada dosen bernama ${data.dosen} di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.` })
         continue
       }
-      examinerId = active[0].id
+      dosenId = active[0].id
     }
-    planned.push({ row, input: { studentProfileId: id, magangScore: data.magangScore, examinerId, ujianLaporanScore: data.ujianLaporanScore }, tugasAkhirScore: data.tugasAkhirScore })
+    const scores = Object.fromEntries(COMPONENTS.filter((c) => data[c] !== undefined).map((c) => [c, data[c]]))
+    planned.push({ row, input: { studentProfileId: id, exam: data.exam, role: data.role, ...(dosenId && { dosenId }), scores }, ...(isPembimbingUjian(data) && data.dosen && { pembimbingName: data.dosen }) })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], NILAI_COLUMNS)
 
@@ -88,18 +113,23 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
     await db.transaction(async (tx) => {
       await lockRounds(tx)
       const refused: ImportError[] = []
-      for (const { row, input, tugasAkhirScore } of planned) {
-        let step: 'nilai' | 'tugasAkhirScore' = 'nilai'
+      for (const { row, input, pembimbingName } of planned) {
+        if (pembimbingName) {
+          // Accepted when it names the magang's own dosen pembimbing (nothing to change); anyone else could mean a wrong sheet
+          const m = await countedMagang(tx, input.studentProfileId)
+          const [pembimbing] = m ? await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId)) : []
+          if (pembimbing && nameKey(pembimbing.name) !== nameKey(pembimbingName)) {
+            refused.push({ row, column: header('dosen'), message: `Pembimbing ujian laporan magang adalah dosen pembimbing magangnya, ${pembimbing.name}. Kosongkan kolom Dosen, atau ganti dosen pembimbingnya dulu, lalu impor lagi.` })
+            continue
+          }
+        }
         try {
-          // A row with only a nilai tugas akhir has nothing for the magang's own rules to read
-          if (input.magangScore !== undefined || input.examinerId !== undefined || input.ujianLaporanScore !== undefined) await applyNilai(tx, input, actor)
-          // The same rules as Simpan nilai tugas akhir: D3 only, the document in, a penguji picked
-          step = 'tugasAkhirScore'
-          if (tugasAkhirScore !== undefined) await applyTugasAkhirNilai(tx, { studentProfileId: input.studentProfileId, score: tugasAkhirScore }, actor)
+          await applyGrade(tx, input, actor)
         } catch (err) {
           if (!(err instanceof AppError)) throw err
-          // The whole transaction rolls back when any row is refused, so going on to name the rest is safe
-          refused.push({ row, ...(step === 'tugasAkhirScore' && { column: header('tugasAkhirScore') }), message: err.message })
+          // Every refusal comes before a write, and the whole transaction rolls back when any row is refused, so going on
+          // to name the rest is safe
+          refused.push({ row, ...(DOSEN_CODES.has(err.code) && { column: header('dosen') }), message: err.message })
         }
       }
       if (refused.length) throw importFailed(refused, NILAI_COLUMNS)

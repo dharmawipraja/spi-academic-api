@@ -1,11 +1,31 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, date, index, numeric, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import type { SQLWrapper } from 'drizzle-orm'
+import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from '../students/schema.ts'
 
 // How a magang ended: Kembali (back from the tempat magang) or Berhenti (Cuti or Keluar during it). A move is a new place, not an end.
 export const magangEndEnum = pgEnum('magang_end', ['kembali', 'berhenti'])
+
+// The two exams with three graders each (spec 2026-12-05-nilai-tiga-dosen): the ujian laporan magang and D3's tugas akhir
+export const examEnum = pgEnum('exam', ['ujian_laporan', 'tugas_akhir'])
+export const graderRoleEnum = pgEnum('grader_role', ['pembimbing', 'penguji_1', 'penguji_2'])
+
+// The five weights of an exam, frozen at its first saved part like class_offerings': all null, or all set and summing to 100
+const weightColumns = () => ({
+  weightKehadiran: integer(),
+  weightTugas: integer(),
+  weightSikap: integer(),
+  weightPraktik: integer(),
+  weightUjian: integer(),
+})
+type WeightColumns = ReturnType<typeof weightColumns>
+const weightsCheck = (name: string, t: { [K in keyof WeightColumns]: SQLWrapper }) => {
+  const all = [t.weightKehadiran, t.weightTugas, t.weightSikap, t.weightPraktik, t.weightUjian]
+  return check(name, sql`(${sql.join(all.map((c) => sql`${c} is null`), sql` and `)})
+    or (${sql.join(all.map((c) => sql`${c} is not null and ${c} between 0 and 100`), sql` and `)} and ${sql.join(all, sql` + `)} = 100)`)
+}
 
 // One per magang of a program entry. The latest one (latest_magang below) is the student's Tempat magang and dosen
 // pembimbing. Mulai is its first place's day, stored there only. A magang is complete once its laporan akhir is in.
@@ -26,9 +46,10 @@ export const magang = pgTable('magang', {
   laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
-  // The two nilai on the transkrip (owner, 2026-11-28): nilai magang for this magang, and nilai ujian laporan magang for
-  // its laporan, examined by the dosen penguji laporan magang. A repeat is a new magang with its own. Rules in nilai.ts.
-  // The ujian laporan columns keep their first names (tugas_akhir_*, examiner_id): D3's tugas akhir is its own table below.
+  // The old single nilai (owner, 2026-11-28): nilai magang and one dosen penguji's nilai ujian laporan magang. Not read or
+  // written since the three dosen (spec 2026-12-05-nilai-tiga-dosen, exam_grades below), which removed the nilai magang;
+  // dropped in two steps (migrations add only, and this release still selects them in full rows): the next release removes
+  // them from this file, the release after drops them. check-data flags any filled in. Columns keep their first names.
   magangScore: numeric({ precision: 5, scale: 2 }),
   magangScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
   magangScoredAt: timestamp({ withTimezone: true }),
@@ -36,9 +57,12 @@ export const magang = pgTable('magang', {
   ujianLaporanScore: numeric('tugas_akhir_score', { precision: 5, scale: 2 }),
   ujianLaporanScoredById: uuid('tugas_akhir_scored_by_id').references(() => users.id, { onDelete: 'restrict' }),
   ujianLaporanScoredAt: timestamp('tugas_akhir_scored_at', { withTimezone: true }),
+  // The ujian laporan's weights (grades.ts EXAM_WEIGHTS), frozen at its first saved part
+  ...weightColumns(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  weightsCheck('magang_weights', t),
   check('magang_end_pair', sql`(${t.endedOn} is null) = (${t.endedAs} is null)`),
   // The year-2000 floor catches a typo such as 0202
   check('magang_ended_floor', sql`${t.endedOn} >= '2000-01-01'`),
@@ -91,13 +115,42 @@ export const tugasAkhir = pgTable('tugas_akhir', {
   score: numeric({ precision: 5, scale: 2 }),
   scoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
   scoredAt: timestamp({ withTimezone: true }),
+  ...weightColumns(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  weightsCheck('tugas_akhir_weights', t),
   check('tugas_akhir_score_range', sql`${t.score} between 0 and 100`),
   check('tugas_akhir_document_whole', sql`(${t.driveId} is null) = (${t.name} is null) and (${t.driveId} is null) = (${t.receivedOn} is null)
     and (${t.driveId} is null) = (${t.receivedAt} is null)`),
   check('tugas_akhir_score_needs_document', sql`${t.score} is null or (${t.driveId} is not null and ${t.examinerId} is not null)`),
+])
+
+// One row per grader of an exam: the five parts of the mata kuliah formula (nilai-math.ts). The pembimbing of an ujian
+// laporan is the magang's supervisor, so it names no dosen; every other grader does. Never deleted with its exam.
+export const examGrades = pgTable('exam_grades', {
+  id: uuid().primaryKey().defaultRandom(),
+  exam: examEnum().notNull(),
+  magangId: uuid().references(() => magang.id, { onDelete: 'restrict' }),
+  tugasAkhirId: uuid().references(() => tugasAkhir.id, { onDelete: 'restrict' }),
+  role: graderRoleEnum().notNull(),
+  dosenId: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  scoreKehadiran: numeric({ precision: 5, scale: 2 }),
+  scoreTugas: numeric({ precision: 5, scale: 2 }),
+  scoreSikap: numeric({ precision: 5, scale: 2 }),
+  scorePraktik: numeric({ precision: 5, scale: 2 }),
+  scoreUjian: numeric({ precision: 5, scale: 2 }),
+  scoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  scoredAt: timestamp({ withTimezone: true }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('exam_grades_target', sql`(${t.exam} = 'ujian_laporan') = (${t.magangId} is not null) and (${t.exam} = 'tugas_akhir') = (${t.tugasAkhirId} is not null)`),
+  check('exam_grades_pembimbing_dosen', sql`(${t.dosenId} is null) = (${t.exam} = 'ujian_laporan' and ${t.role} = 'pembimbing')`),
+  check('exam_grades_scores_range', sql`${t.scoreKehadiran} between 0 and 100 and ${t.scoreTugas} between 0 and 100 and ${t.scoreSikap} between 0 and 100
+    and ${t.scorePraktik} between 0 and 100 and ${t.scoreUjian} between 0 and 100`),
+  unique('exam_grades_magang_role').on(t.magangId, t.role),
+  unique('exam_grades_tugas_akhir_role').on(t.tugasAkhirId, t.role),
 ])
 
 // One row per program entry with a magang: its latest magang and that magang's current place. An entry with no magang of

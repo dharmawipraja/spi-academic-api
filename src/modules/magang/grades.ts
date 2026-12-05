@@ -1,0 +1,298 @@
+import { and, eq, isNull, sql } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
+import { hasTugasAkhir } from '../../types.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudit } from '../audit/service.ts'
+import { users } from '../auth/schema.ts'
+import { lockRounds } from '../graduation/rounds.ts'
+import { COMPONENTS, scoreKey, weightedFinal } from '../offerings/nilai-math.ts'
+import type { Component } from '../offerings/nilai-math.ts'
+import { currentPeriod } from '../students/periods.ts'
+import { studentProfiles } from '../students/schema.ts'
+import { assertLecturer, mapPgError } from '../students/service.ts'
+import { EXAMS, EXAM_WEIGHTS, ExamNilai, GRADER_ROLES, Grader, StudentNilai, examAverageSql, examDoneSql } from './exam-sql.ts'
+import type { Exam, GraderRole } from './exam-sql.ts'
+import { Score, countedMagang } from './nilai.ts'
+import { examGrades, magang, tugasAkhir } from './schema.ts'
+
+// The exams, their average and the nilai schemas: exam-sql.ts, which state.ts, invariants.ts and the student schema read
+// without this module's imports
+export { EXAMS, EXAM_WEIGHTS, ExamNilai, GRADER_ROLES, Grader, StudentNilai, examAverageSql, examDoneSql }
+export type { Exam, GraderRole, Weights } from './exam-sql.ts'
+export type ExamTarget = { exam: 'ujian_laporan'; magangId: string } | { exam: 'tugas_akhir'; tugasAkhirId: string }
+
+const num = (v: string | null) => (v === null ? null : Number(v))
+const col = (c: Component) => sql.raw(`score_${c}`)
+export async function examNilaiOf(tx: DbOrTx, target: ExamTarget): Promise<ExamNilai> {
+  const isUjian = target.exam === 'ujian_laporan'
+  const id = isUjian ? target.magangId : target.tugasAkhirId
+  const parent = isUjian ? magang : tugasAkhir
+  const [p] = await tx.select({ k: parent.weightKehadiran, t: parent.weightTugas, s: parent.weightSikap, pr: parent.weightPraktik, u: parent.weightUjian }).from(parent).where(eq(parent.id, id))
+  const frozen = p && p.k !== null ? { kehadiran: p.k, tugas: p.t!, sikap: p.s!, praktik: p.pr!, ujian: p.u! } : { ...EXAM_WEIGHTS[target.exam] }
+  const fk = isUjian ? examGrades.magangId : examGrades.tugasAkhirId
+  const rows = await tx.select({
+    role: examGrades.role, dosenId: examGrades.dosenId, dosenName: users.name,
+    kehadiran: examGrades.scoreKehadiran, tugas: examGrades.scoreTugas, sikap: examGrades.scoreSikap, praktik: examGrades.scorePraktik, ujian: examGrades.scoreUjian,
+    result: weightedFinal((c) => sql`${examGrades}.${col(c)}`, (c) => sql`${frozen[c]}`),
+  }).from(examGrades).leftJoin(users, eq(users.id, examGrades.dosenId)).where(eq(fk, id))
+  const supervisor = isUjian
+    ? (await tx.select({ id: users.id, name: users.name }).from(magang).innerJoin(users, eq(users.id, magang.supervisorId)).where(eq(magang.id, id)))[0] ?? null
+    : null
+  const [agg] = await tx.execute<{ average: string | null; done: number }>(sql`select ${examAverageSql(target.exam, sql`${id}::uuid`)} as average, ${examDoneSql(target.exam, sql`${id}::uuid`)} as done`)
+  const graders = GRADER_ROLES.map((role): Grader => {
+    const r = rows.find((x) => x.role === role)
+    return {
+      role,
+      dosen: role === 'pembimbing' && isUjian ? supervisor : r?.dosenId ? { id: r.dosenId, name: r.dosenName! } : null,
+      scores: Object.fromEntries(COMPONENTS.map((c) => [c, num(r?.[c] ?? null)])) as Grader['scores'],
+      result: num(r?.result ?? null),
+    }
+  })
+  return { weights: frozen, graders, average: num(agg.average), done: agg.done }
+}
+
+export async function studentNilaiOf(tx: DbOrTx, profileId: string): Promise<StudentNilai> {
+  const m = await countedMagang(tx, profileId)
+  const [ta] = await tx.select({ id: tugasAkhir.id }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
+  return {
+    ujianLaporan: m ? await examNilaiOf(tx, { exam: 'ujian_laporan', magangId: m.id }) : null,
+    tugasAkhir: ta ? await examNilaiOf(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id }) : null,
+  }
+}
+
+/** A student's nilai of both exams, every grader's parts, for their page (GET /api/students/{id}/nilai); an unknown entry is not found */
+export async function getStudentNilai(profileId: string): Promise<StudentNilai> {
+  if (!(await db.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId))).length) throw studentNotFound()
+  return studentNilaiOf(db, profileId)
+}
+
+const PartsIn = z.object(Object.fromEntries(COMPONENTS.map((c) => [c, Score.nullable().optional()])) as Record<Component, z.ZodOptional<z.ZodNullable<typeof Score>>>).strict()
+
+// Staf Akademik: one grader of one exam. `dosenId` picks (or with null removes) the grader; the ujian laporan pembimbing is
+// the magang's own dosen pembimbing, so it takes none. `scores`: only the parts sent change, null empties one.
+export const GradeBody = z.object({
+  studentProfileId: z.uuid(),
+  exam: z.enum(EXAMS),
+  role: z.enum(GRADER_ROLES),
+  dosenId: z.uuid().nullable().optional(),
+  scores: PartsIn.optional(),
+}).strict().refine((b) => !(b.exam === 'ujian_laporan' && b.role === 'pembimbing' && b.dosenId !== undefined), {
+  path: ['dosenId'], message: 'Pembimbing ujian laporan magang adalah dosen pembimbing magangnya. Ganti lewat Ganti dosen pembimbing.',
+}).openapi('GradeBody')
+export type GradeBody = z.infer<typeof GradeBody>
+
+// A dosen: their own parts of one exam; who they are on it is worked out from who they are
+export const DosenGradeBody = z.object({ studentProfileId: z.uuid(), exam: z.enum(EXAMS), scores: PartsIn }).strict().openapi('DosenGradeBody')
+export type DosenGradeBody = z.infer<typeof DosenGradeBody>
+
+// What a dosen gets back: their own row and the exam's average, nothing of the other graders
+export const DosenExamNilai = z.object({
+  role: z.enum(GRADER_ROLES),
+  weights: ExamNilai.shape.weights,
+  scores: Grader.shape.scores,
+  result: z.number().nullable(),
+  average: z.number().nullable(),
+  done: z.number(),
+}).openapi('DosenExamNilai')
+export type DosenExamNilai = z.infer<typeof DosenExamNilai>
+
+const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+const conflict = (code: string, message: string) => new AppError(409, code, message)
+const ROLE_LABELS: Record<GraderRole, string> = { pembimbing: 'Pembimbing', penguji_1: 'Penguji 1', penguji_2: 'Penguji 2' }
+const EXAM_NAMES: Record<Exam, string> = { ujian_laporan: 'ujian laporan magang', tugas_akhir: 'tugas akhir' }
+type PartValues = Record<Component, number | null>
+const partsOf = (r: typeof examGrades.$inferSelect | undefined): PartValues => Object.fromEntries(COMPONENTS.map((c) => [c, num(r?.[scoreKey(c)] ?? null)])) as PartValues
+const pick = (o: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]))
+
+/**
+ * Simpan nilai of one grader of one exam inside the caller's transaction, which holds the rounds lock; every refusal comes
+ * before a write. The ujian laporan is on the entry's counted magang (countedMagang), which must have ended Kembali;
+ * its parts need the laporan. The tugas akhir is the D3 entry's own; its parts need the document. Parts need the grader's
+ * dosen, and the three graders of one exam are different people (the ujian laporan pembimbing is the magang's dosen
+ * pembimbing). A new dosen clears the parts the last one entered. Locked once the entry is Lulus or Naik program, or a
+ * carried magang's own entry is Lulus; Urungkan lulus opens it again.
+ */
+export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor): Promise<StudentNilai> {
+  const { studentProfileId: id, exam, role } = input
+  const [entry] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
+  if (!entry) throw studentNotFound()
+  const isUjian = exam === 'ujian_laporan'
+  const writesParts = COMPONENTS.some((c) => input.scores?.[c] != null)
+  let parent: { magangId: string } | { tugasAkhirId: string } | null
+  let pembimbingId: string | null = null
+  let ta: typeof tugasAkhir.$inferSelect | undefined
+  if (isUjian) {
+    const { status } = await currentPeriod(tx, id)
+    if (status === 'lulus') throw conflict('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.')
+    if (status === 'naik_program') throw conflict('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
+    const m = await countedMagang(tx, id)
+    // A magang carried from the earlier entry (latest_magang) is that entry's too: once it is Lulus, it graduated on these nilai
+    if (m && m.studentProfileId !== id) {
+      const [owner] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, m.studentProfileId)).for('no key update')
+      if ((await currentPeriod(tx, m.studentProfileId)).status === 'lulus') {
+        throw conflict('NILAI_TERKUNCI', `Nilai ujian laporan magang ini milik program ${owner.level.toUpperCase()} yang sudah Lulus, jadi tidak diubah lagi.`)
+      }
+    }
+    if (!m || m.endedAs !== 'kembali') {
+      throw conflict('MAGANG_BELUM_KEMBALI', m && !m.endedAs
+        ? 'Masih magang. Catat Kembali dari tempat magang dulu, lalu isi nilainya.'
+        : 'Belum ada magang yang selesai (Kembali dari tempat magang), jadi belum ada nilai untuk diisi.')
+    }
+    if (input.dosenId) await assertLecturer(tx, input.dosenId)
+    if (writesParts && !m.laporanDriveId) throw conflict('LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai ujian laporan magang.')
+    parent = { magangId: m.id }
+    pembimbingId = m.supervisorId
+  } else {
+    if (!hasTugasAkhir(entry.level)) throw conflict('TUGAS_AKHIR_TIDAK_ADA', `Program ${entry.level.toUpperCase()} tidak punya tugas akhir.`)
+    const { status } = await currentPeriod(tx, id)
+    if (status === 'lulus') throw conflict('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilai tugas akhir dan dosen penilainya tidak diubah lagi. Urungkan lulus dulu bila salah.')
+    if (status === 'naik_program') throw conflict('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
+    if (input.dosenId) await assertLecturer(tx, input.dosenId)
+    ;[ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id))
+    if (writesParts && !ta?.driveId) throw conflict('TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diunggah. Unggah tugas akhir dulu, lalu isi nilainya.')
+    parent = ta ? { tugasAkhirId: ta.id } : null
+  }
+
+  const fk = isUjian ? examGrades.magangId : examGrades.tugasAkhirId
+  const rows = parent ? await tx.select().from(examGrades).where(eq(fk, 'magangId' in parent ? parent.magangId : parent.tugasAkhirId)) : []
+  const row = rows.find((r) => r.role === role)
+  // The ujian laporan pembimbing is the magang's dosen pembimbing, never stored on the row
+  const ownDosen = !(isUjian && role === 'pembimbing')
+  const before = { dosenId: row?.dosenId ?? null, ...partsOf(row) }
+  const dosenId = !ownDosen || input.dosenId === undefined ? before.dosenId : input.dosenId
+  // A new dosen fills the parts themselves: the last one's go with them
+  const kept = dosenId !== before.dosenId && dosenId !== null ? partsOf(undefined) : partsOf(row)
+  const parts: PartValues = { ...kept, ...Object.fromEntries(COMPONENTS.filter((c) => input.scores?.[c] !== undefined).map((c) => [c, input.scores![c]])) }
+  const hasParts = COMPONENTS.some((c) => parts[c] !== null)
+  if (hasParts && ownDosen && !dosenId) {
+    if (before.dosenId) throw conflict('NILAI_ADA', `${ROLE_LABELS[role]} sudah mengisi nilai. Kosongkan nilainya dulu, lalu hapus dosennya.`)
+    throw conflict('PENGUJI_BELUM_ADA', `Pilih dosen ${ROLE_LABELS[role]} dulu, lalu isi nilainya.`)
+  }
+  if (dosenId && dosenId !== before.dosenId) {
+    const other = rows.find((r) => r.role !== role && r.dosenId === dosenId)?.role ?? (dosenId === pembimbingId ? 'pembimbing' : null)
+    if (other) throw conflict('DOSEN_SAMA', `Dosen ini sudah menjadi ${ROLE_LABELS[other]} ${EXAM_NAMES[exam]}. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.`)
+  }
+
+  const after = { dosenId, ...parts }
+  const changed = COMPONENTS.filter((c) => parts[c] !== before[c])
+  const keys = [...(dosenId !== before.dosenId ? ['dosenId'] : []), ...changed]
+  if (!keys.length) return studentNilaiOf(tx, id)
+  const now = new Date()
+  // A grader picked before the document is in needs the tugas akhir row; the entry lock keeps it from coming or going
+  if (!parent) parent = { tugasAkhirId: (await tx.insert(tugasAkhir).values({ studentProfileId: id }).returning({ id: tugasAkhir.id }))[0].id }
+  const target = parent
+  if (changed.some((c) => parts[c] !== null)) {
+    // The exam's weights, frozen at its first saved part
+    const table = isUjian ? magang : tugasAkhir
+    const w = EXAM_WEIGHTS[exam]
+    await tx.update(table).set({ weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian })
+      .where(and(eq(table.id, 'magangId' in target ? target.magangId : target.tugasAkhirId), isNull(table.weightKehadiran)))
+  }
+  const values = {
+    dosenId, ...Object.fromEntries(COMPONENTS.map((c) => [scoreKey(c), parts[c]?.toString() ?? null])),
+    // Who last changed a part and when: kept while parts stay, cleared with them
+    ...(changed.length && { scoredById: hasParts ? actor.id : null, scoredAt: hasParts ? now : null }),
+  }
+  if (!hasParts && !dosenId) {
+    // Nothing left of the grader; a tugas akhir row with no document and no grader left goes too, as it held only them
+    if (row) await tx.delete(examGrades).where(eq(examGrades.id, row.id))
+    if (ta && !ta.driveId && rows.length <= 1) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
+  } else if (row) await tx.update(examGrades).set({ ...values, updatedAt: now }).where(eq(examGrades.id, row.id))
+  else await tx.insert(examGrades).values({ exam, role, ...target, ...values })
+  await recordAudit({
+    actorId: actor.id, action: isUjian ? 'magang.nilai_saved' : 'tugas_akhir.nilai_saved', entityType: 'student', entityId: id,
+    before: { exam, role, ...pick(before, keys) }, after: { exam, role, ...target, ...pick(after, keys) }, ip: actor.ip,
+  }, tx)
+  return studentNilaiOf(tx, id)
+}
+
+const targetWhere = (target: ExamTarget) => target.exam === 'ujian_laporan' ? eq(examGrades.magangId, target.magangId) : eq(examGrades.tugasAkhirId, target.tugasAkhirId)
+const anyPart = sql`coalesce(${sql.join(COMPONENTS.map((c) => sql`${examGrades}.${col(c)}`), sql`, `)}) is not null`
+
+/** Whether any grader of the exam has a part: an Urungkan that would lose it is refused (NILAI_ADA) */
+export async function hasGradeParts(tx: DbOrTx, target: ExamTarget): Promise<boolean> {
+  return (await tx.select({ id: examGrades.id }).from(examGrades).where(and(targetWhere(target), anyPart)).limit(1)).length > 0
+}
+
+/** The exam's graders that hold only a dosen, before its magang or tugas akhir row is deleted (exam_grades restricts that) */
+export async function deleteEmptyGraders(tx: DbOrTx, target: ExamTarget): Promise<void> {
+  await tx.delete(examGrades).where(and(targetWhere(target), sql`not (${anyPart})`))
+}
+
+/**
+ * The magang's dosen pembimbing changes: the ujian laporan pembimbing row is theirs, so its parts go (the new dosen fills
+ * them), in the caller's transaction, with one audit row when it had any
+ */
+export async function clearPembimbingGrade(tx: DbOrTx, magangId: string, actor: Actor): Promise<void> {
+  const [row] = await tx.delete(examGrades).where(and(eq(examGrades.magangId, magangId), eq(examGrades.role, 'pembimbing'))).returning()
+  const parts = partsOf(row)
+  const keys = COMPONENTS.filter((c) => parts[c] !== null)
+  if (!keys.length) return
+  const [{ profileId }] = await tx.select({ profileId: magang.studentProfileId }).from(magang).where(eq(magang.id, magangId))
+  await recordAudit({
+    actorId: actor.id, action: 'magang.nilai_saved', entityType: 'student', entityId: profileId,
+    before: { exam: 'ujian_laporan', role: 'pembimbing', ...pick(parts, keys) }, after: { exam: 'ujian_laporan', role: 'pembimbing', magangId, ...pick(partsOf(undefined), keys) }, ip: actor.ip,
+  }, tx)
+}
+
+/**
+ * The refusal for making `dosenId` the magang's dosen pembimbing while they are a penguji of its ujian laporan (DOSEN_SAMA),
+ * as applyGrade words it; null when they are not
+ */
+export async function pembimbingClash(tx: DbOrTx, magangId: string, dosenId: string): Promise<string | null> {
+  const [r] = await tx.select({ role: examGrades.role }).from(examGrades).where(and(eq(examGrades.magangId, magangId), eq(examGrades.dosenId, dosenId)))
+  return r ? `Dosen ini sudah menjadi ${ROLE_LABELS[r.role]} ${EXAM_NAMES.ujian_laporan}. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.` : null
+}
+
+/** Simpan nilai (Staf Akademik): the rounds lock, then the entry, the order Luluskan and every wisuda write take */
+export async function saveGrade(input: GradeBody, actor: Actor): Promise<StudentNilai> {
+  try {
+    return await db.transaction(async (tx) => {
+      await lockRounds(tx)
+      return applyGrade(tx, input, actor)
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}
+
+// Who the dosen is on the entry's exam: the ujian laporan pembimbing is the counted magang's dosen pembimbing, every other
+// grader their own row; null when they grade nothing there
+async function roleOf(tx: DbOrTx, profileId: string, exam: Exam, dosenId: string): Promise<GraderRole | null> {
+  if (exam === 'ujian_laporan') {
+    const m = await countedMagang(tx, profileId)
+    if (!m) return null
+    if (m.supervisorId === dosenId) return 'pembimbing'
+    const [r] = await tx.select({ role: examGrades.role }).from(examGrades).where(and(eq(examGrades.magangId, m.id), eq(examGrades.dosenId, dosenId)))
+    return r?.role ?? null
+  }
+  const [r] = await tx.select({ role: examGrades.role }).from(examGrades).innerJoin(tugasAkhir, eq(tugasAkhir.id, examGrades.tugasAkhirId))
+    .where(and(eq(tugasAkhir.studentProfileId, profileId), eq(examGrades.dosenId, dosenId)))
+  return r?.role ?? null
+}
+
+/**
+ * A dosen's own parts from the dosen Nilai page: their row on that exam, found from who they are; a student or exam they
+ * don't grade is not found, so a dosen learns nothing about other students. Answers their row and the exam's average only.
+ */
+export async function saveDosenGrade(input: DosenGradeBody, actor: Actor, dosenId: string): Promise<DosenExamNilai> {
+  const { studentProfileId: id, exam, scores } = input
+  try {
+    return await db.transaction(async (tx) => {
+      await lockRounds(tx)
+      // The entry first, so the pembimbing can't change between finding the role and saving
+      const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
+      const role = entry && await roleOf(tx, id, exam, dosenId)
+      if (!role) throw studentNotFound()
+      const nilai = await applyGrade(tx, { studentProfileId: id, exam, role, scores }, actor)
+      const e = (exam === 'ujian_laporan' ? nilai.ujianLaporan : nilai.tugasAkhir)!
+      const own = e.graders.find((g) => g.role === role)!
+      return { role, weights: e.weights, scores: own.scores, result: own.result, average: e.average, done: e.done }
+    })
+  } catch (err) {
+    throw mapPgError(err)
+  }
+}

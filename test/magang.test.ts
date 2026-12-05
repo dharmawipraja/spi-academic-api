@@ -227,7 +227,7 @@ test('magang facet ignores Lulus and Naik program entries', async () => {
   // Back from the tempat magang (kembali): waiting for the laporan
   expect(await ids('magang=menunggu_laporan')).toEqual([returned.profileId])
   expect((await list('')).facets.magang).toEqual([{ value: 'belum', count: 3 }, { value: 'sedang', count: 1 }, { value: 'menunggu_laporan', count: 1 }, { value: 'tugas_akhir', count: 0 }, { value: 'menunggu_lunas', count: 0 }])
-  expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'kembali', placeSince: '2026-09-01', laporan: null, magangScore: null, examiner: null, ujianLaporanScore: null })
+  expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'kembali', placeSince: '2026-09-01', laporan: null, ujianLaporan: { average: null, done: 0 } })
 
   // Mulai sorts the longest first; Kembali sorts with the unknown last, both ways
   const both = 'magang=sedang&magang=menunggu_laporan'
@@ -715,6 +715,73 @@ test('Urungkan kembali under a switched-off dosen asks for a replacement and reo
   const log = (await undone()).find((l) => l.entityId === s.profileId)!
   expect([(log.before as { supervisorId: string }).supervisorId, (log.after as { supervisorId: string }).supervisorId]).toEqual([sari, budi.id])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+// The three dosen penilai of the ujian laporan magang (spec 2026-12-05-nilai-tiga-dosen) when the pembimbing changes or a step is undone
+const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'ujian_laporan', ...json } })
+const all = (v: number | null) => ({ kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v })
+const graders = (magangId: string) => q(sql`select role, dosen_id, score_kehadiran from exam_grades where magang_id = ${magangId} order by role`)
+const nilaiSaved = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.nilai_saved')).orderBy(auditLogs.createdAt)
+const dosenSama = 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.'
+
+// Review Focus 4
+test('a new dosen pembimbing on an ended magang clears the pembimbing\'s parts with an audit row and keeps the penguji\'s; a penguji can\'t become the pembimbing', async () => {
+  const s = await training()
+  await back([s.profileId], '2026-10-20')
+  await q(sql`update magang set laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = '2026-10-21', laporan_received_at = '2026-10-21T03:00:00Z' where student_profile_id = ${s.profileId}`)
+  const [m] = await magangIds(s.profileId)
+  const penguji = await makeDosen({ name: 'Pak Uji' })
+  expect((await nilai(s.profileId, { role: 'pembimbing', scores: all(70) })).status).toBe(200)
+  expect((await nilai(s.profileId, { role: 'penguji_1', dosenId: penguji.id, scores: all(80) })).status).toBe(200)
+  const logs = (await nilaiSaved()).length
+  // The penguji as pembimbing: refused, nothing changes
+  const same = await fixMagang(m, { supervisorId: penguji.id })
+  expect([same.status, (await same.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: dosenSama }])
+  expect(await graders(m)).toMatchObject([{ role: 'pembimbing', score_kehadiran: '70.00' }, { role: 'penguji_1', score_kehadiran: '80.00' }])
+  // Another dosen: the old pembimbing's parts go in the same step, audited; the penguji's stay
+  const budi = await makeDosen({ name: 'Pak Budi' })
+  expect((await fixMagang(m, { supervisorId: budi.id })).status).toBe(204)
+  expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score_kehadiran: '80.00' }])
+  expect((await nilaiSaved()).slice(logs)).toMatchObject([{
+    entityType: 'student', entityId: s.profileId,
+    before: { exam: 'ujian_laporan', role: 'pembimbing', kehadiran: 70, ujian: 70 }, after: { exam: 'ujian_laporan', role: 'pembimbing', magangId: m, kehadiran: null, ujian: null },
+  }])
+  // Nothing entered by the pembimbing: nothing to clear, no audit row
+  expect((await fixMagang(m, { supervisorId: (await makeDosen()).id })).status).toBe(204)
+  expect(await nilaiSaved()).toHaveLength(logs + 1)
+})
+
+test('dosen picked before Urungkan kembali stay on the magang: no penguji becomes its pembimbing, and Urungkan mulai deletes them; a part given blocks both undos', async () => {
+  const s = await training()
+  const t = await training('26FBS1002')
+  await back([s.profileId], '2026-10-20')
+  const [m] = await magangIds(s.profileId)
+  const penguji = await makeDosen({ name: 'Pak Uji' })
+  expect((await nilai(s.profileId, { role: 'penguji_1', dosenId: penguji.id })).status).toBe(200)
+  // A part on a magang with no laporan, which the app never leaves (written straight here): Urungkan kembali waits for it
+  await q(sql`update exam_grades set score_kehadiran = 70 where magang_id = ${m}`)
+  expect(await (await undo([s.profileId], 'kembali')).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(s, '26FBS1001', 'NILAI_ADA', 'Nilai ujian laporan magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan kembali.')] })
+  await q(sql`update exam_grades set score_kehadiran = null where magang_id = ${m}`)
+  // Under a switched-off dosen pembimbing, the replacement can't be the penguji
+  const sari = (await profile(s.profileId)).supervisorId!
+  await db.update(users).set({ isActive: false }).where(eq(users.id, sari))
+  expect(await (await undo([s.profileId], 'kembali', penguji.id)).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(s, '26FBS1001', 'DOSEN_SAMA', dosenSama)] })
+  await db.update(users).set({ isActive: true }).where(eq(users.id, sari))
+  // With picked dosen only, Urungkan kembali goes through and leaves them on the running magang
+  expect((await (await undo([s.profileId], 'kembali')).json()).changed).toBe(1)
+  expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score_kehadiran: null }])
+  // Ganti dosen pembimbing skips that student for the penguji and changes the rest
+  expect(await (await post('/api/magang/supervisor', { target: { ids: [s.profileId, t.profileId] }, supervisorId: penguji.id })).json())
+    .toEqual({ changed: 1, changedIds: [t.profileId], skipped: [skip(s, '26FBS1001', 'DOSEN_SAMA', dosenSama)] })
+  expect((await profile(s.profileId)).supervisorId).toBe(sari)
+  expect((await profile(t.profileId)).supervisorId).toBe(penguji.id)
+  // Urungkan mulai waits for a part too, then deletes the magang with the dosen picked on it
+  await q(sql`update exam_grades set score_ujian = 60 where magang_id = ${m}`)
+  expect(await (await undo([s.profileId], 'mulai')).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(s, '26FBS1001', 'NILAI_ADA', 'Nilai ujian laporan magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan mulai magang.')] })
+  await q(sql`update exam_grades set score_ujian = null where magang_id = ${m}`)
+  expect((await (await undo([s.profileId], 'mulai')).json()).changed).toBe(1)
+  expect(await magangIds(s.profileId)).toEqual([])
+  expect(await q(sql`select count(*)::int as n from exam_grades`)).toEqual([{ n: 0 }])
 })
 
 test('every bulk magang result names the ids it changed and each skipped student with a message', async () => {

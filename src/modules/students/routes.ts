@@ -9,6 +9,7 @@ import { actorOf } from '../../lib/request.ts'
 import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { INTAKE_WAVES, LEVELS } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
+import { StudentNilai, getStudentNilai } from '../magang/grades.ts'
 import { StudentCourseNilai, studentCourseNilai } from '../offerings/nilai.ts'
 import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
@@ -210,6 +211,15 @@ const courseNilaiRoute = createRoute({
   responses: { 200: { content: json(StudentCourseNilai), description: 'Nilai mata kuliah mahasiswa per semester, semester terlama dulu' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
 })
 
+const nilaiRoute = createRoute({
+  ...common,
+  middleware: allow(...STUDENT_READERS),
+  method: 'get',
+  path: '/{id}/nilai',
+  request: { params: IdParam },
+  responses: { 200: { content: json(StudentNilai), description: 'Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan kelima bagian nilai dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
+})
+
 // The laporan akhir and the D3 tugas akhir, for whoever reads the student page; never a Drive link (owner, 2026-12-04)
 const studentDocumentRoute = (doc: StudentDocument, what: string) =>
   createRoute({
@@ -254,7 +264,7 @@ const updateRoute = createRoute({
     400: errors('Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Magang dipilih (USE_MULAI_MAGANG), Magang diubah ke In house (USE_KEMBALI_MAGANG), tanggal Cuti atau Keluar sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), status dan kelas diubah sekaligus (STATUS_AND_KELAS), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
-    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), program diubah ke program tanpa tugas akhir saat tugas akhirnya sudah diunggah (TUGAS_AKHIR_ADA), kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM), atau isian yang sama sudah diubah orang lain setelah formulir dibuka (STUDENT_CHANGED)'),
+    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), program diubah ke program tanpa tugas akhir saat tugas akhirnya sudah diunggah (TUGAS_AKHIR_ADA) atau dinilai (NILAI_ADA), kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM), atau isian yang sama sudah diubah orang lain setelah formulir dibuka (STUDENT_CHANGED)'),
     422: errors('Data tidak valid'),
   },
 })
@@ -316,7 +326,7 @@ const cancelContinueRoute = createRoute({
     200: { content: json(StudentSummary), description: 'Data program sebelumnya, kembali seperti sebelum Lanjut program; data program baru dihapus. Total bayar dan Sudah dibayar tidak berubah.' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE), atau sudah punya tugas akhir (TUGAS_AKHIR_ADA)'),
+    409: errors('Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE), atau sudah punya tugas akhir (TUGAS_AKHIR_ADA) atau nilainya (NILAI_ADA)'),
   },
 })
 
@@ -336,6 +346,7 @@ export const studentRoutes = createRouter()
   .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(courseNilaiRoute, async (c) => c.json(await studentCourseNilai(c.req.valid('param').id), 200))
+  .openapi(nilaiRoute, async (c) => c.json(await getStudentNilai(c.req.valid('param').id), 200))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(fixPeriodRoute, async (c) => c.json(await fixStudentPeriod(c.req.valid('param').id, c.req.valid('param').periodId, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))

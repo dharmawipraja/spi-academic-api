@@ -33,6 +33,7 @@ import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.t
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import { countedMagang, passed } from './nilai.ts'
+import { clearPembimbingGrade, examAverageSql, examDoneSql, hasGradeParts, pembimbingClash } from './grades.ts'
 import { MagangBulkResult } from './service.ts'
 
 // What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
@@ -90,8 +91,8 @@ async function lookAt(tx: DbOrTx, profileId: string) {
 }
 type Look = Awaited<ReturnType<typeof lookAt>>
 
-// A magang carried from the earlier entry is that entry's too: once it is Lulus, it graduated on this laporan (as applyNilai
-// locks its nilai). The earlier entry is locked after this one, the order applyNilai takes.
+// A magang carried from the earlier entry is that entry's too: once it is Lulus, it graduated on this laporan (as applyGrade
+// locks its nilai). The earlier entry is locked after this one, the order applyGrade takes.
 async function assertCarriedOpen(tx: DbOrTx, profileId: string, l: Look) {
   if (!l.latest || l.latest.studentProfileId === profileId) return
   const [owner] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, l.latest.studentProfileId)).for('no key update')
@@ -190,15 +191,17 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
   }).catch((err: unknown) => { throw mapPgError(err) }))
 }
 
-type Checks = { ta: typeof tugasAkhir.$inferSelect | null; kurikulum: number[]; gaps: Awaited<ReturnType<typeof courseGaps>> }
+// An exam's average (null until all three dosen are done) and how many of the three are done
+type Standing = { average: string | null; done: number }
+type Checks = { ujian: Standing | null; ta: (Standing & { driveId: string | null }) | null; kurikulum: number[]; gaps: Awaited<ReturnType<typeof courseGaps>> }
 // "2", "2 dan 5", "2, 3 dan 5"
 const listed = (n: number[]) => (n.length < 2 ? String(n[0]) : `${n.slice(0, -1).join(', ')} dan ${n.at(-1)}`)
 
-// Why Luluskan leaves this student as they are, or null when it fits: In house with a complete counted magang, both nilai
-// passed, for D3 the tugas akhir with a passed nilai (`ta`), a kelas kuliah in every kurikulum semester from the first one
+// Why Luluskan leaves this student as they are, or null when it fits: In house with a complete counted magang, its nilai
+// ujian laporan magang passed (`ujian`: the average of its three dosen), for D3 the tugas akhir with a passed average (`ta`), a kelas kuliah in every kurikulum semester from the first one
 // taken (`kurikulum`: missingKurikulumSemesters), a passed final in every mata kuliah taken (`gaps`: courseGaps) and biaya
 // kuliah lunas
-function luluskanSkip(r: Named, l: Look, { ta, kurikulum, gaps }: Checks): Skip | null {
+function luluskanSkip(r: Named, l: Look, { ujian, ta, kurikulum, gaps }: Checks): Skip | null {
   const { status } = l.period
   if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
   if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Laporan diterima.')
@@ -206,17 +209,12 @@ function luluskanSkip(r: Named, l: Look, { ta, kurikulum, gaps }: Checks): Skip 
   if (isAway(status)) return skipOf(r, 'BUKAN_IN_HOUSE', `Statusnya ${STUDENT_STATUS_LABELS[status]}. Ubah statusnya ke In house dulu, lalu luluskan.`)
   if (l.latest?.endedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
   if (!l.latest.laporanDriveId) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
-  const magangScore = l.latest.magangScore === null ? null : Number(l.latest.magangScore)
-  const ujianLaporanScore = l.latest.ujianLaporanScore === null ? null : Number(l.latest.ujianLaporanScore)
-  if (magangScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
-  if (!passed(magangScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai magangnya ${magangScore}, jadi tidak lulus. Ia mengulang magang: mulai magang lagi.`)
-  if (ujianLaporanScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai ujian laporan magangnya belum diisi. Isi nilainya dulu, lalu luluskan.')
-  if (!passed(ujianLaporanScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai ujian laporan magangnya ${ujianLaporanScore}, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
+  if (!ujian || ujian.average === null) return skipOf(r, 'NILAI_BELUM_ADA', `Nilai ujian laporan magangnya belum lengkap (${ujian?.done ?? 0} dari 3 dosen). Isi nilainya dulu, lalu luluskan.`)
+  if (!passed(Number(ujian.average))) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai ujian laporan magangnya ${Number(ujian.average)}, jadi tidak lulus. Unggah laporan yang sudah diperbaiki, lalu isi nilai ujiannya yang baru.`)
   if (hasTugasAkhir(l.level)) {
     if (!ta?.driveId) return skipOf(r, 'TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diterima. Unggah tugas akhir dulu, lalu luluskan.')
-    const taScore = ta.score === null ? null : Number(ta.score)
-    if (taScore === null) return skipOf(r, 'NILAI_BELUM_ADA', 'Nilai tugas akhirnya belum diisi. Isi nilainya dulu, lalu luluskan.')
-    if (!passed(taScore)) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${taScore}, jadi tidak lulus. Unggah tugas akhir yang sudah diperbaiki, lalu isi nilainya yang baru.`)
+    if (ta.average === null) return skipOf(r, 'NILAI_BELUM_ADA', `Nilai tugas akhirnya belum lengkap (${ta.done} dari 3 dosen). Isi nilainya dulu, lalu luluskan.`)
+    if (!passed(Number(ta.average))) return skipOf(r, 'NILAI_TIDAK_LULUS', `Nilai tugas akhirnya ${Number(ta.average)}, jadi tidak lulus. Unggah tugas akhir yang sudah diperbaiki, lalu isi nilainya yang baru.`)
   }
   if (kurikulum.length) {
     return skipOf(r, 'KURIKULUM_BELUM_SELESAI', `Belum mengikuti perkuliahan semester ${listed(kurikulum)} (kurikulum ${l.level.toUpperCase()} ${l.jurusanCode}). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.`)
@@ -255,8 +253,8 @@ export const LuluskanResult = MagangBulkResult.extend({ kasirSyncedAt: KasirSync
 export type LuluskanResult = z.infer<typeof LuluskanResult>
 
 /**
- * Luluskan, the only way to Lulus: each student back from magang with the laporan in, both nilai passed, for D3 the
- * tugas akhir passed, a kelas kuliah in every kurikulum semester, every mata kuliah taken passed, and biaya kuliah lunas
+ * Luluskan, the only way to Lulus: each student back from magang with the laporan in, the nilai ujian laporan magang
+ * passed, for D3 the tugas akhir and its nilai passed, a kelas kuliah in every kurikulum semester, every mata kuliah taken passed, and biaya kuliah lunas
  * now (kasir is read again first) becomes Lulus today and joins wisuda by its final document's day (the tugas akhir's for
  * D3); anyone else is skipped and named with what is missing. A person presses it, so every Lulus has an actor.
  */
@@ -278,8 +276,12 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
       const changed: string[] = []
       for (const r of rows) {
         const look = await lookAt(tx, r.id)
-        const [ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, r.id))
-        const skip = luluskanSkip(r, look, { ta: ta ?? null, kurikulum: await missingKurikulumSemesters(tx, r.id), gaps: await courseGaps(tx, r.id) })
+        const [ujian] = look.latest
+          ? await tx.select({ average: examAverageSql('ujian_laporan', magang.id), done: examDoneSql('ujian_laporan', magang.id) }).from(magang).where(eq(magang.id, look.latest.id))
+          : []
+        const [ta] = await tx.select({ driveId: tugasAkhir.driveId, average: examAverageSql('tugas_akhir', tugasAkhir.id), done: examDoneSql('tugas_akhir', tugasAkhir.id) })
+          .from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, r.id))
+        const skip = luluskanSkip(r, look, { ujian: ujian ?? null, ta: ta ?? null, kurikulum: await missingKurikulumSemesters(tx, r.id), gaps: await courseGaps(tx, r.id) })
         if (skip) {
           skipped.push(skip)
           continue
@@ -348,10 +350,10 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       const [ta] = await tx.select({ id: tugasAkhir.id }).from(tugasAkhir).innerJoin(latestMagang, eq(latestMagang.studentProfileId, tugasAkhir.studentProfileId))
         .where(and(eq(latestMagang.magangId, m.id), isNotNull(tugasAkhir.driveId)))
       if (ta) throw new AppError(409, 'TUGAS_AKHIR_ADA', 'Tugas akhirnya sudah diunggah. Urungkan unggah tugas akhir dulu, lalu urungkan unggah laporan.')
-      // After the step checks, so a Lulus is named first (Urungkan lulus). The nilai were given for this laporan and this
-      // magang; they are emptied first, by hand, so none is lost without a word
-      if (m.ujianLaporanScore !== null || (m.endedByLaporan && m.magangScore !== null)) {
-        throw new AppError(409, 'NILAI_ADA', 'Nilainya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.')
+      // After the step checks, so a Lulus is named first (Urungkan lulus). The nilai ujian laporan magang was given for this
+      // laporan; it is emptied first, by hand, so none is lost without a word. Dosen picked alone stay.
+      if (await hasGradeParts(tx, { exam: 'ujian_laporan', magangId: m.id })) {
+        throw new AppError(409, 'NILAI_ADA', 'Nilai ujian laporan magangnya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.')
       }
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too
       if (m.endedByLaporan && current.status === 'in_house') {
@@ -373,9 +375,12 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
             const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, r.supervisorId))
             throw new AppError(409, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`)
           }
+          const clash = await pembimbingClash(tx, reopened.magangId, input.supervisorId)
+          if (clash) throw new AppError(409, 'DOSEN_SAMA', clash)
           reopened.replacement = input.supervisorId
         }
         await tx.update(magang).set({ endedOn: null, endedAs: null, ...(reopened.replacement && { supervisorId: reopened.replacement }), updatedAt: new Date() }).where(eq(magang.id, reopened.magangId))
+        if (reopened.replacement) await clearPembimbingGrade(tx, reopened.magangId, actor)
       }
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_undone', entityType: 'student', entityId: entry.id,

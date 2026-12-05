@@ -6,7 +6,7 @@ import { RULES, checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
 import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, graduateWithNilai, tookCourse } from './helpers.ts'
-import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { gradeAll, makeCandidate, makeRound, passTugasAkhir } from './graduation-helpers.ts'
 
 const app = createApp()
 const brokenNames = async () => (await runCheck(db, () => {})).results.filter((r) => r.status === 'broken').map((r) => r.name)
@@ -120,6 +120,8 @@ test('the table refuses an alumni Sejak before 2000', async () => {
     .rejects.toMatchObject({ cause: { constraint_name: 'student_profiles_alumni_since_floor' } })
 })
 
+const LULUS_UJIAN = 'Lulus through Luluskan whose latest magang lacks a passed nilai ujian laporan magang'
+const LULUS_TA = 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir'
 // Every wisuda rule against facts that break it, written past the API (spec 2026-11-18 §9). 'a student with more than one
 // entry in an open gelombang' has none: one open gelombang and the entry's primary key already hold it.
 const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
@@ -164,14 +166,25 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     // The magang is finished with its laporan, but no tugas akhir ever came in
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
   }],
-  ['Lulus through Luluskan with a failed nilai ujian laporan magang', 'Lulus through Luluskan whose latest magang lacks a passed nilai magang or nilai ujian laporan magang', async () => {
+  ['Lulus through Luluskan with a failed nilai ujian laporan magang', LULUS_UJIAN, async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
-    await ownerDb.execute(sql`update magang set tugas_akhir_score = 0 where student_profile_id = ${s.profileId}`)
+    await gradeAll(s.profileId, 'ujian_laporan', 0)
   }],
-  ['a D3 Lulus through Luluskan with no tugas akhir', 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir', async () => {
+  ['Lulus through Luluskan with a nilai ujian laporan magang from two of its three dosen', LULUS_UJIAN, async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+    await ownerDb.execute(sql`update exam_grades set score_ujian = null where role = 'penguji_2'`)
+  }],
+  ['a D3 Lulus through Luluskan with no tugas akhir', LULUS_TA, async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+  }],
+  ['a D3 Lulus through Luluskan with a nilai tugas akhir of 0', LULUS_TA, async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+    await passTugasAkhir(s.profileId)
+    await gradeAll(s.profileId, 'tugas_akhir', 0)
   }],
   ['Lulus through Luluskan with a mata kuliah set to 0', 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
@@ -206,11 +219,15 @@ const UNDATED = 'a magang place with no day that is not the first place of an im
 const OVERLAP = 'a magang that starts before the previous magang of its entry ended'
 const LULUS_LAPORAN = 'Lulus whose latest magang has no laporan akhir'
 const LAPORAN_DAY = 'a laporan received on a day that is not the WITA day of the moment it came in'
+const SAME_DOSEN = 'one dosen as two graders of one exam'
+const OLD_NILAI = 'an old single nilai column (magang_score, tugas_akhir_score, examiner_id, tugas_akhir.score) filled in'
 // The base: a Training student made as the import makes one (from_import), Mulai 1 Sep 2026. `otherId` is a second
 // student, In house with no magang, for the rules that reach across profiles.
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
-  ['a nilai magang on a running magang', 'a nilai magang on a magang that did not end Kembali', (m) => sql`update magang set magang_score = 80 where id = ${m.magangId}`],
-  ['a nilai ujian laporan magang with no laporan', 'a nilai ujian laporan magang without its laporan akhir or a dosen penguji', (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', examiner_id = supervisor_id, tugas_akhir_score = 80 where id = ${m.magangId}`],
+  ['a nilai ujian laporan magang part with no laporan', 'nilai ujian laporan magang parts on a magang without its laporan akhir',
+    (m) => sql`insert into exam_grades (exam, magang_id, role, score_tugas) values ('ujian_laporan', ${m.magangId}, 'pembimbing', 80)`],
+  ['the magang\'s dosen pembimbing as its penguji 1', SAME_DOSEN,
+    (m) => sql`insert into exam_grades (exam, magang_id, role, dosen_id) select 'ujian_laporan', id, 'penguji_1', supervisor_id from magang where id = ${m.magangId}`],
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId}`],
   ['a running magang on an In house profile', ONGOING, (m) => sql`update status_periods set status = 'in_house' where student_profile_id = ${m.profileId} and current`],
   ['a magang with no place', 'a magang with no place', (m) => sql`delete from magang_places where magang_id = ${m.magangId}`],
@@ -287,6 +304,37 @@ test('a Training profile with no known Sejak and a magang with no known Mulai ag
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
 const PERIOD_DAYS = 'a period that starts before the one before it, after today, or with no day after the first'
 const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
+  ['one dosen as penguji 1 and 2 of the ujian laporan', SAME_DOSEN, async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+    const dosen = (await makeDosen()).id
+    await ownerDb.execute(sql`insert into exam_grades (exam, magang_id, role, dosen_id) select 'ujian_laporan', m.id, x.role::grader_role, ${dosen}
+      from magang m, (values ('penguji_1'), ('penguji_2')) x(role) where m.student_profile_id = ${s.profileId}`)
+  }],
+  // The magang's dosen pembimbing may grade the tugas akhir; two roles of the tugas akhir may not share one
+  ['one dosen as pembimbing and penguji 1 of the tugas akhir', SAME_DOSEN, async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    const dosen = (await makeDosen()).id
+    await ownerDb.execute(sql`with t as (insert into tugas_akhir (student_profile_id) values (${s.profileId}) returning id)
+      insert into exam_grades (exam, tugas_akhir_id, role, dosen_id) select 'tugas_akhir', t.id, x.role::grader_role, ${dosen} from t, (values ('pembimbing'), ('penguji_1')) x(role)`)
+  }],
+  ['a nilai tugas akhir part with no document', 'nilai tugas akhir parts on a tugas akhir without its document', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    await ownerDb.execute(sql`with t as (insert into tugas_akhir (student_profile_id) values (${s.profileId}) returning id)
+      insert into exam_grades (exam, tugas_akhir_id, role, dosen_id, score_ujian) select 'tugas_akhir', t.id, 'penguji_1', ${(await makeDosen()).id}, 70 from t`)
+  }],
+  // Before this release is deployed production must have none (deploy/README.md); each column on its own
+  ...(['magang_score = 80', 'tugas_akhir_score = 80', 'examiner_id = supervisor_id'] as const).map((set): [string, string, () => Promise<unknown>] => [`old column: magang ${set}`, OLD_NILAI, async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+    await ownerDb.execute(sql`update magang set ${sql.raw(set)} where student_profile_id = ${s.profileId}`)
+  }]),
+  ...(['examiner_id', 'score'] as const).map((column): [string, string, () => Promise<unknown>] => [`old column: tugas_akhir ${column}`, OLD_NILAI, async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
+    const dosen = (await makeDosen()).id
+    // tugas_akhir.score needs a document and a penguji (tugas_akhir_score_needs_document)
+    await ownerDb.execute(column === 'score'
+      ? sql`insert into tugas_akhir (student_profile_id, drive_id, name, received_on, received_at, examiner_id, score) values (${s.profileId}, 'drive-x', 'x.pdf', '2026-10-05', '2026-10-05T03:00:00Z', ${dosen}, 80)`
+      : sql`insert into tugas_akhir (student_profile_id, examiner_id) values (${s.profileId}, ${dosen})`)
+  }]),
   ['no current period', 'an entry without exactly one current period', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
     await ownerDb.execute(sql`update status_periods set current = false where student_profile_id = ${s.profileId}`)
@@ -434,9 +482,9 @@ const HELD: [string, string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     return ownerDb.execute(sql`update students set total_fee = 1000, paid_amount = null where id = ${s.studentId}`)
   }],
-  ['a nilai tugas akhir with no document', 'a nilai tugas akhir without its document or penguji', 'tugas_akhir_score_needs_document', async () => {
-    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
-    return ownerDb.execute(sql`insert into tugas_akhir (student_profile_id, examiner_id, score) values (${s.profileId}, ${(await makeDosen()).id}, 80)`)
+  ['an ujian laporan pembimbing row with a dosen', 'an ujian laporan pembimbing row with its own dosen, or another grader without one', 'exam_grades_pembimbing_dosen', async () => {
+    const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+    return ownerDb.execute(sql`insert into exam_grades (exam, magang_id, role, dosen_id) select 'ujian_laporan', id, 'pembimbing', supervisor_id from magang where student_profile_id = ${s.profileId}`)
   }],
   ['a negative Total bayar', 'a negative Total bayar', 'students_total_min', async () => {
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })

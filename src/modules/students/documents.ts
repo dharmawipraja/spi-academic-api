@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm'
+import { inArray, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { DOCX_MIME, PDF_MIME, renderDocx, renderPdf } from '../../lib/documents.ts'
@@ -6,8 +6,7 @@ import type { Block, Doc } from '../../lib/documents.ts'
 import { PROGRAM_STRUCTURE } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { countedMagang } from '../magang/nilai.ts'
-import { tugasAkhir } from '../magang/schema.ts'
+import { studentNilaiOf } from '../magang/grades.ts'
 import { latestCourseNilai } from '../offerings/nilai-math.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
@@ -54,16 +53,17 @@ async function transkrip(s: StudentSummary): Promise<Doc> {
   // One block per term and semester: a retake added by hand in a younger kelas's class shares the term but keeps its own semester
   const groups = [...new Map(rows.map((r) => [`${r.term_id}|${r.semester}`, { termId: r.term_id, semester: r.semester }])).values()]
     .sort((a, b) => order(a.termId) - order(b.termId) || a.semester - b.semester)
-  const counted = await countedMagang(db, s.id)
-  const magangBlocks = (): Block[] => [text(`Semester ${magangSemester} · Magang`, { bold: true, spaceAfter: 4 }), scoreTable([['Nilai magang', counted?.magangScore ?? null], ['Nilai ujian laporan magang', counted?.ujianLaporanScore ?? null]])]
+  // The magang shows one nilai on the transkrip, the ujian laporan magang's: the average of its three dosen (SPI, 2026-12-05)
+  const { ujianLaporan, tugasAkhir } = await studentNilaiOf(db, s.id)
+  const magangBlocks = (): Block[] => [text(`Semester ${magangSemester} · Magang`, { bold: true, spaceAfter: 4 }), scoreTable('Nilai ujian laporan magang', magangSks, ujianLaporan?.average ?? null)]
   const blocks: Block[] = [
     text('TRANSKRIP NILAI', { align: 'center', size: 18, bold: true, spaceAfter: 16 }),
     { kind: 'table', headers: ['Nama', s.name], rows: [['NIM', s.nim], ['Program', s.level.toUpperCase()], ['Jurusan', s.jurusan.name], ['Tanggal lulus', tanggal(s.statusSince)]], widths: [1, 3] },
   ]
   // Magang and tugas akhir sit in their program's semesters (PROGRAM_STRUCTURE, SPI 2026-12-01): magang before the first class block of a later semester
-  const { magangSemester, tugasAkhirSemester } = PROGRAM_STRUCTURE[s.level]
+  const { magangSemester, magangSks, tugasAkhirSemester, tugasAkhirSks } = PROGRAM_STRUCTURE[s.level]
   const magangAt = groups.findIndex((g) => g.semester > magangSemester)
-  const scoreTable = (rows: [string, number | string | null][]): Block => ({ kind: 'table', headers: ['Penilaian', 'Nilai'], rows: rows.map(([k, v]) => [k, nilai(v)]), widths: [4, 1] })
+  const scoreTable = (label: string, sks: number | null, score: number | string | null): Block => ({ kind: 'table', headers: ['Penilaian', 'SKS', 'Nilai'], rows: [[label, String(sks), nilai(score)]], widths: [4, 1, 1] })
   groups.forEach(({ termId, semester }, i) => {
     if (i === (magangAt === -1 ? groups.length : magangAt)) blocks.push(...magangBlocks())
     const courses = rows.filter((r) => r.term_id === termId && r.semester === semester).sort((a, b) => a.code.localeCompare(b.code))
@@ -72,8 +72,7 @@ async function transkrip(s: StudentSummary): Promise<Doc> {
   })
   if (magangAt === -1) blocks.push(...magangBlocks())
   if (tugasAkhirSemester !== null) {
-    const [ta] = await db.select({ score: tugasAkhir.score }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, s.id))
-    blocks.push(text(`Semester ${tugasAkhirSemester} · Tugas akhir`, { bold: true, spaceAfter: 4 }), scoreTable([['Nilai tugas akhir', ta?.score ?? null]]))
+    blocks.push(text(`Semester ${tugasAkhirSemester} · Tugas akhir`, { bold: true, spaceAfter: 4 }), scoreTable('Nilai tugas akhir', tugasAkhirSks, tugasAkhir?.average ?? null))
   }
   return { orientation: 'portrait', blocks }
 }

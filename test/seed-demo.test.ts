@@ -13,6 +13,7 @@ import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, stud
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
+import { examAverageSql } from '../src/modules/magang/exam-sql.ts'
 import { uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { latestMagang, magang, magangPlaces, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
@@ -253,9 +254,9 @@ test('every demo entry\'s first status period has a day, and none is marked as m
   expect(first.every((p) => p.startedOn !== null && !p.fromImport)).toBe(true)
 }, 30_000)
 
-test('a demo student is on magang only in a magang semester, and a D3 past it is In house with its laporan and passed nilai (SPI, 2026-12-01)', async () => {
+test('a demo student is on magang only in a magang semester, and a D3 past it is In house with its laporan and a passed nilai ujian laporan magang (SPI, 2026-12-01)', async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ level: studentProfiles.level, status: currentPeriods.status, semester: cohorts.currentSemester, laporan: latestMagang.laporanReceivedOn, magangScore: magang.magangScore, ujianScore: magang.ujianLaporanScore })
+  const rows = await db.select({ level: studentProfiles.level, status: currentPeriods.status, semester: cohorts.currentSemester, laporan: latestMagang.laporanReceivedOn, ujianAverage: examAverageSql('ujian_laporan', magang.id) })
     .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
@@ -266,7 +267,7 @@ test('a demo student is on magang only in a magang semester, and a D3 past it is
   expect(training.filter((r) => kind(r) !== 'magang')).toEqual([])
   const past = rows.filter((r) => r.level === 'd3' && r.semester >= 5)
   expect(new Set(past.map((r) => r.semester))).toEqual(new Set([5, 6]))
-  expect(past.filter((r) => r.status !== 'in_house' || !r.laporan || Number(r.magangScore) <= 0 || Number(r.ujianScore) <= 0)).toEqual([])
+  expect(past.filter((r) => r.status !== 'in_house' || !r.laporan || !(Number(r.ujianAverage) > 0))).toEqual([])
 })
 
 test('a Non-reguler intake starts the February after its tahun masuk, in its own kelas', async () => {

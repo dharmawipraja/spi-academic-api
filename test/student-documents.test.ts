@@ -4,9 +4,10 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, makeCourse, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
-import { makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
+import { gradeAll, makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
 
 // Dokumen kelulusan of a Lulus program: transkrip nilai, sertifikat kelulusan and sertifikat Cambridge, as .docx or .pdf
 
@@ -50,8 +51,13 @@ test('the sertifikat Cambridge is the same page with its own title, and download
   expect(Buffer.from(new Uint8Array(await pdf.arrayBuffer()).subarray(0, 5)).toString()).toBe('%PDF-')
 })
 
-test('the transkrip lists the counted nilai per semester, nilai magang and tugas akhir, and the download is audited', async () => {
+test('the transkrip lists the counted nilai per semester, the magang with its SKS and one nilai, and the download is audited', async () => {
   const s = await lulus()
+  // Three dosen with results 80, 82 and 83 (makeCandidate graded all three 80): the line shows their average, 81.67
+  const [m] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId))
+  for (const [role, v] of [['penguji_1', '82'], ['penguji_2', '83']] as const) {
+    await db.update(examGrades).set({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v }).where(and(eq(examGrades.magangId, m.id), eq(examGrades.role, role)))
+  }
   const [ganjil, genap] = [await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true }), await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })]
   const mk101 = (await makeCourse('MK101', 3)).id
   // MK101 taken twice: the first attempt (41) was replaced by the retake (77), so only 77 is on the transkrip
@@ -61,8 +67,10 @@ test('the transkrip lists the counted nilai per semester, nilai magang and tugas
   const res = await download(s.profileId, 'transkrip', 'docx')
   expect(res.status).toBe(200)
   const xml = await wordText(res)
-  for (const text of ['TRANSKRIP NILAI', 'Ṇyoman Ayu', s.nim, 'Ganjil 2025/2026', 'Genap 2025/2026', 'MK101', 'MK102', '65,5', '77', 'Semester 2 · Magang', 'Nilai magang', 'Nilai ujian laporan magang', '80']) expect(xml).toContain(text)
+  for (const text of ['TRANSKRIP NILAI', 'Ṇyoman Ayu', s.nim, 'Ganjil 2025/2026', 'Genap 2025/2026', 'MK101', 'MK102', '65,5', '77', 'Semester 2 · Magang', 'Nilai ujian laporan magang', '>600<', '>81,67<']) expect(xml).toContain(text)
   expect(xml).not.toContain('>41<')
+  expect(xml).not.toContain('Nilai magang')
+  expect(xml).not.toContain('>80<')
   const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))
   expect(audit.map((a) => a.after)).toEqual([{ document: 'transkrip', format: 'docx' }])
   expect((await download(s.profileId, 'transkrip', 'pdf')).status).toBe(200)
@@ -127,9 +135,11 @@ test('a D3 transkrip puts the carried D2 magang in semester 4 and the tugas akhi
   await semesterOf((await tookCourse(d3.profileId, { courseId: (await makeCourse('MK602')).id, termId: t2.id, score: 75 })).offeringId, 5)
   await makeCandidate({ profileId: d3.profileId })
   await passTugasAkhir(d3.profileId)
+  await gradeAll(d3.profileId, 'tugas_akhir', 82.5)
   const xml = await wordText(await download(d3.profileId, 'transkrip', 'docx'))
   const at = ['Semester 2 ·', 'Semester 4 · Magang', 'Semester 5 ·', 'Semester 6 · Tugas akhir'].map((h) => xml.indexOf(h))
   expect(at.every((i) => i > -1)).toBe(true)
   expect(at).toEqual([...at].sort((a, b) => a - b))
-  for (const text of ['Nilai magang', 'Nilai ujian laporan magang', 'Nilai tugas akhir']) expect(xml).toContain(text)
+  for (const text of ['Nilai ujian laporan magang', '>900<', 'Nilai tugas akhir', '>4<', '>82,5<']) expect(xml).toContain(text)
+  expect(xml).not.toContain('Nilai magang')
 })

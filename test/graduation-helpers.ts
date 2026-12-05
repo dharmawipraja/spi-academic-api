@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import type { OpenAPIHono } from '@hono/zod-openapi'
-import { desc, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import type { LulusVia } from '../src/modules/graduation/schema.ts'
 import type { RoundInput } from '../src/modules/graduation/rounds.ts'
-import { magang, tugasAkhir } from '../src/modules/magang/schema.ts'
+import { EXAM_WEIGHTS } from '../src/modules/magang/grades.ts'
+import type { Exam } from '../src/modules/magang/grades.ts'
+import { examGrades, latestMagang, magang, tugasAkhir } from '../src/modules/magang/schema.ts'
+import { COMPONENTS, scoreKey } from '../src/modules/offerings/nilai-math.ts'
+import type { Component } from '../src/modules/offerings/nilai-math.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { AppEnv } from '../src/types.ts'
@@ -35,11 +39,11 @@ export async function makeCandidate(opts: {
   if (opts.laporanOn) {
     const dosen = (await makeDosen()).id
     const id = await insertMagang(db, { profileId: opts.profileId, supervisorId: dosen, partnerId: (await makePartner(`Hotel ${randomUUID().slice(0, 8)}`)).id, startedOn: opts.laporanOn, endedOn: opts.laporanOn, endedAs: 'kembali' })
-    // Both nilai passed, as Luluskan needs (the dosen pembimbing as penguji)
     await db.update(magang).set({
       laporanDriveId: `drive-${id}`, laporanName: 'laporan.pdf', laporanReceivedOn: opts.laporanOn, laporanReceivedAt: new Date(`${opts.laporanOn}T12:00:00+08:00`),
-      magangScore: '80', ujianLaporanExaminerId: dosen, ujianLaporanScore: '80',
     }).where(eq(magang.id, id))
+    // The nilai ujian laporan magang passed, as Luluskan needs
+    await gradeAll(opts.profileId, 'ujian_laporan', 80)
   }
   if ((await profileOf(opts.profileId)).status !== 'lulus') await setStatus(opts.profileId, 'lulus')
   const now = new Date()
@@ -62,15 +66,44 @@ export async function closeAllHadir(app: OpenAPIHono<AppEnv>, cookie: string, ro
   return call(app, 'POST', `/api/graduation-rounds/${roundId}/close`, { cookie, json: { hadir: rows.filter((r) => r.canAttend).map((r) => r.id) } })
 }
 
-/** Both nilai passed on the entry's latest magang, written straight to the database (its dosen pembimbing as penguji) */
-export async function passNilai(profileId: string): Promise<void> {
-  const [m] = await db.select({ id: magang.id, supervisorId: magang.supervisorId }).from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1)
-  await db.update(magang).set({ magangScore: '80', ujianLaporanExaminerId: m.supervisorId, ujianLaporanScore: '80' }).where(eq(magang.id, m.id))
+/**
+ * Every grader of the exam scored `parts` (one number for all five, or each part), written straight to the database: the
+ * ujian laporan on the entry's counted magang (latest_magang), its pembimbing the magang's dosen pembimbing; the tugas
+ * akhir on the entry's tugas_akhir row, which must exist, with a new dosen as its pembimbing. Two new dosen are penguji 1
+ * and 2. The weights are frozen as the first saved part freezes them; graders already there are replaced.
+ */
+export async function gradeAll(profileId: string, exam: Exam, parts: number | Record<Component, number>): Promise<void> {
+  const scores = Object.fromEntries(COMPONENTS.map((c) => [scoreKey(c), String(typeof parts === 'number' ? parts : parts[c])]))
+  const w = EXAM_WEIGHTS[exam]
+  const weights = { weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian }
+  const newDosen = async () => (await makeDosen()).id
+  if (exam === 'ujian_laporan') {
+    const [{ magangId }] = await db.select({ magangId: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId))
+    await db.delete(examGrades).where(eq(examGrades.magangId, magangId!))
+    await db.update(magang).set(weights).where(and(eq(magang.id, magangId!), isNull(magang.weightKehadiran)))
+    await db.insert(examGrades).values([
+      { exam, magangId, role: 'pembimbing', dosenId: null, ...scores },
+      { exam, magangId, role: 'penguji_1', dosenId: await newDosen(), ...scores },
+      { exam, magangId, role: 'penguji_2', dosenId: await newDosen(), ...scores },
+    ])
+  } else {
+    const [{ id: tugasAkhirId }] = await db.select({ id: tugasAkhir.id }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
+    await db.delete(examGrades).where(eq(examGrades.tugasAkhirId, tugasAkhirId))
+    await db.update(tugasAkhir).set(weights).where(and(eq(tugasAkhir.id, tugasAkhirId), isNull(tugasAkhir.weightKehadiran)))
+    await db.insert(examGrades).values([
+      { exam, tugasAkhirId, role: 'pembimbing', dosenId: await newDosen(), ...scores },
+      { exam, tugasAkhirId, role: 'penguji_1', dosenId: await newDosen(), ...scores },
+      { exam, tugasAkhirId, role: 'penguji_2', dosenId: await newDosen(), ...scores },
+    ])
+  }
 }
 
-/** A D3 entry's tugas akhir in and passed, written straight to the database: a document, a new dosen as penguji, nilai 80 */
+/** The nilai ujian laporan magang passed on the entry's counted magang (every grader 80), written straight to the database */
+export const passNilai = (profileId: string): Promise<void> => gradeAll(profileId, 'ujian_laporan', 80)
+
+/** A D3 entry's tugas akhir in and passed, written straight to the database: a document, and its three dosen at 80 */
 export async function passTugasAkhir(profileId: string): Promise<void> {
-  const examinerId = (await makeDosen()).id
-  const values = { driveId: `drive-ta-${profileId}`, name: 'tugas-akhir.pdf', receivedOn: witaDate(new Date()), receivedAt: new Date(), examinerId, score: '80' }
+  const values = { driveId: `drive-ta-${profileId}`, name: 'tugas-akhir.pdf', receivedOn: witaDate(new Date()), receivedAt: new Date() }
   await db.insert(tugasAkhir).values({ studentProfileId: profileId, ...values }).onConflictDoUpdate({ target: tugasAkhir.studentProfileId, set: values })
+  await gradeAll(profileId, 'tugas_akhir', 80)
 }

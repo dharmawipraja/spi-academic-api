@@ -2822,16 +2822,100 @@
           "outcome"
         ]
       },
-      "Nilai": {
+      "StudentNilai": {
         "type": "object",
         "properties": {
-          "magangScore": {
+          "ujianLaporan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExamNilai"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tugasAkhir": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExamNilai"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ujianLaporan",
+          "tugasAkhir"
+        ]
+      },
+      "ExamNilai": {
+        "type": "object",
+        "properties": {
+          "weights": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": "number"
+              },
+              "tugas": {
+                "type": "number"
+              },
+              "sikap": {
+                "type": "number"
+              },
+              "praktik": {
+                "type": "number"
+              },
+              "ujian": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
+            ]
+          },
+          "graders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grader"
+            }
+          },
+          "average": {
             "type": [
               "number",
               "null"
             ]
           },
-          "examiner": {
+          "done": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "weights",
+          "graders",
+          "average",
+          "done"
+        ]
+      },
+      "Grader": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "pembimbing",
+              "penguji_1",
+              "penguji_2"
+            ]
+          },
+          "dosen": {
             "type": [
               "object",
               "null"
@@ -2849,7 +2933,49 @@
               "name"
             ]
           },
-          "ujianLaporanScore": {
+          "scores": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "tugas": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sikap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "praktik": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ujian": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
+            ]
+          },
+          "result": {
             "type": [
               "number",
               "null"
@@ -2857,44 +2983,92 @@
           }
         },
         "required": [
-          "magangScore",
-          "examiner",
-          "ujianLaporanScore"
+          "role",
+          "dosen",
+          "scores",
+          "result"
         ]
       },
-      "NilaiBody": {
+      "GradeBody": {
         "type": "object",
         "properties": {
           "studentProfileId": {
             "type": "string",
             "format": "uuid"
           },
-          "magangScore": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 100
+          "exam": {
+            "type": "string",
+            "enum": [
+              "ujian_laporan",
+              "tugas_akhir"
+            ]
           },
-          "examinerId": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "pembimbing",
+              "penguji_1",
+              "penguji_2"
+            ]
+          },
+          "dosenId": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid"
           },
-          "ujianLaporanScore": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 100
+          "scores": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "tugas": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "sikap": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "praktik": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "ujian": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
-          "studentProfileId"
+          "studentProfileId",
+          "exam",
+          "role"
         ],
         "additionalProperties": false
       },
@@ -2904,90 +3078,6 @@
           "studentProfileId": {
             "type": "string",
             "format": "uuid"
-          }
-        },
-        "required": [
-          "studentProfileId"
-        ],
-        "additionalProperties": false
-      },
-      "TugasAkhir": {
-        "type": "object",
-        "properties": {
-          "document": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "url": {
-                "type": "string"
-              },
-              "receivedOn": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "url",
-              "receivedOn"
-            ]
-          },
-          "examiner": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name"
-            ]
-          },
-          "score": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "document",
-          "examiner",
-          "score"
-        ]
-      },
-      "TugasAkhirNilaiBody": {
-        "type": "object",
-        "properties": {
-          "studentProfileId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "examinerId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "score": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 100
           }
         },
         "required": [
@@ -3965,76 +4055,130 @@
               "null"
             ]
           },
-          "pembimbing": {
-            "type": "boolean"
+          "exam": {
+            "type": "string",
+            "enum": [
+              "ujian_laporan",
+              "tugas_akhir"
+            ]
           },
-          "penguji": {
-            "type": "boolean"
+          "role": {
+            "type": "string",
+            "enum": [
+              "pembimbing",
+              "penguji_1",
+              "penguji_2"
+            ]
           },
-          "pengujiTugasAkhir": {
-            "type": "boolean"
+          "document": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "receivedOn": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "receivedOn"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
-          "laporan": {
-            "type": [
-              "object",
-              "null"
-            ],
+          "weights": {
+            "type": "object",
             "properties": {
-              "name": {
-                "type": "string"
+              "kehadiran": {
+                "type": "number"
               },
-              "url": {
-                "type": "string"
+              "tugas": {
+                "type": "number"
               },
-              "receivedOn": {
-                "type": "string"
+              "sikap": {
+                "type": "number"
+              },
+              "praktik": {
+                "type": "number"
+              },
+              "ujian": {
+                "type": "number"
               }
             },
             "required": [
-              "name",
-              "url",
-              "receivedOn"
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
             ]
           },
-          "tugasAkhir": {
-            "type": [
-              "object",
-              "null"
-            ],
+          "scores": {
+            "type": "object",
             "properties": {
-              "name": {
-                "type": "string"
+              "kehadiran": {
+                "type": [
+                  "number",
+                  "null"
+                ]
               },
-              "url": {
-                "type": "string"
+              "tugas": {
+                "type": [
+                  "number",
+                  "null"
+                ]
               },
-              "receivedOn": {
-                "type": "string"
+              "sikap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "praktik": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ujian": {
+                "type": [
+                  "number",
+                  "null"
+                ]
               }
             },
             "required": [
-              "name",
-              "url",
-              "receivedOn"
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
             ]
           },
-          "magangScore": {
+          "result": {
             "type": [
               "number",
               "null"
             ]
           },
-          "ujianLaporanScore": {
+          "average": {
             "type": [
               "number",
               "null"
             ]
           },
-          "tugasAkhirScore": {
-            "type": [
-              "number",
-              "null"
-            ]
+          "done": {
+            "type": "number"
           }
         },
         "required": [
@@ -4045,50 +4189,186 @@
           "level",
           "ojtPartner",
           "returnedOn",
-          "pembimbing",
-          "penguji",
-          "pengujiTugasAkhir",
-          "laporan",
-          "tugasAkhir",
-          "magangScore",
-          "ujianLaporanScore",
-          "tugasAkhirScore"
+          "exam",
+          "role",
+          "document",
+          "weights",
+          "scores",
+          "result",
+          "average",
+          "done"
         ]
       },
-      "DosenNilaiBody": {
+      "DosenExamNilai": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "pembimbing",
+              "penguji_1",
+              "penguji_2"
+            ]
+          },
+          "weights": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": "number"
+              },
+              "tugas": {
+                "type": "number"
+              },
+              "sikap": {
+                "type": "number"
+              },
+              "praktik": {
+                "type": "number"
+              },
+              "ujian": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
+            ]
+          },
+          "scores": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "tugas": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sikap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "praktik": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ujian": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kehadiran",
+              "tugas",
+              "sikap",
+              "praktik",
+              "ujian"
+            ]
+          },
+          "result": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "average": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "done": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "role",
+          "weights",
+          "scores",
+          "result",
+          "average",
+          "done"
+        ]
+      },
+      "DosenGradeBody": {
         "type": "object",
         "properties": {
           "studentProfileId": {
             "type": "string",
             "format": "uuid"
           },
-          "magangScore": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 100
+          "exam": {
+            "type": "string",
+            "enum": [
+              "ujian_laporan",
+              "tugas_akhir"
+            ]
           },
-          "ujianLaporanScore": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 100
-          },
-          "tugasAkhirScore": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 100
+          "scores": {
+            "type": "object",
+            "properties": {
+              "kehadiran": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "tugas": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "sikap": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "praktik": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "ujian": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
-          "studentProfileId"
+          "studentProfileId",
+          "exam",
+          "scores"
         ],
         "additionalProperties": false
       },
@@ -5060,34 +5340,22 @@
                   "receivedOn"
                 ]
               },
-              "magangScore": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              },
-              "examiner": {
-                "type": [
-                  "object",
-                  "null"
-                ],
+              "ujianLaporan": {
+                "type": "object",
                 "properties": {
-                  "id": {
-                    "type": "string"
+                  "average": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
                   },
-                  "name": {
-                    "type": "string"
+                  "done": {
+                    "type": "integer"
                   }
                 },
                 "required": [
-                  "id",
-                  "name"
-                ]
-              },
-              "ujianLaporanScore": {
-                "type": [
-                  "number",
-                  "null"
+                  "average",
+                  "done"
                 ]
               }
             },
@@ -5098,9 +5366,7 @@
               "endedAs",
               "placeSince",
               "laporan",
-              "magangScore",
-              "examiner",
-              "ujianLaporanScore"
+              "ujianLaporan"
             ]
           },
           "isActive": {
@@ -5284,6 +5550,47 @@
           "hasLaterProgram",
           "alumni",
           "graduation"
+        ]
+      },
+      "TugasAkhir": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "receivedOn": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "receivedOn"
+            ]
+          },
+          "nilai": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExamNilai"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "document",
+          "nilai"
         ]
       },
       "BulkStatusPreview": {
@@ -14496,24 +14803,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NilaiBody"
+                "$ref": "#/components/schemas/GradeBody"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Nilai magang, dosen penguji dan nilai ujian laporan magang di magang yang dihitungnya disimpan; yang tidak dikirim tidak berubah, null mengosongkan",
+            "description": "Satu dosen penilai satu ujian (ujian laporan magang atau tugas akhir D3) disimpan: dosennya (Penguji 1, Penguji 2, Pembimbing tugas akhir; null menghapusnya) dan/atau kelima bagian nilainya; yang tidak dikirim tidak berubah, null mengosongkan. Dosen baru mengosongkan nilai dosen sebelumnya. Jawabannya nilai mahasiswa itu: ketiga dosen, bobot, rata-rata dan berapa yang sudah lengkap",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Nilai"
+                  "$ref": "#/components/schemas/StudentNilai"
                 }
               }
             }
           },
           "400": {
-            "description": "Dosen penguji bukan dosen yang aktif (NOT_A_LECTURER)",
+            "description": "Dosen bukan dosen yang aktif (NOT_A_LECTURER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14553,7 +14860,7 @@
             }
           },
           "409": {
-            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)",
+            "description": "Sudah Lulus atau Naik program, atau magangnya milik program yang sudah Lulus (NILAI_TERKUNCI); magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI); programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA); nilai tanpa laporan (LAPORAN_BELUM_ADA), tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA) atau tanpa dosennya (PENGUJI_BELUM_ADA); dosen yang sudah menjadi penilai lain ujian itu (DOSEN_SAMA); atau menghapus dosen yang sudah mengisi nilai (NILAI_ADA)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14563,7 +14870,7 @@
             }
           },
           "422": {
-            "description": "Data tidak valid",
+            "description": "Data tidak valid, termasuk dosen untuk Pembimbing ujian laporan magang (itu dosen pembimbing magangnya)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14662,7 +14969,7 @@
             }
           },
           "409": {
-            "description": "Programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA), magangnya belum lulus: laporan, nilai magang dan nilai ujian laporan magang (MAGANG_BELUM_LULUS), atau bukan In house (NOT_STUDYING)",
+            "description": "Programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA), magangnya belum lulus: laporan dan nilai ujian laporan magang dari ketiga dosen (MAGANG_BELUM_LULUS), atau bukan In house (NOT_STUDYING)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14746,7 +15053,7 @@
         },
         "responses": {
           "204": {
-            "description": "Urungkan unggah tugas akhir: dokumennya dibuang ke tempat sampah Drive; dosen pengujinya tetap"
+            "description": "Urungkan unggah tugas akhir: dokumennya dibuang ke tempat sampah Drive; dosen penilai yang sudah dipilih (Pembimbing, Penguji 1, Penguji 2) tetap"
           },
           "400": {
             "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
@@ -14811,100 +15118,6 @@
         }
       }
     },
-    "/api/magang/tugas-akhir/nilai": {
-      "patch": {
-        "tags": [
-          "magang"
-        ],
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TugasAkhirNilaiBody"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Dosen penguji tugas akhir dan nilai tugas akhir disimpan; yang tidak dikirim tidak berubah, null mengosongkan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TugasAkhir"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Dosen penguji bukan dosen yang aktif (NOT_A_LECTURER)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Belum masuk",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tidak memiliki akses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Mahasiswa tidak ditemukan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA), sudah Lulus atau Naik program (NILAI_TERKUNCI), atau nilai tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA) atau tanpa dosen penguji (PENGUJI_BELUM_ADA)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Data tidak valid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/magang/luluskan": {
       "post": {
         "tags": [
@@ -14927,7 +15140,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa yang laporannya sudah diterima, nilai magang dan nilai ujian laporan magangnya lulus, untuk D3 tugas akhirnya diterima dan nilai tugas akhirnya lulus, setiap semester kurikulumnya sudah diikuti dan nilai mata kuliahnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, TUGAS_AKHIR_BELUM_ADA, KURIKULUM_BELUM_SELESAI, NILAI_MATA_KULIAH, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
+            "description": "Mahasiswa yang laporannya sudah diterima, nilai ujian laporan magangnya (rata-rata ketiga dosen) lulus, untuk D3 tugas akhirnya diterima dan nilai tugas akhirnya lulus, setiap semester kurikulumnya sudah diikuti dan nilai mata kuliahnya lulus, dan biaya kuliahnya lunas (kasir dibaca ulang) menjadi Lulus hari ini dan masuk wisuda; yang lain dilewati dan disebut di skipped (NILAI_BELUM_ADA, NILAI_TIDAK_LULUS, TUGAS_AKHIR_BELUM_ADA, KURIKULUM_BELUM_SELESAI, NILAI_MATA_KULIAH, BIAYA_KULIAH_BELUM_LUNAS dengan sisanya, LAPORAN_BELUM_ADA, BUKAN_IN_HOUSE). kasirSyncedAt: kapan angka yang dipakai terakhir diambil dari kasir",
             "content": {
               "application/json": {
                 "schema": {
@@ -15044,7 +15257,7 @@
             }
           },
           "409": {
-            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; Lulus ini dari Luluskan (USE_URUNGKAN_LULUS); langkah terakhirnya lain (LANGKAH_BERUBAH); dosen pembimbingnya tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)",
+            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT; Lulus ini dari Luluskan (USE_URUNGKAN_LULUS); langkah terakhirnya lain (LANGKAH_BERUBAH); dosen pembimbingnya tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF) atau penggantinya sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA); nilai ujian laporan magangnya sudah diisi (NILAI_ADA); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15162,7 +15375,7 @@
         },
         "responses": {
           "200": {
-            "description": "Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang, Menunggu laporan atau Laporan diterima, kecuali nilai magangnya 0, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)",
+            "description": "Mahasiswa Belum magang (In house, belum pernah magang atau magang terakhirnya berhenti) mulai magang dan menjadi Magang sejak hari Mulai; yang lain dilewati dan disebut di skipped (BUKAN_IN_HOUSE, SUDAH_KEMBALI bila sudah kembali dari tempat magang, Menunggu laporan atau Laporan diterima, nilai ujian laporan magang yang tidak lulus juga, BEFORE_PREVIOUS_MAGANG bila sebelum magang terakhirnya berakhir, PERIOD_DATE bila sebelum statusnya sekarang dimulai)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15404,7 +15617,7 @@
         },
         "responses": {
           "200": {
-            "description": "Dosen pembimbing magang yang berjalan diganti; mahasiswa yang bukan Magang dilewati dan disebut di skipped (TIDAK_SEDANG_MAGANG); yang sudah dibimbing dosen itu tidak berubah, tidak dihitung dan tidak dilewati",
+            "description": "Dosen pembimbing magang yang berjalan diganti; nilai Pembimbing ujian laporan magangnya dikosongkan. Dilewati dan disebut di skipped: mahasiswa yang bukan Magang (TIDAK_SEDANG_MAGANG) atau dosen yang sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA); yang sudah dibimbing dosen itu tidak berubah, tidak dihitung dan tidak dilewati",
             "content": {
               "application/json": {
                 "schema": {
@@ -15478,7 +15691,7 @@
         },
         "responses": {
           "200": {
-            "description": "Langkah magang terakhir diurungkan: mulai (magangnya dihapus, kembali ke status sebelumnya), pindah (tempat terbaru dihapus), kembali atau berhenti (magangnya dibuka lagi, kembali Magang sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), magang dari impor (MAGANG_DARI_IMPOR), dosen pembimbing magang yang dibuka lagi tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF), atau mahasiswa yang Keluar dan datanya yang lain sedang aktif (ANOTHER_PROFILE_ACTIVE)",
+            "description": "Langkah magang terakhir diurungkan: mulai (magangnya dihapus, kembali ke status sebelumnya), pindah (tempat terbaru dihapus), kembali atau berhenti (magangnya dibuka lagi, kembali Magang sejak Mulai). Dilewati dan disebut di skipped: langkah terakhirnya lain (LANGKAH_BERUBAH), magang dari impor (MAGANG_DARI_IMPOR), nilai ujian laporan magangnya sudah diisi (NILAI_ADA), dosen pembimbing magang yang dibuka lagi tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF), pengganti yang sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA), atau mahasiswa yang Keluar dan datanya yang lain sedang aktif (ANOTHER_PROFILE_ACTIVE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15704,7 +15917,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED)",
+            "description": "Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED), atau dosen pembimbing baru sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16164,7 +16377,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Mahasiswa yang dinilai dosen ini: bimbingannya yang sudah kembali dari tempat magang (nilai magang), yang laporannya ia uji (nilai ujian laporan magang) dan yang tugas akhirnya ia uji (nilai tugas akhir, D3); yang belum dinilai lebih dulu",
+            "description": "Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, kelima bagian nilainya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu",
             "content": {
               "application/json": {
                 "schema": {
@@ -16329,18 +16542,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DosenNilaiBody"
+                "$ref": "#/components/schemas/DosenGradeBody"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Nilai dosen ini disimpan: nilai magang sebagai dosen pembimbing, nilai ujian laporan magang sebagai dosen penguji laporan magang, nilai tugas akhir sebagai dosen penguji tugas akhir (D3). Jawabannya nilai magang yang dihitung",
+            "description": "Kelima bagian nilai dosen ini di ujian itu disimpan (sebagai Pembimbing, Penguji 1 atau Penguji 2, dari siapa dia di ujian itu); yang tidak dikirim tidak berubah, null mengosongkan. Jawabannya hanya nilainya sendiri, hasilnya, dan rata-rata ujian setelah ketiga dosen lengkap",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Nilai"
+                  "$ref": "#/components/schemas/DosenExamNilai"
                 }
               }
             }
@@ -16376,7 +16589,7 @@
             }
           },
           "404": {
-            "description": "Mahasiswa tidak ditemukan, atau nilai itu bukan bagian dosen ini",
+            "description": "Mahasiswa tidak ditemukan, atau dosen ini bukan penilai ujian itu",
             "content": {
               "application/json": {
                 "schema": {
@@ -16386,7 +16599,7 @@
             }
           },
           "409": {
-            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai ujian laporan magang tanpa laporan (LAPORAN_BELUM_ADA)",
+            "description": "Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18517,6 +18730,81 @@
         }
       }
     },
+    "/api/students/{id}/nilai": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan kelima bagian nilai dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentNilai"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/students/{id}": {
       "patch": {
         "tags": [
@@ -18706,7 +18994,7 @@
             }
           },
           "409": {
-            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), program diubah ke program tanpa tugas akhir saat tugas akhirnya sudah diunggah (TUGAS_AKHIR_ADA), kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM), atau isian yang sama sudah diubah orang lain setelah formulir dibuka (STUDENT_CHANGED)",
+            "description": "NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), program diubah ke program tanpa tugas akhir saat tugas akhirnya sudah diunggah (TUGAS_AKHIR_ADA) atau dinilai (NILAI_ADA), kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM), atau isian yang sama sudah diubah orang lain setelah formulir dibuka (STUDENT_CHANGED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19073,7 +19361,7 @@
             }
           },
           "409": {
-            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE), atau sudah punya tugas akhir (TUGAS_AKHIR_ADA)",
+            "description": "Data ini bukan hasil Lanjut program atau sudah lanjut lagi (NOT_CONTINUED), atau program baru sudah dipakai: bukan In house, sudah punya mata kuliah, catatan magang atau data kelulusan (CONTINUE_IN_USE), atau sudah punya tugas akhir (TUGAS_AKHIR_ADA) atau nilainya (NILAI_ADA)",
             "content": {
               "application/json": {
                 "schema": {

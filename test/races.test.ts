@@ -11,7 +11,7 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
-import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
+import { gradeAll, makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 
 const app = createApp()
@@ -376,22 +376,32 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
   }
 }, TIMEOUT)
 
+// Every grader of the ujian laporan given, the penguji at 0 and the pembimbing at 80: an average of 26.67, which passes
+async function passOnPembimbing(profileId: string) {
+  await gradeAll(profileId, 'ujian_laporan', 0)
+  await ownerDb.execute(sql`update exam_grades set score_kehadiran = 80, score_tugas = 80, score_sikap = 80, score_praktik = 80, score_ujian = 80
+    where role = 'pembimbing' and magang_id = (select magang_id from latest_magang where student_profile_id = ${profileId})`)
+}
+
 test(`Luluskan and Simpan nilai failing the ujian laporan magang on one student: never Lulus on a failed nilai (x${N})`, async () => {
+  const order = new Set<string>()
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
   for (let i = 0; i < N; i++) {
-    // Training, then the laporan (which recorded the Kembali) and both nilai passed, lunas: ready for Luluskan
+    // Training, then the laporan (which recorded the Kembali), lunas, and a nilai ujian laporan magang that passes only on
+    // its pembimbing's parts (both penguji at 0): ready for Luluskan, and the pembimbing's 0 takes the average to 0
     const s = await makeStudent({ nim: `26FBS4${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...placed })
     expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
-    await passNilai(s.profileId)
+    await passOnPembimbing(s.profileId)
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
-    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, ujianLaporanScore: 0 } })
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { kehadiran: 0, tugas: 0, sikap: 0, praktik: 0, ujian: 0 } } })
     // Odd rounds hold Luluskan back, even rounds the nilai, so each gets to lock the student first
     const [lulus, nilai] = await Promise.all(i % 2 ? [after(i, press), fail()] : [press(), after(i, fail)])
     const answers = `${await lulus.clone().text()} ${await nilai.clone().text()}`
     expect(lulus.status, answers).toBe(200)
     const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
+    order.add(changed === 1 ? 'luluskan' : 'nilai')
     if (changed === 1) {
       // Luluskan first: the nilai is locked once Lulus
       expect([nilai.status, (await nilai.json()).error.code], answers).toEqual([409, 'NILAI_TERKUNCI'])
@@ -402,21 +412,25 @@ test(`Luluskan and Simpan nilai failing the ujian laporan magang on one student:
     }
     expect(await broken()).toEqual([])
   }
+  // shortcut: the timing decides which goes first, so only a long run (RACE_N >= 10) is checked for both
+  if (N >= 10) expect([...order].sort()).toEqual(['luluskan', 'nilai'])
 }, TIMEOUT)
 
 test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 student: the document only lands on a magang that still passes (x${N})`, async () => {
+  const order = new Set<string>()
   const one = await cookieFor(app)
   const two = await cookieFor(app)
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
   for (let i = 0; i < N; i++) {
     const s = await makeStudent({ nim: `26FBS5${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd3', status: 'training', statusSince: '2026-02-01', ...placed })
     expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
-    await passNilai(s.profileId)
-    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, ujianLaporanScore: 0 } })
+    await passOnPembimbing(s.profileId)
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { kehadiran: 0, tugas: 0, sikap: 0, praktik: 0, ujian: 0 } } })
     // Odd rounds hold the upload back, even rounds the nilai, so each gets to lock the student first
     const [ta, nilai] = await Promise.all(i % 2 ? [after(i, () => uploadTugasAkhir(one, s.profileId)), fail()] : [uploadTugasAkhir(one, s.profileId), after(i, fail)])
     const answers = `${await ta.clone().text()} ${await nilai.clone().text()}`
     expect(nilai.status, answers).toBe(200)
+    order.add(ta.status === 200 ? 'upload' : 'nilai')
     if (ta.status === 200) {
       // The upload first: the nilai may change after it
       expect(await count(sql`select 1 from tugas_akhir where student_profile_id = ${s.profileId} and drive_id is not null`), answers).toBe(1)
@@ -427,6 +441,8 @@ test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 stude
     }
     expect(await broken()).toEqual([])
   }
+  // shortcut: the timing decides which goes first, so only a long run (RACE_N >= 10) is checked for both
+  if (N >= 10) expect([...order].sort()).toEqual(['nilai', 'upload'])
 }, TIMEOUT)
 
 // Simpan nilai mata kuliah takes the rounds lock first, as Luluskan does (spec 2026-11-29 D14)

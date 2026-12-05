@@ -23,7 +23,8 @@ export const StudentChange = z
     by: z.string().nullable(),
     // The program entry the row is about, so a student with several can tell them apart
     level: z.enum(LEVELS),
-    // Plain values only, in the row's own field names; an id is given as the name it points at
+    // Plain values only, in the row's own field names; an id is given as the name it points at. A nilai save
+    // (magang.nilai_saved, tugas_akhir.nilai_saved) also gives the grader it is about as `role`, from null, though unchanged.
     changes: z.array(z.object({ field: z.string(), from: Value, to: Value })),
   })
   .openapi('StudentChange')
@@ -39,7 +40,7 @@ export type StudentChangePage = z.infer<typeof StudentChangePage>
 // Kasir's figures are its own writes, not staff edits; the Drive file id means nothing to a reader (laporanName is shown)
 const SKIP = new Set(['totalFee', 'paidAmount', 'outstandingBalance', 'balanceUpdatedAt', 'laporanDriveId'])
 // The ids a reader knows by name; any other `...Id` is internal and left out
-const NAMED = ['ojtPartnerId', 'partnerId', 'supervisorId', 'examinerId', 'jurusanId', 'cohortId', 'roundId'] as const
+const NAMED = ['ojtPartnerId', 'partnerId', 'supervisorId', 'dosenId', 'jurusanId', 'cohortId', 'roundId'] as const
 type Named = (typeof NAMED)[number]
 const isNamed = (k: string): k is Named => (NAMED as readonly string[]).includes(k)
 
@@ -49,12 +50,14 @@ const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === 'ob
 
 // Only the fields the step wrote in `after`: some steps keep context in `before` alone (a first laporan upload keeps the
 // status it found), which would read as cleared. A step that removes something says so in its name (Urungkan ...).
-function diff(before: unknown, after: unknown) {
+// A nilai save names its grader in both (magang/grades.ts): kept as a label, or the parts would read as nobody's
+const graderOf = (action: string, field: string) => field === 'role' && action.endsWith('.nilai_saved')
+function diff(action: string, before: unknown, after: unknown) {
   const b = asObject(before)
   const a = asObject(after)
   return Object.keys(a)
-    .filter((k) => !SKIP.has(k) && (isNamed(k) || !k.endsWith('Id')) && isScalar(b[k]) && isScalar(a[k]) && (b[k] ?? null) !== (a[k] ?? null))
-    .map((field) => ({ field, from: (b[field] ?? null) as Scalar, to: (a[field] ?? null) as Scalar }))
+    .filter((k) => !SKIP.has(k) && (isNamed(k) || !k.endsWith('Id')) && isScalar(b[k]) && isScalar(a[k]) && ((b[k] ?? null) !== (a[k] ?? null) || graderOf(action, k)))
+    .map((field) => ({ field, from: (graderOf(action, field) ? null : (b[field] ?? null)) as Scalar, to: (a[field] ?? null) as Scalar }))
 }
 
 // One query per kind of id on the page, for the names
@@ -66,7 +69,7 @@ async function namesFor(ids: Record<Named, Set<string>>): Promise<Record<Named, 
     ojtPartnerId: await get(ids.ojtPartnerId, partner),
     partnerId: await get(ids.partnerId, partner),
     supervisorId: await get(ids.supervisorId, (v) => db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, v))),
-    examinerId: await get(ids.examinerId, (v) => db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, v))),
+    dosenId: await get(ids.dosenId, (v) => db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, v))),
     jurusanId: await get(ids.jurusanId, (v) => db.select({ id: jurusan.id, name: jurusan.name }).from(jurusan).where(inArray(jurusan.id, v))),
     roundId: await get(ids.roundId, (v) => db.select({ id: graduationRounds.id, name: graduationRounds.name }).from(graduationRounds).where(inArray(graduationRounds.id, v))),
     cohortId: await get(ids.cohortId, (v) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, v))),
@@ -109,7 +112,7 @@ export async function studentChanges(id: string, q: { page: number; pageSize: nu
     .orderBy(asc(auditLogs.createdAt), asc(auditLogs.id))
     .limit(1)
 
-  const diffs = rows.map((r) => diff(r.before, r.after))
+  const diffs = rows.map((r) => diff(r.action, r.before, r.after))
   const ids = Object.fromEntries(NAMED.map((k) => [k, new Set<string>()])) as Record<Named, Set<string>>
   for (const c of diffs.flat()) if (isNamed(c.field)) for (const v of [c.from, c.to]) if (isUuid(v)) ids[c.field].add(v)
   const names = await namesFor(ids)

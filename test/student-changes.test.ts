@@ -120,6 +120,25 @@ test('a field kept only in before is context, not a change; a Perbaiki of the ma
   ]))
 })
 
+test('a nilai save names the grader it is about, their dosen by name and the parts that changed', async () => {
+  const s = await makeStudent({ nim: '26FBS1011', name: 'Komang', jurusan: 'FBS', level: 'd1' })
+  const actor = await createUser({ name: 'Rina', roles: ['staf_akademik'] })
+  const sari = await createUser({ name: 'Bu Sari', roles: ['dosen'] })
+  // As magang/grades.ts applyGrade writes one save: the role is the same before and after, yet it says whose parts these are
+  await recordAudit({
+    actorId: actor.id, action: 'magang.nilai_saved', entityType: 'student', entityId: s.profileId,
+    before: { exam: 'ujian_laporan', role: 'penguji_1', dosenId: null, kehadiran: null, ujian: 70 },
+    after: { exam: 'ujian_laporan', role: 'penguji_1', magangId: 'x', dosenId: sari.id, kehadiran: 80, ujian: 70 },
+  })
+  const page = await (await changes(s.profileId)).json()
+  expect(page.items[0].changes).toHaveLength(3)
+  expect(page.items[0].changes).toEqual(expect.arrayContaining([
+    { field: 'role', from: null, to: 'penguji_1' },
+    { field: 'dosenId', from: null, to: 'Bu Sari' },
+    { field: 'kehadiran', from: null, to: 80 },
+  ]))
+})
+
 test('paging, an unknown student, and who may read it', async () => {
   const s = await makeStudent({ nim: '26FBS1008', name: 'Hana', jurusan: 'FBS', level: 'd1' })
   const actor = await createUser({ roles: ['staf_akademik'] })

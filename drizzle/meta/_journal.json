@@ -148,6 +148,13 @@
       "when": 1796197115280,
       "tag": "0020_common_rockslide",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796451990613,
+      "tag": "0021_fancy_sandman",
+      "breakpoints": true
     }
   ]
 }

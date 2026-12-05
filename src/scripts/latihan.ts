@@ -26,7 +26,6 @@ import { createRound } from '../modules/graduation/rounds.ts'
 import { WISUDA_WORDS } from '../modules/graduation/words.ts'
 import { insertMagang, moveMagang, returnMagang, startMagang } from '../modules/magang/service.ts'
 import type { MagangBulkResult } from '../modules/magang/service.ts'
-import { magang } from '../modules/magang/schema.ts'
 import { witaDate } from '../lib/time.ts'
 import { seedGraduate, seedLaporan } from './seed-graduate.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
@@ -255,13 +254,12 @@ async function seedScenario(db: Db) {
   await mulai(tari, 3, 110)
   await kembali(tari, 7)
 
-  // Laporan in with both nilai passed, biaya kuliah not lunas (Laporan diterima); and the one student the Excel import made mid-magang, no Mulai known
+  // Laporan in with its nilai passed, biaya kuliah not lunas (Laporan diterima); and the one student the Excel import made mid-magang, no Mulai known
   const wulan = await student({ nim: '25HK1004', name: 'Wulan Sari', gender: 'p', code: 'HK', year: 2025, paid: 15_000_000 })
   await mulai(wulan, 1, 120)
-  await seedLaporan(db, { profileId: wulan, uploadedOn: ago(10), laporanName: '25HK1004 - Wulan Sari - D1 HK - Laporan akhir.pdf' })
-  // Ibu Made Sari, her dosen pembimbing, examined it. Her intake (Reguler 2025) began before Genap 2025/2026, the first
+  await seedLaporan(db, { profileId: wulan, uploadedOn: ago(10), laporanName: '25HK1004 - Wulan Sari - D1 HK - Laporan akhir.pdf', passed: true })
+  // Her nilai ujian laporan magang is graded by three dosen. Her intake (Reguler 2025) began before Genap 2025/2026, the first
   // semester run here, so the kurikulum isn't checked and Luluskan stops only at biaya kuliah
-  await db.update(magang).set({ magangScore: '82', ujianLaporanExaminerId: dosen[0], ujianLaporanScore: '78' }).where(eq(magang.studentProfileId, wulan))
   await student({ nim: '25FBS1005', name: 'Surya Dharma', gender: 'l', code: 'FBS', year: 2025 }, { place: 2, dosen: 1 })
 
   // Wisuda. A graduate: Training, then the laporan, the same placement an upload makes (the laporan ended their magang, so

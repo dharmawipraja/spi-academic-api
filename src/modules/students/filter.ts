@@ -45,7 +45,7 @@ export const StudentFilter = z.object({
   origin: z.array(Origin).optional(),
   // The Magang lists; Cuti, Keluar, Lulus and Naik program entries are in none
   magang: z.array(MagangState).optional(),
-  // The two nilai of a student back from magang: missing, one failed, or both passed
+  // The nilai Luluskan reads of a student back from magang (state.ts nilaiStateSql): one missing, one failed, or all passed
   nilai: z.array(NilaiState).optional(),
   // Tempat magang: the running magang's current place, or the latest magang's for a student back from it
   partner: z.array(z.uuid()).optional(),

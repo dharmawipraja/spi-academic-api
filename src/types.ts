@@ -33,10 +33,11 @@ export const nextKuliah = (before: { rank: number; semester: number }, rank: num
   return inHouse > 0 && programs.some((l) => semesterKind(l, elapsed) === 'kuliah') ? elapsed : before.semester + 1
 }
 // SPI's structure, 2026-12-01, the same for every jurusan
-export const PROGRAM_STRUCTURE: Record<Level, { magangSemester: number; tugasAkhirSemester: number | null }> = {
-  d1: { magangSemester: 2, tugasAkhirSemester: null },
-  d2: { magangSemester: 4, tugasAkhirSemester: null },
-  d3: { magangSemester: 4, tugasAkhirSemester: 6 },
+// The SKS are what the transkrip prints for the magang and the tugas akhir (SPI, 2026-12-05)
+export const PROGRAM_STRUCTURE: Record<Level, { magangSemester: number; magangSks: number; tugasAkhirSemester: number | null; tugasAkhirSks: number | null }> = {
+  d1: { magangSemester: 2, magangSks: 600, tugasAkhirSemester: null, tugasAkhirSks: null },
+  d2: { magangSemester: 4, magangSks: 900, tugasAkhirSemester: null, tugasAkhirSks: null },
+  d3: { magangSemester: 4, magangSks: 900, tugasAkhirSemester: 6, tugasAkhirSks: 4 },
 }
 export const hasTugasAkhir = (level: Level): boolean => PROGRAM_STRUCTURE[level].tugasAkhirSemester !== null
 

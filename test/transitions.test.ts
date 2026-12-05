@@ -7,12 +7,16 @@ import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse, switchOffTerm } from './helpers.ts'
+import { examAverageSql, examDoneSql } from '../src/modules/magang/grades.ts'
+import { call, cookieFor, gradeExam, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse, switchOffTerm } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
 import type { Action, Row, Snap, State } from './transition-table.ts'
 import type { Level } from '../src/types.ts'
+
+// The five parts of one grader, all the same
+const parts = (v: number) => ({ kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v })
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -61,7 +65,7 @@ async function build(state: State): Promise<Ctx> {
   const d3 = state.startsWith('d3_')
   const base = { nim: '25FBS1001', jurusan: 'FBS', level: d3 ? 'd3' as const : 'd1' as const, totalFee: 1000 }
   const waitsForLunas = d3 || state.startsWith('menunggu_lunas') || state.startsWith('diluluskan') || state === 'siap_luluskan' || state.startsWith('laporan_')
-  const studying = d3 || state.startsWith('returned') || state === 'cuti_from_training' || state === 'keluar_from_training_d2_studying' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_away' || state === 'magang_gagal' || waitsForLunas
+  const studying = d3 || state.startsWith('returned') || state === 'cuti_from_training' || state === 'keluar_from_training_d2_studying' || state.startsWith('lulus') || state.startsWith('round') || state.startsWith('training') || state === 'kelas_away' || waitsForLunas
   // Kelas A and B of the student's program with a paket, in the active semester
   const kelas = state.startsWith('kelas') || state === 'naik_kelas' ? {
     term: await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true }),
@@ -81,11 +85,10 @@ async function build(state: State): Promise<Ctx> {
     ...(state === 'training_unpaid' || waitsForLunas ? { outstandingBalance: 500 } : {}),
   })
   const ctx: Ctx = { staf, profileId: s.profileId, userId: s.userId, partnerB: partnerB.id, dosenOwn: await loginAs(app, own), dosenOther: await loginAs(app, other) }
-  // Simpan nilai as staff enter it, the dosen pembimbing as penguji; both passed unless the state says otherwise
-  const nilai = (json: object) => ok(call(app, 'PATCH', '/api/magang/nilai', { cookie: staf, json: { studentProfileId: s.profileId, ...json } }), 'simpan nilai')
-  const passBoth = () => nilai({ magangScore: 80, examinerId: own.id, ujianLaporanScore: 80 })
+  // Simpan nilai as staff enter it: the three dosen of the ujian laporan magang, every part 80 unless the state says otherwise
+  const passBoth = () => ok(gradeExam(app, s.profileId, 'ujian_laporan'), 'nilai ujian laporan magang')
   if (studying) await ok(call(app, 'POST', '/api/magang/start', { cookie: staf, json: { target: { ids: [s.profileId] }, ojtPartnerId: partnerA.id, supervisorId: own.id, since: '2026-09-01' } }), 'mulai magang')
-  if (state.startsWith('returned') || state === 'lulus_from_returned' || state === 'magang_gagal') await ok(call(app, 'POST', '/api/magang/return', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'kembali dari tempat magang')
+  if (state.startsWith('returned') || state === 'lulus_from_returned') await ok(call(app, 'POST', '/api/magang/return', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'kembali dari tempat magang')
   if (state === 'returned_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state === 'returned_naik') ctx.newProfileId = (await (await ok(lanjut(staf, s.profileId), 'lanjut program')).json()).id
   if (state === 'back_from_cuti') await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'in_house' } }), 'kembali dari cuti')
@@ -108,8 +111,7 @@ async function build(state: State): Promise<Ctx> {
     await ownerDb.execute(sql`update students set paid_amount = total_fee where id = ${s.studentId}`)
     ctx.roundId = (await makeRound({ registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })).id
   }
-  // Nilai: both passed (ready, and the Lulus states), passed while biaya kuliah still owes, the tugas akhir failed, or
-  // only a failed nilai magang (back from magang, no laporan yet)
+  // Nilai: passed (ready, and the Lulus states), passed while biaya kuliah still owes, or the ujian laporan magang failed
   if (state.startsWith('diluluskan') || state === 'siap_luluskan' || state === 'laporan_nilai_belum_lunas' || state === 'laporan_mk_gagal' || state === 'laporan_kurikulum_belum') await passBoth()
   if (state === 'laporan_kurikulum_belum') {
     await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
@@ -119,10 +121,9 @@ async function build(state: State): Promise<Ctx> {
   // D3: nilai passed, then the tugas akhir in and, for _nilai, its penguji and nilai
   if (d3 && state !== 'd3_magang_belum_lulus') await passBoth()
   if (state === 'd3_tugas_akhir_in' || state === 'd3_tugas_akhir_nilai') await ok(uploadTugasAkhir(staf, s.profileId), 'unggah tugas akhir')
-  if (state === 'd3_tugas_akhir_nilai') await ok(call(app, 'PATCH', '/api/magang/tugas-akhir/nilai', { cookie: staf, json: { studentProfileId: s.profileId, examinerId: own.id, score: 80 } }), 'nilai tugas akhir')
+  if (state === 'd3_tugas_akhir_nilai') await ok(gradeExam(app, s.profileId, 'tugas_akhir'), 'nilai tugas akhir')
   if (state === 'laporan_mk_gagal') await tookCourse(s.profileId, { courseId: (await makeCourse('MK901')).id, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 0 })
-  if (state === 'laporan_ta_gagal') await nilai({ magangScore: 80, examinerId: own.id, ujianLaporanScore: 0 })
-  if (state === 'magang_gagal') await nilai({ magangScore: 0 })
+  if (state === 'laporan_ta_gagal') await ok(gradeExam(app, s.profileId, 'ujian_laporan', 0), 'nilai ujian laporan magang 0')
   if (state === 'menunggu_lunas_dosen_off') await ok(call(app, 'PATCH', `/api/users/${own.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } }), 'nonaktifkan dosen')
   if (state.startsWith('diluluskan')) await ok(call(app, 'POST', '/api/magang/luluskan', { cookie: staf, json: { target: { ids: [s.profileId] } } }), 'luluskan')
   if (state === 'menunggu_lunas_after_cuti') {
@@ -164,7 +165,7 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'naik_d2_cuti') await patchD2({ status: 'cuti', statusReason: 'Sakit' }, 'cuti D2')
   if (!state.startsWith('lulus') && !state.startsWith('round')) return ctx
 
-  // Lulus the way it happens: a laporan uploaded for a Training student, both nilai passed, then Luluskan, into the open
+  // Lulus the way it happens: a laporan uploaded for a Training student, the nilai ujian laporan magang passed, then Luluskan, into the open
   // gelombang (lulus_after_tutup: the laporan came after its Pendaftaran tutup, so waiting)
   const afterTutup = state === 'lulus_after_tutup'
   const round = await makeRound({ registrationClosesOn: afterTutup ? '2026-01-05' : state === 'round_future_ceremony' ? '2099-03-31' : TODAY, ceremonyAt: state === 'round_future_ceremony' || afterTutup ? FUTURE : CEREMONY_TODAY })
@@ -250,16 +251,15 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'upload': return upload(c.staf, c.profileId, a.returnedOn)
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
     case 'nilai_by_dosen': return call(app, 'PATCH', '/api/me/nilai', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: {
-      studentProfileId: c.profileId, ...(a.magang !== undefined && { magangScore: a.magang }), ...(a.ujianLaporan !== undefined && { ujianLaporanScore: a.ujianLaporan }),
+      studentProfileId: c.profileId, exam: 'ujian_laporan', scores: parts(a.scores),
     } })
     case 'nilai': return call(app, 'PATCH', '/api/magang/nilai', { cookie: c.staf, json: {
-      studentProfileId: c.profileId, ...(a.magang !== undefined && { magangScore: a.magang }), ...(a.ujianLaporan !== undefined && { ujianLaporanScore: a.ujianLaporan }),
-      ...(a.penguji && { examinerId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }),
+      studentProfileId: c.profileId, exam: a.exam ?? 'ujian_laporan', role: a.role, ...(a.scores !== undefined && { scores: parts(a.scores) }),
+      ...(a.penguji && { dosenId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }),
     } })
     case 'tugas_akhir':
       if (a.step === 'upload') return uploadTugasAkhir(c.staf, c.profileId)
-      if (a.step === 'undo') return post('/api/magang/tugas-akhir/undo', { studentProfileId: c.profileId })
-      return call(app, 'PATCH', '/api/magang/tugas-akhir/nilai', { cookie: c.staf, json: { studentProfileId: c.profileId, score: a.score, ...(a.penguji && { examinerId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) } })
+      return post('/api/magang/tugas-akhir/undo', { studentProfileId: c.profileId })
     case 'urungkan_laporan': return post('/api/magang/laporan/undo', { studentProfileId: c.profileId, ...(a.replacement && { supervisorId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }) })
     case 'urungkan_lulus': return post('/api/magang/lulus/undo', { ids: [c.profileId] })
     case 'wisuda': return post('/api/graduation-candidates/actions', { action: a.action, ids: [a.stale ? crypto.randomUUID() : c.candidateId], ...(a.action === 'tidak_ikut' || a.action === 'batal' ? { reason: 'Kerja' } : {}) })
@@ -296,9 +296,9 @@ async function snap(c: Ctx): Promise<Snap> {
       from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1) as magang,
     (select u.name from users u where u.id = lm.supervisor_id) as dosen,
     (select count(*)::int from magang_places pl where pl.magang_id = (select g.id from magang g where g.student_profile_id = p.id order by g.created_at desc limit 1)) as places,
-    (select case when ta.drive_id is null then 'none' else 'ada' end || '/' || coalesce(ta.score::float8::text, '-') from tugas_akhir ta where ta.student_profile_id = p.id) as tugas_akhir,
+    (select case when ta.drive_id is null then 'none' else 'ada' end || '/' || ${examDoneSql('tugas_akhir', sql`ta.id`)} || '/' || coalesce((${examAverageSql('tugas_akhir', sql`ta.id`)})::float8::text, '-') from tugas_akhir ta where ta.student_profile_id = p.id) as tugas_akhir,
     lm.laporan_drive_id is not null as laporan,
-    (select coalesce(g.magang_score::float8::text, '-') || '/' || coalesce(g.tugas_akhir_score::float8::text, '-') from magang g where g.id = lm.magang_id) as nilai
+    case when lm.magang_id is not null then ${examDoneSql('ujian_laporan', sql`lm.magang_id`)} || '/' || coalesce((${examAverageSql('ujian_laporan', sql`lm.magang_id`)})::float8::text, '-') end as nilai
     from student_profiles p join current_periods cp on cp.student_profile_id = p.id left join latest_magang lm on lm.student_profile_id = p.id left join partners m on m.id = lm.partner_id left join wisuda_status w on w.student_profile_id = p.id where p.id = ${c.profileId}`)
   return { study: p.study_status as string, reason: p.status_reason as string | null, alumni: p.alumni_status as string | null, ojt: p.ojt as string | null, wisuda: p.wisuda as string | null, fee: p.fee_paid_at !== null, inRound: p.round_id !== null, profiles: p.profiles as number, kelas: p.kelas as string | null, classes: p.classes as string, magang: p.magang as string | null, places: p.places as number, dosen: p.dosen as string | null, laporan: p.laporan as boolean, nilai: p.nilai as string | null, tugasAkhir: p.tugas_akhir as string | null }
 }

@@ -7,7 +7,7 @@ import { kelasCode } from '../modules/cohorts/service.ts'
 import { users } from '../modules/auth/schema.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
-import { magang, tugasAkhir } from '../modules/magang/schema.ts'
+import { examGrades, magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
 import { enrollments, meetingAttendance, meetingLecturers, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
@@ -98,6 +98,10 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
       // A Status alumni keeps its Lulus period (a trigger), and a period names the magang that began it
       await tx.update(studentProfiles).set({ alumniStatus: null, alumniSince: null, workplace: null }).where(inArray(studentProfiles.id, profileIds))
       await tx.delete(statusPeriods).where(inArray(statusPeriods.studentProfileId, profileIds))
+      // exam_grades restrict their magang and tugas akhir
+      const magangIds = tx.select({ id: magang.id }).from(magang).where(inArray(magang.studentProfileId, profileIds))
+      const taIds = tx.select({ id: tugasAkhir.id }).from(tugasAkhir).where(inArray(tugasAkhir.studentProfileId, profileIds))
+      await tx.delete(examGrades).where(or(inArray(examGrades.magangId, magangIds), inArray(examGrades.tugasAkhirId, taIds)))
       await tx.delete(tugasAkhir).where(inArray(tugasAkhir.studentProfileId, profileIds))
       await tx.delete(magang).where(inArray(magang.studentProfileId, profileIds)) // their places go with them
       await tx.delete(studentProfiles).where(inArray(studentProfiles.id, profileIds))

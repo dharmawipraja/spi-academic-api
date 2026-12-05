@@ -201,6 +201,29 @@ Keep in mind:
 - Coolify only passes changed environment variables to the containers on the next deploy, so redeploy after changing one.
 - To change `academic_app`'s password, change it in `DATABASE_URL` and redeploy the API. `migrate` sets the new one.
 
+### Release: nilai by three dosen (the API release after v1.4.3)
+
+From this release, three dosen grade the ujian laporan magang and the D3 tugas akhir (table `exam_grades`). The old single nilai columns are no longer read or written. Nothing is copied from them, so they must be empty on production before you deploy.
+
+1. Before you release, open the database resource's Terminal in Coolify, start `psql -U academic academic_prod` and paste these two queries. They are the data check's new rule "an old single nilai column (magang_score, tugas_akhir_score, examiner_id, tugas_akhir.score) filled in", which the running release's `check-data` doesn't have yet:
+
+   ```sql
+   select count(*) from magang where magang_score is not null or tugas_akhir_score is not null or examiner_id is not null;
+   select count(*) from tugas_akhir where examiner_id is not null or score is not null;
+   ```
+
+   Both counts must be 0. If either isn't, stop and ask the owner before you deploy.
+2. Release the API, then the web. From then on the nightly data check runs the same rule.
+3. The old columns go in two steps. The next release removes them from `schema.ts` only, and the release after that drops them in a migration with `-- rollback-safe:` lines. Dropping them in one step would break this release during the migration and after a rollback, as it still selects them in full rows.
+
+After a rollback to v1.4.3:
+
+- Its nightly data check reports every Lulus made under the new rules ("…lacks a passed nilai magang…"), because it still reads the old columns. The report blocks nothing.
+- Its Urungkan unggah laporan and Urungkan kembali look only at the old columns, so they go through while dosen have entered nilai. The nilai stay in `exam_grades` on a magang with no laporan, and nothing is deleted.
+- Its Luluskan and the dosen Nilai page read the old columns, so nilai entered since are invisible there and Luluskan skips with `NILAI_BELUM_ADA`.
+- Its Urungkan mulai, Urungkan unggah tugas akhir, Program edit to D1 or D2 and Urungkan lanjut program fail with a server error wherever graders exist, because `exam_grades` restricts deleting the magang or tugas akhir.
+- Its Ganti pembimbing doesn't clear the pembimbing's parts, so they stay under the new dosen.
+
 ### CI and deploys
 
 Each repo has three workflows in `.github/workflows`:

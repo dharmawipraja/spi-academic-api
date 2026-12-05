@@ -32,6 +32,8 @@ import { KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedA
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum, tugasAkhir } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
+import { ExamNilai, examAverageSql, examDoneSql } from '../magang/exam-sql.ts'
+import { deleteEmptyGraders, examNilaiOf, hasGradeParts } from '../magang/grades.ts'
 import { insertMagang } from '../magang/service.ts'
 import { MagangState, magangStateSql } from '../magang/state.ts'
 import { addStep, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
@@ -43,12 +45,11 @@ import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
-// D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive, its dosen penguji tugas akhir and nilai tugas
-// akhir, each null until there. Here, not in the magang module, so the student schema needs no import back from it.
+// D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive and the nilai of its three dosen (magang/
+// grades.ts), each null until there. Here, not in the magang module, so the student schema needs no import back from it.
 export const TugasAkhir = z.object({
   document: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
-  examiner: z.object({ id: z.string(), name: z.string() }).nullable(),
-  score: z.number().nullable(),
+  nilai: z.union([ExamNilai, z.null()]),
 }).openapi('TugasAkhir')
 export type TugasAkhir = z.infer<typeof TugasAkhir>
 
@@ -69,14 +70,12 @@ export async function studentDocumentOf(profileId: string, doc: StudentDocument)
 
 /** The entry's tugas akhir as the pages show it, all empty when there is none yet */
 export async function tugasAkhirOf(tx: DbOrTx, profileId: string): Promise<TugasAkhir> {
-  const [t] = await tx.select({ row: tugasAkhir, examinerName: users.name }).from(tugasAkhir).leftJoin(users, eq(users.id, tugasAkhir.examinerId))
-    .where(eq(tugasAkhir.studentProfileId, profileId))
-  if (!t) return { document: null, examiner: null, score: null }
-  const { driveId, name, receivedOn, examinerId, score } = t.row
+  const [t] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
+  if (!t) return { document: null, nilai: null }
+  const { driveId, name, receivedOn } = t
   return {
     document: driveId && name && receivedOn ? { name, url: studentDocumentUrl(profileId, 'tugas-akhir'), receivedOn } : null,
-    examiner: examinerId ? { id: examinerId, name: t.examinerName! } : null,
-    score: score === null ? null : Number(score),
+    nilai: await examNilaiOf(tx, { exam: 'tugas_akhir', tugasAkhirId: t.id }),
   }
 }
 
@@ -141,10 +140,9 @@ export const StudentSummary = z.object({
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
     placeSince: z.string().nullable(),
     laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
-    // Nilai magang, the dosen penguji and nilai ujian laporan magang of the latest magang (magang/nilai.ts), each null until entered
-    magangScore: z.number().nullable(),
-    examiner: z.object({ id: z.string(), name: z.string() }).nullable(),
-    ujianLaporanScore: z.number().nullable(),
+    // The nilai ujian laporan magang of the latest magang: the average of its three dosen once all are done (magang/
+    // grades.ts), and how many are done (0 to 3). Every grader's parts: GET /api/students/{id}/nilai.
+    ujianLaporan: z.object({ average: z.number().nullable(), done: z.number().int() }),
   }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
@@ -273,9 +271,6 @@ export const mapPgError = (err: unknown): unknown => {
 const openMembership = and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt))
 export const supervisorUser = alias(users, 'supervisor')
 const previousProfile = alias(studentProfiles, 'previous')
-// The latest magang's own row, for its nilai (latest_magang names it but doesn't carry them), and its dosen penguji
-const latestMagangRow = alias(magang, 'latest_magang_row')
-const examinerUser = alias(users, 'examiner')
 // Lulus or Naik program: the entry this one continued from. A subquery: drizzle can't name the columns of an aliased view.
 const previousStatus = sql<StudentStatus | null>`(select ${statusPeriods.status} from ${statusPeriods} where ${statusPeriods.studentProfileId} = ${previousProfile.id} and ${statusPeriods.current})`
 
@@ -318,9 +313,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       magangEndedAs: latestMagang.endedAs,
       placeSince: latestMagang.placeSince,
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
-      magangScore: latestMagangRow.magangScore,
-      examiner: { id: examinerUser.id, name: examinerUser.name },
-      ujianLaporanScore: latestMagangRow.ujianLaporanScore,
+      ujianLaporanAverage: examAverageSql('ujian_laporan', latestMagang.magangId),
+      ujianLaporanDone: examDoneSql('ujian_laporan', latestMagang.magangId),
       graduation: {
         word: wisudaStatus.word,
         roundName: graduationRounds.name,
@@ -344,8 +338,6 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
     .leftJoin(supervisorUser, eq(supervisorUser.id, latestMagang.supervisorId))
-    .leftJoin(latestMagangRow, eq(latestMagangRow.id, latestMagang.magangId))
-    .leftJoin(examinerUser, eq(examinerUser.id, latestMagangRow.ujianLaporanExaminerId))
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
     .leftJoin(graduationRounds, eq(graduationRounds.id, wisudaStatus.roundId))
@@ -353,14 +345,12 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, magangScore, examiner, ujianLaporanScore, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: studentDocumentUrl(r.id, 'laporan'), receivedOn: l.receivedOn } : null,
-    magangScore: magangScore === null ? null : Number(magangScore),
-    examiner: examiner?.id ? { id: examiner.id, name: examiner.name } : null,
-    ujianLaporanScore: ujianLaporanScore === null ? null : Number(ujianLaporanScore),
+    ujianLaporan: { average: ujianLaporanAverage === null ? null : Number(ujianLaporanAverage), done: ujianLaporanDone },
   },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
@@ -667,9 +657,11 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const locked = await lockKelas(tx, [open?.cohortId, left?.cohortId])
       if (await continueUsed(tx, id)) throw continueInUse()
-      // A tugas akhir (on a magang carried from the earlier entry) is a step staff undo by hand; a penguji alone goes with the entry
+      // A tugas akhir (on a magang carried from the earlier entry) is a step staff undo by hand, and so is a nilai of it; dosen
+      // picked alone go with the entry
       const [ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id))
       if (ta?.driveId) throw new AppError(409, 'TUGAS_AKHIR_ADA', 'Program baru ini sudah punya tugas akhir. Urungkan unggah tugas akhir dulu, lalu urungkan lanjut program.')
+      if (ta && await hasGradeParts(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id })) throw new AppError(409, 'NILAI_ADA', 'Nilai tugas akhirnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan lanjut program.')
 
       // Back into the kelas it left only while that still fits: Tahun masuk stays editable on a Naik program entry
       const leftKelas = left ? locked.get(left.cohortId) : undefined
@@ -678,7 +670,10 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       // The newer entry goes first: the earlier one may study again only once it is gone (status_periods_one_studying)
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
       const classesDropped = (await tx.delete(enrollments).where(eq(enrollments.studentProfileId, id)).returning({ id: enrollments.id })).length
-      if (ta) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
+      if (ta) {
+        await deleteEmptyGraders(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id })
+        await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
+      }
       await tx.delete(statusPeriods).where(eq(statusPeriods.studentProfileId, id))
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
       // The membership Naik program ended opens again (Riwayat kelas then shows no leaving), before the period goes, so
@@ -688,7 +683,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const { status, startedOn: statusSince } = back
       await recordAudit({
         actorId: actor.id, action: 'student.continue_cancelled', entityType: 'student', entityId: earlier.id,
-        before: { profileId: id, level: newer.level, ...(ta && { tugasAkhirExaminerId: ta.examinerId }), ...(classesDropped && { classesDropped }) }, after: { status, statusSince }, ip: actor.ip,
+        before: { profileId: id, level: newer.level, ...(classesDropped && { classesDropped }) }, after: { status, statusSince }, ip: actor.ip,
       }, tx)
       return (await load(earlier.id, tx))!
     })
@@ -819,11 +814,15 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
         if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
       }
-      // A program with no tugas akhir keeps none: the document is undone by hand first, a penguji alone goes with the change
-      // (as Urungkan lanjut program does); the entry lock above holds the row still
+      // A program with no tugas akhir keeps none: the document and a nilai of it are undone by hand first, dosen picked alone
+      // go with the change (as Urungkan lanjut program does); the entry lock above holds the row still
       const [ta] = keys.includes('level') && !hasTugasAkhir(next.level) ? await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id)) : []
       if (ta?.driveId) throw new AppError(409, 'TUGAS_AKHIR_ADA', `Program ini sudah punya tugas akhir. Urungkan unggah tugas akhir dulu, lalu ubah programnya ke ${next.level.toUpperCase()}.`)
-      if (ta) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
+      if (ta && await hasGradeParts(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id })) throw new AppError(409, 'NILAI_ADA', `Nilai tugas akhirnya sudah diisi. Kosongkan nilainya dulu, lalu ubah programnya ke ${next.level.toUpperCase()}.`)
+      if (ta) {
+        await deleteEmptyGraders(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id })
+        await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
+      }
       // A continued entry stays a higher program in the jurusan it came from; that entry's program is locked, so no lock here
       if (profile.previousProfileId && keys.some((k) => k === 'level' || k === 'jurusanId')) {
         const [earlier] = await tx.select({ level: studentProfiles.level, jurusanId: studentProfiles.jurusanId }).from(studentProfiles).where(eq(studentProfiles.id, profile.previousProfileId))
@@ -893,7 +892,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
-      const before = { ...Object.fromEntries(keys.map((k) => [k, current[k]])), ...(ta && { tugasAkhirExaminerId: ta.examinerId }) }
+      const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
