@@ -1,0 +1,134 @@
+// Nilai sebelum sistem (spec 2026-12-06-template-spi §6): nilai mata kuliah a student earned before the app, per program
+// entry, imported from Excel for the transkrip; refused where a kelas kuliah of the chain has a nilai, locked by Lulus
+import { eq } from 'drizzle-orm'
+import { expect, test } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
+import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
+import { call, cookieFor, readXlsx, graduateWithNilai, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, sheetFile, tookCourse, upload } from './helpers.ts'
+
+const app = createApp()
+const HEADER = ['NIM', 'Program', 'Kode mata kuliah', 'Semester', 'Nilai']
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+
+const importRows = async (rows: (string | number | null)[][], cookie?: string, dryRun = false) =>
+  upload(app, `/api/students/prior-grades/import${dryRun ? '?dryRun=1' : ''}`, { cookie: cookie ?? await cookieFor(app), file: await sheetFile([HEADER, ...rows]) })
+const list = async (id: string, cookie?: string) => call(app, 'GET', `/api/students/${id}/prior-grades`, { cookie: cookie ?? await cookieFor(app) })
+const remove = async (id: string, gradeId: string) => call(app, 'DELETE', `/api/students/${id}/prior-grades/${gradeId}`, { cookie: await cookieFor(app) })
+const importErrors = async (res: Response) => {
+  expect(res.status).toBe(422)
+  return ((await res.json()) as { error: { details: { errors: { row: number; column?: string; message: string }[] } } }).error.details.errors
+}
+const errorCode = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
+
+test('imports one row per course and updates on re-import', async () => {
+  const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  await makeCourse('MK01', 4)
+  // A check writes nothing
+  expect(await (await importRows([['24FBS3001', 'D3', 'MK01', 1, 82.5]], undefined, true)).json()).toEqual({ imported: 1 })
+  expect((await (await list(s.profileId)).json()).items).toEqual([])
+
+  const res = await importRows([['24FBS3001', 'D3', 'mk01', 1, 82.5]])
+  expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
+  const first = await (await list(s.profileId)).json()
+  expect(first.items).toEqual([{ id: expect.any(String), code: 'MK01', name: 'Mata Kuliah MK01', nameIndonesian: null, semester: 1, sks: 4, score: 82.5 }])
+
+  expect((await importRows([['24FBS3001', 'D3', 'MK01', 2, '90']])).status).toBe(200)
+  const again = await (await list(s.profileId)).json()
+  expect(again.items).toEqual([{ ...first.items[0], semester: 2, score: 90 }])
+  // One audit row per import, with the row count
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grades_imported'))
+  expect(logs.map((l) => (l.after as { imported: number }).imported)).toEqual([1, 1])
+})
+
+test('refuses a course that already has a nilai in a kelas kuliah of the chain', async () => {
+  const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  const mk01 = await makeCourse('MK01')
+  const mk02 = await makeCourse('MK02')
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  await tookCourse(s.profileId, { courseId: mk01.id, termId: term.id, score: 80 })
+  // A class row with no final yet is no nilai
+  await tookCourse(s.profileId, { courseId: mk02.id, termId: term.id, score: null })
+  expect(await importErrors(await importRows([['24FBS3001', 'D3', 'MK01', 1, 75]])))
+    .toEqual([{ row: 2, column: 'Kode mata kuliah', message: 'Mata kuliah ini sudah punya nilai di sistem' }])
+  expect((await importRows([['24FBS3001', 'D3', 'MK02', 1, 75]])).status).toBe(200)
+})
+
+test('refuses a semester outside the level', async () => {
+  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await makeCourse('MK01')
+  const errors = await importErrors(await importRows([['24FBS1001', 'D1', 'MK01', 3, 75]]))
+  expect(errors).toEqual([{ row: 2, column: 'Semester', message: expect.any(String) }])
+})
+
+test('refuses an unknown course and an unknown NIM+Program', async () => {
+  await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  await makeCourse('MK01')
+  expect(await importErrors(await importRows([
+    ['24FBS3001', 'D3', 'XX99', 1, 75],
+    ['24FBS3001', 'D1', 'MK01', 1, 75],
+    // Nilai is required here, and one entry and course once per file
+    ['24FBS3001', 'D3', 'MK01', 1, null],
+    ['24FBS3001', 'D3', 'MK01', 1, 70],
+    ['24FBS3001', 'D3', 'MK01', 1, 71],
+  ]))).toEqual([
+    { row: 2, column: 'Kode mata kuliah', message: expect.any(String) },
+    { row: 3, column: 'NIM', message: 'Tidak ada mahasiswa 24FBS3001 di program D1' },
+    { row: 4, column: 'Nilai', message: expect.any(String) },
+    { row: 6, column: 'NIM', message: expect.any(String) },
+  ])
+})
+
+test('locked once Lulus', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id, totalFee: 20_000_000, outstandingBalance: 0 })
+  await makeCourse('MK01')
+  expect((await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]])).status).toBe(200)
+  const [grade] = (await (await list(s.profileId)).json()).items
+  const body = new FormData()
+  body.set('studentProfileId', s.profileId)
+  body.set('file', new File([PDF], 'laporan.pdf'))
+  expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
+  await graduateWithNilai(app, s.profileId)
+
+  expect(await errorCode(await importRows([['24FBS1001', 'D1', 'MK01', 1, 90]]))).toEqual([409, 'NILAI_TERKUNCI'])
+  expect(await errorCode(await remove(s.profileId, grade.id))).toEqual([409, 'NILAI_TERKUNCI'])
+  expect((await (await list(s.profileId)).json()).items).toEqual([grade])
+
+  expect((await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { ids: [s.profileId] } })).status).toBe(200)
+  const res = await remove(s.profileId, grade.id)
+  expect([res.status, await res.json()]).toEqual([200, { items: [] }])
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grade_deleted'))
+  expect([log.entityType, log.entityId]).toEqual(['student', s.profileId])
+  // Another entry's grade id is not found under this one
+  expect((await remove(s.profileId, grade.id)).status).toBe(404)
+})
+
+test('the template has the five columns', async () => {
+  const res = await call(app, 'GET', '/api/students/prior-grades/import-template', { cookie: await cookieFor(app) })
+  expect(res.status).toBe(200)
+  expect((await readXlsx(res))[0]).toEqual(HEADER)
+})
+
+test('pimpinan reads, cannot import', async () => {
+  const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  const pimpinan = await cookieFor(app, 'pimpinan')
+  expect((await list(s.profileId, pimpinan)).status).toBe(200)
+  expect((await importRows([['24FBS3001', 'D3', 'MK01', 1, 75]], pimpinan)).status).toBe(403)
+})
+
+test('a nilai sebelum sistem on the newer entry keeps Urungkan lanjut program waiting, and the list covers the chain', async () => {
+  const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-08-01', intakeYear: 2024 })
+  const d2 = await makeStudent({ nim: '24FBS1001', userId: d1.userId, jurusan: 'FBS', level: 'd2', statusSince: '2025-09-01', intakeYear: 2025 })
+  await db.update(studentProfiles).set({ previousProfileId: d1.profileId }).where(eq(studentProfiles.id, d2.profileId))
+  await makeCourse('MK01')
+  await makeCourse('MK02')
+  // The D1 entry is Lulus: its own row is locked, the D2 one isn't
+  expect(await errorCode(await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]]))).toEqual([409, 'NILAI_TERKUNCI'])
+  expect((await importRows([['24FBS1001', 'D2', 'MK02', 3, 80]])).status).toBe(200)
+  expect(await errorCode(await call(app, 'POST', `/api/students/${d2.profileId}/cancel-continue`, { cookie: await cookieFor(app) }))).toEqual([409, 'CONTINUE_IN_USE'])
+  await db.insert(priorCourseGrades).values({ studentProfileId: d1.profileId, courseId: (await makeCourse('MK03')).id, semester: 1, sks: 3, score: '70' })
+  // D2's list holds D1's row too, as the transkrip counts it; D1's holds only its own
+  expect((await (await list(d2.profileId)).json()).items.map((i: { code: string }) => i.code)).toEqual(['MK03', 'MK02'])
+  expect((await (await list(d1.profileId)).json()).items.map((i: { code: string }) => i.code)).toEqual(['MK03'])
+})

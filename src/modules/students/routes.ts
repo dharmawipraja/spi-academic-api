@@ -21,6 +21,7 @@ import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { fixStudentPeriod } from './periods.ts'
 import { DOCUMENTS, FORMATS, studentDocument } from './documents.ts'
+import { PRIOR_GRADE_COLUMNS, importPriorGrades, priorGradeRoutes } from './prior-grades.ts'
 import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, studentDocumentOf, updateStudent } from './service.ts'
 import type { StudentDocument } from './service.ts'
 
@@ -362,6 +363,15 @@ export const studentRoutes = createRouter()
     returns: 'summary',
     run: importStudents,
   }))
+  .route('/prior-grades', importRoutes({
+    tag: 'students',
+    middleware: allow('staf_akademik'),
+    columns: PRIOR_GRADE_COLUMNS,
+    templateFilename: 'template-nilai-sebelum-sistem.xlsx',
+    returns: 'summary',
+    run: importPriorGrades,
+  }))
+  .route('/', priorGradeRoutes)
   // After the fixed paths (export, import-template) so {id} never swallows them
   .openapi(historyRoute, async (c) => c.json(await studentHistory(c.req.valid('param').id), 200))
   .openapi(changesRoute, async (c) => c.json(await studentChanges(c.req.valid('param').id, c.req.valid('query')), 200))

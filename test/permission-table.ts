@@ -79,6 +79,8 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/cancel-continue', label: 'Urungkan lanjut program', roles: STAF, source: 'L15' },
+  { op: 'POST /api/students/prior-grades/import', label: 'Impor nilai sebelum sistem', roles: STAF, source: 'Template SPI 2026-12-06 §6' },
+  { op: 'DELETE /api/students/{id}/prior-grades/{gradeId}', label: 'Hapus nilai sebelum sistem', roles: STAF, source: 'Template SPI 2026-12-06 §6' },
   { op: 'POST /api/magang/start', label: 'Mulai magang', roles: STAF, source: 'MW17' },
   { op: 'POST /api/magang/return', label: 'Kembali dari tempat magang', roles: STAF, source: 'MW18§5.2' },
   { op: 'POST /api/magang/move', label: 'Pindah tempat', roles: STAF, source: 'MW17' },

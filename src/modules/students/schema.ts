@@ -1,8 +1,9 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, date, foreignKey, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, date, foreignKey, integer, numeric, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts, intakeWaveEnum } from '../cohorts/schema.ts'
+import { courses } from '../courses/schema.ts'
 import { jurusan, levelEnum } from '../jurusan/schema.ts'
 import { magang } from '../magang/schema.ts'
 
@@ -172,3 +173,23 @@ export const currentPeriods = pgView('current_periods', {
   seq: integer().notNull(),
 }).as(sql`select ${statusPeriods.studentProfileId} as student_profile_id, ${statusPeriods.status} as status, ${statusPeriods.startedOn} as since,
   ${statusPeriods.reason} as reason, ${statusPeriods.seq} as seq from ${statusPeriods} where ${statusPeriods.current}`)
+
+// Nilai sebelum sistem (spec 2026-12-06-template-spi §6): a nilai mata kuliah a program entry earned before the app, for the
+// transkrip. A kelas kuliah nilai of the chain wins (the import refuses the course); locked by Lulus like other nilai.
+export const priorCourseGrades = pgTable('prior_course_grades', {
+  id: uuid().primaryKey().defaultRandom(),
+  studentProfileId: uuid().notNull().references(() => studentProfiles.id),
+  courseId: uuid().notNull().references(() => courses.id, { onDelete: 'restrict' }),
+  semester: integer().notNull(),
+  // The course's SKS when saved, like a kelas kuliah's snapshot
+  sks: integer().notNull(),
+  score: numeric({ precision: 5, scale: 2 }).notNull(),
+  createdById: uuid().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique('prior_course_grades_entry_course').on(t.studentProfileId, t.courseId),
+  check('prior_course_grades_semester_range', sql`${t.semester} between 1 and 6`),
+  check('prior_course_grades_sks_positive', sql`${t.sks} > 0`),
+  check('prior_course_grades_score_range', sql`${t.score} between 0 and 100`),
+])

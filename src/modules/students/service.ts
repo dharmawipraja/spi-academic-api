@@ -42,7 +42,7 @@ import { statusRefusalOf } from './bulk.ts'
 import { leaveClasses, missingOwnClasses, moveClasses } from './classes.ts'
 import type { ScoreMove } from './classes.ts'
 import type { Target } from './bulk.ts'
-import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
+import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, priorCourseGrades, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 
 // D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive and the nilai of its three dosen (magang/
@@ -259,6 +259,8 @@ export async function assertLecturer(tx: DbOrTx, id: string, message?: string): 
 // Races past the pre-checks land on these unique constraints
 export const mapPgError = (err: unknown): unknown => {
   const { code, constraint } = pgError(err)
+  // A nilai sebelum sistem imported beside Urungkan lanjut program: the entry is in use after all
+  if (code === '23503' && constraint === 'prior_course_grades_student_profile_id_student_profiles_id_fk') return continueInUse()
   if (code === '23514' && constraint === 'student_profiles_came_from_lower') return cameFromNotLower()
   if (code === '23514' && constraint === 'student_profiles_came_from_alone') return cameFromContinued()
   if (code !== '23505') return err
@@ -634,6 +636,7 @@ async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
       isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
     || !!(await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
     || !!(await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
+    || !!(await tx.select({ id: priorCourseGrades.id }).from(priorCourseGrades).where(eq(priorCourseGrades.studentProfileId, id)).limit(1)).length
     // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
     || !!(await tx.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, id)).limit(1)).length
 }
