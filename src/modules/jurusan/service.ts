@@ -28,7 +28,7 @@ export async function listJurusan(q: { page: number; pageSize: number }) {
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
 
-export async function createJurusan(input: { code: string; name: string }, actor: Actor): Promise<Jurusan> {
+export async function createJurusan(input: { code: string; name: string; nameIndonesian?: string | null }, actor: Actor): Promise<Jurusan> {
   try {
     return await db.transaction(async (tx) => {
       const [taken] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, input.code))

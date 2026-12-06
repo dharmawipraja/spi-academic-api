@@ -26,6 +26,9 @@ export const BirthDate = z.iso
   .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal lahir tidak boleh melewati hari ini.', when: (p) => !p.issues.length })
 export const BirthPlace = z.string().trim().min(1).max(100)
 
+// The jurusan's name in Indonesian (the Bidang Studi on the transkrip); null clears it
+export const NameIndonesian = z.string().trim().min(1).max(120).nullable().optional()
+
 // A list filter in a query string: one key arrives as a string, a repeated key as an array
 export const many = <T extends z.ZodType>(item: T) => z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional())
 

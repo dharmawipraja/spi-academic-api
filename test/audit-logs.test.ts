@@ -67,14 +67,14 @@ test('student rows in the listing leave out any payment amount, the NIK, the pho
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()
   expect(page.items).toHaveLength(3)
   for (const i of page.items) {
-    for (const key of ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'statusReason']) {
+    for (const key of ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'statusReason']) {
       expect(i.before ?? {}).not.toHaveProperty(key)
       expect(i.after).not.toHaveProperty(key)
     }
   }
   expect(page.items.find((i: { action: string }) => i.action === 'student.created').after).toMatchObject({ nim: '26FBS1001' })
   const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
-  expect(stored.after).toMatchObject({ nik: '5171014501070001', phone: '081234567890' })
+  expect(stored.after).toMatchObject({ nik: '5171014501070001', phone: '081234567890', birthPlace: 'Denpasar', birthDate: '2005-07-16' })
   // What stays visible is enough to follow the change
   expect(page.items.filter((i: { action: string }) => i.action === 'student.updated').map((i: { after: unknown }) => i.after)).toContainEqual(expect.objectContaining({ status: 'cuti' }))
 })

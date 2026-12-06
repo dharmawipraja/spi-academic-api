@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Name } from '../../lib/fields.ts'
+import { Name, NameIndonesian } from '../../lib/fields.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
@@ -25,7 +25,7 @@ const createJurusanRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'post',
   path: '/',
-  request: { body: { content: json(z.object({ code: Code, name: Name })), required: true } },
+  request: { body: { content: json(z.object({ code: Code, name: Name, nameIndonesian: NameIndonesian })), required: true } },
   responses: { 201: { content: json(Jurusan), description: 'Jurusan dibuat' }, ...authErrors, 409: errors('Kode jurusan sudah digunakan'), 422: errors('Data tidak valid') },
 })
 
@@ -34,7 +34,7 @@ const updateRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'patch',
   path: '/{id}',
-  request: { params: IdParam, body: { content: json(z.object({ code: Code.optional(), name: Name.optional(), nameIndonesian: z.string().trim().min(1).max(120).nullable().optional() })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ code: Code.optional(), name: Name.optional(), nameIndonesian: NameIndonesian })), required: true } },
   responses: {
     200: { content: json(Jurusan), description: 'Jurusan diperbarui' },
     ...authErrors,
