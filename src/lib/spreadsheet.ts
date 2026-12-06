@@ -237,14 +237,19 @@ export function parseRows<T>(
   return { valid, errors }
 }
 
+// Every downloaded sheet is in Cambria (the owner, 2026-12-06). Set on the column too, so what staff type into an empty
+// template cell is Cambria as well
+const FONT = { name: 'Cambria' }
+const HEADER_FONT = { ...FONT, bold: true }
+
 async function toBytes(wb: ExcelJS.Workbook): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await wb.xlsx.writeBuffer())
 }
 
 function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[], rows: Record<string, string | number>[]) {
   const ws = wb.addWorksheet(name)
-  ws.columns = columns.map((c) => ({ header: c.header, key: c.key, width: Math.max(14, c.header.length + 4), ...(c.text ? { style: { numFmt: '@' } } : {}) }))
-  ws.getRow(1).font = { bold: true }
+  ws.columns = columns.map((c) => ({ header: c.header, key: c.key, width: Math.max(14, c.header.length + 4), style: { font: FONT, ...(c.text ? { numFmt: '@' } : {}) } }))
+  ws.getRow(1).font = HEADER_FONT
   for (const r of rows) ws.addRow(r)
   return ws
 }
@@ -267,8 +272,8 @@ export async function writeTemplate(columns: readonly Column[]): Promise<Uint8Ar
     }
   })
   const guide = wb.addWorksheet('Petunjuk')
-  guide.columns = [{ header: 'Kolom', key: 'k', width: 24 }, { header: 'Isian', key: 'v', width: 70 }]
-  guide.getRow(1).font = { bold: true }
+  guide.columns = [{ header: 'Kolom', key: 'k', width: 24, style: { font: FONT } }, { header: 'Isian', key: 'v', width: 70, style: { font: FONT } }]
+  guide.getRow(1).font = HEADER_FONT
   for (const c of columns) guide.addRow({ k: c.header, v: c.note ?? (c.options ? `Pilihan: ${c.options.join(', ')}` : '') })
   fillSheet(wb, 'Contoh', columns, [Object.fromEntries(columns.map((c) => [c.key, c.example]))])
   return toBytes(wb)

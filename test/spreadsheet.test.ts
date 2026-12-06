@@ -96,6 +96,21 @@ test('a written sheet reads back with text columns intact', async () => {
   expect(await readSheet(new File([bytes], 'x.xlsx'), COLS)).toEqual([{ row: 2, values: { code: 'MK01', name: 'Budi', phone: '081234567890' } }])
 })
 
+test('every downloaded sheet is in Cambria, headers bold, empty template cells too', async () => {
+  const sheet = new ExcelJS.Workbook()
+  await sheet.xlsx.load(await writeSheet(COLS, [{ code: 'MK01', name: 'Budi', phone: '081234567890' }]) as never)
+  const data = sheet.getWorksheet('Data')!
+  expect(data.getCell('A1').font).toMatchObject({ name: 'Cambria', bold: true })
+  expect(data.getCell('C2').font).toMatchObject({ name: 'Cambria' })
+  expect(data.getCell('C2').numFmt).toBe('@')
+  const template = new ExcelJS.Workbook()
+  await template.xlsx.load(await writeTemplate(COLS) as never)
+  for (const ws of template.worksheets) expect(ws.getCell('A1').font, ws.name).toMatchObject({ name: 'Cambria', bold: true })
+  expect(template.getWorksheet('Petunjuk')!.getCell('B2').font).toMatchObject({ name: 'Cambria' })
+  expect(template.getWorksheet('Contoh')!.getCell('A2').font).toMatchObject({ name: 'Cambria' })
+  expect(template.getWorksheet('Data')!.getColumn(1).font).toMatchObject({ name: 'Cambria' })
+})
+
 test('a template has dropdowns on Data and one instruction row per column on Petunjuk', async () => {
   const cols = [...COLS, { key: 'g', header: 'Gender', example: 'Perempuan', options: ['Laki-laki', 'Perempuan'] }, { key: 'n', header: 'Catatan', example: '', note: 'Boleh kosong' }] as const
   const wb = new ExcelJS.Workbook()
