@@ -11,6 +11,8 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { termStartedSql, terms } from '../src/modules/terms/schema.ts'
 import { usualTermDates } from '../src/modules/terms/service.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { aspectScoreKey, aspectsOf } from '../src/modules/magang/exam-sql.ts'
+import type { GraderRole } from '../src/modules/magang/exam-sql.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { addStep, firstPeriod } from '../src/modules/students/periods.ts'
@@ -242,26 +244,30 @@ export async function setStatus(profileId: string, status: StudentStatus, reason
   return db.transaction((tx) => addStep(tx, profileId, { status, startedOn: witaDate(new Date()), reason: reason ?? (status === 'cuti' || status === 'keluar' ? 'Alasan awal' : null), magang }))
 }
 
+/** Every aspect of the role at `v`, as PATCH /api/magang/nilai takes them: the pembimbing's three, a penguji's five */
+export const aspects = (role: GraderRole, v: number | null): Record<string, number | null> => Object.fromEntries(aspectsOf(role).map((a) => [a, v]))
+/** The same as exam_grades score columns, for a write straight to the database */
+export const aspectColumns = (role: GraderRole, v: string | null): Record<string, string | null> => Object.fromEntries(aspectsOf(role).map((a) => [aspectScoreKey(a), v]))
+
 /**
- * Every grader of the exam scored `score` on each of the five parts through PATCH /api/magang/nilai: two new dosen as
+ * Every grader of the exam scored `score` on each aspect of their role through PATCH /api/magang/nilai: two new dosen as
  * penguji 1 and 2 (never the magang's dosen pembimbing), and for the tugas akhir a new dosen as its pembimbing too. Answers
  * the first refusal, else the last answer.
  */
 export async function gradeExam(app: OpenAPIHono<AppEnv>, profileId: string, exam: 'ujian_laporan' | 'tugas_akhir', score = 80): Promise<Response> {
   const cookie = await cookieFor(app)
-  const scores = { kehadiran: score, tugas: score, sikap: score, praktik: score, ujian: score }
   let res!: Response
   for (const role of ['pembimbing', 'penguji_1', 'penguji_2'] as const) {
     // The ujian laporan pembimbing is the magang's dosen pembimbing: nothing to pick
     const dosenId = exam === 'ujian_laporan' && role === 'pembimbing' ? undefined : (await makeDosen({ name: `Dosen ${role.replace('_', ' ')}` })).id
-    res = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, exam, role, ...(dosenId && { dosenId }), scores } })
+    res = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: profileId, exam, role, ...(dosenId && { dosenId }), scores: aspects(role, score) } })
     if (res.status !== 200) return res
   }
   return res
 }
 
 /**
- * After the laporan is in: the nilai ujian laporan magang passed (three dosen, every part `scores.ujianLaporan`, 80 by
+ * After the laporan is in: the nilai ujian laporan magang passed (three dosen, every aspect `scores.ujianLaporan`, 80 by
  * default), for D3 the tugas akhir uploaded and its three dosen passed the same way (`scores.tugasAkhir`), then Luluskan, the
  * one way to Lulus since 2026-11-28. Biaya kuliah must be lunas; the call fails the test when the student isn't made Lulus.
  */

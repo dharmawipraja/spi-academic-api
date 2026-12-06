@@ -1,15 +1,15 @@
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { DbOrTx } from './client.ts'
-import { examAverageSql } from '../modules/magang/exam-sql.ts'
-import { COMPONENTS, latestCourseNilai } from '../modules/offerings/nilai-math.ts'
+import { ASPECTS, examAverageSql } from '../modules/magang/exam-sql.ts'
+import { latestCourseNilai } from '../modules/offerings/nilai-math.ts'
 import { earlierEntries, takenBefore } from '../modules/students/classes.ts'
 import { LEVELS, hasTugasAkhir } from '../types.ts'
 
 // The levels whose program ends with a tugas akhir (PROGRAM_STRUCTURE), as a SQL list
 const TUGAS_AKHIR_LEVELS = sql.join(LEVELS.filter(hasTugasAkhir).map((l) => sql`${l}`), sql`, `)
-// An exam_grades row `eg` with any of its five parts
-const ANY_PART = sql.raw(`coalesce(${COMPONENTS.map((c) => `eg.score_${c}`).join(', ')}) is not null`)
+// An exam_grades row `eg` with any of its aspects filled
+const ANY_PART = sql.raw(`coalesce(${ASPECTS.map((a) => `eg.score_${a}`).join(', ')}) is not null`)
 
 // The mahasiswa flow's rules, each a query for the rows that break it: zero rows is a pass. The random walk test checks
 // them after every step, and src/scripts/check-data.ts runs them every night on production. A rule that only holds

@@ -6,7 +6,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, makeCourse, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
+import { aspectColumns, call, cookieFor, makeCourse, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
 import { gradeAll, makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
 
 // Dokumen kelulusan of a Lulus program: transkrip nilai, sertifikat kelulusan and sertifikat Cambridge, as .docx or .pdf
@@ -56,7 +56,7 @@ test('the transkrip lists the counted nilai per semester, the magang with its SK
   // Three dosen with results 80, 82 and 83 (makeCandidate graded all three 80): the line shows their average, 81.67
   const [m] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId))
   for (const [role, v] of [['penguji_1', '82'], ['penguji_2', '83']] as const) {
-    await db.update(examGrades).set({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v }).where(and(eq(examGrades.magangId, m.id), eq(examGrades.role, role)))
+    await db.update(examGrades).set(aspectColumns(role, v)).where(and(eq(examGrades.magangId, m.id), eq(examGrades.role, role)))
   }
   const [ganjil, genap] = [await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true }), await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })]
   const mk101 = (await makeCourse('MK101', 3)).id

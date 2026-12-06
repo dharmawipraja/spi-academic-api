@@ -8,15 +8,13 @@ import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
 import { examAverageSql, examDoneSql } from '../src/modules/magang/grades.ts'
-import { call, cookieFor, gradeExam, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse, switchOffTerm } from './helpers.ts'
+import { aspects, call, cookieFor, gradeExam, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse, switchOffTerm } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { makeRound } from './graduation-helpers.ts'
 import { ROWS } from './transition-table.ts'
 import type { Action, Row, Snap, State } from './transition-table.ts'
 import type { Level } from '../src/types.ts'
 
-// The five parts of one grader, all the same
-const parts = (v: number) => ({ kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v })
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -251,10 +249,10 @@ async function run(a: Action, c: Ctx): Promise<Response> {
     case 'upload': return upload(c.staf, c.profileId, a.returnedOn)
     case 'luluskan': return post('/api/magang/luluskan', { target: { ids: [c.profileId] } })
     case 'nilai_by_dosen': return call(app, 'PATCH', '/api/me/nilai', { cookie: a.whose === 'own' ? c.dosenOwn : c.dosenOther, json: {
-      studentProfileId: c.profileId, exam: 'ujian_laporan', scores: parts(a.scores),
+      studentProfileId: c.profileId, exam: 'ujian_laporan', scores: aspects(a.whose === 'own' ? 'pembimbing' : 'penguji_1', a.scores),
     } })
     case 'nilai': return call(app, 'PATCH', '/api/magang/nilai', { cookie: c.staf, json: {
-      studentProfileId: c.profileId, exam: a.exam ?? 'ujian_laporan', role: a.role, ...(a.scores !== undefined && { scores: parts(a.scores) }),
+      studentProfileId: c.profileId, exam: a.exam ?? 'ujian_laporan', role: a.role, ...(a.scores !== undefined && { scores: aspects(a.role, a.scores) }),
       ...(a.penguji && { dosenId: (await q(sql`select id from users where name = 'Dosen Lain'`))[0].id }),
     } })
     case 'tugas_akhir':

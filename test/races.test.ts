@@ -379,7 +379,7 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
 // Every grader of the ujian laporan given, the penguji at 0 and the pembimbing at 80: an average of 26.67, which passes
 async function passOnPembimbing(profileId: string) {
   await gradeAll(profileId, 'ujian_laporan', 0)
-  await ownerDb.execute(sql`update exam_grades set score_kehadiran = 80, score_tugas = 80, score_sikap = 80, score_praktik = 80, score_ujian = 80
+  await ownerDb.execute(sql`update exam_grades set score_format = 80, score_bimbingan = 80, score_ketepatan = 80
     where role = 'pembimbing' and magang_id = (select magang_id from latest_magang where student_profile_id = ${profileId})`)
 }
 
@@ -390,12 +390,12 @@ test(`Luluskan and Simpan nilai failing the ujian laporan magang on one student:
   const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
   for (let i = 0; i < N; i++) {
     // Training, then the laporan (which recorded the Kembali), lunas, and a nilai ujian laporan magang that passes only on
-    // its pembimbing's parts (both penguji at 0): ready for Luluskan, and the pembimbing's 0 takes the average to 0
+    // its pembimbing's aspects (both penguji at 0): ready for Luluskan, and the pembimbing's 0 takes the average to 0
     const s = await makeStudent({ nim: `26FBS4${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ...placed })
     expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
     await passOnPembimbing(s.profileId)
     const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
-    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { kehadiran: 0, tugas: 0, sikap: 0, praktik: 0, ujian: 0 } } })
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { format: 0, bimbingan: 0, ketepatan: 0 } } })
     // Odd rounds hold Luluskan back, even rounds the nilai, so each gets to lock the student first
     const [lulus, nilai] = await Promise.all(i % 2 ? [after(i, press), fail()] : [press(), after(i, fail)])
     const answers = `${await lulus.clone().text()} ${await nilai.clone().text()}`
@@ -425,7 +425,7 @@ test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 stude
     const s = await makeStudent({ nim: `26FBS5${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd3', status: 'training', statusSince: '2026-02-01', ...placed })
     expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
     await passOnPembimbing(s.profileId)
-    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { kehadiran: 0, tugas: 0, sikap: 0, praktik: 0, ujian: 0 } } })
+    const fail = () => call(app, 'PATCH', '/api/magang/nilai', { cookie: two, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { format: 0, bimbingan: 0, ketepatan: 0 } } })
     // Odd rounds hold the upload back, even rounds the nilai, so each gets to lock the student first
     const [ta, nilai] = await Promise.all(i % 2 ? [after(i, () => uploadTugasAkhir(one, s.profileId)), fail()] : [uploadTugasAkhir(one, s.profileId), after(i, fail)])
     const answers = `${await ta.clone().text()} ${await nilai.clone().text()}`

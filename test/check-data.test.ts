@@ -174,7 +174,7 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
   ['Lulus through Luluskan with a nilai ujian laporan magang from two of its three dosen', LULUS_UJIAN, async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
-    await ownerDb.execute(sql`update exam_grades set score_ujian = null where role = 'penguji_2'`)
+    await ownerDb.execute(sql`update exam_grades set score_materi = null where role = 'penguji_2'`)
   }],
   ['a D3 Lulus through Luluskan with no tugas akhir', LULUS_TA, async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
@@ -225,7 +225,7 @@ const OLD_NILAI = 'an old single nilai column (magang_score, tugas_akhir_score, 
 // student, In house with no magang, for the rules that reach across profiles.
 const MAGANG_BREAKS: [string, string, (m: { profileId: string; magangId: string; otherId: string }) => ReturnType<typeof sql>][] = [
   ['a nilai ujian laporan magang part with no laporan', 'nilai ujian laporan magang parts on a magang without its laporan akhir',
-    (m) => sql`insert into exam_grades (exam, magang_id, role, score_tugas) values ('ujian_laporan', ${m.magangId}, 'pembimbing', 80)`],
+    (m) => sql`insert into exam_grades (exam, magang_id, role, score_bimbingan) values ('ujian_laporan', ${m.magangId}, 'pembimbing', 80)`],
   ['the magang\'s dosen pembimbing as its penguji 1', SAME_DOSEN,
     (m) => sql`insert into exam_grades (exam, magang_id, role, dosen_id) select 'ujian_laporan', id, 'penguji_1', supervisor_id from magang where id = ${m.magangId}`],
   ['Training whose magang ended', ONGOING, (m) => sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali' where id = ${m.magangId}`],
@@ -320,7 +320,7 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
   ['a nilai tugas akhir part with no document', 'nilai tugas akhir parts on a tugas akhir without its document', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3' })
     await ownerDb.execute(sql`with t as (insert into tugas_akhir (student_profile_id) values (${s.profileId}) returning id)
-      insert into exam_grades (exam, tugas_akhir_id, role, dosen_id, score_ujian) select 'tugas_akhir', t.id, 'penguji_1', ${(await makeDosen()).id}, 70 from t`)
+      insert into exam_grades (exam, tugas_akhir_id, role, dosen_id, score_materi) select 'tugas_akhir', t.id, 'penguji_1', ${(await makeDosen()).id}, 70 from t`)
   }],
   // Before this release is deployed production must have none (deploy/README.md); each column on its own
   ...(['magang_score = 80', 'tugas_akhir_score = 80', 'examiner_id = supervisor_id'] as const).map((set): [string, string, () => Promise<unknown>] => [`old column: magang ${set}`, OLD_NILAI, async () => {

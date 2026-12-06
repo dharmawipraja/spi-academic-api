@@ -13,27 +13,33 @@ async function setup() {
   const [m] = [...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[]
   return { magangId: m.id, supervisor, dosen, profileId: s.profileId }
 }
-type P = [number | null, number | null, number | null, number | null, number | null]
+// Scores in the order of the role's aspects: the pembimbing's three, a penguji's five
+type P = (number | null)[]
+const COLS = { pembimbing: ['format', 'bimbingan', 'ketepatan'], penguji: ['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'] }
 async function grade(magangId: string, role: string, dosenId: string | null, p: P) {
-  await ownerDb.execute(sql`insert into exam_grades (exam, magang_id, role, dosen_id, score_kehadiran, score_tugas, score_sikap, score_praktik, score_ujian)
-    values ('ujian_laporan', ${magangId}, ${role}, ${dosenId}, ${p[0]}, ${p[1]}, ${p[2]}, ${p[3]}, ${p[4]})`)
+  const cols = role === 'pembimbing' ? COLS.pembimbing : COLS.penguji
+  await ownerDb.execute(sql`insert into exam_grades (exam, magang_id, role, dosen_id, ${sql.raw(cols.map((c) => `score_${c}`).join(', '))})
+    values ('ujian_laporan', ${magangId}, ${role}, ${dosenId}, ${sql.join(p.map((v) => sql`${v}`), sql`, `)})`)
 }
 const three = async (s: Awaited<ReturnType<typeof setup>>, a: P, b: P, c: P) => {
   await grade(s.magangId, 'pembimbing', null, a); await grade(s.magangId, 'penguji_1', s.dosen[0].id, b); await grade(s.magangId, 'penguji_2', s.dosen[1].id, c)
 }
 const T = (magangId: string) => ({ exam: 'ujian_laporan' as const, magangId })
 
-test("a grader's result uses the mata kuliah formula", async () => {
+test("a grader's result weighs their role's aspects, and their scores hold only those", async () => {
   const s = await setup()
-  await grade(s.magangId, 'pembimbing', null, [80, 70, 90, 60, 100])
+  await grade(s.magangId, 'pembimbing', null, [90, 80, 70])
+  await grade(s.magangId, 'penguji_1', s.dosen[0].id, [80, 85, 90, 75, 70])
   const r = await examNilaiOf(db, T(s.magangId))
-  expect(r.graders[0].result).toBe(78)
-  expect(r.graders[0].scores.praktik).toBe(60)
+  expect(r.graders[0]).toMatchObject({ result: 81, scores: { format: 90, bimbingan: 80, ketepatan: 70 } })
+  expect(Object.keys(r.graders[0].scores)).toEqual(['format', 'bimbingan', 'ketepatan'])
+  expect(r.graders[1]).toMatchObject({ result: 80, scores: { pendahuluan: 80, teori: 85, pembahasan: 90, presentasi: 75, materi: 70 } })
+  expect(Object.keys(r.graders[2].scores)).toEqual(['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'])
 })
 
 test('the average needs all three results', async () => {
   const s = await setup()
-  await grade(s.magangId, 'pembimbing', null, [80, 80, 80, 80, 80])
+  await grade(s.magangId, 'pembimbing', null, [80, 80, 80])
   await grade(s.magangId, 'penguji_1', s.dosen[0].id, [70, 70, 70, 70, 70])
   let r = await examNilaiOf(db, T(s.magangId))
   expect(r).toMatchObject({ average: null, done: 2 })
@@ -42,38 +48,34 @@ test('the average needs all three results', async () => {
   expect(r).toMatchObject({ average: 80.33, done: 3 })
 })
 
-test("one empty part with weight above 0 leaves that grader's result empty", async () => {
+test("one empty aspect leaves that grader's result empty", async () => {
   const s = await setup()
-  await three(s, [80, 80, 80, 80, null], [80, 80, 80, 80, 80], [80, 80, 80, 80, 80])
+  await three(s, [80, 80, null], [80, 80, 80, 80, 80], [80, 80, 80, 80, null])
   const r = await examNilaiOf(db, T(s.magangId))
-  expect(r.graders[0].result).toBeNull()
-  expect(r).toMatchObject({ average: null, done: 2 })
-})
-
-test('a part with weight 0 may stay empty', async () => {
-  const s = await setup()
-  await ownerDb.execute(sql`update magang set weight_kehadiran = 20, weight_tugas = 10, weight_sikap = 10, weight_praktik = 60, weight_ujian = 0 where id = ${s.magangId}`)
-  await three(s, [100, 100, 100, 100, null], [100, 100, 100, 100, null], [100, 100, 100, 100, null])
-  const r = await examNilaiOf(db, T(s.magangId))
-  expect(r).toMatchObject({ average: 100, done: 3 })
+  expect(r.graders.map((g) => g.result)).toEqual([null, 80, null])
+  expect(r).toMatchObject({ average: null, done: 1 })
 })
 
 test('all zeros is a result of 0, not empty', async () => {
   const s = await setup()
-  const z: P = [0, 0, 0, 0, 0]
-  await three(s, z, z, z)
+  await three(s, [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0])
   const r = await examNilaiOf(db, T(s.magangId))
   expect(r.graders[0].result).toBe(0)
   expect(r).toMatchObject({ average: 0, done: 3 })
 })
 
-test('frozen weights win over EXAM_WEIGHTS', async () => {
+test('frozen weights win over EXAM_WEIGHTS, and an aspect weighted 0 still has to be filled', async () => {
   const s = await setup()
-  await ownerDb.execute(sql`update magang set weight_kehadiran = 100, weight_tugas = 0, weight_sikap = 0, weight_praktik = 0, weight_ujian = 0 where id = ${s.magangId}`)
-  await grade(s.magangId, 'pembimbing', null, [50, null, null, null, null])
-  const r = await examNilaiOf(db, T(s.magangId))
-  expect(r.weights.kehadiran).toBe(100)
-  expect(r.graders[0].result).toBe(50)
+  await ownerDb.execute(sql`update magang set weight_format = 100, weight_bimbingan = 0, weight_ketepatan = 0, weight_pendahuluan = 60, weight_teori = 10,
+    weight_pembahasan = 10, weight_presentasi = 10, weight_materi = 10 where id = ${s.magangId}`)
+  await grade(s.magangId, 'pembimbing', null, [50, null, null])
+  let r = await examNilaiOf(db, T(s.magangId))
+  expect(r.weights).toEqual({ pembimbing: { format: 100, bimbingan: 0, ketepatan: 0 }, penguji: { pendahuluan: 60, teori: 10, pembahasan: 10, presentasi: 10, materi: 10 } })
+  expect(r.graders[0].result).toBeNull()
+  await ownerDb.execute(sql`update exam_grades set score_bimbingan = 10, score_ketepatan = 10 where magang_id = ${s.magangId}`)
+  await grade(s.magangId, 'penguji_1', s.dosen[0].id, [100, 50, 50, 50, 50])
+  r = await examNilaiOf(db, T(s.magangId))
+  expect(r.graders.map((g) => g.result)).toEqual([50, 80, null])
 })
 
 test("examNilaiOf names the magang's supervisor as pembimbing, and lists 3 graders with no rows", async () => {
@@ -82,8 +84,13 @@ test("examNilaiOf names the magang's supervisor as pembimbing, and lists 3 grade
   expect(r.graders.map((g) => g.role)).toEqual(['pembimbing', 'penguji_1', 'penguji_2'])
   expect(r.graders[0].dosen?.id).toBe(s.supervisor.id)
   expect(r.graders[1].dosen).toBeNull()
-  expect(r).toMatchObject({ average: null, done: 0, weights: { kehadiran: 20, ujian: 25 } })
-  expect(r.graders.every((g) => g.result === null && g.scores.ujian === null)).toBe(true)
+  expect(r).toMatchObject({ average: null, done: 0, weights: { pembimbing: { format: 40, bimbingan: 30, ketepatan: 30 }, penguji: { pendahuluan: 20, materi: 20 } } })
+  expect(r.graders.map((g) => g.scores)).toEqual([
+    { format: null, bimbingan: null, ketepatan: null },
+    { pendahuluan: null, teori: null, pembahasan: null, presentasi: null, materi: null },
+    { pendahuluan: null, teori: null, pembahasan: null, presentasi: null, materi: null },
+  ])
+  expect(r.graders.every((g) => g.result === null)).toBe(true)
   const nil = await studentNilaiOf(db, s.profileId)
   expect(nil.ujianLaporan?.done).toBe(0)
   expect(nil.tugasAkhir).toBeNull()
@@ -91,9 +98,10 @@ test("examNilaiOf names the magang's supervisor as pembimbing, and lists 3 grade
 
 test('examAverageSql equals examNilaiOf().average', async () => {
   const s = await setup()
-  await three(s, [80, 70, 90, 60, 100], [81, 71, 91, 61, 99], [79, 70, 88, 65, 97])
+  await three(s, [80, 70, 90], [81, 71, 91, 61, 99], [79, 70, 88, 65, 97])
   const r = await examNilaiOf(db, T(s.magangId))
   const [row] = [...(await db.execute(sql`select ${examAverageSql('ujian_laporan', sql`${s.magangId}::uuid`)} as a, ${examDoneSql('ujian_laporan', sql`${s.magangId}::uuid`)} as d`))] as { a: string; d: number }[]
   expect(Number(row.a)).toBe(r.average)
+  expect(r.average).toBe(80.13)
   expect(row.d).toBe(3)
 })

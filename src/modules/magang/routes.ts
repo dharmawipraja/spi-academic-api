@@ -129,12 +129,12 @@ const nilaiRoute = createRoute({
   path: '/nilai',
   request: { body: { content: json(GradeBody), required: true } },
   responses: {
-    200: { content: json(StudentNilai), description: 'Satu dosen penilai satu ujian (ujian laporan magang atau tugas akhir D3) disimpan: dosennya (Penguji 1, Penguji 2, Pembimbing tugas akhir; null menghapusnya) dan/atau kelima bagian nilainya; yang tidak dikirim tidak berubah, null mengosongkan. Dosen baru mengosongkan nilai dosen sebelumnya. Jawabannya nilai mahasiswa itu: ketiga dosen, bobot, rata-rata dan berapa yang sudah lengkap' },
+    200: { content: json(StudentNilai), description: 'Satu dosen penilai satu ujian (ujian laporan magang atau tugas akhir D3) disimpan: dosennya (Penguji 1, Penguji 2, Pembimbing tugas akhir; null menghapusnya) dan/atau nilai aspek perannya (Pembimbing tiga, Penguji lima); yang tidak dikirim tidak berubah, null mengosongkan. Dosen baru mengosongkan nilai dosen sebelumnya. Jawabannya nilai mahasiswa itu: ketiga dosen, bobot, rata-rata dan berapa yang sudah lengkap' },
     ...authErrors,
     400: errors('Dosen bukan dosen yang aktif (NOT_A_LECTURER)'),
     404: errors('Mahasiswa tidak ditemukan'),
     409: errors('Sudah Lulus atau Naik program, atau magangnya milik program yang sudah Lulus (NILAI_TERKUNCI); magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI); programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA); nilai tanpa laporan (LAPORAN_BELUM_ADA), tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA) atau tanpa dosennya (PENGUJI_BELUM_ADA); dosen yang sudah menjadi penilai lain ujian itu (DOSEN_SAMA); atau menghapus dosen yang sudah mengisi nilai (NILAI_ADA)'),
-    422: errors('Data tidak valid, termasuk dosen untuk Pembimbing ujian laporan magang (itu dosen pembimbing magangnya)'),
+    422: errors('Data tidak valid, termasuk dosen untuk Pembimbing ujian laporan magang (itu dosen pembimbing magangnya), atau aspek milik peran lain (ASPEK_SALAH)'),
   },
 })
 
@@ -362,7 +362,7 @@ const myNilaiStudentsRoute = createRoute({
   method: 'get',
   path: '/nilai-students',
   request: { query: PaginationQuery },
-  responses: { 200: { content: json(pageSchema(NilaiStudent).openapi('NilaiStudentPage')), description: 'Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, kelima bagian nilainya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(pageSchema(NilaiStudent).openapi('NilaiStudentPage')), description: 'Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, bobot dan nilai aspek perannya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const myNilaiRoute = createRoute({
@@ -371,11 +371,11 @@ const myNilaiRoute = createRoute({
   path: '/nilai',
   request: { body: { content: json(DosenGradeBody), required: true } },
   responses: {
-    200: { content: json(DosenExamNilai), description: 'Kelima bagian nilai dosen ini di ujian itu disimpan (sebagai Pembimbing, Penguji 1 atau Penguji 2, dari siapa dia di ujian itu); yang tidak dikirim tidak berubah, null mengosongkan. Jawabannya hanya nilainya sendiri, hasilnya, dan rata-rata ujian setelah ketiga dosen lengkap' },
+    200: { content: json(DosenExamNilai), description: 'Nilai aspek peran dosen ini di ujian itu disimpan (sebagai Pembimbing, Penguji 1 atau Penguji 2, dari siapa dia di ujian itu); yang tidak dikirim tidak berubah, null mengosongkan. Jawabannya hanya nilainya sendiri, bobot perannya, hasilnya, dan rata-rata ujian setelah ketiga dosen lengkap' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan, atau dosen ini bukan penilai ujian itu'),
     409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA)'),
-    422: errors('Data tidak valid'),
+    422: errors('Data tidak valid, atau aspek milik peran lain (ASPEK_SALAH)'),
   },
 })
 

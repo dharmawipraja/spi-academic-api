@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
-import { call, cookieFor, createUser, gradeExam, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, gradeExam, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
 import { checkData } from '../src/db/invariants.ts'
@@ -179,14 +179,14 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'laporan.pdf'))
         if (r() < 0.3) body.set('returnedOn', pick(['2026-02-01', '2026-03-01'])!)
         return app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }],
-      // Simpan nilai of one grader of the ujian laporan magang: mostly passing parts, now and then a failing one (0 fails,
-      // anything above passes) or the parts emptied; a penguji with one of the two dosen (refused when it is the pembimbing)
+      // Simpan nilai of one grader of the ujian laporan magang: mostly passing aspects, now and then a failing one (0 fails,
+      // anything above passes) or the aspects emptied; a penguji with one of the two dosen (refused when it is the pembimbing)
       [10, 'nilai', async () => { const all = await students(); const laporan = await withLaporan(); const s = pick(r() < 0.85 ? all.filter((x) => x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
         const v = r() < 0.85 ? 80 : r() < 0.5 ? 0 : null
         const role = pick(['pembimbing', 'penguji_1', 'penguji_2'] as const)!
-        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, exam: 'ujian_laporan', role, ...(role !== 'pembimbing' && { dosenId: pick([dosen1, dosen2])!.id }), scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } } }) }],
+        return call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.id, exam: 'ujian_laporan', role, ...(role !== 'pembimbing' && { dosenId: pick([dosen1, dosen2])!.id }), scores: aspects(role, v) } }) }],
       // A D3's tugas akhir (SPI, 2026-12-01), mostly for one on the Laporan diterima list: the document first (refused until
-      // the ujian laporan magang passes), then one of its three dosen and their parts (now and then 0), now and then Urungkan unggah
+      // the ujian laporan magang passes), then one of its three dosen and their aspects (now and then 0), now and then Urungkan unggah
       [3, 'tugas-akhir', async () => { const laporan = await withLaporan(); const all = await students()
         const s = pick(r() < 0.85 ? all.filter((x) => x.level === 'd3' && x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
         const [ta] = await q(sql`select drive_id, score from tugas_akhir where student_profile_id = ${s.id}`)
@@ -194,7 +194,8 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
           return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }
         if (r() < 0.1) return post('/api/magang/tugas-akhir/undo', { studentProfileId: s.id })
         const v = r() < 0.85 ? 80 : 0
-        return patch('/api/magang/nilai', { studentProfileId: s.id, exam: 'tugas_akhir', role: pick(['pembimbing', 'penguji_1', 'penguji_2'] as const)!, dosenId: pick([dosen1, dosen2])!.id, scores: { kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v } }) }],
+        const role = pick(['pembimbing', 'penguji_1', 'penguji_2'] as const)!
+        return patch('/api/magang/nilai', { studentProfileId: s.id, exam: 'tugas_akhir', role, dosenId: pick([dosen1, dosen2])!.id, scores: aspects(role, v) }) }],
       // Isi nilai semua mata kuliah (spec 2026-11-29): every class a student holds, mostly one whose laporan is in, each
       // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet or a class whose
       // nilai are closed is refused, and the other classes still get theirs (the first refusal is the answer)

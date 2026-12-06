@@ -2857,28 +2857,56 @@
           "weights": {
             "type": "object",
             "properties": {
-              "kehadiran": {
-                "type": "number"
+              "pembimbing": {
+                "type": "object",
+                "properties": {
+                  "format": {
+                    "type": "number"
+                  },
+                  "bimbingan": {
+                    "type": "number"
+                  },
+                  "ketepatan": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "format",
+                  "bimbingan",
+                  "ketepatan"
+                ]
               },
-              "tugas": {
-                "type": "number"
-              },
-              "sikap": {
-                "type": "number"
-              },
-              "praktik": {
-                "type": "number"
-              },
-              "ujian": {
-                "type": "number"
+              "penguji": {
+                "type": "object",
+                "properties": {
+                  "pendahuluan": {
+                    "type": "number"
+                  },
+                  "teori": {
+                    "type": "number"
+                  },
+                  "pembahasan": {
+                    "type": "number"
+                  },
+                  "presentasi": {
+                    "type": "number"
+                  },
+                  "materi": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "pendahuluan",
+                  "teori",
+                  "pembahasan",
+                  "presentasi",
+                  "materi"
+                ]
               }
             },
             "required": [
-              "kehadiran",
-              "tugas",
-              "sikap",
-              "praktik",
-              "ujian"
+              "pembimbing",
+              "penguji"
             ]
           },
           "graders": {
@@ -2936,44 +2964,55 @@
           "scores": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "tugas": {
+              "bimbingan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "sikap": {
+              "ketepatan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "ujian": {
+              "teori": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pembahasan": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "presentasi": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "materi": {
                 "type": [
                   "number",
                   "null"
                 ]
               }
-            },
-            "required": [
-              "kehadiran",
-              "tugas",
-              "sikap",
-              "praktik",
-              "ujian"
-            ]
+            }
           },
           "result": {
             "type": [
@@ -3021,7 +3060,7 @@
           "scores": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": [
                   "number",
                   "null"
@@ -3029,7 +3068,7 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "tugas": {
+              "bimbingan": {
                 "type": [
                   "number",
                   "null"
@@ -3037,7 +3076,7 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "sikap": {
+              "ketepatan": {
                 "type": [
                   "number",
                   "null"
@@ -3045,7 +3084,7 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": [
                   "number",
                   "null"
@@ -3053,7 +3092,31 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "ujian": {
+              "teori": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "pembahasan": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "presentasi": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "materi": {
                 "type": [
                   "number",
                   "null"
@@ -4099,71 +4162,84 @@
           "weights": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": "number"
               },
-              "tugas": {
+              "bimbingan": {
                 "type": "number"
               },
-              "sikap": {
+              "ketepatan": {
                 "type": "number"
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": "number"
               },
-              "ujian": {
+              "teori": {
+                "type": "number"
+              },
+              "pembahasan": {
+                "type": "number"
+              },
+              "presentasi": {
+                "type": "number"
+              },
+              "materi": {
                 "type": "number"
               }
-            },
-            "required": [
-              "kehadiran",
-              "tugas",
-              "sikap",
-              "praktik",
-              "ujian"
-            ]
+            }
           },
           "scores": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "tugas": {
+              "bimbingan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "sikap": {
+              "ketepatan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "ujian": {
+              "teori": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pembahasan": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "presentasi": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "materi": {
                 "type": [
                   "number",
                   "null"
                 ]
               }
-            },
-            "required": [
-              "kehadiran",
-              "tugas",
-              "sikap",
-              "praktik",
-              "ujian"
-            ]
+            }
           },
           "result": {
             "type": [
@@ -4213,71 +4289,84 @@
           "weights": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": "number"
               },
-              "tugas": {
+              "bimbingan": {
                 "type": "number"
               },
-              "sikap": {
+              "ketepatan": {
                 "type": "number"
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": "number"
               },
-              "ujian": {
+              "teori": {
+                "type": "number"
+              },
+              "pembahasan": {
+                "type": "number"
+              },
+              "presentasi": {
+                "type": "number"
+              },
+              "materi": {
                 "type": "number"
               }
-            },
-            "required": [
-              "kehadiran",
-              "tugas",
-              "sikap",
-              "praktik",
-              "ujian"
-            ]
+            }
           },
           "scores": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "tugas": {
+              "bimbingan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "sikap": {
+              "ketepatan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": [
                   "number",
                   "null"
                 ]
               },
-              "ujian": {
+              "teori": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pembahasan": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "presentasi": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "materi": {
                 "type": [
                   "number",
                   "null"
                 ]
               }
-            },
-            "required": [
-              "kehadiran",
-              "tugas",
-              "sikap",
-              "praktik",
-              "ujian"
-            ]
+            }
           },
           "result": {
             "type": [
@@ -4321,7 +4410,7 @@
           "scores": {
             "type": "object",
             "properties": {
-              "kehadiran": {
+              "format": {
                 "type": [
                   "number",
                   "null"
@@ -4329,7 +4418,7 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "tugas": {
+              "bimbingan": {
                 "type": [
                   "number",
                   "null"
@@ -4337,7 +4426,7 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "sikap": {
+              "ketepatan": {
                 "type": [
                   "number",
                   "null"
@@ -4345,7 +4434,7 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "praktik": {
+              "pendahuluan": {
                 "type": [
                   "number",
                   "null"
@@ -4353,7 +4442,31 @@
                 "minimum": 0,
                 "maximum": 100
               },
-              "ujian": {
+              "teori": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "pembahasan": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "presentasi": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "materi": {
                 "type": [
                   "number",
                   "null"
@@ -14810,7 +14923,7 @@
         },
         "responses": {
           "200": {
-            "description": "Satu dosen penilai satu ujian (ujian laporan magang atau tugas akhir D3) disimpan: dosennya (Penguji 1, Penguji 2, Pembimbing tugas akhir; null menghapusnya) dan/atau kelima bagian nilainya; yang tidak dikirim tidak berubah, null mengosongkan. Dosen baru mengosongkan nilai dosen sebelumnya. Jawabannya nilai mahasiswa itu: ketiga dosen, bobot, rata-rata dan berapa yang sudah lengkap",
+            "description": "Satu dosen penilai satu ujian (ujian laporan magang atau tugas akhir D3) disimpan: dosennya (Penguji 1, Penguji 2, Pembimbing tugas akhir; null menghapusnya) dan/atau nilai aspek perannya (Pembimbing tiga, Penguji lima); yang tidak dikirim tidak berubah, null mengosongkan. Dosen baru mengosongkan nilai dosen sebelumnya. Jawabannya nilai mahasiswa itu: ketiga dosen, bobot, rata-rata dan berapa yang sudah lengkap",
             "content": {
               "application/json": {
                 "schema": {
@@ -14870,7 +14983,7 @@
             }
           },
           "422": {
-            "description": "Data tidak valid, termasuk dosen untuk Pembimbing ujian laporan magang (itu dosen pembimbing magangnya)",
+            "description": "Data tidak valid, termasuk dosen untuk Pembimbing ujian laporan magang (itu dosen pembimbing magangnya), atau aspek milik peran lain (ASPEK_SALAH)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16377,7 +16490,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, kelima bagian nilainya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu",
+            "description": "Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, bobot dan nilai aspek perannya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu",
             "content": {
               "application/json": {
                 "schema": {
@@ -16549,7 +16662,7 @@
         },
         "responses": {
           "200": {
-            "description": "Kelima bagian nilai dosen ini di ujian itu disimpan (sebagai Pembimbing, Penguji 1 atau Penguji 2, dari siapa dia di ujian itu); yang tidak dikirim tidak berubah, null mengosongkan. Jawabannya hanya nilainya sendiri, hasilnya, dan rata-rata ujian setelah ketiga dosen lengkap",
+            "description": "Nilai aspek peran dosen ini di ujian itu disimpan (sebagai Pembimbing, Penguji 1 atau Penguji 2, dari siapa dia di ujian itu); yang tidak dikirim tidak berubah, null mengosongkan. Jawabannya hanya nilainya sendiri, bobot perannya, hasilnya, dan rata-rata ujian setelah ketiga dosen lengkap",
             "content": {
               "application/json": {
                 "schema": {
@@ -16609,7 +16722,7 @@
             }
           },
           "422": {
-            "description": "Data tidak valid",
+            "description": "Data tidak valid, atau aspek milik peran lain (ASPEK_SALAH)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18753,7 +18866,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan kelima bagian nilai dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir",
+            "description": "Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan nilai aspek perannya (Pembimbing tiga, Penguji lima) dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir",
             "content": {
               "application/json": {
                 "schema": {

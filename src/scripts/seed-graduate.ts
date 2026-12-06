@@ -3,8 +3,8 @@ import type { DbOrTx } from '../db/client.ts'
 import { userRoles, users } from '../modules/auth/schema.ts'
 import { recordAudit } from '../modules/audit/service.ts'
 import { wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
-import { EXAM_WEIGHTS } from '../modules/magang/grades.ts'
-import type { Exam } from '../modules/magang/grades.ts'
+import { FROZEN_WEIGHTS, aspectScoreKey, aspectsOf } from '../modules/magang/exam-sql.ts'
+import type { Exam, GraderRole } from '../modules/magang/exam-sql.ts'
 import { examGrades, magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { addStep, currentPeriod } from '../modules/students/periods.ts'
 import { studentProfiles } from '../modules/students/schema.ts'
@@ -14,7 +14,7 @@ import { hasTugasAkhir } from '../types.ts'
 type Tx = Parameters<Parameters<DbOrTx['transaction']>[0]>[0]
 
 /**
- * An exam passed by its three graders, every part 80 (weights frozen as the first saved part freezes them). The ujian
+ * An exam passed by its three graders, every aspect of their role 80 (weights frozen as the first saved aspect freezes them). The ujian
  * laporan's pembimbing is the magang's supervisor (no dosen on the row); its penguji 1 and 2, and a tugas akhir's three,
  * are other dosen than the supervisor, picked by email.
  */
@@ -22,16 +22,14 @@ async function passExam(tx: Tx, exam: Exam, id: string, supervisorId: string, sc
   const others = (await tx.select({ id: users.id }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
     .where(and(ne(users.id, supervisorId), eq(users.isActive, true))).orderBy(asc(users.email))).map((u) => u.id)
   if (others.length < 2) throw new Error('The seeds need at least three dosen to grade an exam')
-  const w = EXAM_WEIGHTS[exam]
-  const weights = { weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian }
-  const scores = { scoreKehadiran: '80', scoreTugas: '80', scoreSikap: '80', scorePraktik: '80', scoreUjian: '80', scoredAt }
+  const scores = (role: GraderRole) => ({ role, ...Object.fromEntries(aspectsOf(role).map((a) => [aspectScoreKey(a), '80'])), scoredAt })
   const target = exam === 'ujian_laporan' ? { exam, magangId: id } as const : { exam, tugasAkhirId: id } as const
-  if (exam === 'ujian_laporan') await tx.update(magang).set(weights).where(and(eq(magang.id, id), isNull(magang.weightKehadiran)))
-  else await tx.update(tugasAkhir).set(weights).where(and(eq(tugasAkhir.id, id), isNull(tugasAkhir.weightKehadiran)))
+  if (exam === 'ujian_laporan') await tx.update(magang).set(FROZEN_WEIGHTS).where(and(eq(magang.id, id), isNull(magang.weightFormat)))
+  else await tx.update(tugasAkhir).set(FROZEN_WEIGHTS).where(and(eq(tugasAkhir.id, id), isNull(tugasAkhir.weightFormat)))
   await tx.insert(examGrades).values([
-    { ...target, role: 'pembimbing', dosenId: exam === 'ujian_laporan' ? null : supervisorId, ...scores },
-    { ...target, role: 'penguji_1', dosenId: others[0], ...scores },
-    { ...target, role: 'penguji_2', dosenId: others[1], ...scores },
+    { ...target, ...scores('pembimbing'), dosenId: exam === 'ujian_laporan' ? null : supervisorId },
+    { ...target, ...scores('penguji_1'), dosenId: others[0] },
+    { ...target, ...scores('penguji_2'), dosenId: others[1] },
   ])
 }
 

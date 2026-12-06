@@ -5,11 +5,9 @@ import { db } from '../src/db/client.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import type { LulusVia } from '../src/modules/graduation/schema.ts'
 import type { RoundInput } from '../src/modules/graduation/rounds.ts'
-import { EXAM_WEIGHTS } from '../src/modules/magang/grades.ts'
-import type { Exam } from '../src/modules/magang/grades.ts'
+import { FROZEN_WEIGHTS, aspectScoreKey, aspectsOf } from '../src/modules/magang/exam-sql.ts'
+import type { Exam, GraderRole } from '../src/modules/magang/exam-sql.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from '../src/modules/magang/schema.ts'
-import { COMPONENTS, scoreKey } from '../src/modules/offerings/nilai-math.ts'
-import type { Component } from '../src/modules/offerings/nilai-math.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { AppEnv } from '../src/types.ts'
@@ -67,33 +65,31 @@ export async function closeAllHadir(app: OpenAPIHono<AppEnv>, cookie: string, ro
 }
 
 /**
- * Every grader of the exam scored `parts` (one number for all five, or each part), written straight to the database: the
- * ujian laporan on the entry's counted magang (latest_magang), its pembimbing the magang's dosen pembimbing; the tugas
- * akhir on the entry's tugas_akhir row, which must exist, with a new dosen as its pembimbing. Two new dosen are penguji 1
- * and 2. The weights are frozen as the first saved part freezes them; graders already there are replaced.
+ * Every grader of the exam scored `score` on each aspect of their role, written straight to the database: the ujian
+ * laporan on the entry's counted magang (latest_magang), its pembimbing the magang's dosen pembimbing; the tugas akhir on
+ * the entry's tugas_akhir row, which must exist, with a new dosen as its pembimbing. Two new dosen are penguji 1 and 2.
+ * The weights are frozen as the first saved aspect freezes them; graders already there are replaced.
  */
-export async function gradeAll(profileId: string, exam: Exam, parts: number | Record<Component, number>): Promise<void> {
-  const scores = Object.fromEntries(COMPONENTS.map((c) => [scoreKey(c), String(typeof parts === 'number' ? parts : parts[c])]))
-  const w = EXAM_WEIGHTS[exam]
-  const weights = { weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian }
+export async function gradeAll(profileId: string, exam: Exam, score: number): Promise<void> {
+  const scores = (role: GraderRole) => ({ role, ...Object.fromEntries(aspectsOf(role).map((a) => [aspectScoreKey(a), String(score)])) })
   const newDosen = async () => (await makeDosen()).id
   if (exam === 'ujian_laporan') {
     const [{ magangId }] = await db.select({ magangId: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId))
     await db.delete(examGrades).where(eq(examGrades.magangId, magangId!))
-    await db.update(magang).set(weights).where(and(eq(magang.id, magangId!), isNull(magang.weightKehadiran)))
+    await db.update(magang).set(FROZEN_WEIGHTS).where(and(eq(magang.id, magangId!), isNull(magang.weightFormat)))
     await db.insert(examGrades).values([
-      { exam, magangId, role: 'pembimbing', dosenId: null, ...scores },
-      { exam, magangId, role: 'penguji_1', dosenId: await newDosen(), ...scores },
-      { exam, magangId, role: 'penguji_2', dosenId: await newDosen(), ...scores },
+      { exam, magangId, ...scores('pembimbing'), dosenId: null },
+      { exam, magangId, ...scores('penguji_1'), dosenId: await newDosen() },
+      { exam, magangId, ...scores('penguji_2'), dosenId: await newDosen() },
     ])
   } else {
     const [{ id: tugasAkhirId }] = await db.select({ id: tugasAkhir.id }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
     await db.delete(examGrades).where(eq(examGrades.tugasAkhirId, tugasAkhirId))
-    await db.update(tugasAkhir).set(weights).where(and(eq(tugasAkhir.id, tugasAkhirId), isNull(tugasAkhir.weightKehadiran)))
+    await db.update(tugasAkhir).set(FROZEN_WEIGHTS).where(and(eq(tugasAkhir.id, tugasAkhirId), isNull(tugasAkhir.weightFormat)))
     await db.insert(examGrades).values([
-      { exam, tugasAkhirId, role: 'pembimbing', dosenId: await newDosen(), ...scores },
-      { exam, tugasAkhirId, role: 'penguji_1', dosenId: await newDosen(), ...scores },
-      { exam, tugasAkhirId, role: 'penguji_2', dosenId: await newDosen(), ...scores },
+      { exam, tugasAkhirId, ...scores('pembimbing'), dosenId: await newDosen() },
+      { exam, tugasAkhirId, ...scores('penguji_1'), dosenId: await newDosen() },
+      { exam, tugasAkhirId, ...scores('penguji_2'), dosenId: await newDosen() },
     ])
   }
 }

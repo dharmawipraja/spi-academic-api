@@ -19,7 +19,7 @@ import { undoStepOf } from '../src/modules/magang/service.ts'
 import { addStep } from '../src/modules/students/periods.ts'
 import { statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { seedGraduate } from '../src/scripts/seed-graduate.ts'
-import { call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, tookCourse } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, tookCourse } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { closeAllHadir, gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
@@ -47,7 +47,6 @@ const post = async (path: string, json: unknown) => call(app, 'POST', path, { co
 const luluskanIds = (ids: string[]) => post('/api/magang/luluskan', { target: { ids } })
 const undoUpload = (studentProfileId: string) => post('/api/magang/laporan/undo', { studentProfileId })
 const undoLulus = (studentProfileId: string) => post('/api/magang/lulus/undo', { ids: [studentProfileId] })
-const all = (v: number) => ({ kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v })
 const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, ...json } })
 // The nilai ujian laporan magang passed and every mata kuliah taken passed, then Luluskan: the one way to Lulus since 2026-11-28
 const lulusNow = async (profileId: string) => {
@@ -219,8 +218,8 @@ test('Luluskan makes a now-lunas student with a passed nilai ujian laporan magan
   const failed = await returned({ nim: '24FBS1008' })
   for (const s of [noNilai, partly, failed]) expect((await send(s.profileId)).status).toBe(200)
   // Two of the three dosen (pembimbing and penguji 1) have given their parts; the average waits for the third
-  expect((await nilai(partly.profileId, { exam: 'ujian_laporan', role: 'pembimbing', scores: all(70) })).status).toBe(200)
-  expect((await nilai(partly.profileId, { exam: 'ujian_laporan', role: 'penguji_1', dosenId: (await makeDosen()).id, scores: all(90) })).status).toBe(200)
+  expect((await nilai(partly.profileId, { exam: 'ujian_laporan', role: 'pembimbing', scores: aspects('pembimbing', 70) })).status).toBe(200)
+  expect((await nilai(partly.profileId, { exam: 'ujian_laporan', role: 'penguji_1', dosenId: (await makeDosen()).id, scores: aspects('penguji_1', 90) })).status).toBe(200)
   expect((await gradeExam(app, failed.profileId, 'ujian_laporan', 0)).status).toBe(200)
   const again = await (await luluskanIds([a.profileId, inMagang.profileId, back.profileId, cuti.profileId, noNilai.profileId, partly.profileId, failed.profileId])).json()
   expect(again.changed).toBe(0)
@@ -247,7 +246,7 @@ test('Luluskan passes an average of 0.5 and skips an average of 0', async () => 
     expect((await send(s.profileId)).status).toBe(200)
     expect((await gradeExam(app, s.profileId, 'ujian_laporan', 0)).status).toBe(200)
   }
-  expect((await nilai(low.profileId, { exam: 'ujian_laporan', role: 'pembimbing', scores: all(1.5) })).status).toBe(200)
+  expect((await nilai(low.profileId, { exam: 'ujian_laporan', role: 'pembimbing', scores: aspects('pembimbing', 1.5) })).status).toBe(200)
   const res = await (await luluskanIds([low.profileId, zero.profileId])).json()
   expect(res.changedIds).toEqual([low.profileId])
   expect(res.skipped).toMatchObject([{ id: zero.profileId, reason: 'NILAI_TIDAK_LULUS', message: expect.stringContaining('Nilai ujian laporan magangnya 0,') }])
@@ -269,7 +268,7 @@ test('the Nilai filter and the siap diluluskan count agree with Luluskan: an inc
   const taPartly = await back('24FBS1004', 'd3')
   const taFailed = await back('24FBS1005', 'd3')
   const taPassed = await back('24FBS1006', 'd3')
-  expect((await nilai(ujianPartly, { exam: 'ujian_laporan', role: 'pembimbing', scores: all(80) })).status).toBe(200)
+  expect((await nilai(ujianPartly, { exam: 'ujian_laporan', role: 'pembimbing', scores: aspects('pembimbing', 80) })).status).toBe(200)
   await gradeAll(ujianFailed, 'ujian_laporan', 0)
   await gradeAll(ujianPassed, 'ujian_laporan', 80)
   for (const id of [taPartly, taFailed, taPassed]) {
@@ -521,16 +520,15 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
   const kept = await undoUpload(byLuluskan.profileId)
   expect([kept.status, (await kept.json()).error]).toEqual([409, { code: 'NILAI_ADA', message: 'Nilai ujian laporan magangnya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.' }])
   // One dosen's parts are enough to hold it
-  const empty = { kehadiran: null, tugas: null, sikap: null, praktik: null, ujian: null }
-  for (const role of ['pembimbing', 'penguji_1']) expect((await nilai(byLuluskan.profileId, { exam: 'ujian_laporan', role, scores: empty })).status).toBe(200)
+  for (const role of ['pembimbing', 'penguji_1'] as const) expect((await nilai(byLuluskan.profileId, { exam: 'ujian_laporan', role, scores: aspects(role, null) })).status).toBe(200)
   expect((await undoUpload(byLuluskan.profileId)).status).toBe(409)
-  expect((await nilai(byLuluskan.profileId, { exam: 'ujian_laporan', role: 'penguji_2', scores: empty })).status).toBe(200)
+  expect((await nilai(byLuluskan.profileId, { exam: 'ujian_laporan', role: 'penguji_2', scores: aspects('penguji_2', null) })).status).toBe(200)
   expect((await undoUpload(byLuluskan.profileId)).status).toBe(204)
   const [m] = await magangOf(byLuluskan.profileId)
   expect(m).toMatchObject({ endedAs: 'kembali', laporanDriveId: null })
   // The penguji picked stay, ready for the right laporan
-  expect(await db.select({ role: examGrades.role, kehadiran: examGrades.scoreKehadiran }).from(examGrades).where(eq(examGrades.magangId, m.id)).orderBy(examGrades.role))
-    .toEqual([{ role: 'penguji_1', kehadiran: null }, { role: 'penguji_2', kehadiran: null }])
+  expect(await db.select({ role: examGrades.role, materi: examGrades.scoreMateri }).from(examGrades).where(eq(examGrades.magangId, m.id)).orderBy(examGrades.role))
+    .toEqual([{ role: 'penguji_1', materi: null }, { role: 'penguji_2', materi: null }])
 })
 
 test('every upload refusal happens before Drive', async () => {
@@ -622,7 +620,7 @@ test('uploading again replaces the laporan: file only, and the day it came in st
   await passNilai(s.profileId)
   expect(await uploadLaporan({ studentProfileId: s.profileId, file: pdf('revisi.pdf') }, actor)).toEqual({ outcome: 'ganti_file' })
   expect(await magangOf(s.profileId)).toMatchObject([{ laporanDriveId: 'drive-2', laporanReceivedOn: '2026-10-25', laporanReceivedAt: came }])
-  expect(await db.select({ part: examGrades.scoreUjian }).from(examGrades)).toEqual([{ part: '80.00' }, { part: '80.00' }, { part: '80.00' }])
+  expect(await db.select({ part: sql<string>`coalesce(${examGrades.scoreKetepatan}, ${examGrades.scoreMateri})` }).from(examGrades)).toEqual([{ part: '80.00' }, { part: '80.00' }, { part: '80.00' }])
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'in_house', statusSince: '2026-10-20' })
   // The old file goes to the Drive trash once the new one is saved
   expect(fakeDrive.trashed).toEqual(['drive-1'])

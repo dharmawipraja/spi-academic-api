@@ -9,12 +9,11 @@ import { LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
-import { COMPONENTS } from '../offerings/nilai-math.ts'
-import type { Component } from '../offerings/nilai-math.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { hasDosenRole, mapPgError } from '../students/service.ts'
+import { ASPECTS, ASPECT_LABELS, aspectsOf } from './exam-sql.ts'
 import { applyGrade } from './grades.ts'
-import type { Exam, GradeBody, GraderRole } from './grades.ts'
+import type { Aspect, Exam, GradeBody, GraderRole } from './grades.ts'
 import { ScoreCell, countedMagang } from './nilai.ts'
 
 // The Excel import of nilai (Staf Akademik, spec 2026-12-05-nilai-tiga-dosen): one row per program entry, exam and grader.
@@ -22,14 +21,14 @@ import { ScoreCell, countedMagang } from './nilai.ts'
 // value as it is, so a file may carry only some parts, or only the dosen.
 const EXAM_CELLS: Record<string, Exam> = { 'Ujian laporan magang': 'ujian_laporan', 'Tugas akhir': 'tugas_akhir' }
 const ROLE_CELLS: Record<string, GraderRole> = { Pembimbing: 'pembimbing', 'Penguji 1': 'penguji_1', 'Penguji 2': 'penguji_2' }
-const PART_HEADERS: Record<Component, string> = { kehadiran: 'Kehadiran', tugas: 'Tugas', sikap: 'Sikap', praktik: 'Praktik', ujian: 'Ujian (nilai)' }
 export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'nim', header: 'NIM', example: '26FBS1001', text: true },
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'exam', header: 'Ujian', example: 'Ujian laporan magang', options: Object.keys(EXAM_CELLS) },
   { key: 'role', header: 'Peran', example: 'Penguji 1', options: Object.keys(ROLE_CELLS) },
   { key: 'dosen', header: 'Dosen', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai: memilih Penguji 1 dan 2, dan Pembimbing tugas akhir. Pembimbing ujian laporan magang adalah dosen pembimbing magangnya, jadi kosongkan. Kosong: tidak diubah.' },
-  ...COMPONENTS.map((c, i): Column => ({ key: c, header: PART_HEADERS[c], example: ['85', '80', '90', '78', '82'][i], optional: true, note: '0 sampai 100; ujian laporan magang setelah laporan akhir diterima, tugas akhir setelah diunggah. Kosong: tidak diubah.' })),
+  // The example row is a Penguji 1: its five aspects filled, the pembimbing's left empty
+  ...ASPECTS.map((a): Column => ({ key: a, header: ASPECT_LABELS[a], example: aspectsOf('penguji_1').includes(a) ? '80' : '', optional: true, note: '0 sampai 100; ujian laporan magang setelah laporan akhir diterima, tugas akhir setelah diunggah. Kosong: tidak diubah.' })),
 ]
 
 const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -50,7 +49,7 @@ const NilaiRow = z.object({
   exam: optionCell(EXAM_CELLS, 'Ujian'),
   role: optionCell(ROLE_CELLS, 'Peran'),
   dosen: z.string().trim().min(1).max(200).optional(),
-  ...Object.fromEntries(COMPONENTS.map((c) => [c, ScoreCell])) as Record<Component, typeof ScoreCell>,
+  ...Object.fromEntries(ASPECTS.map((a) => [a, ScoreCell])) as Record<Aspect, typeof ScoreCell>,
 })
 
 // Refusals of Simpan nilai that are about the grader's dosen, named on the Dosen column
@@ -74,7 +73,7 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
     const key = `${data.nim.toUpperCase()}|${data.level}|${data.exam}|${data.role}`
     if (seen.has(key)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} ${data.level.toUpperCase()} ${examCell(data.exam)} ${roleCell(data.role)} muncul lebih dari sekali` })
     seen.add(key)
-    if (data.dosen === undefined && COMPONENTS.every((c) => data[c] === undefined)) extra.push({ row, column: header('dosen'), message: 'Baris ini tidak berisi dosen atau nilai' })
+    if (data.dosen === undefined && ASPECTS.every((a) => data[a] === undefined)) extra.push({ row, column: header('dosen'), message: 'Baris ini tidak berisi dosen atau nilai' })
   }
   const nims = [...new Set(valid.map((v) => v.data.nim.toUpperCase()))]
   const entries = nims.length
@@ -103,7 +102,7 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
       }
       dosenId = active[0].id
     }
-    const scores = Object.fromEntries(COMPONENTS.filter((c) => data[c] !== undefined).map((c) => [c, data[c]]))
+    const scores = Object.fromEntries(ASPECTS.filter((a) => data[a] !== undefined).map((a) => [a, data[a]]))
     planned.push({ row, input: { studentProfileId: id, exam: data.exam, role: data.role, ...(dosenId && { dosenId }), scores }, ...(isPembimbingUjian(data) && data.dosen && { pembimbingName: data.dosen }) })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], NILAI_COLUMNS)

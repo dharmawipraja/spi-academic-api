@@ -12,19 +12,26 @@ export const magangEndEnum = pgEnum('magang_end', ['kembali', 'berhenti'])
 export const examEnum = pgEnum('exam', ['ujian_laporan', 'tugas_akhir'])
 export const graderRoleEnum = pgEnum('grader_role', ['pembimbing', 'penguji_1', 'penguji_2'])
 
-// The five weights of an exam, frozen at its first saved part like class_offerings': all null, or all set and summing to 100
+// The eight weights of an exam (exam-sql.ts EXAM_WEIGHTS), frozen at its first saved aspect: all null, or all set with
+// the pembimbing's three summing to 100 and a penguji's five summing to 100
 const weightColumns = () => ({
-  weightKehadiran: integer(),
-  weightTugas: integer(),
-  weightSikap: integer(),
-  weightPraktik: integer(),
-  weightUjian: integer(),
+  weightFormat: integer(),
+  weightBimbingan: integer(),
+  weightKetepatan: integer(),
+  weightPendahuluan: integer(),
+  weightTeori: integer(),
+  weightPembahasan: integer(),
+  weightPresentasi: integer(),
+  weightMateri: integer(),
 })
 type WeightColumns = ReturnType<typeof weightColumns>
 const weightsCheck = (name: string, t: { [K in keyof WeightColumns]: SQLWrapper }) => {
-  const all = [t.weightKehadiran, t.weightTugas, t.weightSikap, t.weightPraktik, t.weightUjian]
+  const pembimbing = [t.weightFormat, t.weightBimbingan, t.weightKetepatan]
+  const penguji = [t.weightPendahuluan, t.weightTeori, t.weightPembahasan, t.weightPresentasi, t.weightMateri]
+  const all = [...pembimbing, ...penguji]
   return check(name, sql`(${sql.join(all.map((c) => sql`${c} is null`), sql` and `)})
-    or (${sql.join(all.map((c) => sql`${c} is not null and ${c} between 0 and 100`), sql` and `)} and ${sql.join(all, sql` + `)} = 100)`)
+    or (${sql.join(all.map((c) => sql`${c} is not null and ${c} between 0 and 100`), sql` and `)}
+      and ${sql.join(pembimbing, sql` + `)} = 100 and ${sql.join(penguji, sql` + `)} = 100)`)
 }
 
 // One per magang of a program entry. The latest one (latest_magang below) is the student's Tempat magang and dosen
@@ -57,7 +64,7 @@ export const magang = pgTable('magang', {
   ujianLaporanScore: numeric('tugas_akhir_score', { precision: 5, scale: 2 }),
   ujianLaporanScoredById: uuid('tugas_akhir_scored_by_id').references(() => users.id, { onDelete: 'restrict' }),
   ujianLaporanScoredAt: timestamp('tugas_akhir_scored_at', { withTimezone: true }),
-  // The ujian laporan's weights (grades.ts EXAM_WEIGHTS), frozen at its first saved part
+  // The ujian laporan's weights (exam-sql.ts EXAM_WEIGHTS), frozen at its first saved aspect
   ...weightColumns(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -126,8 +133,9 @@ export const tugasAkhir = pgTable('tugas_akhir', {
   check('tugas_akhir_score_needs_document', sql`${t.score} is null or (${t.driveId} is not null and ${t.examinerId} is not null)`),
 ])
 
-// One row per grader of an exam: the five parts of the mata kuliah formula (nilai-math.ts). The pembimbing of an ujian
-// laporan is the magang's supervisor, so it names no dosen; every other grader does. Never deleted with its exam.
+// One row per grader of an exam: the aspects of their role on SPI's forms (exam-sql.ts), three for the pembimbing and
+// five for a penguji, the other role's left null. The pembimbing of an ujian laporan is the magang's supervisor, so it
+// names no dosen; every other grader does. Never deleted with its exam.
 export const examGrades = pgTable('exam_grades', {
   id: uuid().primaryKey().defaultRandom(),
   exam: examEnum().notNull(),
@@ -135,23 +143,31 @@ export const examGrades = pgTable('exam_grades', {
   tugasAkhirId: uuid().references(() => tugasAkhir.id, { onDelete: 'restrict' }),
   role: graderRoleEnum().notNull(),
   dosenId: uuid().references(() => users.id, { onDelete: 'restrict' }),
-  scoreKehadiran: numeric({ precision: 5, scale: 2 }),
-  scoreTugas: numeric({ precision: 5, scale: 2 }),
-  scoreSikap: numeric({ precision: 5, scale: 2 }),
-  scorePraktik: numeric({ precision: 5, scale: 2 }),
-  scoreUjian: numeric({ precision: 5, scale: 2 }),
+  scoreFormat: numeric({ precision: 5, scale: 2 }),
+  scoreBimbingan: numeric({ precision: 5, scale: 2 }),
+  scoreKetepatan: numeric({ precision: 5, scale: 2 }),
+  scorePendahuluan: numeric({ precision: 5, scale: 2 }),
+  scoreTeori: numeric({ precision: 5, scale: 2 }),
+  scorePembahasan: numeric({ precision: 5, scale: 2 }),
+  scorePresentasi: numeric({ precision: 5, scale: 2 }),
+  scoreMateri: numeric({ precision: 5, scale: 2 }),
   scoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
   scoredAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  check('exam_grades_target', sql`(${t.exam} = 'ujian_laporan') = (${t.magangId} is not null) and (${t.exam} = 'tugas_akhir') = (${t.tugasAkhirId} is not null)`),
-  check('exam_grades_pembimbing_dosen', sql`(${t.dosenId} is null) = (${t.exam} = 'ujian_laporan' and ${t.role} = 'pembimbing')`),
-  check('exam_grades_scores_range', sql`${t.scoreKehadiran} between 0 and 100 and ${t.scoreTugas} between 0 and 100 and ${t.scoreSikap} between 0 and 100
-    and ${t.scorePraktik} between 0 and 100 and ${t.scoreUjian} between 0 and 100`),
-  unique('exam_grades_magang_role').on(t.magangId, t.role),
-  unique('exam_grades_tugas_akhir_role').on(t.tugasAkhirId, t.role),
-])
+}, (t) => {
+  const pembimbing = [t.scoreFormat, t.scoreBimbingan, t.scoreKetepatan]
+  const penguji = [t.scorePendahuluan, t.scoreTeori, t.scorePembahasan, t.scorePresentasi, t.scoreMateri]
+  const empty = (cols: SQLWrapper[]) => sql.join(cols.map((c) => sql`${c} is null`), sql` and `)
+  return [
+    check('exam_grades_target', sql`(${t.exam} = 'ujian_laporan') = (${t.magangId} is not null) and (${t.exam} = 'tugas_akhir') = (${t.tugasAkhirId} is not null)`),
+    check('exam_grades_pembimbing_dosen', sql`(${t.dosenId} is null) = (${t.exam} = 'ujian_laporan' and ${t.role} = 'pembimbing')`),
+    check('exam_grades_scores_range', sql.join([...pembimbing, ...penguji].map((c) => sql`${c} between 0 and 100`), sql` and `)),
+    check('exam_grades_role_aspects', sql`case when ${t.role} = 'pembimbing' then ${empty(penguji)} else ${empty(pembimbing)} end`),
+    unique('exam_grades_magang_role').on(t.magangId, t.role),
+    unique('exam_grades_tugas_akhir_role').on(t.tugasAkhirId, t.role),
+  ]
+})
 
 // One row per program entry with a magang: its latest magang and that magang's current place. An entry with no magang of
 // its own takes the one of the entry it continued from (Naik program, previous_profile_id) when both programs have their

@@ -217,7 +217,7 @@ const nilaiRoute = createRoute({
   method: 'get',
   path: '/{id}/nilai',
   request: { params: IdParam },
-  responses: { 200: { content: json(StudentNilai), description: 'Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan kelima bagian nilai dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
+  responses: { 200: { content: json(StudentNilai), description: 'Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan nilai aspek perannya (Pembimbing tiga, Penguji lima) dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
 })
 
 // The laporan akhir and the D3 tugas akhir, for whoever reads the student page; never a Drive link (owner, 2026-12-04)

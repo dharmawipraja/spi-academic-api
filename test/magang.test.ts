@@ -16,7 +16,7 @@ import { addStep } from '../src/modules/students/periods.ts'
 import { currentPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { wisudaRecords } from '../src/modules/graduation/schema.ts'
-import { call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, upload, graduateWithNilai } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, upload, graduateWithNilai } from './helpers.ts'
 
 const app = createApp()
 const fbs = { jurusan: 'FBS', level: 'd1' as const }
@@ -719,8 +719,8 @@ test('Urungkan kembali under a switched-off dosen asks for a replacement and reo
 
 // The three dosen penilai of the ujian laporan magang (spec 2026-12-05-nilai-tiga-dosen) when the pembimbing changes or a step is undone
 const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'ujian_laporan', ...json } })
-const all = (v: number | null) => ({ kehadiran: v, tugas: v, sikap: v, praktik: v, ujian: v })
-const graders = (magangId: string) => q(sql`select role, dosen_id, score_kehadiran from exam_grades where magang_id = ${magangId} order by role`)
+// One aspect of each grader's row: the pembimbing's ketepatan, a penguji's materi
+const graders = (magangId: string) => q(sql`select role, dosen_id, coalesce(score_ketepatan, score_materi) as score from exam_grades where magang_id = ${magangId} order by role`)
 const nilaiSaved = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.nilai_saved')).orderBy(auditLogs.createdAt)
 const dosenSama = 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.'
 
@@ -731,20 +731,20 @@ test('a new dosen pembimbing on an ended magang clears the pembimbing\'s parts w
   await q(sql`update magang set laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = '2026-10-21', laporan_received_at = '2026-10-21T03:00:00Z' where student_profile_id = ${s.profileId}`)
   const [m] = await magangIds(s.profileId)
   const penguji = await makeDosen({ name: 'Pak Uji' })
-  expect((await nilai(s.profileId, { role: 'pembimbing', scores: all(70) })).status).toBe(200)
-  expect((await nilai(s.profileId, { role: 'penguji_1', dosenId: penguji.id, scores: all(80) })).status).toBe(200)
+  expect((await nilai(s.profileId, { role: 'pembimbing', scores: aspects('pembimbing', 70) })).status).toBe(200)
+  expect((await nilai(s.profileId, { role: 'penguji_1', dosenId: penguji.id, scores: aspects('penguji_1', 80) })).status).toBe(200)
   const logs = (await nilaiSaved()).length
   // The penguji as pembimbing: refused, nothing changes
   const same = await fixMagang(m, { supervisorId: penguji.id })
   expect([same.status, (await same.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: dosenSama }])
-  expect(await graders(m)).toMatchObject([{ role: 'pembimbing', score_kehadiran: '70.00' }, { role: 'penguji_1', score_kehadiran: '80.00' }])
+  expect(await graders(m)).toMatchObject([{ role: 'pembimbing', score: '70.00' }, { role: 'penguji_1', score: '80.00' }])
   // Another dosen: the old pembimbing's parts go in the same step, audited; the penguji's stay
   const budi = await makeDosen({ name: 'Pak Budi' })
   expect((await fixMagang(m, { supervisorId: budi.id })).status).toBe(204)
-  expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score_kehadiran: '80.00' }])
+  expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score: '80.00' }])
   expect((await nilaiSaved()).slice(logs)).toMatchObject([{
     entityType: 'student', entityId: s.profileId,
-    before: { exam: 'ujian_laporan', role: 'pembimbing', kehadiran: 70, ujian: 70 }, after: { exam: 'ujian_laporan', role: 'pembimbing', magangId: m, kehadiran: null, ujian: null },
+    before: { exam: 'ujian_laporan', role: 'pembimbing', format: 70, bimbingan: 70, ketepatan: 70 }, after: { exam: 'ujian_laporan', role: 'pembimbing', magangId: m, format: null, bimbingan: null, ketepatan: null },
   }])
   // Nothing entered by the pembimbing: nothing to clear, no audit row
   expect((await fixMagang(m, { supervisorId: (await makeDosen()).id })).status).toBe(204)
@@ -759,9 +759,9 @@ test('dosen picked before Urungkan kembali stay on the magang: no penguji become
   const penguji = await makeDosen({ name: 'Pak Uji' })
   expect((await nilai(s.profileId, { role: 'penguji_1', dosenId: penguji.id })).status).toBe(200)
   // A part on a magang with no laporan, which the app never leaves (written straight here): Urungkan kembali waits for it
-  await q(sql`update exam_grades set score_kehadiran = 70 where magang_id = ${m}`)
+  await q(sql`update exam_grades set score_materi = 70 where magang_id = ${m}`)
   expect(await (await undo([s.profileId], 'kembali')).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(s, '26FBS1001', 'NILAI_ADA', 'Nilai ujian laporan magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan kembali.')] })
-  await q(sql`update exam_grades set score_kehadiran = null where magang_id = ${m}`)
+  await q(sql`update exam_grades set score_materi = null where magang_id = ${m}`)
   // Under a switched-off dosen pembimbing, the replacement can't be the penguji
   const sari = (await profile(s.profileId)).supervisorId!
   await db.update(users).set({ isActive: false }).where(eq(users.id, sari))
@@ -769,16 +769,16 @@ test('dosen picked before Urungkan kembali stay on the magang: no penguji become
   await db.update(users).set({ isActive: true }).where(eq(users.id, sari))
   // With picked dosen only, Urungkan kembali goes through and leaves them on the running magang
   expect((await (await undo([s.profileId], 'kembali')).json()).changed).toBe(1)
-  expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score_kehadiran: null }])
+  expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score: null }])
   // Ganti dosen pembimbing skips that student for the penguji and changes the rest
   expect(await (await post('/api/magang/supervisor', { target: { ids: [s.profileId, t.profileId] }, supervisorId: penguji.id })).json())
     .toEqual({ changed: 1, changedIds: [t.profileId], skipped: [skip(s, '26FBS1001', 'DOSEN_SAMA', dosenSama)] })
   expect((await profile(s.profileId)).supervisorId).toBe(sari)
   expect((await profile(t.profileId)).supervisorId).toBe(penguji.id)
   // Urungkan mulai waits for a part too, then deletes the magang with the dosen picked on it
-  await q(sql`update exam_grades set score_ujian = 60 where magang_id = ${m}`)
+  await q(sql`update exam_grades set score_materi = 60 where magang_id = ${m}`)
   expect(await (await undo([s.profileId], 'mulai')).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(s, '26FBS1001', 'NILAI_ADA', 'Nilai ujian laporan magangnya sudah diisi. Kosongkan nilainya dulu, lalu urungkan mulai magang.')] })
-  await q(sql`update exam_grades set score_ujian = null where magang_id = ${m}`)
+  await q(sql`update exam_grades set score_materi = null where magang_id = ${m}`)
   expect((await (await undo([s.profileId], 'mulai')).json()).changed).toBe(1)
   expect(await magangIds(s.profileId)).toEqual([])
   expect(await q(sql`select count(*)::int as n from exam_grades`)).toEqual([{ n: 0 }])

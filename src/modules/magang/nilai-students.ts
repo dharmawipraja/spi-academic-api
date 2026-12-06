@@ -5,12 +5,11 @@ import { db } from '../../db/client.ts'
 import { driveDocument } from '../../lib/pdf-download.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { COMPONENTS } from '../offerings/nilai-math.ts'
 import { partners } from '../partners/schema.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
-import { EXAMS } from './exam-sql.ts'
+import { EXAMS, RoleWeights, aspectScoreKey, graderMissingSql } from './exam-sql.ts'
 import type { Exam } from './exam-sql.ts'
-import { GRADER_ROLES, examNilaiOf } from './grades.ts'
+import { GRADER_ROLES, Grader, examNilaiOf } from './grades.ts'
 import type { GraderRole } from './grades.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
 
@@ -32,9 +31,9 @@ export const NilaiStudent = z.object({
   role: z.enum(GRADER_ROLES),
   // The laporan akhir for the ujian laporan, the tugas akhir for the tugas akhir; null while it is not in
   document: z.union([Document, z.null()]),
-  weights: z.object({ kehadiran: z.number(), tugas: z.number(), sikap: z.number(), praktik: z.number(), ujian: z.number() }),
-  // This dosen's own five parts, their result, and the exam's average once all three dosen are done
-  scores: z.object({ kehadiran: z.number().nullable(), tugas: z.number().nullable(), sikap: z.number().nullable(), praktik: z.number().nullable(), ujian: z.number().nullable() }),
+  // This dosen's role's weights and own aspects, their result, and the exam's average once all three dosen are done
+  weights: RoleWeights,
+  scores: Grader.shape.scores,
   result: z.number().nullable(),
   average: z.number().nullable(),
   done: z.number(),
@@ -45,14 +44,13 @@ export const NILAI_DOCUMENTS = ['laporan', 'tugas-akhir'] as const
 export type NilaiDocument = (typeof NILAI_DOCUMENTS)[number]
 const documentUrl = (id: string, doc: NilaiDocument) => `/api/me/nilai-students/${id}/${doc}`
 
-// The part columns of exam_grades: a row is incomplete while any of them is empty
-const gradeParts = [examGrades.scoreKehadiran, examGrades.scoreTugas, examGrades.scoreSikap, examGrades.scorePraktik, examGrades.scoreUjian]
-const incomplete = sql<boolean>`(${sql.join(gradeParts.map((c) => sql`${c} is null`), sql` or `)})`
+// A row is incomplete while one of its role's aspects is empty
+const incomplete = graderMissingSql(examGrades.role, (a) => examGrades[aspectScoreKey(a)])
 
 /**
  * The exams a dosen grades, one row each (profile, exam, role, target) for students In house and back from their counted
  * magang. Ujian laporan: the pembimbing always (their row may not exist yet), a penguji once the laporan is in. Tugas
- * akhir: any grader once the document is in. `missing`: one of this dosen's five parts is still empty.
+ * akhir: any grader once the document is in. `missing`: one of this dosen's aspects is still empty.
  */
 const gradedBy = (dosenId: string) => {
   const ujian = db
@@ -101,7 +99,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
     .innerJoin(magang, eq(magang.id, latestMagang.magangId))
     .innerJoin(partners, eq(partners.id, latestMagang.partnerId))
     .leftJoin(tugasAkhir, eq(tugasAkhir.studentProfileId, studentProfiles.id))
-    // Those missing one of this dosen's parts first, then by name
+    // Those missing one of this dosen's aspects first, then by name
     .orderBy(desc(g.missing), asc(users.name), asc(students.nim), asc(g.exam), asc(studentProfiles.id))
     .limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   const items: NilaiStudent[] = []
@@ -114,7 +112,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
       id: r.id, nim: r.nim, name: r.name, jurusan: r.jurusan, level: r.level, ojtPartner: r.ojtPartner, returnedOn: r.returnedOn,
       exam, role: r.role as GraderRole,
       document: doc?.id && doc.name && doc.receivedOn ? { name: doc.name, url: documentUrl(r.id, exam === 'ujian_laporan' ? 'laporan' : 'tugas-akhir'), receivedOn: doc.receivedOn } : null,
-      weights: nilai.weights, scores: own.scores, result: own.result, average: nilai.average, done: nilai.done,
+      weights: r.role === 'pembimbing' ? nilai.weights.pembimbing : nilai.weights.penguji, scores: own.scores, result: own.result, average: nilai.average, done: nilai.done,
     })
   }
   return { items, page: q.page, pageSize: q.pageSize, total }

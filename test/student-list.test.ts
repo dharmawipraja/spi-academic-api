@@ -400,7 +400,7 @@ test('the Belum magang and Menunggu lunas exports have their own columns', async
   await gradeAll(await idOf('25HK2001'), 'ujian_laporan', 76.5)
   await gradeAll(await idOf('26FBS1001'), 'ujian_laporan', 80)
   const [ayu] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, await idOf('26FBS1001')))
-  await db.update(examGrades).set({ scoreKehadiran: null }).where(and(eq(examGrades.magangId, ayu.id), eq(examGrades.role, 'penguji_2')))
+  await db.update(examGrades).set({ scoreMateri: null }).where(and(eq(examGrades.magangId, ayu.id), eq(examGrades.role, 'penguji_2')))
   const lunas = await call(app, 'GET', '/api/students/export?magang=menunggu_lunas', { cookie })
   expect(lunas.headers.get('content-disposition')).toContain('magang-menunggu_lunas.xlsx')
   expect(await readXlsx(lunas)).toEqual([

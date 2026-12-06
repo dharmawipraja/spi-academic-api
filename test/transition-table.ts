@@ -109,10 +109,10 @@ export type Action =
   | { do: 'hapus_gelombang' } | { do: 'buka_gelombang'; tutup: 'future' | 'past' } | { do: 'ubah_gelombang'; change: 'tutup_later' | 'ceremony_before' | 'ceremony_later' }
   | { do: 'alumni'; to: 'landbase' | null; tomorrow?: boolean } | { do: 'batalkan_lanjut' } | { do: 'lanjut_program'; level?: Level; jurusan?: 'FBS' | 'HK' } | { do: 'ubah_program' }
   | { do: 'pindah_kelas' } | { do: 'buat_kelas_kuliah' }
-  // Simpan nilai of one grader of the ujian laporan magang (or the tugas akhir): every part `scores`; penguji: Dosen Lain
+  // Simpan nilai of one grader of the ujian laporan magang (or the tugas akhir): every aspect of its role `scores`; penguji: Dosen Lain
   // picked as that grader
   | { do: 'nilai'; exam?: 'tugas_akhir'; role: 'pembimbing' | 'penguji_1' | 'penguji_2'; scores?: number; penguji?: true }
-  // A dosen's own parts of the ujian laporan magang on the dosen portal (PATCH /api/me/nilai): own is the dosen pembimbing,
+  // A dosen's own aspects of the ujian laporan magang on the dosen portal (PATCH /api/me/nilai): own is the dosen pembimbing,
   // other is Dosen Lain
   | { do: 'nilai_by_dosen'; whose: 'own' | 'other'; scores: number }
   // D3's tugas akhir: Unggah tugas akhir, Urungkan unggah tugas akhir
