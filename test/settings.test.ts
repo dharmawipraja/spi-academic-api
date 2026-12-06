@@ -2,12 +2,13 @@ import { eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { seedReferenceData } from '../src/db/seed.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { appSettings } from '../src/modules/settings/schema.ts'
 import { assignCertificateNumber, certificateLabel } from '../src/modules/settings/service.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import type { Role } from '../src/types.ts'
-import { call, cookieFor, makeStudent } from './helpers.ts'
+import { call, cookieFor, makeStudent, ownerDb } from './helpers.ts'
 
 // Pengaturan dokumen kelulusan and the running No Sertifikat (template SPI design §5)
 const app = createApp()
@@ -114,6 +115,21 @@ test('concurrent assignment gives different numbers; a second call keeps the fir
   expect(after.nextCertificateNumber).toBe(3)
   const [stored] = await db.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, a.profileId))
   expect(stored.n).toBe(na)
+})
+
+test('a settings row re-created by the seed goes on after the highest number given out', async () => {
+  const a = await makeStudent({ nim: '24FBS0001', jurusan: 'FBS', level: 'd3' })
+  await db.update(appSettings).set({ nextCertificateNumber: 41 })
+  expect(await db.transaction((tx) => assignCertificateNumber(tx, a.profileId))).toBe(41)
+  // Only the owner can remove the row (db-roles.test.ts)
+  await ownerDb.delete(appSettings)
+  await seedReferenceData(db)
+  const [row] = await db.select().from(appSettings)
+  expect([row.nextCertificateNumber, row.confirmedAt, row.directorName]).toEqual([42, null, 'Hadi Suyatno, SE'])
+  // A row still there is left alone
+  await db.update(appSettings).set({ nextCertificateNumber: 50 })
+  await seedReferenceData(db)
+  expect((await db.select().from(appSettings))[0].nextCertificateNumber).toBe(50)
 })
 
 test('certificateLabel formats as SPI', () => {

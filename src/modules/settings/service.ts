@@ -66,7 +66,9 @@ export async function assignCertificateNumber(tx: DbOrTx, profileId: string): Pr
   const [profile] = await tx.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
   if (!profile) throw new Error(`assignCertificateNumber: no entry ${profileId}`)
   if (profile.n !== null) return profile.n
-  await tx.update(studentProfiles).set({ certificateNumber: settings.next }).where(and(eq(studentProfiles.id, profileId), isNull(studentProfiles.certificateNumber)))
+  const set = await tx.update(studentProfiles).set({ certificateNumber: settings.next }).where(and(eq(studentProfiles.id, profileId), isNull(studentProfiles.certificateNumber))).returning({ id: studentProfiles.id })
+  // Only a writer that skipped the lock could get here; never hand out a number the entry didn't keep
+  if (!set.length) throw new Error(`assignCertificateNumber: entry ${profileId} got a number from elsewhere`)
   await tx.update(appSettings).set({ nextCertificateNumber: settings.next + 1 })
   return settings.next
 }

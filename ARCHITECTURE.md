@@ -136,6 +136,7 @@ src/
   - `sessions` is keyed by the token's SHA-256 hex.
   - `audit_logs` uses a `bigint` identity.
 - Every entity table has `created_at`. Tables whose rows people edit also have `updated_at`. Both are `timestamptz`. Link tables can skip them.
+- A singleton settings table (a boolean primary key fixed to true, `app_settings`) has `updated_at` only, no `created_at`, and the app role can't delete its row.
 - Money is `bigint('...', { mode: 'number' })` holding whole rupiah. Never use floats or `numeric` for money.
 - Grade scores are `numeric(5,2)`.
 - Fixed sets (roles, statuses) are Postgres enums with lowercase snake_case values (`in_house`, `naik_program`, `tidak_hadir`). The web maps them to labels like "Naik Program".

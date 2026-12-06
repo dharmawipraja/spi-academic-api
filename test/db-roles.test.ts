@@ -6,6 +6,7 @@ import { env } from '../src/env.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { recordAudit } from '../src/modules/audit/service.ts'
 import { users } from '../src/modules/auth/schema.ts'
+import { appSettings } from '../src/modules/settings/schema.ts'
 import { createUser, ownerDb } from './helpers.ts'
 
 // The API logs in as its own role (DATABASE_URL): rows only, and the audit log is add-only
@@ -24,6 +25,11 @@ test('the app role cannot delete users, which would blank the actor on their aud
   await expect(db.delete(users).where(eq(users.id, id))).rejects.toMatchObject(denied)
   const [row] = await db.select({ actorId: auditLogs.actorId }).from(auditLogs)
   expect(row.actorId).toBe(id)
+})
+
+test('the app role cannot delete the settings row, which holds the running certificate count', async () => {
+  await expect(db.delete(appSettings)).rejects.toMatchObject(denied)
+  expect(await db.$count(appSettings)).toBe(1)
 })
 
 test('the app role cannot change the schema', async () => {

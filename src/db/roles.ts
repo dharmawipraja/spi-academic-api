@@ -27,5 +27,7 @@ export async function setupAppRole(owner: PostgresJsDatabase<Record<string, unkn
     // Deleting a user would null audit_logs.actor_id through the foreign key, which runs with the owner's rights.
     // Accounts are deactivated, never deleted.
     await run('revoke delete on users from %I', role)
+    // The one settings row holds the running No Sertifikat count, which never resets
+    await run('revoke delete on app_settings from %I', role)
   })
 }
