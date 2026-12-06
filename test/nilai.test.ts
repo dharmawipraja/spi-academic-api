@@ -6,7 +6,9 @@ import { and, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { writeTemplate } from '../src/lib/spreadsheet.ts'
 import { studentNilaiOf } from '../src/modules/magang/grades.ts'
+import { NILAI_COLUMNS } from '../src/modules/magang/nilai-import.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { enrollments } from '../src/modules/offerings/schema.ts'
 import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, loginAs, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb, readXlsx, sheetFile, tookCourse, upload } from './helpers.ts'
@@ -476,6 +478,34 @@ test('the nilai template downloads with its columns, and only Staf Akademik impo
   const res = await call(app, 'GET', '/api/magang/nilai/import-template', { cookie: await cookieFor(app) })
   expect((await readXlsx(res))[0]).toEqual(HEAD)
   expect((await upload(app, '/api/magang/nilai/import', { cookie: await cookieFor(app, 'dosen'), file: await sheetFile([HEAD]) })).status).toBe(403)
+})
+
+test('a penguji row with a pembimbing aspect is refused on that cell', async () => {
+  await withLaporan('24FBS1001')
+  const res = await importNilai(await sheetFile([HEAD, ['24FBS1001', 'D1', UL, 'Penguji 1', null, '80', null, null, null, null, null, null, null]]))
+  expect(res.status).toBe(422)
+  const [e] = (await res.json()).error.details.errors
+  expect(e).toMatchObject({ row: 2, column: 'Kesesuaian format' })
+  expect(e.message).toContain('Penguji')
+})
+
+test('a full file of three graders gives the average', async () => {
+  const s = await withLaporan('24FBS1001', (await makeDosen({ name: 'Pak Budi' })).id)
+  await makeDosen({ name: 'Ibu Made Sari' })
+  await makeDosen({ name: 'Pak Made' })
+  const res = await importNilai(await sheetFile([HEAD,
+    ['24FBS1001', 'D1', UL, 'Pembimbing', null, ...PB('80')],
+    ['24FBS1001', 'D1', UL, 'Penguji 1', 'Ibu Made Sari', ...PG('80')],
+    ['24FBS1001', 'D1', UL, 'Penguji 2', 'Pak Made', ...PG('80')],
+  ]))
+  expect([res.status, await res.json()]).toEqual([200, { imported: 3 }])
+  expect((await studentNilaiOf(db, s.profileId)).ujianLaporan!.average).toBe(80)
+})
+
+test('the template lists the eight aspects after Dosen', async () => {
+  const rows = await readXlsx(new Response(await writeTemplate(NILAI_COLUMNS)))
+  expect(rows[0]).toEqual(HEAD)
+  expect(HEAD.slice(0, 5)).toEqual(['NIM', 'Program', 'Ujian', 'Peran', 'Dosen'])
 })
 
 test('a student\'s nilai: Staf Akademik and Pimpinan read every grader of both exams; an unknown student is not found', async () => {

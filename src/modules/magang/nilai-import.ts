@@ -11,7 +11,7 @@ import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { hasDosenRole, mapPgError } from '../students/service.ts'
-import { ASPECTS, ASPECT_LABELS, aspectsOf } from './exam-sql.ts'
+import { ASPECTS, ASPECT_LABELS, EXAM_WEIGHTS, PEMBIMBING_ASPECTS, aspectsOf } from './exam-sql.ts'
 import { applyGrade } from './grades.ts'
 import type { Aspect, Exam, GradeBody, GraderRole } from './grades.ts'
 import { ScoreCell, countedMagang } from './nilai.ts'
@@ -28,7 +28,11 @@ export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'role', header: 'Peran', example: 'Penguji 1', options: Object.keys(ROLE_CELLS) },
   { key: 'dosen', header: 'Dosen', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai: memilih Penguji 1 dan 2, dan Pembimbing tugas akhir. Pembimbing ujian laporan magang adalah dosen pembimbing magangnya, jadi kosongkan. Kosong: tidak diubah.' },
   // The example row is a Penguji 1: its five aspects filled, the pembimbing's left empty
-  ...ASPECTS.map((a): Column => ({ key: a, header: ASPECT_LABELS[a], example: aspectsOf('penguji_1').includes(a) ? '80' : '', optional: true, note: '0 sampai 100; ujian laporan magang setelah laporan akhir diterima, tugas akhir setelah diunggah. Kosong: tidak diubah.' })),
+  ...ASPECTS.map((a): Column => {
+    const pembimbing = (PEMBIMBING_ASPECTS as readonly Aspect[]).includes(a)
+    const weight = pembimbing ? EXAM_WEIGHTS.pembimbing[a as keyof typeof EXAM_WEIGHTS.pembimbing] : EXAM_WEIGHTS.penguji[a as keyof typeof EXAM_WEIGHTS.penguji]
+    return { key: a, header: ASPECT_LABELS[a], example: pembimbing ? '' : '80', optional: true, note: `Diisi oleh ${pembimbing ? 'Pembimbing' : 'Penguji 1 dan 2'}, bobot ${weight}%. 0 sampai 100; ujian laporan magang setelah laporan akhir diterima, tugas akhir setelah diunggah. Kosong: tidak diubah.` }
+  }),
 ]
 
 const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -89,6 +93,10 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
       extra.push({ row, column: header('nim'), message: `Tidak ada mahasiswa ${data.nim} di program ${data.level.toUpperCase()}` })
       continue
     }
+    // Another role's aspect is named on its own cell, before any write
+    const wrong = ASPECTS.filter((a) => data[a] !== undefined && !aspectsOf(data.role).includes(a))
+    for (const a of wrong) extra.push({ row, column: ASPECT_LABELS[a], message: `${ASPECT_LABELS[a]} diisi oleh ${(PEMBIMBING_ASPECTS as readonly Aspect[]).includes(a) ? 'Pembimbing' : 'Penguji 1 dan 2'}, bukan ${roleCell(data.role)}. Kosongkan sel ini.` })
+    if (wrong.length) continue
     let dosenId: string | undefined
     if (data.dosen && !isPembimbingUjian(data)) {
       const found = dosen.filter((d) => nameKey(d.name) === nameKey(data.dosen!))
