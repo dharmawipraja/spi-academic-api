@@ -27,16 +27,17 @@ import { priorCourseGrades, studentProfiles, students } from './schema.ts'
  * For each entry id `profileIds` selects (a one-column uuid subquery, like latestCourseNilai's `roots`): the nilai sebelum
  * sistem of that entry and of its earlier entries (previous_profile_id, followed back), one row per (entry, course), so a
  * course can come twice across one chain. Columns, which the transkrip (Task 6) relies on:
- * root (the asked entry id), id (the row), student_profile_id (the entry it is on), course_id, code, name, name_indonesian,
- * semester (int), sks (int), score (numeric, a string in JS).
+ * root (the asked entry id), id (the row), student_profile_id (the entry it is on), depth (int: 0 the asked entry, 1 the one
+ * it continued from, and so on, as in latestCourseNilai; the lowest depth of a course is its latest entry's row), course_id,
+ * code, name, name_indonesian, semester (int), sks (int), score (numeric, a string in JS).
  */
 export const priorGradesSql = (profileIds: SQL): SQL => sql`
-  with recursive chain(root, id) as (
-    select r.id, r.id from (${profileIds}) r(id)
+  with recursive chain(root, id, depth) as (
+    select r.id, r.id, 0 from (${profileIds}) r(id)
     union all
-    select chain.root, p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null
+    select chain.root, p.previous_profile_id, chain.depth + 1 from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null
   )
-  select chain.root, g.id, g.student_profile_id, g.course_id, c.code, c.name, c.name_indonesian, g.semester, g.sks, g.score
+  select chain.root, g.id, g.student_profile_id, chain.depth, g.course_id, c.code, c.name, c.name_indonesian, g.semester, g.sks, g.score
   from chain join ${priorCourseGrades} g on g.student_profile_id = chain.id join ${courses} c on c.id = g.course_id`
 
 export const PRIOR_GRADE_COLUMNS: readonly Column[] = [

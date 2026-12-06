@@ -1,4 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
 import { createRouter } from '../../lib/errors.ts'
 import { Angkatan, BirthDate, BirthPlace, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
@@ -22,6 +23,7 @@ import { SupervisedStudents, mySupervisedStudents } from './me.ts'
 import { fixStudentPeriod } from './periods.ts'
 import { DOCUMENTS, FORMATS, studentDocument } from './documents.ts'
 import { PRIOR_GRADE_COLUMNS, importPriorGrades, priorGradeRoutes } from './prior-grades.ts'
+import { Transkrip, transkripOf } from './transkrip.ts'
 import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, studentDocumentOf, updateStudent } from './service.ts'
 import type { StudentDocument } from './service.ts'
 
@@ -224,6 +226,15 @@ const nilaiRoute = createRoute({
   responses: { 200: { content: json(StudentNilai), description: 'Nilai ujian laporan magang dan nilai tugas akhir (D3) mahasiswa: per ujian ketiga dosennya (Pembimbing, Penguji 1, Penguji 2) dengan nilai aspek perannya (Pembimbing tiga, Penguji lima) dan hasilnya, bobotnya, rata-ratanya setelah ketiganya lengkap, dan berapa dosen yang sudah lengkap (done dari 3); null bila belum ada magang yang dihitung atau tugas akhir' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
 })
 
+const transkripRoute = createRoute({
+  ...common,
+  middleware: allow(...STUDENT_READERS),
+  method: 'get',
+  path: '/{id}/transkrip',
+  request: { params: IdParam },
+  responses: { 200: { content: json(Transkrip), description: 'Baris transkrip: mata kuliah dan nilai sebelum sistem urut semester lalu kode, lalu magang (Praktek Kerja Lapangan) dan tugas akhir (D3), masing-masing dengan kredit, angka, huruf dan K.N; jumlah kredit, jumlah K.N, IPK (null bila belum ada baris) dan berapa nilai yang belum ada (missing, tidak ikut dijumlah)' }, ...authErrors, 404: errors('Mahasiswa tidak ditemukan') },
+})
+
 // The laporan akhir and the D3 tugas akhir, for whoever reads the student page; never a Drive link (owner, 2026-12-04)
 const studentDocumentRoute = (doc: StudentDocument, what: string) =>
   createRoute({
@@ -351,6 +362,7 @@ export const studentRoutes = createRouter()
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(courseNilaiRoute, async (c) => c.json(await studentCourseNilai(c.req.valid('param').id), 200))
   .openapi(nilaiRoute, async (c) => c.json(await getStudentNilai(c.req.valid('param').id), 200))
+  .openapi(transkripRoute, async (c) => c.json(await transkripOf(db, c.req.valid('param').id), 200))
   .openapi(updateRoute, async (c) => c.json(await updateStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(fixPeriodRoute, async (c) => c.json(await fixStudentPeriod(c.req.valid('param').id, c.req.valid('param').periodId, c.req.valid('json'), actorOf(c)), 200))
   .openapi(continueRoute, async (c) => c.json(await continueStudent(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))

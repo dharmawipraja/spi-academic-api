@@ -6193,6 +6193,87 @@
           "terms"
         ]
       },
+      "Transkrip": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranskripRow"
+            }
+          },
+          "totalKredit": {
+            "type": "number"
+          },
+          "totalKn": {
+            "type": "number"
+          },
+          "ipk": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "missing": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "totalKredit",
+          "totalKn",
+          "ipk",
+          "missing"
+        ]
+      },
+      "TranskripRow": {
+        "type": "object",
+        "properties": {
+          "no": {
+            "type": "integer"
+          },
+          "nameIndonesian": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "kredit": {
+            "type": "number"
+          },
+          "angka": {
+            "type": "number"
+          },
+          "letter": {
+            "type": "string"
+          },
+          "kn": {
+            "type": "number"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "kuliah",
+              "sebelum_sistem",
+              "magang",
+              "tugas_akhir"
+            ]
+          }
+        },
+        "required": [
+          "no",
+          "nameIndonesian",
+          "name",
+          "kredit",
+          "angka",
+          "letter",
+          "kn",
+          "source"
+        ]
+      },
       "FixPeriodBody": {
         "type": "object",
         "properties": {
@@ -19194,6 +19275,81 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StudentNilai"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/transkrip": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Baris transkrip: mata kuliah dan nilai sebelum sistem urut semester lalu kode, lalu magang (Praktek Kerja Lapangan) dan tugas akhir (D3), masing-masing dengan kredit, angka, huruf dan K.N; jumlah kredit, jumlah K.N, IPK (null bila belum ada baris) dan berapa nilai yang belum ada (missing, tidak ikut dijumlah)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transkrip"
                 }
               }
             }
