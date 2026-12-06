@@ -94,11 +94,15 @@ export const studentProfiles = pgTable('student_profiles', {
   // Made by the Excel import: only such an entry may have a first status period with no day (Sejak unknown); the rule is
   // in src/db/invariants.ts, since a check can't read status_periods
   fromImport: boolean().notNull().default(false),
+  // The n of the No Sertifikat, taken from app_settings.next_certificate_number at the entry's first transkrip download
+  // and kept through an Urungkan lulus (assignCertificateNumber). Named by hand: drizzle-kit would name it from the key.
+  certificateNumber: integer().unique('student_profiles_certificate_number_unique'),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
   check('student_profiles_angkatan_range', sql`${t.angkatan} between 1 and 999`),
+  check('student_profiles_certificate_number_min', sql`${t.certificateNumber} > 0`),
   // A Status alumni needs a Lulus entry: the trigger student_profiles_alumni_needs_lulus holds it, since it reads status_periods
   check('student_profiles_alumni_since_floor', sql`${t.alumniSince} >= '2000-01-01'`),
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),

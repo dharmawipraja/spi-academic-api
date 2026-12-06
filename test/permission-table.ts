@@ -31,6 +31,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/jurusan', label: 'Tambah jurusan', roles: STAF, source: 'D5' },
   { op: 'PATCH /api/jurusan/{id}', label: 'Ubah jurusan', roles: STAF, source: 'D5' },
   { op: 'DELETE /api/jurusan/{id}', label: 'Hapus jurusan', roles: STAF, source: 'D5' },
+  { op: 'PUT /api/settings', label: 'Simpan pengaturan', roles: ['admin_sistem', 'staf_akademik'], source: 'Template SPI 2026-12-06 §5' },
   { op: 'POST /api/rooms', label: 'Tambah ruang', roles: STAF, source: 'D5' },
   { op: 'PATCH /api/rooms/{id}', label: 'Ubah nama ruang', roles: STAF, source: 'D5' },
   { op: 'DELETE /api/rooms/{id}', label: 'Hapus ruang', roles: STAF, source: 'D5' },

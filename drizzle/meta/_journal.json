@@ -169,6 +169,13 @@
       "when": 1796534734358,
       "tag": "0023_flippant_sentry",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796536249738,
+      "tag": "0024_nosy_warhawk",
+      "breakpoints": true
     }
   ]
 }

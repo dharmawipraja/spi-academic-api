@@ -4968,6 +4968,106 @@
           "mouEndedOn"
         ]
       },
+      "Settings": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SettingsInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "confirmedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "confirmedAt"
+            ]
+          }
+        ]
+      },
+      "SettingsInput": {
+        "type": "object",
+        "properties": {
+          "schoolNameId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "schoolShortName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "schoolNameEn": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "licenseNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "city": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "directorName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "headOfEducationName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "jurusanLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "programNameD1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "programNameD2": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "programNameD3": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "nextCertificateNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "schoolNameId",
+          "schoolShortName",
+          "schoolNameEn",
+          "licenseNumber",
+          "city",
+          "directorName",
+          "headOfEducationName",
+          "jurusanLabel",
+          "programNameD1",
+          "programNameD2",
+          "programNameD3",
+          "nextCertificateNumber"
+        ]
+      },
       "StudentPage": {
         "type": "object",
         "properties": {
@@ -17470,6 +17570,132 @@
           },
           "409": {
             "description": "Nama mitra sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pengaturan dokumen kelulusan dan nomor sertifikat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pengaturan disimpan dan dikonfirmasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nomor sertifikat berikutnya sudah dipakai (NOMOR_SERTIFIKAT_TERPAKAI)",
             "content": {
               "application/json": {
                 "schema": {
