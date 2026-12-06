@@ -57,14 +57,16 @@ const lecture = (r: TranskripRow) => (r.nameIndonesian && r.nameIndonesian !== r
 
 function transkripDoc({ s, settings: k, number, transkrip: t, bidangStudi, academicYear }: TranskripData): Doc {
   const lulus = tanggal(s.statusSince)
-  const born = s.birthPlace || s.birthDate ? `${s.birthPlace ?? '-'}, ${tanggal(s.birthDate)}` : '-'
+  const born = s.birthPlace && s.birthDate ? `${s.birthPlace}, ${tanggal(s.birthDate)}` : '-'
   const programName = { d1: k.programNameD1, d2: k.programNameD2, d3: k.programNameD3 }[s.level]
   return {
     orientation: 'portrait',
+    // 9 pt keeps a D3's ~21 rows, the signatures and the footer on one A4 page, as SPI's sample is
+    size: 9,
     blocks: [
       { kind: 'fields', rows: [['Tahun Akademik', `${academicYear}/${academicYear + 1}`]] },
       text('TRANSKRIP NILAI', { align: 'center', size: 14, bold: true, spaceAfter: 2 }),
-      text(`No Sertifikat: ${certificateLabel(number, k, { angkatan: s.angkatan, level: s.level, graduatedOn: s.statusSince })}`, { align: 'center', spaceAfter: 12 }),
+      text(`No Sertifikat: ${certificateLabel(number, k, { angkatan: s.angkatan, level: s.level, graduatedOn: s.statusSince })}`, { align: 'center', spaceAfter: 8 }),
       { kind: 'fields', rows: [['Nama', s.name], ['Nomor Induk', s.nim], ['Tempat/Tanggal Lahir', born], ['Program', programName], ['Jurusan', k.jurusanLabel], ['Bidang Studi', bidangStudi], ['Tanggal Kelulusan', lulus]] },
       {
         kind: 'table',
@@ -74,11 +76,13 @@ function transkripDoc({ s, settings: k, number, transkrip: t, bidangStudi, acade
           ['', 'TOTAL', String(t.totalKredit), '', '', String(t.totalKn)],
         ],
         widths: [1, 7, 1.5, 1.5, 1.5, 1.5],
+        size: 9,
       },
       text(`IPK (Indeks Prestasi Kumulatif)  ${t.ipk === null ? '-' : t.ipk.toFixed(2)}`, { bold: true }),
       {
         kind: 'signatures',
-        left: ['Mengetahui,', '', '', '', '', '', k.directorName, 'Direktur', 'Director'],
+        // Three blank lines to sign in on both sides, the two names on one line
+        left: ['', '', 'Mengetahui,', '', '', '', k.directorName, 'Direktur', 'Director'],
         right: [`${k.city}, ${lulus}`, `${k.schoolNameId} (${k.schoolShortName})`, k.schoolNameEn, '', '', '', k.headOfEducationName, 'Kepala Bidang Pendidikan dan Pelatihan', 'Head of Education and Training Division'],
       },
       {

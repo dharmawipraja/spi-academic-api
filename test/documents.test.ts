@@ -35,6 +35,13 @@ test('renderDocx writes a Word file in Cambria holding the text, fields, table, 
   expect(await zip.file('word/styles.xml')!.async('string')).toContain('Cambria')
 })
 
+test('a table can be set smaller than the body text, in Word as in the PDF', async () => {
+  const small: Doc = { orientation: 'portrait', blocks: [{ kind: 'table', headers: ['No'], rows: [['1.']], widths: [1], size: 9 }] }
+  // Word sizes are half-points
+  expect(await (await JSZip.loadAsync(await renderDocx(small))).file('word/document.xml')!.async('string')).toContain('<w:sz w:val="18"/>')
+  expect(Buffer.from((await renderPdf(small)).subarray(0, 5)).toString()).toBe('%PDF-')
+})
+
 test('renderPdf writes a PDF of the same description', async () => {
   const bytes = await renderPdf(doc)
   expect(Buffer.from(bytes.subarray(0, 5)).toString()).toBe('%PDF-')

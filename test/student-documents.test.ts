@@ -144,9 +144,47 @@ test('empty birth fields print a dash', async () => {
   const s = await makeStudent({ nim: '24FBS9800', jurusan: 'FBS', level: 'd1', birthPlace: null, birthDate: null })
   await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
   const xml = await wordText(await download(s.profileId, 'transkrip', 'docx'))
-  expect(xml).toMatch(/Tempat\/Tanggal Lahir<\/w:t>(?:(?!<\/w:tr>).)*<w:t(?: [^>]*)?>-<\/w:t>/)
+  const dash = /Tempat\/Tanggal Lahir<\/w:t>(?:(?!<\/w:tr>).)*<w:t(?: [^>]*)?>-<\/w:t>/
+  expect(xml).toMatch(dash)
+  // Only one of the two filled: still a dash, never "Denpasar, -"
+  const half = await makeStudent({ nim: '24FBS9801', jurusan: 'FBS', level: 'd1', birthPlace: 'Denpasar', birthDate: null })
+  await makeCandidate({ profileId: half.profileId, laporanOn: '2026-10-05' })
+  const halfXml = await wordText(await download(half.profileId, 'transkrip', 'docx'))
+  expect(halfXml).toMatch(dash)
+  expect(halfXml).not.toContain('Denpasar, -')
   // No term started by the Tanggal Kelulusan (1 Desember 2026): its own academic year, July to June; no Indonesian jurusan name: its name
   inOrder(xml, ['Tahun Akademik', '2026/2027', 'TRANSKRIP NILAI', 'Bidang Studi', 'F&amp;B Service + Bar &amp; Barista'])
+})
+
+// SPI's sample transkrip (D3 FBS, 2025): 19 mata kuliah of 2 SKS, the magang and the tugas akhir
+const SPI_SAMPLE: [string, string, number][] = [
+  ['Bahasa Inggris 1', 'English for Tourism 1', 88.2], ['Bahasa Inggris 2', 'English for Tourism 2', 78.2], ['Bahasa Inggris FBS', 'English for FBS', 81.2],
+  ['BAR 1', 'BAR 1', 89.9], ['BAR 2', 'BAR 2', 92], ['Tata Hidangan 1', 'Food and Beverage Service 1', 80.8], ['Tata Hidangan 2', 'Food and Beverage Service 2', 92],
+  ['Pembinaan Sikap dan Profesi', 'Attitude and Professionalism Training', 78.5], ['Pengetahuan Kapal Pesiar', 'Cruise Knowledge', 88.2],
+  ['Manajemen Hotel 1', 'Hotel Management 1', 78.2], ['Manajemen Hotel 2', 'Hotel Management 2', 79], ['Akuntansi Hotel 1', 'Hotel Accounting 1', 78.2],
+  ['Akuntansi Hotel 2', 'Hotel Accounting 2', 80], ['Pengetahuan Umum Hotel Industri', 'General Knowledge Hotel Industry', 92], ['Bahasa Mandarin 1', 'Mandarin Language 1', 81.3],
+  ['Bahasa Mandarin 2', 'Mandarin Language 2', 81.3], ['Kewirausahaan 1', 'Entrepreneur 1', 92], ['Kewirausahaan 2', 'Entrepreneur 2', 75.6],
+  ['Pengelolaan Pelayanan Prima', 'Management of Service Excellent', 80.6],
+]
+// Page objects in a PDF (pdfmake leaves object dictionaries uncompressed), not the /Pages tree
+const pageCount = (pdf: Uint8Array) => Buffer.from(pdf).toString('latin1').match(/\/Type \/Page[^s]/g)?.length ?? 0
+
+test('SPI\'s sample transkrip (21 rows) fits on one A4 page, with its totals', async () => {
+  await savePengaturan()
+  const s = await makeStudent({ nim: '1666.24.07.2023', jurusan: 'FBS', level: 'd3', intakeYear: 2024, statusSince: '2024-08-01', name: 'Putu Bagus Okan Mahagangga' })
+  await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+  await gradeAll(s.profileId, 'ujian_laporan', 90.2)
+  await passTugasAkhir(s.profileId)
+  await gradeAll(s.profileId, 'tugas_akhir', 93.7)
+  const term = await makeTerm({ academicYear: 2024, kind: 'ganjil', closed: true })
+  for (const [i, [id, en, score]] of SPI_SAMPLE.entries()) {
+    const c = await makeCourse(`MK${String(i + 1).padStart(2, '0')}`, 2)
+    await db.update(courses).set({ name: en, nameIndonesian: id }).where(eq(courses.id, c.id))
+    await tookCourse(s.profileId, { courseId: c.id, termId: term.id, score })
+  }
+  inOrder(await wordText(await download(s.profileId, 'transkrip', 'docx')), ['>21.<', '>Final Paper<', 'TOTAL', '>942<', '>3514.5<', 'IPK (Indeks Prestasi Kumulatif)  3.73', 'Head of Education and Training Division'])
+  const pdf = new Uint8Array(await (await download(s.profileId, 'transkrip', 'pdf')).arrayBuffer())
+  expect(pageCount(pdf)).toBe(1)
 })
 
 test('without a started term the Tahun Akademik runs July to June', () => {
