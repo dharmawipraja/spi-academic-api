@@ -378,8 +378,8 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
 /** The rows as StudentSummary */
 export const summaries = (rows: SummaryRow[]): StudentSummary[] => rows.map(view)
 
-export async function getStudent(id: string): Promise<StudentSummary> {
-  const s = await load(id)
+export async function getStudent(id: string, tx: DbOrTx = db): Promise<StudentSummary> {
+  const s = await load(id, tx)
   if (!s) throw notFound()
   return s
 }

@@ -256,10 +256,10 @@ const documentRoute = createRoute({
   path: '/{id}/documents/{document}',
   request: { params: IdParam.extend({ document: z.enum(DOCUMENTS) }), query: z.object({ format: z.enum(FORMATS) }) },
   responses: {
-    200: { content: docxPdfContent, description: 'Transkrip nilai, sertifikat kelulusan atau sertifikat Cambridge sebagai Word atau PDF, dibuat dari data saat ini; dinamai <dokumen>-<NIM>.<docx|pdf>' },
+    200: { content: docxPdfContent, description: 'Transkrip nilai (dengan No Sertifikat, diberikan sekali pada unduhan transkrip pertama) atau sertifikat kelulusan sebagai Word atau PDF, dibuat dari data saat ini; dinamai <dokumen>-<NIM>.<docx|pdf>' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Program ini belum Lulus (BELUM_LULUS)'),
+    409: errors('Program ini belum Lulus (BELUM_LULUS), atau transkrip diminta sebelum Pengaturan dokumen pernah disimpan (PENGATURAN_BELUM_DIKONFIRMASI)'),
     422: errors('Data tidak valid'),
   },
 })

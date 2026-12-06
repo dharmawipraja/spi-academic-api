@@ -18848,8 +18848,7 @@
               "type": "string",
               "enum": [
                 "transkrip",
-                "sertifikat-kelulusan",
-                "sertifikat-cambridge"
+                "sertifikat-kelulusan"
               ]
             },
             "required": true,
@@ -18871,7 +18870,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Transkrip nilai, sertifikat kelulusan atau sertifikat Cambridge sebagai Word atau PDF, dibuat dari data saat ini; dinamai <dokumen>-<NIM>.<docx|pdf>",
+            "description": "Transkrip nilai (dengan No Sertifikat, diberikan sekali pada unduhan transkrip pertama) atau sertifikat kelulusan sebagai Word atau PDF, dibuat dari data saat ini; dinamai <dokumen>-<NIM>.<docx|pdf>",
             "content": {
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
                 "schema": {
@@ -18918,7 +18917,7 @@
             }
           },
           "409": {
-            "description": "Program ini belum Lulus (BELUM_LULUS)",
+            "description": "Program ini belum Lulus (BELUM_LULUS), atau transkrip diminta sebelum Pengaturan dokumen pernah disimpan (PENGATURAN_BELUM_DIKONFIRMASI)",
             "content": {
               "application/json": {
                 "schema": {

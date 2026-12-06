@@ -1,21 +1,30 @@
 import JSZip from 'jszip'
 import { and, eq, sql } from 'drizzle-orm'
-import { afterAll, beforeAll, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
+import { courses } from '../src/modules/courses/schema.ts'
+import { jurusan } from '../src/modules/jurusan/schema.ts'
+import { studentProfiles } from '../src/modules/students/schema.ts'
+import { fallbackAcademicYear } from '../src/modules/students/documents.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { aspectColumns, call, cookieFor, makeCourse, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
 import { gradeAll, makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
 
-// Dokumen kelulusan of a Lulus program: transkrip nilai, sertifikat kelulusan and sertifikat Cambridge, as .docx or .pdf
+// Dokumen kelulusan of a Lulus program: transkrip nilai (SPI's template) and sertifikat kelulusan, as .docx or .pdf
 
 const app = createApp()
 
-// Lulus today: 1 Desember 2026 WITA
+// Lulus today: 1 Desember 2026 WITA (a test that moves the clock gets it back here)
+const TODAY = new Date('2026-12-01T10:00:00+08:00')
 beforeAll(() => {
-  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:00:00+08:00') })
+  vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+})
+beforeEach(() => {
+  vi.setSystemTime(TODAY)
 })
 afterAll(() => {
   vi.useRealTimers()
@@ -29,7 +38,30 @@ async function lulus() {
 }
 const download = async (profileId: string, document: string, format: string, role: 'staf_akademik' | 'pimpinan' = 'staf_akademik') =>
   call(app, 'GET', `/api/students/${profileId}/documents/${document}?format=${format}`, { cookie: await cookieFor(app, role) })
-const wordText = async (res: Response) => (await JSZip.loadAsync(new Uint8Array(await res.arrayBuffer()))).file('word/document.xml')!.async('string')
+// The body and the page footer (the letterhead) of a Word download
+const wordText = async (res: Response) => {
+  const zip = await JSZip.loadAsync(new Uint8Array(await res.arrayBuffer()))
+  const parts = zip.file(/^word\/(document|footer\d*)\.xml$/).sort((a, b) => a.name.localeCompare(b.name))
+  return (await Promise.all(parts.map((f) => f.async('string')))).join('')
+}
+const code = async (res: Response) => [res.status, (await res.json()).error?.code]
+// Pengaturan saved once (by Staf Akademik), as a transkrip download needs, with `over` changed
+async function savePengaturan(over: Record<string, unknown> = {}) {
+  const cookie = await cookieFor(app, 'staf_akademik')
+  const { confirmedAt: _, ...current } = await (await call(app, 'GET', '/api/settings', { cookie })).json()
+  expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...current, ...over } })).status).toBe(200)
+}
+const nextNumber = async () => (await (await call(app, 'GET', '/api/settings', { cookie: await cookieFor(app, 'staf_akademik') })).json()).nextCertificateNumber
+const numberOf = async (profileId: string) => (await db.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, profileId)))[0].n
+// Each text found after the one before it
+const inOrder = (xml: string, texts: string[]) => {
+  let from = 0
+  for (const t of texts) {
+    const at = xml.indexOf(t, from)
+    expect(at, `${t} after ${xml.slice(Math.max(0, from - 80), from)}`).toBeGreaterThan(-1)
+    from = at + t.length
+  }
+}
 
 test('the sertifikat kelulusan downloads as Word, named by NIM, with the name, program and Lulus date', async () => {
   const s = await lulus()
@@ -41,19 +73,93 @@ test('the sertifikat kelulusan downloads as Word, named by NIM, with the name, p
   for (const text of ['SERTIFIKAT KELULUSAN', 'Ṇyoman Ayu', `NIM ${s.nim}`, 'D1', '1 Desember 2026']) expect(xml).toContain(text)
 })
 
-test('the sertifikat Cambridge is the same page with its own title, and downloads as PDF', async () => {
+test('sertifikat-cambridge is gone', async () => {
   const s = await lulus()
-  expect(await wordText(await download(s.profileId, 'sertifikat-cambridge', 'docx'))).toContain('SERTIFIKAT CAMBRIDGE')
-  const pdf = await download(s.profileId, 'sertifikat-cambridge', 'pdf')
-  expect(pdf.status).toBe(200)
-  expect(pdf.headers.get('content-type')).toBe('application/pdf')
-  expect(pdf.headers.get('content-disposition')).toBe(`attachment; filename="sertifikat-cambridge-${s.nim}.pdf"`)
-  expect(Buffer.from(new Uint8Array(await pdf.arrayBuffer()).subarray(0, 5)).toString()).toBe('%PDF-')
+  expect((await download(s.profileId, 'sertifikat-cambridge', 'pdf')).status).toBe(422)
 })
 
-test('the transkrip lists the counted nilai per semester, the magang with its SKS and one nilai, and the download is audited', async () => {
+test('transkrip refused until pengaturan is saved', async () => {
   const s = await lulus()
-  // Three dosen with results 80, 82 and 83 (makeCandidate graded all three 80): the line shows their average, 81.67
+  expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'PENGATURAN_BELUM_DIKONFIRMASI'])
+  expect(await numberOf(s.profileId)).toBeNull()
+  expect(await nextNumber()).toBe(1)
+  const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))
+  expect(audit).toEqual([])
+  expect((await download(s.profileId, 'sertifikat-kelulusan', 'pdf')).status).toBe(200)
+})
+
+test('after saving pengaturan the transkrip carries SPI fields and a stable number', async () => {
+  await savePengaturan({ nextCertificateNumber: 2025 })
+  await db.update(jurusan).set({ nameIndonesian: 'Tata Hidangan (Pelayanan)' }).where(eq(jurusan.code, 'FBS'))
+  // Tahun Akademik: the term started on or before the Tanggal Kelulusan, not the one after it
+  for (const [academicYear, kind, startedAt] of [[2025, 'genap', '2026-02-02'], [2026, 'ganjil', '2026-09-01']] as const) {
+    const t = await makeTerm({ academicYear, kind })
+    await db.update(terms).set({ startedAt: new Date(`${startedAt}T08:00:00+08:00`) }).where(eq(terms.id, t.id))
+  }
+  // Lulus on 10 Agustus 2026: angkatan 24, a D3 with its magang and tugas akhir graded
+  vi.setSystemTime(new Date('2026-08-10T10:00:00+08:00'))
+  const s = await makeStudent({ nim: '1666.24.07.2023', jurusan: 'FBS', level: 'd3', intakeYear: 2024, statusSince: '2024-08-01', name: 'Putu Bagus Okan Mahagangga', birthPlace: 'Denpasar', birthDate: '2005-07-16' })
+  await makeCandidate({ profileId: s.profileId, laporanOn: '2026-05-04' })
+  await passTugasAkhir(s.profileId)
+  vi.setSystemTime(TODAY)
+  const course = await makeCourse('MK701', 2)
+  await db.update(courses).set({ name: 'Food and Beverage Service 1', nameIndonesian: 'Tata Hidangan 1' }).where(eq(courses.id, course.id))
+  await tookCourse(s.profileId, { courseId: course.id, termId: (await makeTerm({ academicYear: 2024, kind: 'ganjil', closed: true })).id, score: 88.24 })
+
+  const res = await download(s.profileId, 'transkrip', 'docx')
+  expect(res.status).toBe(200)
+  const xml = await wordText(res)
+  inOrder(xml, [
+    'Tahun Akademik', '2025/2026', 'TRANSKRIP NILAI', 'No Sertifikat', '2025/SPI-24/TD3/VIII/2026', 'Nama', 'Putu Bagus Okan Mahagangga', 'Nomor Induk', '1666.24.07.2023',
+    'Tempat/Tanggal Lahir', 'Denpasar, 16 Juli 2005', 'Program', 'Tingkat Utama Tiga Tahun', 'Jurusan', 'Perhotelan', 'Bidang Studi', 'Tata Hidangan (Pelayanan)',
+    'Tanggal Kelulusan', '10 Agustus 2026',
+    '>No<', 'Mata Kuliah / Lecture', '>Kredit<', '>Angka<', '>Huruf<', '>K.N<',
+    // 88.24 rounds to 88.2, an A- (3.75): K.N 7.5; the magang and tugas akhir at 80, a B (3)
+    '>Tata Hidangan 1<', '>Food and Beverage Service 1<', '>88.2<', '>A-<', '>7.5<',
+    '>Praktek Kerja Lapangan<', '>On The Job Training<', '>900<', '>80<', '>B<', '>2700<',
+    '>Tugas Akhir<', '>Final Paper<', '>12<',
+    // 2719.5 / 906 = 3.0016...
+    'TOTAL', '>906<', '>2719.5<', 'IPK (Indeks Prestasi Kumulatif)  3.00',
+    'Mengetahui,', 'Hadi Suyatno, SE', 'Direktur', 'Director', 'Denpasar, 10 Agustus 2026', 'Sekolah Perhotelan Internasional (SPI)', 'International Hotel School',
+    'Ni Made Rai Yeni, S.Fil.H', 'Kepala Bidang Pendidikan dan Pelatihan', 'Head of Education and Training Division',
+    'LEMBAGA PELATIHAN KERJA SEKOLAH PERHOTELAN INTERNASIONAL (SPI)', 'Ijin Operasional No. : 321/11/2972/DT/DPMPTSP/2019', 'Operational License Number : 321/11/2972/DT/DPMPTSP/2019',
+  ])
+  expect(xml).not.toContain('88.24')
+  expect(await numberOf(s.profileId)).toBe(2025)
+  expect(await nextNumber()).toBe(2026)
+  const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))
+  expect(audit.map((a) => a.after)).toEqual([{ document: 'transkrip', format: 'docx', certificateNumber: 2025 }])
+
+  // A second download (as PDF) keeps the number
+  const pdf = await download(s.profileId, 'transkrip', 'pdf')
+  expect(pdf.status).toBe(200)
+  expect(pdf.headers.get('content-disposition')).toBe('attachment; filename="transkrip-1666.24.07.2023.pdf"')
+  expect(await wordText(await download(s.profileId, 'transkrip', 'docx'))).toContain('2025/SPI-24/TD3/VIII/2026')
+  expect(await numberOf(s.profileId)).toBe(2025)
+  expect(await nextNumber()).toBe(2026)
+})
+
+test('empty birth fields print a dash', async () => {
+  await savePengaturan()
+  const s = await makeStudent({ nim: '24FBS9800', jurusan: 'FBS', level: 'd1', birthPlace: null, birthDate: null })
+  await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+  const xml = await wordText(await download(s.profileId, 'transkrip', 'docx'))
+  expect(xml).toMatch(/Tempat\/Tanggal Lahir<\/w:t>(?:(?!<\/w:tr>).)*<w:t(?: [^>]*)?>-<\/w:t>/)
+  // No term started by the Tanggal Kelulusan (1 Desember 2026): its own academic year, July to June; no Indonesian jurusan name: its name
+  inOrder(xml, ['Tahun Akademik', '2026/2027', 'TRANSKRIP NILAI', 'Bidang Studi', 'F&amp;B Service + Bar &amp; Barista'])
+})
+
+test('without a started term the Tahun Akademik runs July to June', () => {
+  expect(fallbackAcademicYear('2026-07-01')).toBe(2026)
+  expect(fallbackAcademicYear('2026-12-31')).toBe(2026)
+  expect(fallbackAcademicYear('2027-01-01')).toBe(2026)
+  expect(fallbackAcademicYear('2027-06-30')).toBe(2026)
+})
+
+test('the transkrip lists the counted nilai in one list, the magang last with its SKS and one nilai, and the download is audited', async () => {
+  await savePengaturan()
+  const s = await lulus()
+  // Three dosen with results 80, 82 and 83 (makeCandidate graded all three 80): the line shows their average 81.67 as 81.7
   const [m] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId))
   for (const [role, v] of [['penguji_1', '82'], ['penguji_2', '83']] as const) {
     await db.update(examGrades).set(aspectColumns(role, v)).where(and(eq(examGrades.magangId, m.id), eq(examGrades.role, role)))
@@ -67,29 +173,17 @@ test('the transkrip lists the counted nilai per semester, the magang with its SK
   const res = await download(s.profileId, 'transkrip', 'docx')
   expect(res.status).toBe(200)
   const xml = await wordText(res)
-  for (const text of ['TRANSKRIP NILAI', 'Ṇyoman Ayu', s.nim, 'Ganjil 2025/2026', 'Genap 2025/2026', 'MK101', 'MK102', '65,5', '77', 'Semester 2 · Magang', 'Nilai ujian laporan magang', '>600<', '>81,67<']) expect(xml).toContain(text)
-  expect(xml).not.toContain('>41<')
-  expect(xml).not.toContain('Nilai magang')
-  expect(xml).not.toContain('>80<')
+  // A course with no Indonesian name shows its name alone; the D1 ends with its magang (600 SKS), with no tugas akhir
+  inOrder(xml, ['TRANSKRIP NILAI', 'Ṇyoman Ayu', s.nim, 'Tingkat Dasar Satu Tahun', '>1.<', '>Mata Kuliah MK101<', '>77<', '>B-<', '>8.25<', '>2.<', '>Mata Kuliah MK102<', '>65.5<', '>5.5<',
+    '>3.<', '>Praktek Kerja Lapangan<', '>600<', '>81.7<', '>B<', '>1800<', 'TOTAL', '>605<', '>1813.75<', 'IPK (Indeks Prestasi Kumulatif)  3.00'])
+  for (const gone of ['>41<', 'Final Paper', 'Semester', 'Nilai ujian laporan magang', '81,67']) expect(xml).not.toContain(gone)
   const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))
-  expect(audit.map((a) => a.after)).toEqual([{ document: 'transkrip', format: 'docx' }])
+  expect(audit.map((a) => a.after)).toEqual([{ document: 'transkrip', format: 'docx', certificateNumber: 1 }])
   expect((await download(s.profileId, 'transkrip', 'pdf')).status).toBe(200)
 })
 
-test('a retake of an earlier semester\'s course in the same term gets its own semester heading', async () => {
-  const s = await lulus()
-  const term = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
-  // MK401 belongs to semester 1 (a retake in a younger kelas's class), MK402 to the student's semester 3; MK401 sorts first
-  const retake = await tookCourse(s.profileId, { courseId: (await makeCourse('MK401')).id, termId: term.id, score: 70 })
-  const own = await tookCourse(s.profileId, { courseId: (await makeCourse('MK402')).id, termId: term.id, score: 75 })
-  await db.update(classOfferings).set({ semester: 3 }).where(eq(classOfferings.id, own.offeringId))
-  expect(retake.offeringId).not.toBe(own.offeringId)
-  const xml = await wordText(await download(s.profileId, 'transkrip', 'docx'))
-  expect(xml).toContain('Semester 1 · Ganjil 2025/2026')
-  expect(xml).toContain('Semester 3 · Ganjil 2025/2026')
-})
-
 test('an earlier program\'s transkrip leaves out the classes of the program that came after it', async () => {
+  await savePengaturan()
   const d1 = await lulus()
   await tookCourse(d1.profileId, { courseId: (await makeCourse('MK201')).id, termId: (await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })).id, score: 80 })
   const d2 = await makeStudent({ nim: d1.nim, userId: d1.userId, jurusan: 'FBS', level: 'd2', intakeYear: 2027, statusSince: '2027-01-01' })
@@ -100,11 +194,10 @@ test('an earlier program\'s transkrip leaves out the classes of the program that
   expect(xml).not.toContain('MK301')
 })
 
-test('only a Lulus program has documents, only Staf Akademik downloads them, and only the three named documents exist', async () => {
+test('only a Lulus program has documents, only Staf Akademik downloads them, and only the two named documents exist', async () => {
   const inHouse = await makeStudent({ nim: '24FBS9901', jurusan: 'FBS', level: 'd1' })
-  const refused = await download(inHouse.profileId, 'transkrip', 'pdf')
-  expect(refused.status).toBe(409)
-  expect((await refused.json()).error.code).toBe('BELUM_LULUS')
+  // Not Lulus answers first, even before Pengaturan is saved
+  expect(await code(await download(inHouse.profileId, 'transkrip', 'pdf'))).toEqual([409, 'BELUM_LULUS'])
   const s = await lulus()
   expect((await download(s.profileId, 'transkrip', 'pdf', 'pimpinan')).status).toBe(403)
   expect((await download(s.profileId, 'ijazah', 'pdf')).status).toBe(422)
@@ -114,32 +207,21 @@ test('only a Lulus program has documents, only Staf Akademik downloads them, and
 
 const semesterOf = (offeringId: string, semester: number) => db.update(classOfferings).set({ semester }).where(eq(classOfferings.id, offeringId))
 
-test('a D1 transkrip puts Semester 2 · Magang after its classes, with no tugas akhir', async () => {
-  const s = await lulus()
-  const term = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
-  await tookCourse(s.profileId, { courseId: (await makeCourse('MK501')).id, termId: term.id, score: 70 })
-  const xml = await wordText(await download(s.profileId, 'transkrip', 'docx'))
-  expect(xml.indexOf('Semester 1 ·')).toBeGreaterThan(-1)
-  expect(xml.indexOf('Semester 2 · Magang')).toBeGreaterThan(xml.indexOf('Semester 1 ·'))
-  expect(xml).not.toContain('Nilai tugas akhir')
-  expect(xml).not.toContain('Magang dan tugas akhir')
-})
-
-test('a D3 transkrip puts the carried D2 magang in semester 4 and the tugas akhir last in semester 6', async () => {
+test('a D3 transkrip lists the classes of both programs by semester, then the carried D2 magang, then the tugas akhir', async () => {
+  await savePengaturan()
   const d2 = await makeStudent({ nim: '24FBS9950', jurusan: 'FBS', level: 'd2', name: 'Ketut' })
   await makeCandidate({ profileId: d2.profileId, laporanOn: '2026-10-05' })
   const d3 = await makeStudent({ nim: '24FBS9950', userId: d2.userId, jurusan: 'FBS', level: 'd3', intakeYear: 2026, statusSince: '2026-11-15' })
   await ownerDb.execute(sql`update student_profiles set previous_profile_id = ${d2.profileId} where id = ${d3.profileId}`)
   const [t1, t2] = [await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true }), await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })]
+  // MK602 (semester 5) sorts after MK601 (semester 2) by semester, not by code: MK600 is in semester 5 too
   await semesterOf((await tookCourse(d2.profileId, { courseId: (await makeCourse('MK601')).id, termId: t1.id, score: 70 })).offeringId, 2)
   await semesterOf((await tookCourse(d3.profileId, { courseId: (await makeCourse('MK602')).id, termId: t2.id, score: 75 })).offeringId, 5)
+  await semesterOf((await tookCourse(d3.profileId, { courseId: (await makeCourse('MK600')).id, termId: t2.id, score: 75 })).offeringId, 5)
   await makeCandidate({ profileId: d3.profileId })
   await passTugasAkhir(d3.profileId)
   await gradeAll(d3.profileId, 'tugas_akhir', 82.5)
   const xml = await wordText(await download(d3.profileId, 'transkrip', 'docx'))
-  const at = ['Semester 2 ·', 'Semester 4 · Magang', 'Semester 5 ·', 'Semester 6 · Tugas akhir'].map((h) => xml.indexOf(h))
-  expect(at.every((i) => i > -1)).toBe(true)
-  expect(at).toEqual([...at].sort((a, b) => a - b))
-  for (const text of ['Nilai ujian laporan magang', '>900<', 'Nilai tugas akhir', '>4<', '>82,5<']) expect(xml).toContain(text)
+  inOrder(xml, ['Tingkat Utama Tiga Tahun', 'MK601', 'MK600', 'MK602', 'Praktek Kerja Lapangan', '>900<', 'Tugas Akhir', 'Final Paper', '>4<', '>82.5<', 'TOTAL'])
   expect(xml).not.toContain('Nilai magang')
 })

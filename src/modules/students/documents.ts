@@ -1,29 +1,30 @@
-import { inArray, sql } from 'drizzle-orm'
+import { desc, eq, lt } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { DOCX_MIME, PDF_MIME, renderDocx, renderPdf } from '../../lib/documents.ts'
 import type { Block, Doc } from '../../lib/documents.ts'
-import { PROGRAM_STRUCTURE } from '../../types.ts'
+import { witaNextDayStart } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { studentNilaiOf } from '../magang/grades.ts'
-import { latestCourseNilai } from '../offerings/nilai-math.ts'
+import { jurusan } from '../jurusan/schema.ts'
+import { assignCertificateNumber, certificateLabel, getSettings } from '../settings/service.ts'
+import type { Settings } from '../settings/service.ts'
 import { terms } from '../terms/schema.ts'
-import { termView } from '../terms/service.ts'
 import { getStudent } from './service.ts'
 import type { StudentSummary } from './service.ts'
+import { transkripOf } from './transkrip.ts'
+import type { Transkrip, TranskripRow } from './transkrip.ts'
 
-// Dokumen kelulusan of one Lulus program entry (owner, 2026-12-01): plain layouts until SPI sends its templates
+// Dokumen kelulusan of one Lulus program entry: the transkrip on SPI's template (spec 2026-12-06-template-spi §3), and the
+// sertifikat kelulusan still plain (owner, 2026-12-01)
 
-export const DOCUMENTS = ['transkrip', 'sertifikat-kelulusan', 'sertifikat-cambridge'] as const
+export const DOCUMENTS = ['transkrip', 'sertifikat-kelulusan'] as const
 export type DocumentKind = (typeof DOCUMENTS)[number]
 export const FORMATS = ['docx', 'pdf'] as const
 export type DocumentFormat = (typeof FORMATS)[number]
 
 const TANGGAL_PANJANG = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' })
 const tanggal = (day: string | null) => (day === null ? '-' : TANGGAL_PANJANG.format(new Date(`${day}T00:00:00Z`)))
-// As the Nilai mata kuliah card shows it: a decimal comma; '-' for a nilai not there
-const nilai = (n: number | string | null) => (n === null ? '-' : String(Number(n)).replace('.', ','))
 const program = (s: StudentSummary) => `${s.level.toUpperCase()} ${s.jurusan.name}`
 
 const text = (t: string, o: Omit<Extract<Block, { kind: 'text' }>, 'kind' | 'text'> = {}): Block => ({ kind: 'text', text: t, ...o })
@@ -43,49 +44,92 @@ function certificate(s: StudentSummary, title: string): Doc {
   }
 }
 
-type Row = { code: string; name: string; final: string | null; sks: number; semester: number; term_id: string }
+/** The academic year of a day no started term reaches: July to December is Y/Y+1, January to June Y-1/Y */
+export const fallbackAcademicYear = (day: string): number => {
+  const [year, month] = day.split('-').map(Number)
+  return month >= 7 ? year : year - 1
+}
 
-async function transkrip(s: StudentSummary): Promise<Doc> {
-  // The mata kuliah Luluskan read: this entry and its earlier ones, the counted attempt of each course (never a later program's)
-  const rows = [...(await db.execute<Row>(sql`select * from (${latestCourseNilai(sql`select ${s.id}::uuid`)}) x`))]
-  const termRows = rows.length ? await db.select().from(terms).where(inArray(terms.id, [...new Set(rows.map((r) => r.term_id))])) : []
-  const order = (id: string) => { const t = termRows.find((x) => x.id === id)!; return t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0) }
-  // One block per term and semester: a retake added by hand in a younger kelas's class shares the term but keeps its own semester
-  const groups = [...new Map(rows.map((r) => [`${r.term_id}|${r.semester}`, { termId: r.term_id, semester: r.semester }])).values()]
-    .sort((a, b) => order(a.termId) - order(b.termId) || a.semester - b.semester)
-  // The magang shows one nilai on the transkrip, the ujian laporan magang's: the average of its three dosen (SPI, 2026-12-05)
-  const { ujianLaporan, tugasAkhir } = await studentNilaiOf(db, s.id)
-  const magangBlocks = (): Block[] => [text(`Semester ${magangSemester} · Magang`, { bold: true, spaceAfter: 4 }), scoreTable('Nilai ujian laporan magang', magangSks, ujianLaporan?.average ?? null)]
-  const blocks: Block[] = [
-    text('TRANSKRIP NILAI', { align: 'center', size: 18, bold: true, spaceAfter: 16 }),
-    { kind: 'table', headers: ['Nama', s.name], rows: [['NIM', s.nim], ['Program', s.level.toUpperCase()], ['Jurusan', s.jurusan.name], ['Tanggal lulus', tanggal(s.statusSince)]], widths: [1, 3] },
-  ]
-  // Magang and tugas akhir sit in their program's semesters (PROGRAM_STRUCTURE, SPI 2026-12-01): magang before the first class block of a later semester
-  const { magangSemester, magangSks, tugasAkhirSemester, tugasAkhirSks } = PROGRAM_STRUCTURE[s.level]
-  const magangAt = groups.findIndex((g) => g.semester > magangSemester)
-  const scoreTable = (label: string, sks: number | null, score: number | string | null): Block => ({ kind: 'table', headers: ['Penilaian', 'SKS', 'Nilai'], rows: [[label, String(sks), nilai(score)]], widths: [4, 1, 1] })
-  groups.forEach(({ termId, semester }, i) => {
-    if (i === (magangAt === -1 ? groups.length : magangAt)) blocks.push(...magangBlocks())
-    const courses = rows.filter((r) => r.term_id === termId && r.semester === semester).sort((a, b) => a.code.localeCompare(b.code))
-    blocks.push(text(`Semester ${semester} · ${termView(termRows.find((t) => t.id === termId)!).name}`, { bold: true, spaceAfter: 4 }))
-    blocks.push({ kind: 'table', headers: ['Kode', 'Mata kuliah', 'SKS', 'Nilai'], rows: courses.map((c) => [c.code, c.name, String(c.sks), nilai(c.final)]), widths: [1, 4, 1, 1] })
-  })
-  if (magangAt === -1) blocks.push(...magangBlocks())
-  if (tugasAkhirSemester !== null) {
-    blocks.push(text(`Semester ${tugasAkhirSemester} · Tugas akhir`, { bold: true, spaceAfter: 4 }), scoreTable('Nilai tugas akhir', tugasAkhirSks, tugasAkhir?.average ?? null))
+type TranskripData = { s: StudentSummary & { statusSince: string }; settings: Settings; number: number; transkrip: Transkrip; bidangStudi: string; academicYear: number }
+
+// String() already prints as the template does: 92, 88.2, 7.5, 3375
+const lecture = (r: TranskripRow) => (r.nameIndonesian && r.nameIndonesian !== r.name ? `${r.nameIndonesian}\n${r.name}` : r.name)
+
+function transkripDoc({ s, settings: k, number, transkrip: t, bidangStudi, academicYear }: TranskripData): Doc {
+  const lulus = tanggal(s.statusSince)
+  const born = s.birthPlace || s.birthDate ? `${s.birthPlace ?? '-'}, ${tanggal(s.birthDate)}` : '-'
+  const programName = { d1: k.programNameD1, d2: k.programNameD2, d3: k.programNameD3 }[s.level]
+  return {
+    orientation: 'portrait',
+    blocks: [
+      { kind: 'fields', rows: [['Tahun Akademik', `${academicYear}/${academicYear + 1}`]] },
+      text('TRANSKRIP NILAI', { align: 'center', size: 14, bold: true, spaceAfter: 2 }),
+      text(`No Sertifikat: ${certificateLabel(number, k, { angkatan: s.angkatan, level: s.level, graduatedOn: s.statusSince })}`, { align: 'center', spaceAfter: 12 }),
+      { kind: 'fields', rows: [['Nama', s.name], ['Nomor Induk', s.nim], ['Tempat/Tanggal Lahir', born], ['Program', programName], ['Jurusan', k.jurusanLabel], ['Bidang Studi', bidangStudi], ['Tanggal Kelulusan', lulus]] },
+      {
+        kind: 'table',
+        headers: ['No', 'Mata Kuliah / Lecture', 'Kredit', 'Angka', 'Huruf', 'K.N'],
+        rows: [
+          ...t.rows.map((r) => [`${r.no}.`, lecture(r), String(r.kredit), String(r.angka), r.letter, String(r.kn)]),
+          ['', 'TOTAL', String(t.totalKredit), '', '', String(t.totalKn)],
+        ],
+        widths: [1, 7, 1.5, 1.5, 1.5, 1.5],
+      },
+      text(`IPK (Indeks Prestasi Kumulatif)  ${t.ipk === null ? '-' : t.ipk.toFixed(2)}`, { bold: true }),
+      {
+        kind: 'signatures',
+        left: ['Mengetahui,', '', '', '', '', '', k.directorName, 'Direktur', 'Director'],
+        right: [`${k.city}, ${lulus}`, `${k.schoolNameId} (${k.schoolShortName})`, k.schoolNameEn, '', '', '', k.headOfEducationName, 'Kepala Bidang Pendidikan dan Pelatihan', 'Head of Education and Training Division'],
+      },
+      {
+        kind: 'footer',
+        lines: [`LEMBAGA PELATIHAN KERJA ${k.schoolNameId.toUpperCase()} (${k.schoolShortName})`, k.schoolNameEn, `Ijin Operasional No. : ${k.licenseNumber}`, `Operational License Number : ${k.licenseNumber}`],
+      },
+    ],
   }
-  return { orientation: 'portrait', blocks }
 }
 
 const belumLulus = () => new AppError(409, 'BELUM_LULUS', 'Dokumen kelulusan hanya untuk program yang sudah Lulus.')
+const belumDikonfirmasi = () => new AppError(409, 'PENGATURAN_BELUM_DIKONFIRMASI', 'Pengaturan dokumen belum disimpan. Minta Admin Sistem atau Staf Akademik memeriksa dan menyimpan halaman Pengaturan dokumen dulu.')
+
+/**
+ * Everything the transkrip prints, read in one transaction that gives the entry its No Sertifikat (once) and audits the
+ * download. Refused before any write while Pengaturan was never saved. The bytes are made after it ends: the settings row
+ * lock it holds is the one every download and Pengaturan save waits on.
+ */
+async function transkripSnapshot(profileId: string, format: DocumentFormat, actor: Actor): Promise<TranskripData> {
+  return db.transaction(async (tx) => {
+    const s = await getStudent(profileId, tx)
+    if (s.status !== 'lulus') throw belumLulus()
+    // Only Luluskan makes Lulus, and it always dates the period
+    if (s.statusSince === null) throw new Error(`transkrip: Lulus entry ${profileId} has no Tanggal Kelulusan`)
+    if ((await getSettings(tx)).confirmedAt === null) throw belumDikonfirmasi()
+    // The first write here: it locks the settings row before anything else touches the entry
+    const number = await assignCertificateNumber(tx, profileId)
+    const settings = await getSettings(tx)
+    const [{ nameIndonesian }] = await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id))
+    const [term] = await tx.select({ year: terms.academicYear }).from(terms).where(lt(terms.startedAt, witaNextDayStart(s.statusSince))).orderBy(desc(terms.startedAt)).limit(1)
+    const transkrip = await transkripOf(tx, profileId)
+    await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student_profile', entityId: profileId, after: { document: 'transkrip', format, certificateNumber: number }, ip: actor.ip }, tx)
+    return { s: { ...s, statusSince: s.statusSince }, settings, number, transkrip, bidangStudi: nameIndonesian ?? s.jurusan.name, academicYear: term?.year ?? fallbackAcademicYear(s.statusSince) }
+  })
+}
+
+async function output(s: StudentSummary, kind: DocumentKind, format: DocumentFormat, doc: Doc) {
+  const file = format === 'docx' ? await renderDocx(doc) : await renderPdf(doc)
+  // The NIM goes in Content-Disposition, so only safe characters
+  return { file, filename: `${kind}-${s.nim.replace(/[^\w.-]+/g, '-')}.${format}`, mime: format === 'docx' ? DOCX_MIME : PDF_MIME }
+}
 
 /** One dokumen kelulusan of a Lulus program entry, built from today's data; each download is audited */
 export async function studentDocument(profileId: string, kind: DocumentKind, format: DocumentFormat, actor: Actor): Promise<{ file: Uint8Array; filename: string; mime: string }> {
+  if (kind === 'transkrip') {
+    const data = await transkripSnapshot(profileId, format, actor)
+    return output(data.s, kind, format, transkripDoc(data))
+  }
   const s = await getStudent(profileId)
   if (s.status !== 'lulus') throw belumLulus()
-  const doc = kind === 'transkrip' ? await transkrip(s) : certificate(s, kind === 'sertifikat-kelulusan' ? 'SERTIFIKAT KELULUSAN' : 'SERTIFIKAT CAMBRIDGE')
-  const file = format === 'docx' ? await renderDocx(doc) : await renderPdf(doc)
+  const out = await output(s, kind, format, certificate(s, 'SERTIFIKAT KELULUSAN'))
   await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student_profile', entityId: profileId, after: { document: kind, format }, ip: actor.ip })
-  // The NIM goes in Content-Disposition, so only safe characters
-  return { file, filename: `${kind}-${s.nim.replace(/[^\w.-]+/g, '-')}.${format}`, mime: format === 'docx' ? DOCX_MIME : PDF_MIME }
+  return out
 }
