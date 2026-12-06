@@ -45,8 +45,8 @@ test('the import refuses a Sejak after today, and its check names the students i
   const header = STUDENT_COLUMNS.map((c) => c.header)
   const row = (v: Record<string, string | number>) => header.map((h) => v[h] ?? '')
   const file = async (since: string) => sheetFile([header,
-    row({ NIM: '26FBS1001', Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', Sejak: since, 'No HP': '081234567890' }),
-    row({ NIM: '26FBS1002', Nama: 'Budi', Gender: 'L', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'No HP': '081234567890' })])
+    row({ NIM: '26FBS1001', Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'Cuti', Alasan: 'Sakit', Sejak: since, 'No HP': '081234567890', 'Tempat lahir': 'Denpasar', 'Tanggal lahir': '2005-07-16' }),
+    row({ NIM: '26FBS1002', Nama: 'Budi', Gender: 'L', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'No HP': '081234567890', 'Tempat lahir': 'Denpasar', 'Tanggal lahir': '2005-07-16' })])
   const future = await upload(app, '/api/students/import?dryRun=1', { cookie, file: await file(tomorrow) })
   expect(future.status).toBe(422)
   expect((await future.json()).error.details.errors).toEqual([{ row: 2, column: 'Sejak', message: expect.stringContaining('hari ini') }])

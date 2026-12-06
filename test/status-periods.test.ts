@@ -20,7 +20,7 @@ const periods = (profileId: string) => periodsOf(db, profileId)
 const rows = (profileId: string) => db.select().from(statusPeriods).where(eq(statusPeriods.studentProfileId, profileId))
 
 test('a new student has one current In house period', async () => {
-  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } as const
+  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } as const
   const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: { ...b, cohortId: await kelasFor(b) } })
   expect(res.status).toBe(201)
   const { id, status, statusSince } = await res.json()
@@ -118,7 +118,7 @@ test('a Training period\'s date is fixed through the magang', async () => {
 test('history lists periods newest first with who recorded them', async () => {
   const staff = await createUser({ name: 'Ni Kadek Staf', roles: ['staf_akademik'] })
   const cookie = await loginAs(app, staff)
-  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } as const
+  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } as const
   const { id } = await (await call(app, 'POST', '/api/students', { cookie, json: { ...b, cohortId: await kelasFor(b) } })).json()
   await patch(cookie, id, { status: 'cuti', statusReason: 'Sakit' })
   const history = await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()

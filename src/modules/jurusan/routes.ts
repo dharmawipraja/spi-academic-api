@@ -34,7 +34,7 @@ const updateRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'patch',
   path: '/{id}',
-  request: { params: IdParam, body: { content: json(z.object({ code: Code.optional(), name: Name.optional() })), required: true } },
+  request: { params: IdParam, body: { content: json(z.object({ code: Code.optional(), name: Name.optional(), nameIndonesian: z.string().trim().min(1).max(120).nullable().optional() })), required: true } },
   responses: {
     200: { content: json(Jurusan), description: 'Jurusan diperbarui' },
     ...authErrors,

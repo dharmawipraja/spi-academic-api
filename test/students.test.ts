@@ -16,7 +16,7 @@ const app = createApp()
 
 // Kelas, Angkatan and No HP are required, so every body carries them; the kelas is the one that fits, unless one is given
 const base = async (over: Record<string, unknown> = {}) => {
-  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890', ...over }
+  const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890', ...over }
   return 'cohortId' in over ? b : { ...b, cohortId: await kelasFor(b as { jurusanId: string; level: Level; intakeYear: number }) }
 }
 const post = async (cookie: string, over: Record<string, unknown> = {}) => call(app, 'POST', '/api/students', { cookie, json: await base(over) })
@@ -24,7 +24,7 @@ const patch = (cookie: string, id: string, json: object) => call(app, 'PATCH', `
 
 test('staff add a student with every field and no login is handed out', async () => {
   const res = await call(app, 'POST', '/api/students', { cookie: await cookieFor(app), json: {
-    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1',
+    nim: ' 26fbs1001 ', name: 'Ayu Lestari', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1',
     jurusanId: await jurusanId('FBS'), status: 'in_house', phone: '0812 3456 7890',
     cohortId: (await makeCohort({ level: 'd1' })).id } })
   expect(res.status).toBe(201)
@@ -35,6 +35,44 @@ test('staff add a student with every field and no login is handed out', async ()
   expect(u).toMatchObject({ isActive: true, mustChangePassword: true })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
   expect(log.after).toMatchObject({ nim: '26FBS1001', gender: 'p' })
+})
+
+test('birth place and date are required on add, stored and read back', async () => {
+  const cookie = await cookieFor(app)
+  const res = await post(cookie, { birthPlace: ' Singaraja ' })
+  expect(res.status).toBe(201)
+  const s = await res.json()
+  expect(s).toMatchObject({ birthPlace: 'Singaraja', birthDate: '2005-07-16' })
+  expect(await (await call(app, 'GET', `/api/students/${s.id}`, { cookie })).json()).toMatchObject({ birthPlace: 'Singaraja', birthDate: '2005-07-16' })
+  const tomorrow = witaDate(new Date(Date.now() + 24 * 3600_000))
+  for (const bad of [{ birthDate: tomorrow }, { birthDate: '1949-12-31' }, { birthDate: '16/07/2005' }, { birthPlace: '  ' }, { birthPlace: 'x'.repeat(101) }]) {
+    expect((await post(cookie, { nim: '26FBS1002', ...bad })).status).toBe(422)
+  }
+  expect((await post(cookie, { nim: '26FBS1002', birthDate: witaDate(new Date()) })).status).toBe(201)
+  for (const missing of ['birthPlace', 'birthDate']) {
+    const json: Record<string, unknown> = await base({ nim: '26FBS1003' })
+    delete json[missing]
+    expect((await call(app, 'POST', '/api/students', { cookie, json })).status).toBe(422)
+  }
+})
+
+test('Data diri of a student without birth data asks for both on its first save', async () => {
+  const cookie = await cookieFor(app)
+  const old = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', birthPlace: null, birthDate: null })
+  const res = await patch(cookie, old.profileId, { name: 'Ayu Baru' })
+  expect(res.status).toBe(422)
+  expect((await res.json()).error.message).toContain('Tempat lahir dan Tanggal lahir')
+  // One of the two is not enough
+  const half = await patch(cookie, old.profileId, { name: 'Ayu Baru', birthPlace: 'Denpasar' })
+  expect(half.status).toBe(422)
+  expect((await half.json()).error.message).toContain('Tanggal lahir')
+  // A change outside Data diri is not held up
+  expect((await patch(cookie, old.profileId, { angkatan: 27 })).status).toBe(200)
+  const ok = await patch(cookie, old.profileId, { name: 'Ayu Baru', birthPlace: 'Denpasar', birthDate: '2005-07-16' })
+  expect(ok.status).toBe(200)
+  expect(await ok.json()).toMatchObject({ name: 'Ayu Baru', birthPlace: 'Denpasar', birthDate: '2005-07-16' })
+  // Filled once, a later name change needs nothing more
+  expect((await patch(cookie, old.profileId, { name: 'Ayu Lagi' })).status).toBe(200)
 })
 
 const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })

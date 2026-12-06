@@ -40,7 +40,7 @@ test('edits by two staff come back newest first, with who, the program and the f
 
 test('created by: the staff who added the student with the form, or who imported them', async () => {
   const rina = await staff('Rina')
-  const json = { nim: '26FBS1002', name: 'Budi', gender: 'l', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' }
+  const json = { nim: '26FBS1002', name: 'Budi', gender: 'l', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' }
   const made = await call(app, 'POST', '/api/students', { cookie: rina, json: { ...json, cohortId: await kelasFor(json as Parameters<typeof kelasFor>[0]) } })
   expect(made.status).toBe(201)
   const formed = await (await changes((await made.json()).id)).json()
@@ -49,8 +49,8 @@ test('created by: the staff who added the student with the form, or who imported
 
   // The import writes one row per student, so each one knows who brought it in
   const andi = await staff('Andi')
-  const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'No HP', 'NIK', 'Asal', 'Alasan', 'Sejak', 'Email', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang']
-  const row = (nim: string, name: string) => [nim, name, 'P', 2026, 26, 'D1', 'FBS', 'In house', '081234567890', ...header.slice(9).map(() => '')]
+  const header = ['NIM', 'Nama', 'Gender', 'Tempat lahir', 'Tanggal lahir', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'No HP', 'NIK', 'Asal', 'Alasan', 'Sejak', 'Email', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang']
+  const row = (nim: string, name: string) => [nim, name, 'P', 'Denpasar', '2005-07-16', 2026, 26, 'D1', 'FBS', 'In house', '081234567890', ...header.slice(11).map(() => '')]
   const file = await sheetFile([header, row('26FBS1003', 'Citra'), row('26FBS1004', 'Dewi')])
   const imported = await upload(app, '/api/students/import', { cookie: andi, file })
   expect(imported.status, JSON.stringify(await imported.clone().json())).toBe(200)

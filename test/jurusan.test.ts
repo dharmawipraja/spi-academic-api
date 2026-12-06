@@ -32,3 +32,16 @@ test('editing and deleting an unused jurusan is audited', async () => {
   expect(rows.map((r) => r.action)).toEqual(['jurusan.created', 'jurusan.updated', 'jurusan.deleted'])
   expect(rows[1]).toMatchObject({ before: { name: 'Tata Boga' }, after: { name: 'Tata Boga Baru' } })
 })
+
+test('the Indonesian name of a jurusan round-trips, trims, and null clears it', async () => {
+  const cookie = await cookieFor(app)
+  const j = await (await call(app, 'POST', '/api/jurusan', { cookie, json: { code: 'TBG', name: 'Tata Boga' } })).json()
+  expect(j.nameIndonesian).toBeNull()
+  const set = await call(app, 'PATCH', `/api/jurusan/${j.id}`, { cookie, json: { nameIndonesian: '  Tata Hidangan (Pelayanan) ' } })
+  expect((await set.json()).nameIndonesian).toBe('Tata Hidangan (Pelayanan)')
+  expect((await (await call(app, 'GET', '/api/jurusan', { cookie })).json()).items.find((x: { id: string }) => x.id === j.id).nameIndonesian).toBe('Tata Hidangan (Pelayanan)')
+  expect((await call(app, 'PATCH', `/api/jurusan/${j.id}`, { cookie, json: { nameIndonesian: '   ' } })).status).toBe(422)
+  expect((await call(app, 'PATCH', `/api/jurusan/${j.id}`, { cookie, json: { nameIndonesian: 'x'.repeat(121) } })).status).toBe(422)
+  const cleared = await call(app, 'PATCH', `/api/jurusan/${j.id}`, { cookie, json: { nameIndonesian: null } })
+  expect((await cleared.json()).nameIndonesian).toBeNull()
+})

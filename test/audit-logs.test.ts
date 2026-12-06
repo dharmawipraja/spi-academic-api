@@ -58,7 +58,7 @@ test('student rows in the listing leave out any payment amount, the NIK, the pho
   const adminCookie = await loginAs(app, admin)
   const staff = await cookieFor(app)
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
-  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, nik: '5171014501070001', phone: '081234567890' } })).json()
+  const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, nik: '5171014501070001', phone: '081234567890' } })).json()
   await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { status: 'cuti', statusReason: 'Sakit' } })
 
   // No step writes amounts today; a row that carried them (any writer, now or later) is hidden all the same

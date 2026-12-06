@@ -230,7 +230,7 @@ test('a new In house student joins their kelas classes when saved; one saved on 
   const { term, a, cookie } = await setup()
   const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
   await gen(cookie, next.id, a.id)
-  const body = { name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd2', jurusanId: await jurusanId('FBS'), phone: '081234567890' }
+  const body = { name: 'Ayu', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd2', jurusanId: await jurusanId('FBS'), phone: '081234567890' }
   const create = async (nim: string, extra: object) => (await call(app, 'POST', '/api/students', { cookie, json: { ...body, nim, ...extra } })).json()
   const s = await create('26FBS2010', { cohortId: a.id })
   const n = await heldBy(s.id)
@@ -354,7 +354,7 @@ test('a hand add is refused for a course in no kurikulum of the student\'s progr
 
 test('a class added mid-semester lists a student who joined the kelas after the first run from the day they joined', async () => {
   const { term, a, sA, cookie } = await setup()
-  const body = { name: 'Ayu', gender: 'p', intakeYear: 2026, angkatan: 26, level: 'd2', jurusanId: await jurusanId('FBS'), phone: '081234567890', cohortId: a.id }
+  const body = { name: 'Ayu', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd2', jurusanId: await jurusanId('FBS'), phone: '081234567890', cohortId: a.id }
   const late = await (await call(app, 'POST', '/api/students', { cookie, json: { ...body, nim: '26FBS2020' } })).json()
   const joinedAt = new Date('2027-09-01T02:00:00Z')
   await db.update(enrollments).set({ createdAt: joinedAt }).where(eq(enrollments.studentProfileId, late.id))

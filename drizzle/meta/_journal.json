@@ -162,6 +162,13 @@
       "when": 1796532542854,
       "tag": "0022_funny_corsair",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796534734358,
+      "tag": "0023_flippant_sentry",
+      "breakpoints": true
     }
   ]
 }

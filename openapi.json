@@ -2408,12 +2408,19 @@
           },
           "name": {
             "type": "string"
+          },
+          "nameIndonesian": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "code",
-          "name"
+          "name",
+          "nameIndonesian"
         ]
       },
       "RoomPage": {
@@ -5159,6 +5166,18 @@
               "p"
             ]
           },
+          "birthPlace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "birthDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "intakeYear": {
             "type": "integer"
           },
@@ -5639,6 +5658,8 @@
           "nik",
           "name",
           "gender",
+          "birthPlace",
+          "birthDate",
           "intakeYear",
           "intakeWave",
           "angkatan",
@@ -13164,6 +13185,14 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "nameIndonesian": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 120
                   }
                 }
               }
@@ -17883,6 +17912,15 @@
                       "p"
                     ]
                   },
+                  "birthPlace": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "birthDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
                   "intakeYear": {
                     "type": "integer",
                     "minimum": 2000,
@@ -17964,6 +18002,8 @@
                   "nim",
                   "name",
                   "gender",
+                  "birthPlace",
+                  "birthDate",
                   "intakeYear",
                   "angkatan",
                   "level",
@@ -18968,6 +19008,15 @@
                       "l",
                       "p"
                     ]
+                  },
+                  "birthPlace": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "birthDate": {
+                    "type": "string",
+                    "format": "date"
                   },
                   "intakeYear": {
                     "type": "integer",

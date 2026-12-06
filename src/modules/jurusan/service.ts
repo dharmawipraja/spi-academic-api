@@ -7,14 +7,14 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from './schema.ts'
 
-export const Jurusan = z.object({ id: z.string(), code: z.string(), name: z.string() }).openapi('Jurusan')
+export const Jurusan = z.object({ id: z.string(), code: z.string(), name: z.string(), nameIndonesian: z.string().nullable() }).openapi('Jurusan')
 export type Jurusan = z.infer<typeof Jurusan>
 
 const notFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
 const codeTaken = () => new AppError(409, 'JURUSAN_CODE_TAKEN', 'Kode jurusan sudah digunakan')
 const inUse = () => new AppError(409, 'JURUSAN_IN_USE', 'Jurusan masih dipakai oleh kelas, kurikulum atau mahasiswa')
 
-const view = (r: typeof jurusan.$inferSelect): Jurusan => ({ id: r.id, code: r.code, name: r.name })
+const view = (r: typeof jurusan.$inferSelect): Jurusan => ({ id: r.id, code: r.code, name: r.name, nameIndonesian: r.nameIndonesian })
 
 // Races past the pre-check land on the unique index; the foreign key guards deletes
 const mapPgError = (err: unknown): unknown => {
@@ -42,12 +42,12 @@ export async function createJurusan(input: { code: string; name: string }, actor
   }
 }
 
-export async function updateJurusan(id: string, patch: { code?: string; name?: string }, actor: Actor): Promise<Jurusan> {
+export async function updateJurusan(id: string, patch: { code?: string; name?: string; nameIndonesian?: string | null }, actor: Actor): Promise<Jurusan> {
   try {
     return await db.transaction(async (tx) => {
       const [current] = await tx.select().from(jurusan).where(eq(jurusan.id, id)).for('update')
       if (!current) throw notFound()
-      const keys = (['code', 'name'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
+      const keys = (['code', 'name', 'nameIndonesian'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
       if (patch.code !== undefined && patch.code !== current.code) {
         const [taken] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, patch.code))
         if (taken) throw codeTaken()

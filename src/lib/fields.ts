@@ -18,6 +18,14 @@ export const StatusSince = z.iso
   .refine((d) => d >= '2000-01-01', { error: 'Tanggal paling awal 1 Januari 2000.', when: (p) => !p.issues.length })
   .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal tidak boleh melewati hari ini.', when: (p) => !p.issues.length })
 
+// Tanggal lahir: from 1950, up to today (WITA)
+// A blank cell has no input: left to the sheet's own "Wajib diisi"
+export const BirthDate = z.iso
+  .date({ error: (i) => (i.input === undefined ? undefined : 'Tanggal ditulis TTTT-BB-HH, contoh 2005-07-16') })
+  .refine((d) => d >= '1950-01-01', { error: 'Tanggal lahir paling awal 1 Januari 1950.', when: (p) => !p.issues.length })
+  .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal lahir tidak boleh melewati hari ini.', when: (p) => !p.issues.length })
+export const BirthPlace = z.string().trim().min(1).max(100)
+
 // A list filter in a query string: one key arrives as a string, a repeated key as an array
 export const many = <T extends z.ZodType>(item: T) => z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional())
 

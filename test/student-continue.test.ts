@@ -285,7 +285,7 @@ test('one NIM, one person: another student cannot take it, by the form or in the
   // Neither student is in kasir, so their NIMs aren't locked to kasir's
   const s = await d1({ status: 'lulus', totalFee: null })
   const cookie = await cookieFor(app)
-  const res = await call(app, 'POST', '/api/students', { cookie, json: { nim: '25fbs1001', name: 'Orang Lain', gender: 'l', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } })
+  const res = await call(app, 'POST', '/api/students', { cookie, json: { nim: '25fbs1001', name: 'Orang Lain', gender: 'l', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890' } })
   expect([res.status, (await res.json()).error.code]).toEqual([409, 'NIM_TAKEN'])
   await expect(makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2' })).rejects.toMatchObject({ cause: { constraint_name: 'students_nim_unique' } })
 

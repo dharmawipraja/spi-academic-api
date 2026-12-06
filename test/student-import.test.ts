@@ -13,14 +13,14 @@ const app = createApp()
 
 // Columns are found by header, not position: NIK sits last here so the rows below can leave it out. Total bayar and
 // Sudah dibayar are extra columns, which the import ignores (as any column it doesn't know).
-const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Kembali dari tempat magang', 'Gelombang masuk']
+const header = ['NIM', 'Nama', 'Gender', 'Tahun masuk', 'Angkatan', 'Program', 'Jurusan', 'Status perkuliahan', 'Total bayar', 'Sudah dibayar', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'NIK', 'Alasan', 'Sejak', 'Asal', 'Mulai magang', 'Kembali dari tempat magang', 'Tempat lahir', 'Tanggal lahir', 'Gelombang masuk']
 type Row = (string | number | Date)[]
 const at = (h: string) => header.indexOf(h)
-// Angkatan and No HP are required: a row that leaves one blank gets a valid value here, so each test spells out only the
+// Angkatan, No HP and the birth place and date are required: a row that leaves one blank gets a valid value here, so each test spells out only the
 // cells it is about
 const filled = (rows: Row[]): Row[] => rows.map((row) => {
   const out = [...row]
-  for (const [h, v] of [['Angkatan', 26], ['No HP', '081234567890']] as const) if (out[at(h)] === undefined || out[at(h)] === '') out[at(h)] = v
+  for (const [h, v] of [['Angkatan', 26], ['No HP', '081234567890'], ['Tempat lahir', 'Denpasar'], ['Tanggal lahir', '2005-07-16']] as const) if (out[at(h)] === undefined || out[at(h)] === '') out[at(h)] = v
   return out.map((v) => v ?? '')
 })
 const run = async (rows: Row[]) => upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, ...filled(rows)]) })
@@ -45,7 +45,7 @@ test('rows typed by hand with odd casing import', async () => {
 })
 
 test('Angkatan and No HP are required in every row; Kelas may stay empty', async () => {
-  const row = header.map((h) => ({ NIM: '26FBS1001', Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house' })[h as 'NIM'] ?? '')
+  const row = header.map((h) => ({ NIM: '26FBS1001', Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'Tempat lahir': 'Denpasar', 'Tanggal lahir': '2005-07-16' })[h as 'NIM'] ?? '')
   const res = await upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, row]) })
   expect(res.status).toBe(422)
   expect(await errorsOf(res)).toEqual([
@@ -54,6 +54,26 @@ test('Angkatan and No HP are required in every row; Kelas may stay empty', async
     { row: 2, column: 'No HP', message: 'Wajib diisi' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
+})
+
+test('Tempat lahir and Tanggal lahir are required, stored, and checked', async () => {
+  const send = async (cells: Record<string, string | Date>) => {
+    const row = header.map((h) => ({ NIM: '26FBS1001', Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Angkatan: 26, Program: 'D1', Jurusan: 'FBS', 'Status perkuliahan': 'In house', 'No HP': '081234567890', ...cells })[h as 'NIM'] ?? '')
+    return upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([header, row]) })
+  }
+  const blank = await send({})
+  expect(blank.status).toBe(422)
+  expect(await errorsOf(blank)).toEqual([
+    { row: 2, column: 'Tempat lahir', message: 'Wajib diisi' },
+    { row: 2, column: 'Tanggal lahir', message: 'Wajib diisi' },
+  ])
+  const tomorrow = new Date(Date.now() + 24 * 3600_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' })
+  expect(await errorsOf(await send({ 'Tempat lahir': 'Denpasar', 'Tanggal lahir': tomorrow }))).toMatchObject([{ row: 2, column: 'Tanggal lahir', message: 'Tanggal lahir tidak boleh melewati hari ini.' }])
+  expect(await errorsOf(await send({ 'Tempat lahir': 'Denpasar', 'Tanggal lahir': '16/07/2005' }))).toMatchObject([{ row: 2, column: 'Tanggal lahir' }])
+  expect(await db.select().from(students)).toEqual([])
+  // An Excel date cell is read as the day, as Sejak's is
+  expect(await (await send({ 'Tempat lahir': ' Singaraja ', 'Tanggal lahir': new Date('2005-07-16T00:00:00Z') })).json()).toMatchObject({ imported: 1 })
+  expect(await db.select({ p: students.birthPlace, d: students.birthDate }).from(students)).toEqual([{ p: 'Singaraja', d: '2005-07-16' }])
 })
 
 test('bad cells are listed by row and column and nothing is written', async () => {
@@ -117,7 +137,7 @@ test('a kelas code places the student in that kelas, when it is a kelas of the r
 
 test('the template has no payment columns', async () => {
   const res = await call(app, 'GET', '/api/students/import-template', { cookie: await cookieFor(app) })
-  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang'])
+  expect((await readXlsx(res))[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tempat lahir', 'Tanggal lahir', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Jurusan', 'Asal', 'Status perkuliahan', 'Alasan', 'Sejak', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang'])
 })
 
 test('extra columns, such as Total bayar and Sudah dibayar, are ignored', async () => {

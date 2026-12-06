@@ -7,7 +7,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { driveDocument } from '../../lib/pdf-download.ts'
-import { AngkatanCell, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
+import { AngkatanCell, BirthDate, BirthPlace, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -86,6 +86,9 @@ export const StudentSummary = z.object({
   nik: z.string().nullable(),
   name: z.string(),
   gender: z.enum(genderEnum.enumValues),
+  // Null for a student made before both became required
+  birthPlace: z.string().nullable(),
+  birthDate: z.string().nullable(),
   intakeYear: z.number().int(),
   intakeWave: z.enum(INTAKE_WAVES),
   angkatan: z.number().int(),
@@ -283,6 +286,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       nik: students.nik,
       name: users.name,
       gender: students.gender,
+      birthPlace: students.birthPlace,
+      birthDate: students.birthDate,
       intakeYear: studentProfiles.intakeYear,
       intakeWave: studentProfiles.intakeWave,
       angkatan: studentProfiles.angkatan,
@@ -400,6 +405,9 @@ type StudentFields = {
   nik: string | null
   name: string
   gender: Gender
+  // Null only for a student made before both became required; every save of Data diri fills them
+  birthPlace: string | null
+  birthDate: string | null
   intakeYear: number
   intakeWave: IntakeWave
   angkatan: number
@@ -443,7 +451,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [student] = await tx
     .insert(students)
-    .values({ userId, nim: s.nim, nik: s.nik, gender: s.gender, totalFee: s.totalFee, paidAmount: s.paidAmount, balanceUpdatedAt: s.paidAmount === null ? null : new Date() })
+    .values({ userId, nim: s.nim, nik: s.nik, gender: s.gender, birthPlace: s.birthPlace, birthDate: s.birthDate, totalFee: s.totalFee, paidAmount: s.paidAmount, balanceUpdatedAt: s.paidAmount === null ? null : new Date() })
     .returning({ id: students.id })
   const [profile] = await tx
     .insert(studentProfiles)
@@ -474,6 +482,8 @@ export type StudentInput = {
   nik?: string | null
   name: string
   gender: Gender
+  birthPlace: string
+  birthDate: string
   intakeYear: number
   intakeWave?: IntakeWave
   angkatan: number
@@ -698,7 +708,7 @@ export const notInHouseMessage = (status: StudentStatus) => status === 'training
 
 const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited
-const STUDENT_KEYS = ['nim', 'nik', 'gender'] as const
+const STUDENT_KEYS = ['nim', 'nik', 'gender', 'birthPlace', 'birthDate'] as const
 // Kept on the status periods
 const PERIOD_KEYS = ['status', 'statusSince', 'statusReason'] as const
 
@@ -765,6 +775,8 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         nik: student.nik,
         name: user.name,
         gender: student.gender,
+        birthPlace: student.birthPlace,
+        birthDate: student.birthDate,
         intakeYear: profile.intakeYear,
         intakeWave: profile.intakeWave,
         angkatan: profile.angkatan,
@@ -785,6 +797,11 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       if (status !== current.status) wanted.statusSince ??= witaDate(new Date())
       const keys = (Object.keys(wanted) as (keyof StudentFields)[]).filter((k) => wanted[k] !== undefined && wanted[k] !== current[k])
       if (!keys.length) return (await load(id, tx))!
+      // Data diri needs both birth fields: a student made before they were required is asked for them on the first save
+      if (keys.some((k) => SHARED_KEYS.includes(k))) {
+        const missing = [wanted.birthPlace ?? current.birthPlace ? null : 'Tempat lahir', wanted.birthDate ?? current.birthDate ? null : 'Tanggal lahir'].filter(Boolean)
+        if (missing.length) throw new AppError(422, 'BIRTH_REQUIRED', `${missing.join(' dan ')} wajib diisi. Isi keduanya, lalu simpan lagi.`)
+      }
       // Classes follow a kelas move and a status step each by their own rules, which only hold one at a time
       if (keys.includes('status') && keys.includes('cohortId')) throw new AppError(400, 'STATUS_AND_KELAS', 'Status dan kelas tidak bisa diubah sekaligus. Simpan statusnya dulu, lalu pindahkan kelasnya.')
       if (version !== undefined) await assertNotChanged(tx, id, keys, version, actor)
@@ -907,6 +924,8 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'nik', header: 'NIK', example: '5171014501070001', text: true, note: 'Boleh kosong. 16 angka sesuai KTP.' },
   { key: 'name', header: 'Nama', example: 'Ayu Lestari' },
   { key: 'gender', header: 'Gender', example: 'Perempuan', options: Object.values(GENDER_LABELS) },
+  { key: 'birthPlace', header: 'Tempat lahir', example: 'Denpasar', note: 'Wajib. Kota atau kabupaten kelahiran.' },
+  { key: 'birthDate', header: 'Tanggal lahir', example: '2005-07-16', text: true, note: 'Wajib. Ditulis TTTT-BB-HH, contoh 2005-07-16; paling awal 1950, tidak boleh melewati hari ini.' },
   { key: 'intakeYear', header: 'Tahun masuk', example: '2026' },
   { key: 'intakeWave', header: 'Gelombang masuk', example: 'Reguler', options: Object.values(INTAKE_WAVE_LABELS), note: 'Boleh kosong (sama dengan Reguler). Harus sama dengan gelombang masuk kelasnya.', optional: true },
   { key: 'angkatan', header: 'Angkatan', example: '26', note: 'Wajib. Nomor angkatan, contoh 26.' },
@@ -930,6 +949,8 @@ const RowSchema = z.object({
   nik: Nik.optional(),
   name: Name,
   gender: GenderCell,
+  birthPlace: BirthPlace,
+  birthDate: BirthDate,
   intakeYear: YearCell,
   intakeWave: WaveCell,
   angkatan: AngkatanCell,

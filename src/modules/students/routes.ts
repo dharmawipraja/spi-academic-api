@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Angkatan, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
+import { Angkatan, BirthDate, BirthPlace, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, docxPdfContent, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
@@ -110,6 +110,9 @@ const Fields = {
   nik: Nik.nullable(),
   name: Name,
   gender: z.enum(genderEnum.enumValues),
+  // Required on add and in a Data diri edit (service.ts); the columns stay nullable for students made before
+  birthPlace: BirthPlace,
+  birthDate: BirthDate,
   intakeYear: z.number().int().min(2000).max(2100),
   // Gelombang masuk: Reguler or Non-reguler; a kelas member shares the kelas's
   intakeWave: z.enum(INTAKE_WAVES),

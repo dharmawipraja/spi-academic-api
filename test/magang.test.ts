@@ -612,7 +612,7 @@ test('Urungkan mulai on an imported magang is skipped with MAGANG_DARI_IMPOR', a
   await makeDosen({ name: 'Bu Sari' })
   const cookie = await cookieFor(app)
   // A Training row of the Excel import, with no Mulai magang: its first place's day is unknown
-  const cells: Record<string, string | number> = { nim: '26FBS1001', name: 'Ayu', gender: 'Perempuan', intakeYear: 2026, angkatan: 26, level: 'D1', jurusan: 'FBS', status: 'Training', phone: '081234567890', ojtPartner: 'Hotel A', supervisor: 'Bu Sari' }
+  const cells: Record<string, string | number> = { nim: '26FBS1001', name: 'Ayu', gender: 'Perempuan', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'D1', jurusan: 'FBS', status: 'Training', phone: '081234567890', ojtPartner: 'Hotel A', supervisor: 'Bu Sari' }
   const file = await sheetFile([STUDENT_COLUMNS.map((c) => c.header), STUDENT_COLUMNS.map((c) => cells[c.key] ?? '')])
   expect(await (await upload(app, '/api/students/import', { cookie, file })).json()).toMatchObject({ imported: 1 })
   const [{ id }] = await q(sql`select p.id from student_profiles p join students s on s.id = p.student_id where s.nim = '26FBS1001'`) as { id: string }[]

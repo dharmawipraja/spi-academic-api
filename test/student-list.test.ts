@@ -131,15 +131,16 @@ test('sorting by a column, ties broken by NIM', async () => {
 }, 20_000)
 
 test('the download holds every matching row with labels', async () => {
+  await db.update(students).set({ birthPlace: 'Gianyar', birthDate: '2004-01-02' }).where(eq(students.nim, '26HK1002'))
   const res = await call(app, 'GET', '/api/students/export?jurusan=HK', { cookie })
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima', 'Nilai ujian laporan magang'])
-  expect(rows.slice(1).map((r) => [...r.slice(0, 11), ...r.slice(17, 21)])).toEqual([
-    ['25HK2001', '', 'Citra Wulan', 'Perempuan', '2025', 'Reguler', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
-    ['26HK1001', '', 'Dani Putra', 'Laki-laki', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
-    ['26HK1002', '', 'Eka Sari', 'Perempuan', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tempat lahir', 'Tanggal lahir', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima', 'Nilai ujian laporan magang'])
+  expect(rows.slice(1).map((r) => [...r.slice(0, 13), ...r.slice(19, 23)])).toEqual([
+    ['25HK2001', '', 'Citra Wulan', 'Perempuan', 'Denpasar', '2005-07-16', '2025', 'Reguler', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
+    ['26HK1001', '', 'Dani Putra', 'Laki-laki', 'Denpasar', '2005-07-16', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
+    ['26HK1002', '', 'Eka Sari', 'Perempuan', 'Gianyar', '2004-01-02', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
   ])
 })
 
@@ -200,7 +201,7 @@ test('sorting by Tempat magang or Dosen pembimbing keeps students without one la
   // The list and the download name the partner
   expect((await list('?sort=ojtPartner')).items[0].ojtPartner).toEqual({ id: kuta.id, name: 'Kuta Harbour Hotel' })
   const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?sort=ojtPartner', { cookie }))
-  expect(sheet[1].slice(24, 26)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
+  expect(sheet[1].slice(26, 28)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
 })
 
 test('the Wisuda and Alumni filters combine, each with its counts', async () => {

@@ -104,7 +104,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       [10, 'create', async () => { const level = pick([...LEVELS])!; const jur = pick([fbs, hk])!; const nim = `W${seed}X${++n}`
         if (r() < 0.6) fakeKasir.accounts.push({ nim, name: `W${seed}-${n}`, totalFee: 1000, paidAmount: r() < 0.7 ? 1000 : 400 })
         return post('/api/students', {
-        nim, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', intakeYear: 2026, level, jurusanId: jur,
+        nim, name: `W${seed}-${n}`, gender: r() < 0.5 ? 'l' : 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, level, jurusanId: jur,
         ...(r() < 0.4 ? { cohortId: pick(kelasOf(jur, level))!.id } : {}), ...without({ angkatan: 26, phone: '081234567890' }),
         ...(r() < 0.15 ? { status: pick(['training', 'cuti', 'keluar']), statusReason: reason() || undefined, ...(r() < 0.5 ? { ojtPartnerId: partner.id, supervisorId: pick([dosen1, dosen2])!.id } : {}) } : {}),
       }) }],

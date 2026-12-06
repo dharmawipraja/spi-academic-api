@@ -151,7 +151,8 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // With a cohortId the student joins that kelas and takes its jurusan and intake year, and its stored level unless one is
 // given; without one, jurusan and level are required.
 // With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
-// payment stay as they are), and made from these options the first time.
+// payment stay as they are), and made from these options the first time. Birth place and date are Denpasar, 2005-07-16
+// unless given; null makes a student from before they were required.
 // A Training student given both ojtPartnerId and supervisorId gets a running magang from statusSince, made as the import
 // makes it (fromImport: its Mulai may be unknown, and Urungkan never deletes it); otherwise the two are ignored.
 // The entry gets one status period, from statusSince (unknown when left out, as an imported one's may be: such an entry is
@@ -159,7 +160,7 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 // Keluar one gets a reason.
 export async function makeStudent(opts: {
   nim: string; cohortId?: string; jurusan?: string; level?: Level; email?: string; name?: string; status?: StudentStatus; userId?: string
-  gender?: Gender; intakeYear?: number; intakeWave?: IntakeWave; outstandingBalance?: number; totalFee?: number | null
+  gender?: Gender; birthPlace?: string | null; birthDate?: string | null; intakeYear?: number; intakeWave?: IntakeWave; outstandingBalance?: number; totalFee?: number | null
   ojtPartnerId?: string; supervisorId?: string
   statusSince?: string; alumniStatus?: AlumniStatus; alumniSince?: string; workplace?: string
 }): Promise<{ userId: string; studentId: string; profileId: string; email: string; password: string }> {
@@ -172,7 +173,7 @@ export async function makeStudent(opts: {
   if (student && student.nim !== opts.nim) throw new Error(`makeStudent: user ${opts.userId} already has NIM ${student.nim}, not ${opts.nim}`)
   const studentId = student?.id ?? (await db
     .insert(students)
-    .values({ userId: user.id, nim: opts.nim, gender: opts.gender ?? 'l', ...paymentOf(opts) })
+    .values({ userId: user.id, nim: opts.nim, gender: opts.gender ?? 'l', birthPlace: opts.birthPlace === undefined ? 'Denpasar' : opts.birthPlace, birthDate: opts.birthDate === undefined ? '2005-07-16' : opts.birthDate, ...paymentOf(opts) })
     .returning({ id: students.id }))[0].id
   const [profile] = await db
     .insert(studentProfiles)

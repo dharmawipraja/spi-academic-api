@@ -38,7 +38,7 @@ test('a kelas takes students of every program of its jurusan and intake', async 
   expect(created.status).toBe(201)
   const kelas = await created.json()
   expect(kelas.programs).toEqual([])
-  const base = { name: 'Ayu', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, gender: 'p', phone: '081234567890', cohortId: kelas.id }
+  const base = { name: 'Ayu', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', phone: '081234567890', cohortId: kelas.id }
   for (const [nim, level] of [['26FBS1001', 'd1'], ['26FBS2001', 'd2'], ['26FBS3001', 'd3']]) {
     expect((await call(app, 'POST', '/api/students', { cookie, json: { ...base, nim, level } })).status).toBe(201)
   }
@@ -75,7 +75,7 @@ test('where the kurikulum differ, each student sits only in their own program\'s
 
   // A D3 student who joins later gets the D3 courses only. A D2 one has no kurikulum this semester, so no classes, and
   // once their program is corrected to D3 (allowed before they have classes) they join the D3 courses in their kelas.
-  const base = { name: 'Budi', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, gender: 'l', phone: '081234567890', cohortId: kelas.id }
+  const base = { name: 'Budi', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, gender: 'l', birthPlace: 'Denpasar', birthDate: '2005-07-16', phone: '081234567890', cohortId: kelas.id }
   const late = await (await call(app, 'POST', '/api/students', { cookie, json: { ...base, nim: '26FBS3002', level: 'd3' } })).json()
   expect(await codesOf(late.id)).toEqual(['MK101', 'MK103'])
   const d2 = await (await call(app, 'POST', '/api/students', { cookie, json: { ...base, nim: '26FBS2002', level: 'd2' } })).json()

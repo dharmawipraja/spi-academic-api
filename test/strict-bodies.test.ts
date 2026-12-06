@@ -9,7 +9,7 @@ const day = '2026-09-01'
 
 type Case = [string, string, string, Record<string, unknown>, 'staf_akademik' | 'dosen']
 const cases = (): Case[] => [
-  ['students create', 'POST', '/api/students', { nim: '26FBS9001', name: 'Ayu', jurusanId: id, level: 'd1', intakeYear: 2026, angkatan: 26, gender: 'p', phone: '081234567890' }, 'staf_akademik'],
+  ['students create', 'POST', '/api/students', { nim: '26FBS9001', name: 'Ayu', jurusanId: id, level: 'd1', intakeYear: 2026, angkatan: 26, gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', phone: '081234567890' }, 'staf_akademik'],
   ['students patch', 'PATCH', `/api/students/${id}`, { name: 'Ayu' }, 'staf_akademik'],
   ['students bulk-status preview', 'POST', '/api/students/bulk-status/preview', { target: { ids: [id] }, status: 'cuti' }, 'staf_akademik'],
   ['students bulk-status', 'POST', '/api/students/bulk-status', { target: { ids: [id] }, status: 'cuti', reason: 'Sakit' }, 'staf_akademik'],
