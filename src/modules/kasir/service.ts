@@ -41,6 +41,10 @@ export async function kasirAccounts(): Promise<Map<string, KasirAccount> | null>
   return (await readKasir())?.accounts ?? null
 }
 
+// More students losing their figures in one run than this many, and this share of those with figures, is a broken answer
+const MAX_BLANKED = 10
+const MAX_BLANKED_SHARE = 0.05
+
 let syncedAt: Date | null = null
 let running: Promise<boolean> | undefined
 
@@ -53,10 +57,18 @@ async function run(): Promise<boolean> {
   const { accounts, ambiguous } = read
   let changed = 0
   let unusable = 0
-  for (const s of await db.select({ id: students.id, nim: students.nim, totalFee: students.totalFee, paidAmount: students.paidAmount }).from(students).orderBy(students.nim)) {
+  const rows = await db.select({ id: students.id, nim: students.nim, totalFee: students.totalFee, paidAmount: students.paidAmount }).from(students).orderBy(students.nim)
+  // A short answer (a cut-off query, one batch) would blank every student it leaves out, and they would read as not lunas.
+  // Many at once is far more likely a broken kasir than many accounts closed, so those keep their last figures this run.
+  const withFigures = rows.filter((s) => s.paidAmount !== null)
+  const blanked = withFigures.filter((s) => !ambiguous.has(s.nim) && !accounts.has(s.nim)).length
+  const keepMissing = blanked > Math.max(MAX_BLANKED, withFigures.length * MAX_BLANKED_SHARE)
+  if (keepMissing) logger.error({ blanked, withFigures: withFigures.length }, 'kasir left out many students who have figures; their figures are kept')
+  for (const s of rows) {
     // Kasir can't say which of two accounts is right, so the last good figures stay
     if (ambiguous.has(s.nim)) continue
     const account = accounts.get(s.nim)
+    if (!account && keepMissing) continue
     // A minus in kasir is a typo or a withdrawal past what was paid: the last good figures stay until kasir is corrected
     if (account && !isUsableAccount(account)) {
       unusable++

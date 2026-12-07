@@ -45,6 +45,21 @@ test("a student kasir doesn't have loses their figures", async () => {
   expect(await row(s.studentId)).toMatchObject({ totalFee: null, paidAmount: null })
 })
 
+test('a short answer that would blank many students keeps their figures (audit 2026-12-08)', async () => {
+  const kept = []
+  for (let i = 0; i < 12; i++) kept.push(await withFigures(`26FBS20${String(i).padStart(2, '0')}`, 1000, 500))
+  const listed = await withFigures('26FBS1001', 1000, 500)
+  const error = vi.spyOn(logger, 'error')
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, 700)]
+  expect(await syncKasir()).toBe(true)
+  for (const s of kept) expect(await row(s.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
+  // The students kasir does list still get their figures
+  expect(await row(listed.studentId)).toMatchObject({ totalFee: 2000, paidAmount: 700 })
+  expect(error).toHaveBeenCalledWith({ blanked: 12, withFigures: 13 }, 'kasir left out many students who have figures; their figures are kept')
+  error.mockRestore()
+})
+
 test('an unchanged student is not written', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   fakeKasir.configured = true
