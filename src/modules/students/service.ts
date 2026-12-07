@@ -191,7 +191,7 @@ const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan ti
 const heldBy = (what: string, name?: string) => `${what} ini sudah dipakai ${name ?? 'mahasiswa lain'}. Untuk program berikutnya, gunakan Lanjut program.`
 const nimTaken = (name?: string) => new AppError(409, 'NIM_TAKEN', heldBy('NIM', name))
 const nikTaken = (name?: string) => new AppError(409, 'NIK_TAKEN', heldBy('NIK', name))
-const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah mahasiswa punya kelas kuliah. Untuk program berikutnya, gunakan Lanjut program.')
+const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah kelas kuliah mahasiswa ini punya nilai, absensi, kelas yang ditambahkan sendiri atau semester yang sudah ditutup. Untuk program berikutnya, gunakan Lanjut program.')
 const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
@@ -625,19 +625,25 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
 const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada lanjut program yang bisa diurungkan.')
 const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi, kelas kuliah yang ditambahkan sendiri atau di semester yang sudah ditutup, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
 
+/**
+ * The entry's class rows are someone's work: a nilai, an absensi, a class added by hand, or a row in a closed semester (its
+ * list never changes, even in its nilai days). Rows it joined by itself and nobody touched can go with a change of program.
+ */
+async function classesInUse(tx: DbOrTx, id: string): Promise<boolean> {
+  return !!(await tx.select({ id: enrollments.id }).from(enrollments).where(and(eq(enrollments.studentProfileId, id), or(
+    eq(enrollments.source, 'manual'), isNotNull(enrollments.scoreKehadiran), isNotNull(enrollments.scoreTugas), isNotNull(enrollments.scoreSikap),
+    isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
+    || !!(await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
+    || !!(await tx.execute(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
+      where e.student_profile_id = ${id} and t.closed_at is not null limit 1`)).length
+}
+
 /** The continued entry `id` is in use, so Urungkan lanjut program refuses it (CONTINUE_IN_USE); the student page reads it too */
 async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
   const newerPeriods = await periodsOf(tx, id)
   return newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
-    // The classes it joined by itself (its kelas's, or Buat kelas kuliah's) go with it; a nilai, an absensi or a class
-    // added by hand is someone's work, so it stays and the undo waits (owner, 2026-12-01)
-    || !!(await tx.select({ id: enrollments.id }).from(enrollments).where(and(eq(enrollments.studentProfileId, id), or(
-      eq(enrollments.source, 'manual'), isNotNull(enrollments.scoreKehadiran), isNotNull(enrollments.scoreTugas), isNotNull(enrollments.scoreSikap),
-      isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
-    || !!(await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
-    // A closed semester's class list never changes, even in its nilai days (audit 2026-12-08)
-    || !!(await tx.execute(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
-      where e.student_profile_id = ${id} and t.closed_at is not null limit 1`)).length
+    // The classes it joined by itself (its kelas's, or Buat kelas kuliah's) go with it (owner, 2026-12-01)
+    || await classesInUse(tx, id)
     || !!(await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
     || !!(await tx.select({ id: priorCourseGrades.id }).from(priorCourseGrades).where(eq(priorCourseGrades.studentProfileId, id)).limit(1)).length
     // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
@@ -834,11 +840,18 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       // either enrolled the student already or waits for this change, and the new kelas can't go before the student is in
       const kelasRead = keys.some((k) => k === 'level' || k === 'jurusanId' || k === 'intakeYear' || k === 'intakeWave' || k === 'cohortId')
       const locked = await lockKelas(tx, kelasRead ? [current.cohortId, next.cohortId] : [])
+      let classesDropped = 0
       if (keys.some((k) => k === 'level' || k === 'jurusanId')) {
-        // Program and jurusan are corrected only before classes: the kelas fits are secondary, so this answers first
-        if ((await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).limit(1)).length) throw programHasClasses()
+        // Program and jurusan are corrected while the classes are untouched (owner, 2026-12-08: a new student entered with
+        // the wrong program joins classes at once): the kelas fits are secondary, so this answers first. The class rows lock,
+        // then the entry's rows, so a Simpan nilai beside this has committed and is seen, or waits.
+        await lockActiveTerm(tx)
+        await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).for('update')
+        if (await classesInUse(tx, id)) throw programHasClasses()
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
         if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
+        // The untouched rows go; the kelas's classes of the new kurikulum come with moveClasses below
+        classesDropped = (await tx.delete(enrollments).where(eq(enrollments.studentProfileId, id)).returning({ id: enrollments.id })).length
       }
       // A program with no tugas akhir keeps none: the document and a nilai of it are undone by hand first, dosen picked alone
       // go with the change (as Urungkan lanjut program does); the entry lock above holds the row still
@@ -919,7 +932,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
 
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
+      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })

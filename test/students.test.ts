@@ -634,17 +634,27 @@ test('Asal on the edit form', async () => {
   expect((await db.select({ cameFromLevel: studentProfiles.cameFromLevel }).from(studentProfiles).where(eq(studentProfiles.id, d3.id)))[0].cameFromLevel).toBeNull()
 })
 
-test('program can be corrected only before classes', async () => {
+test('program can be corrected while its classes are untouched (owner, 2026-12-08)', async () => {
   const cookie = await cookieFor(app)
   const free = await makeStudent({ nim: '26FBS3001', jurusan: 'FBS', level: 'd1' })
   expect((await patch(cookie, free.profileId, { level: 'd2' })).status).toBe(200)
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
-  const held = await makeStudent({ nim: '26FBS3002', cohortId: kelas.id })
   const term = await makeTerm({ isActive: true })
   const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
-  await db.insert(enrollments).values({ studentProfileId: held.profileId, offeringId: o.id })
-  const res = await patch(cookie, held.profileId, { level: 'd2' })
-  expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
+  // Entered as D1 by mistake: joined the kelas's class at once, nothing entered yet
+  const wrong = await makeStudent({ nim: '26FBS3003', cohortId: kelas.id })
+  await db.insert(enrollments).values({ studentProfileId: wrong.profileId, offeringId: o.id, source: 'kelas' })
+  expect((await patch(cookie, wrong.profileId, { level: 'd2' })).status).toBe(200)
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, wrong.profileId))).toEqual([])
+  const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.updated'), eq(auditLogs.entityId, wrong.profileId)))
+  expect(log.after).toMatchObject({ level: 'd2', classesDropped: 1 })
+  // A row with a nilai, or one added by hand, keeps the program
+  for (const [nim, row] of [['26FBS3002', { source: 'kelas' as const, scoreUjian: '70' }], ['26FBS3004', { source: 'manual' as const }]] as const) {
+    const held = await makeStudent({ nim, cohortId: kelas.id })
+    await db.insert(enrollments).values({ studentProfileId: held.profileId, offeringId: o.id, ...row })
+    const res = await patch(cookie, held.profileId, { level: 'd2' })
+    expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
+  }
 })
 
 test('the database takes a paid amount above the total, and a paid amount without a total', async () => {
