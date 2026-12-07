@@ -41,7 +41,7 @@ export const priorGradesSql = (profileIds: SQL): SQL => sql`
   from chain join ${priorCourseGrades} g on g.student_profile_id = chain.id join ${courses} c on c.id = g.course_id`
 
 export const PRIOR_GRADE_COLUMNS: readonly Column[] = [
-  { key: 'nim', header: 'NIM', example: '24FBS3001', text: true },
+  { key: 'nim', header: 'NIM', example: '1003.24.09.2024', text: true },
   { key: 'level', header: 'Program', example: 'D3', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'code', header: 'Kode mata kuliah', example: 'MK01', text: true },
   { key: 'semester', header: 'Semester', example: '1', note: 'Semester mata kuliah ini: 1 sampai 2 untuk D1, 4 untuk D2, 6 untuk D3.' },

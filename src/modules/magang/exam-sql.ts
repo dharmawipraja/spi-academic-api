@@ -31,7 +31,6 @@ export const EXAM_WEIGHTS: { pembimbing: Record<PembimbingAspect, number>; pengu
   pembimbing: { format: 40, bimbingan: 30, ketepatan: 30 },
   penguji: { pendahuluan: 20, teori: 20, pembahasan: 20, presentasi: 20, materi: 20 },
 }
-export type Weights = typeof EXAM_WEIGHTS
 const ASPECT_WEIGHTS: Record<Aspect, number> = { ...EXAM_WEIGHTS.pembimbing, ...EXAM_WEIGHTS.penguji }
 /** The eight weight columns as the first saved aspect sets them */
 export const FROZEN_WEIGHTS = Object.fromEntries(ASPECTS.map((a) => [aspectWeightKey(a), ASPECT_WEIGHTS[a]])) as Record<`weight${Capitalize<Aspect>}`, number>

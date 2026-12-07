@@ -923,7 +923,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
 }
 
 export const STUDENT_COLUMNS: readonly Column[] = [
-  { key: 'nim', header: 'NIM', example: '26FBS1001', text: true, note: 'Wajib. NIM dari kasir, tidak boleh sama dengan NIM lain.' },
+  { key: 'nim', header: 'NIM', example: '1001.26.09.2026', text: true, note: 'Wajib. NIM dari kasir, tidak boleh sama dengan NIM lain.' },
   { key: 'nik', header: 'NIK', example: '5171014501070001', text: true, note: 'Boleh kosong. 16 angka sesuai KTP.' },
   { key: 'name', header: 'Nama', example: 'Ayu Lestari' },
   { key: 'gender', header: 'Gender', example: 'Perempuan', options: Object.values(GENDER_LABELS) },

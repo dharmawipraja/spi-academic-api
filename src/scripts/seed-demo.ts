@@ -11,6 +11,7 @@ import { examGrades, magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { startMagang } from '../modules/magang/service.ts'
 import { enrollments, meetingAttendance, meetingLecturers, offeringLecturers } from '../modules/offerings/schema.ts'
 import { partners } from '../modules/partners/schema.ts'
+import { DEFAULT_COURSE_WEIGHTS, courses } from '../modules/courses/schema.ts'
 import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles, students } from '../modules/students/schema.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
 import type { AlumniStatus, Gender, StudentStatus } from '../modules/students/schema.ts'
@@ -55,6 +56,7 @@ export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
 ]
 // Made-up ships for Onboard alumni
 export const DEMO_SHIPS = ['MV Samudra Indah', 'MS Bali Princess', 'MV Pacific Voyager', 'MS Nusantara Star', 'MV Aurora Seas']
+const BIRTH_PLACES = ['Denpasar', 'Singaraja', 'Tabanan', 'Gianyar', 'Klungkung', 'Negara', 'Mataram', 'Surabaya', 'Banyuwangi', 'Jakarta']
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
 // Small seeded PRNG so every run produces the same students
@@ -203,6 +205,8 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const magangRng = mulberry32(20261117)
     const magangPick = <T>(xs: readonly T[]): T => xs[Math.floor(magangRng() * xs.length)]
     const today = witaDate(new Date(now))
+    // Birth place and date, from one more
+    const birthRng = mulberry32(20261206)
     // Mulai magang and its days, from yet another sequence
     const dateRng = mulberry32(20261118)
 
@@ -236,10 +240,11 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const j = wanted[int(3)]!
           const gender: Gender = rng() < 0.5 ? 'l' : 'p'
           const status = pickStatus(rng, level, monthsIn)
-          const key = `${String(year).slice(2)}${j.code}${level.slice(1)}`
-          const seq = (sequence.get(key) ?? 0) + 1
+          // SPI's NIM: number (from 1001 within the intake), angkatan, the month the intake began, intake year
+          const key = `${year} ${wave}`
+          const seq = (sequence.get(key) ?? 1000) + 1
           sequence.set(key, seq)
-          const nim = `${key}${String(seq).padStart(3, '0')}`
+          const nim = `${seq}.${String(year).slice(2)}.${String(entry.getUTCMonth() + 1).padStart(2, '0')}.${year}`
           const owing = ['in_house', 'training', 'cuti'].includes(status)
           const balance = owing ? (rng() < 0.45 ? 500_000 + 250_000 * int(35) : 0) : rng() < 0.08 ? 500_000 + 250_000 * int(7) : 0
           const balanceUpdatedAt = balance > 0 ? new Date(now - int(150) * 86_400_000) : null
@@ -255,7 +260,9 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const endDate = addMonths(entry, PROGRAM_MONTHS[level])
           const draw = lulus ? gradRng() * 0.95 : 1
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
-          const [student] = await tx.insert(students).values({ userId, nim, gender, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
+          // Made-up birth data (mandatory), from its own sequence: 17 to 24 years before the intake
+          const birthDate = `${year - 17 - Math.floor(birthRng() * 8)}-${String(1 + Math.floor(birthRng() * 12)).padStart(2, '0')}-${String(1 + Math.floor(birthRng() * 28)).padStart(2, '0')}`
+          const [student] = await tx.insert(students).values({ userId, nim, gender, birthPlace: BIRTH_PLACES[Math.floor(birthRng() * BIRTH_PLACES.length)], birthDate, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           // Training and Lulus students start In house: their magang is made below, by the service
           const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, intakeWave: wave, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
           const first = status === 'training' || lulus ? 'in_house' : status
@@ -298,8 +305,22 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     return created
   })
   for (const make of magangLater) await make()
+  await seedPriorGrade(db)
   await seedUpgraders(db, opts.now ?? new Date())
   return { created }
+}
+
+// Nilai sebelum sistem for one D3 student still studying: one course, the first by code (made when the catalog is empty, as
+// seed:kelas runs after this one and keeps it), in semester 1, where no kelas kuliah has a nilai yet
+async function seedPriorGrade(db: DbOrTx): Promise<void> {
+  const [student] = await db.select({ id: studentProfiles.id }).from(studentProfiles)
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .where(and(eq(studentProfiles.level, 'd3'), eq(currentPeriods.status, 'in_house'), isNull(studentProfiles.previousProfileId))).orderBy(students.nim).limit(1)
+  if (!student) throw new Error('Mahasiswa D3 contoh tidak ada untuk nilai sebelum sistem')
+  await db.insert(courses).values({ code: 'FBS101', name: 'Basic F&B Service', sks: 4, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }).onConflictDoNothing()
+  const [course] = await db.select({ id: courses.id, sks: courses.sks }).from(courses).orderBy(courses.code).limit(1)
+  await db.insert(priorCourseGrades).values({ studentProfileId: student.id, courseId: course.id, semester: 1, sks: course.sks, score: '84.5' })
 }
 
 // Four students who continue to a higher program, through the service so they follow its rules. It runs after the

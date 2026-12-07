@@ -22,7 +22,7 @@ import { ScoreCell, countedMagang } from './nilai.ts'
 const EXAM_CELLS: Record<string, Exam> = { 'Ujian laporan magang': 'ujian_laporan', 'Tugas akhir': 'tugas_akhir' }
 const ROLE_CELLS: Record<string, GraderRole> = { Pembimbing: 'pembimbing', 'Penguji 1': 'penguji_1', 'Penguji 2': 'penguji_2' }
 export const NILAI_COLUMNS: readonly Column[] = [
-  { key: 'nim', header: 'NIM', example: '26FBS1001', text: true },
+  { key: 'nim', header: 'NIM', example: '1001.26.09.2026', text: true },
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'exam', header: 'Ujian', example: 'Ujian laporan magang', options: Object.keys(EXAM_CELLS) },
   { key: 'role', header: 'Peran', example: 'Penguji 1', options: Object.keys(ROLE_CELLS) },

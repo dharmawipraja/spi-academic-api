@@ -42,7 +42,7 @@ export const Phone = z
   .transform((v) => (v.startsWith('8') ? `0${v}` : v.startsWith('62') ? `+${v}` : v))
   .pipe(z.string().regex(/^(\+62|0)\d{8,13}$/, 'Nomor HP tidak valid'))
 
-// Generated NIMs look like 26FBS2001; legacy ones may carry dots, slashes or hyphens. No '@' (login reads that as an email) and no spaces
+// NIMs follow SPI's format, e.g. 1666.24.07.2023 (number, angkatan, month, intake year); legacy ones may carry dots, slashes or hyphens. No '@' (login reads that as an email) and no spaces
 export const Nim = z
   .string()
   .trim()

@@ -22,7 +22,7 @@ import { examGrades, magang, tugasAkhir } from './schema.ts'
 // The exams, their average and the nilai schemas: exam-sql.ts, which state.ts, invariants.ts and the student schema read
 // without this module's imports
 export { EXAMS, EXAM_WEIGHTS, ExamNilai, GRADER_ROLES, Grader, StudentNilai, examAverageSql, examDoneSql }
-export type { Aspect, Exam, GraderRole, Weights } from './exam-sql.ts'
+export type { Aspect, Exam, GraderRole } from './exam-sql.ts'
 export type ExamTarget = { exam: 'ujian_laporan'; magangId: string } | { exam: 'tugas_akhir'; tugasAkhirId: string }
 
 const num = (v: string | null) => (v === null ? null : Number(v))

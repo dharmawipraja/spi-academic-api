@@ -9,7 +9,7 @@ import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
-import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
@@ -61,7 +61,13 @@ test('the demo set is the same every run and covers every option', { timeout: 30
   expect(new Set(rows.map((r) => `${r.p.level} ${r.p.intakeYear} ${r.s.totalFee}`)).size).toBeGreaterThan(groups.size)
   expect(rows.every((r) => r.email!.endsWith(`@${DEMO_EMAIL_DOMAIN}`))).toBe(true)
   expect(rows.every((r) => r.email === `${r.s.nim.toLowerCase()}@demo.local`)).toBe(true)
-  expect(rows.filter((r) => !r.p.previousProfileId).every((r) => r.s.nim === `${String(r.p.intakeYear).slice(2)}${r.code}${r.p.level.slice(1)}${r.s.nim.slice(-3)}`)).toBe(true)
+  // SPI's NIM: number from 1001, angkatan, the month its intake began, intake year; and birth data for every student
+  expect(rows.filter((r) => !r.p.previousProfileId).every((r) => r.s.nim === `${r.s.nim.slice(0, 4)}.${String(r.p.intakeYear).slice(2)}.${r.p.intakeWave === 'reguler' ? '09' : '02'}.${r.p.intakeYear}` && Number(r.s.nim.slice(0, 4)) >= 1001)).toBe(true)
+  expect(rows.every((r) => r.s.birthPlace && r.s.birthDate && r.s.birthDate < `${r.p.intakeYear - 16}`)).toBe(true)
+  // One D3 student, still studying, has one nilai sebelum sistem
+  const prior = await db.select({ level: studentProfiles.level, status: currentPeriods.status }).from(priorCourseGrades)
+    .innerJoin(studentProfiles, eq(studentProfiles.id, priorCourseGrades.studentProfileId)).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+  expect(prior).toEqual([{ level: 'd3', status: 'in_house' }])
 })
 
 test('every demo student has a Kelas of their program, an Angkatan and a No HP, in kelas A, B and C of every program and year', { timeout: 30_000 }, async () => {

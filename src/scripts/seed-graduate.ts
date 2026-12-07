@@ -4,17 +4,24 @@ import { userRoles, users } from '../modules/auth/schema.ts'
 import { recordAudit } from '../modules/audit/service.ts'
 import { wisudaEntries, wisudaRecords } from '../modules/graduation/schema.ts'
 import { FROZEN_WEIGHTS, aspectScoreKey, aspectsOf } from '../modules/magang/exam-sql.ts'
-import type { Exam, GraderRole } from '../modules/magang/exam-sql.ts'
+import type { Aspect, Exam, GraderRole } from '../modules/magang/exam-sql.ts'
 import { examGrades, magang, tugasAkhir } from '../modules/magang/schema.ts'
 import { addStep, currentPeriod } from '../modules/students/periods.ts'
 import { studentProfiles } from '../modules/students/schema.ts'
 import type { AlumniStatus } from '../modules/students/schema.ts'
 import { hasTugasAkhir } from '../types.ts'
 
+// Each role fills only its own aspects (exam_grades_role_aspects); the two penguji differ a little, as real ones do
+const ASPECT_SCORES: Record<GraderRole, Partial<Record<Aspect, string>>> = {
+  pembimbing: { format: '88', bimbingan: '85', ketepatan: '90' },
+  penguji_1: { pendahuluan: '82', teori: '80', pembahasan: '85', presentasi: '84', materi: '86' },
+  penguji_2: { pendahuluan: '80', teori: '84', pembahasan: '82', presentasi: '86', materi: '83' },
+}
+
 type Tx = Parameters<Parameters<DbOrTx['transaction']>[0]>[0]
 
 /**
- * An exam passed by its three graders, every aspect of their role 80 (weights frozen as the first saved aspect freezes them). The ujian
+ * An exam passed by its three graders, each aspect scored as SPI's forms do (weights frozen as the first saved aspect freezes them). The ujian
  * laporan's pembimbing is the magang's supervisor (no dosen on the row); its penguji 1 and 2, and a tugas akhir's three,
  * are other dosen than the supervisor, picked by email.
  */
@@ -22,7 +29,7 @@ async function passExam(tx: Tx, exam: Exam, id: string, supervisorId: string, sc
   const others = (await tx.select({ id: users.id }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))
     .where(and(ne(users.id, supervisorId), eq(users.isActive, true))).orderBy(asc(users.email))).map((u) => u.id)
   if (others.length < 2) throw new Error('The seeds need at least three dosen to grade an exam')
-  const scores = (role: GraderRole) => ({ role, ...Object.fromEntries(aspectsOf(role).map((a) => [aspectScoreKey(a), '80'])), scoredAt })
+  const scores = (role: GraderRole) => ({ role, ...Object.fromEntries(aspectsOf(role).map((a) => [aspectScoreKey(a), ASPECT_SCORES[role][a]])), scoredAt })
   const target = exam === 'ujian_laporan' ? { exam, magangId: id } as const : { exam, tugasAkhirId: id } as const
   if (exam === 'ujian_laporan') await tx.update(magang).set(FROZEN_WEIGHTS).where(and(eq(magang.id, id), isNull(magang.weightFormat)))
   else await tx.update(tugasAkhir).set(FROZEN_WEIGHTS).where(and(eq(tugasAkhir.id, id), isNull(tugasAkhir.weightFormat)))
