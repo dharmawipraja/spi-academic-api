@@ -11,7 +11,7 @@ import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 
 const app = createApp()
 const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
@@ -208,6 +208,9 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
   const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&sort=studentCount`, { cookie })).json()
   expect(list.items.map((o: { studentCount: number; leftCount: number }) => [o.studentCount, o.leftCount])).toEqual([[1, 0]])
   expect(d2.id).not.toBe(d1.profileId)
+  // The student's own KRS lists it too, with its SKS (audit 2026-12-08)
+  const krs = await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, d1) })).json()
+  expect([krs.items.map((i: { course: { code: string } }) => i.course.code), krs.totalSks]).toEqual([['MK101'], 3])
 })
 
 // Kelas A (from mixed) and B of the same intake, each with a class of MK101, which D1 and D2 share

@@ -95,6 +95,19 @@ test('an expired session is rejected and an ageing one is extended', async () =>
   expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(401)
 })
 
+test('a session in use ends 30 days after login (owner, 2026-12-08)', async () => {
+  const cookie = await loginAs(app, await createUser())
+  const DAY = 24 * 3600_000
+  // Logged in 28 days ago and used since: renewed only up to day 30, not a full week on
+  await db.update(sessions).set({ createdAt: new Date(Date.now() - 28 * DAY), expiresAt: new Date(Date.now() + DAY) })
+  expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(200)
+  const [s] = await db.select().from(sessions)
+  expect(Math.abs(s.expiresAt.getTime() - (s.createdAt.getTime() + 30 * DAY))).toBeLessThan(1000)
+  // An older session, even one whose expiry was renewed before the cap, is over
+  await db.update(sessions).set({ createdAt: new Date(Date.now() - 31 * DAY), expiresAt: new Date(Date.now() + 5 * DAY) })
+  expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(401)
+})
+
 test('a successful login is audited and a malformed body is a 422', async () => {
   const u = await createUser()
   await loginAs(app, u)

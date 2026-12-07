@@ -7,6 +7,7 @@ import { networkOf } from '../../lib/request.ts'
 import { DUMMY_HASH, hashPassword, verifyPassword } from '../../lib/passwords.ts'
 import { ROLES } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
+import { createSlots } from '../../lib/slots.ts'
 import { recordAudit } from '../audit/service.ts'
 import { createHash } from 'node:crypto'
 import { findUserForLogin, normalizeEmail } from './identifier.ts'
@@ -63,13 +64,17 @@ const blocked = (reason: 'busy' | 'limited') =>
 export const LOGIN_IP_LIMIT = 50
 export const loginIpLimiter = createAttemptLimiter({ max: LOGIN_IP_LIMIT, windowMs: WINDOW_MS })
 
+// The password is checked inside a transaction (the account's attempt lock), so each check holds a database connection
+// while argon2 runs; a few at a time leaves the rest of the pool for everyone else
+const passwordChecks = createSlots(4)
+
 export async function login(input: { identifier: string; password: string }, meta: Meta) {
   const ip = meta.ip && networkOf(meta.ip)
   // Taken before the password check, so parallel guesses can't all slip under the limit
   if (ip && !loginIpLimiter.take(ip)) throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Terlalu banyak percobaan masuk dari jaringan ini. Coba lagi dalam 15 menit.')
   let wrongPassword = false
   try {
-    return await checkLogin(input, meta)
+    return await passwordChecks(() => checkLogin(input, meta))
   } catch (err) {
     wrongPassword = err instanceof AppError && err.code === 'INVALID_CREDENTIALS'
     throw err

@@ -10,10 +10,13 @@ import { leftSpi } from './identifier.ts'
 import type { SessionUser } from '../../types.ts'
 import { sessions, userRoles, users } from './schema.ts'
 
-export const SESSION_COOKIE = 'sid'
+// __Host- ties the cookie to this host over HTTPS, so a site on a sibling domain can't plant one; dev has no HTTPS, so plain
+export const SESSION_COOKIE = env.COOKIE_SECURE ? '__Host-sid' : 'sid'
 const DAY = 24 * 3600_000
+// A session ends this long after login however much it is used (owner, 2026-12-08)
+export const SESSION_MAX_DAYS = 30
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
-const newExpiry = () => new Date(Date.now() + env.SESSION_TTL_DAYS * DAY)
+const newExpiry = (createdAt: Date) => new Date(Math.min(Date.now() + env.SESSION_TTL_DAYS * DAY, createdAt.getTime() + SESSION_MAX_DAYS * DAY))
 
 export async function createSession(
   userId: string,
@@ -21,7 +24,7 @@ export async function createSession(
   tx: DbOrTx = db,
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString('base64url')
-  const expiresAt = newExpiry()
+  const expiresAt = newExpiry(new Date())
   await tx.insert(sessions).values({ id: sha256(token), userId, expiresAt, ip: meta.ip, userAgent: meta.userAgent })
   return { token, expiresAt }
 }
@@ -29,11 +32,11 @@ export async function createSession(
 export async function getSessionUser(token: string) {
   const id = sha256(token)
   const [row] = await db
-    .select({ expiresAt: sessions.expiresAt, user: users, left: leftSpi })
+    .select({ expiresAt: sessions.expiresAt, createdAt: sessions.createdAt, user: users, left: leftSpi })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(eq(sessions.id, id))
-  if (!row || row.expiresAt.getTime() <= Date.now() || !row.user.isActive || row.left) return null
+  if (!row || row.expiresAt.getTime() <= Date.now() || row.createdAt.getTime() + SESSION_MAX_DAYS * DAY <= Date.now() || !row.user.isActive || row.left) return null
 
   const roleRows = await db.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, row.user.id))
   const held = new Set(roleRows.map((r) => r.role))
@@ -46,9 +49,10 @@ export async function getSessionUser(token: string) {
   }
 
   let expiresAt = row.expiresAt
-  const renewed = expiresAt.getTime() - Date.now() < (env.SESSION_TTL_DAYS * DAY) / 2
+  // Near its end a session in use is renewed, but never past its maximum age
+  const renewed = expiresAt.getTime() - Date.now() < (env.SESSION_TTL_DAYS * DAY) / 2 && newExpiry(row.createdAt).getTime() > expiresAt.getTime()
   if (renewed) {
-    expiresAt = newExpiry()
+    expiresAt = newExpiry(row.createdAt)
     await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id))
   }
   return { sessionId: id, user, expiresAt, renewed }

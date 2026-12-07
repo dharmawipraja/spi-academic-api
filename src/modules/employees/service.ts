@@ -296,8 +296,10 @@ export async function importEmployees(rows: SheetRow[], actor: Actor, dryRun = f
 
   const targets = valid.map((v) => v.data)
   if (dryRun) return { imported: targets.length }
-  // Hashing is slow, so it runs before the transaction opens
-  const passwords = await Promise.all(targets.map(() => newTemporaryPassword()))
+  // Hashing is slow, so it runs before the transaction opens, one at a time so the rest of the API (logins, files) keeps
+  // the worker threads argon2 shares with them
+  const passwords: Awaited<ReturnType<typeof newTemporaryPassword>>[] = []
+  for (const _ of targets) passwords.push(await newTemporaryPassword())
   const file = await db.transaction(async (tx) => {
     for (const [i, t] of targets.entries()) {
       const id = await insertAccount(tx, { name: t.name, email: t.email, phone: t.phone, roles: t.roles, passwordHash: passwords[i].passwordHash }, actor)

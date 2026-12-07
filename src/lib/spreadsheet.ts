@@ -72,6 +72,9 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     if (!cut) continue
     const { blocks, left } = cut
     const xml = cutBlocks(await entry.async('string'), blocks)
+    // exceljs builds every cell of every stored row before the row cap in readSheet runs, so a big export would fill the
+    // memory first: count the stored rows here, on the text (audit 2026-12-08)
+    if (WORKSHEET_ENTRY.test(path) && (xml.match(/<row[\s>]/g)?.length ?? 0) > MAX_SHEET_ROWS + 1) throw tooManyRows()
     // A block the pattern could not cut out whole (never closed, say) is not something Excel saved
     if (left.test(xml)) throw new Error('range-block-left')
     zip.file(path, xml)

@@ -24,6 +24,8 @@ if (env.SENTRY_DSN) {
     // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
     dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
     tracesSampleRate: 0,
+    // Its Hono integration would also report each 500 itself, raw, before handleError (lib/errors.ts) sends the cleaned copy
+    integrations: (defaults) => defaults.filter((i) => i.name !== 'Hono'),
     beforeSend: scrubEvent,
   })
 }

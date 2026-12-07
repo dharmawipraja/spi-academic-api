@@ -4,6 +4,7 @@ import { ErrorSchema, createRouter } from '../../lib/errors.ts'
 import { clientIp } from '../../lib/request.ts'
 import { requireSession } from './middleware.ts'
 import { Me, changePassword, login } from './service.ts'
+import { env } from '../../env.ts'
 import { SESSION_COOKIE, revokeSession, setSessionCookie } from './sessions.ts'
 
 const errors = (description: string) => ({ content: { 'application/json': { schema: ErrorSchema } }, description })
@@ -76,7 +77,8 @@ export const authRoutes = createRouter()
   })
   .openapi(logoutRoute, async (c) => {
     await revokeSession(c.get('sessionId'))
-    deleteCookie(c, SESSION_COOKIE, { path: '/' })
+    // Secure as set: a __Host- cookie can't be cleared without it
+    deleteCookie(c, SESSION_COOKIE, { path: '/', secure: env.COOKIE_SECURE })
     return c.body(null, 204)
   })
   .openapi(meRoute, (c) => c.json(c.get('user'), 200))
