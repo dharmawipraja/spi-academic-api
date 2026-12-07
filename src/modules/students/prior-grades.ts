@@ -9,42 +9,25 @@ import { authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
-import { LEVELS, LEVEL_SEMESTERS } from '../../types.ts'
+import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, semesterKind } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { recordAudit } from '../audit/service.ts'
 import { courses } from '../courses/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { ScoreCell } from '../magang/nilai.ts'
-import { latestCourseNilai } from '../offerings/nilai-math.ts'
+import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { lockedByLulus } from '../offerings/nilai.ts'
 import { priorCourseGrades, studentProfiles, students } from './schema.ts'
 
 // Nilai sebelum sistem (spec 2026-12-06-template-spi §6): one row per program entry and mata kuliah, from Excel. Found by
 // NIM and Program, as the nilai import does. A row for an entry and course already there updates it.
 
-/**
- * For each entry id `profileIds` selects (a one-column uuid subquery, like latestCourseNilai's `roots`): the nilai sebelum
- * sistem of that entry and of its earlier entries (previous_profile_id, followed back), one row per (entry, course), so a
- * course can come twice across one chain. Columns, which the transkrip (Task 6) relies on:
- * root (the asked entry id), id (the row), student_profile_id (the entry it is on), depth (int: 0 the asked entry, 1 the one
- * it continued from, and so on, as in latestCourseNilai; the lowest depth of a course is its latest entry's row), course_id,
- * code, name, name_indonesian, semester (int), sks (int), score (numeric, a string in JS).
- */
-export const priorGradesSql = (profileIds: SQL): SQL => sql`
-  with recursive chain(root, id, depth) as (
-    select r.id, r.id, 0 from (${profileIds}) r(id)
-    union all
-    select chain.root, p.previous_profile_id, chain.depth + 1 from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null
-  )
-  select chain.root, g.id, g.student_profile_id, chain.depth, g.course_id, c.code, c.name, c.name_indonesian, g.semester, g.sks, g.score
-  from chain join ${priorCourseGrades} g on g.student_profile_id = chain.id join ${courses} c on c.id = g.course_id`
-
 export const PRIOR_GRADE_COLUMNS: readonly Column[] = [
   { key: 'nim', header: 'NIM', example: '1003.24.09.2024', text: true },
   { key: 'level', header: 'Program', example: 'D3', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'code', header: 'Kode mata kuliah', example: 'MK01', text: true },
-  { key: 'semester', header: 'Semester', example: '1', note: 'Semester mata kuliah ini: 1 sampai 2 untuk D1, 4 untuk D2, 6 untuk D3.' },
+  { key: 'semester', header: 'Semester', example: '1', note: 'Semester kuliah mata kuliah ini: 1 untuk D1, 1 atau 2 untuk D2, 1, 2 atau 5 untuk D3.' },
   { key: 'score', header: 'Nilai', example: '82.5', note: 'Di atas 0 sampai 100, paling banyak dua angka di belakang koma.' },
 ]
 const header = (key: string) => PRIOR_GRADE_COLUMNS.find((c) => c.key === key)!.header
@@ -72,8 +55,8 @@ const lockEntries = (tx: DbOrTx, ids: string[]) =>
   tx.select({ id: studentProfiles.id }).from(studentProfiles).where(inArray(studentProfiles.id, ids)).orderBy(asc(studentProfiles.id)).for('no key update')
 
 /**
- * Impor nilai sebelum sistem: every row checked, then all go in or none, as one audit row. Refused per row: an unknown
- * NIM+Program or course, a semester past the program's, a course with a nilai in a kelas kuliah of the entry's chain (that
+ * Impor nilai sebelum sistem: every row checked, then all go in or none, one audit row each. Refused per row: an unknown
+ * NIM+Program or course, a semester past the program's or with no kuliah, a course with a nilai in a kelas kuliah of the entry's chain (that
  * one wins); the whole file when an entry, or a later one of its chain, is Lulus (NILAI_TERKUNCI).
  */
 export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
@@ -97,7 +80,10 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
     const course = courseOf.get(data.code)
     if (!entry) extra.push({ row, column: header('nim'), message: `Tidak ada mahasiswa ${data.nim} di program ${data.level.toUpperCase()}` })
     if (!course) extra.push({ row, column: header('code'), message: `Tidak ada mata kuliah dengan kode ${data.code}` })
-    if (data.semester > LEVEL_SEMESTERS[data.level]) extra.push({ row, column: header('semester'), message: `Program ${data.level.toUpperCase()} hanya sampai semester ${LEVEL_SEMESTERS[data.level]}` })
+    const kind = semesterKind(data.level, data.semester)
+    if (!kind) extra.push({ row, column: header('semester'), message: `Program ${data.level.toUpperCase()} hanya sampai semester ${LEVEL_SEMESTERS[data.level]}` })
+    // A magang or tugas akhir semester has no mata kuliah (owner, 2026-12-08)
+    else if (kind !== 'kuliah') extra.push({ row, column: header('semester'), message: `Semester ${data.semester} ${data.level.toUpperCase()} adalah semester ${SEMESTER_KIND_LABELS[kind]}, tanpa mata kuliah` })
     if (entry && course) planned.push({ row, entry, course, semester: data.semester, score: data.score })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], PRIOR_GRADE_COLUMNS)
@@ -117,6 +103,10 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
       const has = new Set([...graded].map((g) => `${g.root}|${g.code}`))
       const refused = planned.filter((p) => has.has(`${p.entry.id}|${p.course.code}`))
       if (refused.length) throw importFailed(refused.map((p) => ({ row: p.row, column: header('code'), message: 'Mata kuliah ini sudah punya nilai di sistem' })), PRIOR_GRADE_COLUMNS)
+      // What each row replaces, for its audit row
+      const old = ids.length ? await tx.select({ studentProfileId: priorCourseGrades.studentProfileId, courseId: priorCourseGrades.courseId, semester: priorCourseGrades.semester, sks: priorCourseGrades.sks, score: priorCourseGrades.score })
+        .from(priorCourseGrades).where(inArray(priorCourseGrades.studentProfileId, ids)) : []
+      const oldOf = new Map(old.map((o) => [`${o.studentProfileId}|${o.courseId}`, o]))
       if (planned.length) {
         await tx.insert(priorCourseGrades)
           .values(planned.map((p) => ({ studentProfileId: p.entry.id, courseId: p.course.id, semester: p.semester, sks: p.course.sks, score: p.score.toString(), createdById: actor.id })))
@@ -125,10 +115,15 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
             set: { semester: sql`excluded.semester`, sks: sql`excluded.sks`, score: sql`excluded.score`, updatedAt: sql`now()` },
           })
       }
-      await recordAudit({
-        actorId: actor.id, action: 'student.prior_grades_imported', entityType: 'student',
-        after: { imported: planned.length, rows: planned.map((p) => ({ studentProfileId: p.entry.id, code: p.course.code, semester: p.semester, score: p.score })) }, ip: actor.ip,
-      }, tx)
+      // One audit row per row, on its entry, so Riwayat lists it and shows the nilai it replaced
+      for (const p of planned) {
+        const was = oldOf.get(`${p.entry.id}|${p.course.id}`)
+        await recordAudit({
+          actorId: actor.id, action: 'student.prior_grades_imported', entityType: 'student', entityId: p.entry.id,
+          before: was ? { semester: was.semester, sks: was.sks, score: Number(was.score) } : {},
+          after: { code: p.course.code, semester: p.semester, sks: p.course.sks, score: p.score }, ip: actor.ip,
+        }, tx)
+      }
       if (dryRun) throw rollback
     })
   } catch (err) {

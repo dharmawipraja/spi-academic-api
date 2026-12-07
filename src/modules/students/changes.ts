@@ -51,7 +51,8 @@ const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === 'ob
 // Only the fields the step wrote in `after`: some steps keep context in `before` alone (a first laporan upload keeps the
 // status it found), which would read as cleared. A step that removes something says so in its name (Urungkan ...).
 // A nilai save names its grader in both (magang/grades.ts): kept as a label, or the parts would read as nobody's
-const graderOf = (action: string, field: string) => field === 'role' && action.endsWith('.nilai_saved')
+// Shown even when unchanged, to say which grader or which mata kuliah the row is about
+const graderOf = (action: string, field: string) => (field === 'role' && action.endsWith('.nilai_saved')) || (field === 'code' && action === 'student.prior_grades_imported')
 function diff(action: string, before: unknown, after: unknown) {
   const b = asObject(before)
   const a = asObject(after)

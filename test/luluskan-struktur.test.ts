@@ -10,7 +10,7 @@ import { witaDate } from '../src/lib/time.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/offerings/nilai-math.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
 import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
 import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
@@ -100,6 +100,18 @@ test.each([
   await classes(s.profileId, [5])
   expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([6])
   await classes(s.profileId, [6])
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
+})
+
+test('from before the system: a semester its nilai sebelum sistem cover counts as done (owner, 2026-12-08)', async () => {
+  await kurikulum('d3', [1, 2, 5, 6])
+  const s = await back('24FBS1001', 'd3')
+  await makeTerm({ academicYear: 2020, kind: 'genap', closed: true })
+  await db.update(studentProfiles).set({ intakeYear: 2019 }).where(eq(studentProfiles.id, s.profileId))
+  // Semesters 1 and 2 before the system, imported; a failed semester-1 course retaken here, then 5 and 6
+  for (const semester of [1, 2]) await db.insert(priorCourseGrades).values({ studentProfileId: s.profileId, courseId: (await makeCourse(`P${semester}`)).id, semester, sks: 2, score: '75' })
+  await classes(s.profileId, [1, 5, 6])
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })
 

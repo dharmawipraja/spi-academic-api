@@ -3,7 +3,8 @@ import type { SQL, SQLWrapper } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
-import { studentProfiles } from '../students/schema.ts'
+import { courses } from '../courses/schema.ts'
+import { priorCourseGrades, studentProfiles } from '../students/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
 
@@ -68,19 +69,39 @@ export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code:
 export const courseFinalMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final is null)`
 export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final <= 0)`
 
+// Nilai sebelum sistem (students/prior-grades.ts imports them), here beside latestCourseNilai that Luluskan reads with it
+/**
+ * For each entry id `profileIds` selects (a one-column uuid subquery, like latestCourseNilai's `roots`): the nilai sebelum
+ * sistem of that entry and of its earlier entries (previous_profile_id, followed back), one row per (entry, course), so a
+ * course can come twice across one chain. Columns, which the transkrip (Task 6) relies on:
+ * root (the asked entry id), id (the row), student_profile_id (the entry it is on), depth (int: 0 the asked entry, 1 the one
+ * it continued from, and so on, as in latestCourseNilai; the lowest depth of a course is its latest entry's row), course_id,
+ * code, name, name_indonesian, semester (int), sks (int), score (numeric, a string in JS).
+ */
+export const priorGradesSql = (profileIds: SQL): SQL => sql`
+  with recursive chain(root, id, depth) as (
+    select r.id, r.id, 0 from (${profileIds}) r(id)
+    union all
+    select chain.root, p.previous_profile_id, chain.depth + 1 from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null
+  )
+  select chain.root, g.id, g.student_profile_id, chain.depth, g.course_id, c.code, c.name, c.name_indonesian, g.semester, g.sks, g.score
+  from chain join ${priorCourseGrades} g on g.student_profile_id = chain.id join ${courses} c on c.id = g.course_id`
+
 /**
  * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
  * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters of its chain's
  * counted class rows (latestCourseNilai). A chain from before the system (its first entry came from a program elsewhere,
  * or its intake began before the first semester run here: Reguler in the Ganjil of its year, Non-reguler in the Genap;
  * or no semester has run yet) counts only from the lowest
- * semester among those rows, and not at all with none (owner ruling R2, revised 2026-12-02). Run means started_at, set by
+ * semester among those rows, and not at all with none (owner ruling R2, revised 2026-12-02). A semester the chain's nilai
+ * sebelum sistem cover counts as done too, though they don't set where the count starts (owner, 2026-12-08). Run means started_at, set by
  * Mulai only: a term closed by a later Mulai without running is not one. The Excel import is no sign, as new intakes come
  * in by it too. One column, semester; usable inside an outer query against its entry column.
  */
 const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
   select k.semester from ${curriculumPackages} k join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
   cross join lateral (select min(g.semester) as first, coalesce(array_agg(g.semester), '{}') as taken from (${latestCourseNilai(sql`select ${profileId}`)}) g) t
+  cross join lateral (select coalesce(array_agg(p.semester), '{}') as covered from (${priorGradesSql(sql`select ${profileId}`)}) p) prior
   cross join lateral (with recursive up(id, prev) as (
       select r.id, r.previous_profile_id from ${studentProfiles} r where r.id = ${profileId}
       union all select r.id, r.previous_profile_id from ${studentProfiles} r join up on r.id = up.prev)
@@ -88,7 +109,7 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
       or coalesce(r.intake_year * 2 + (r.intake_wave = 'non_reguler')::int
         < (select min(${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int) from ${terms} where ${terms.startedAt} is not null), true) as before
     from up join ${studentProfiles} r on r.id = up.id where up.prev is null) root
-  where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken)
+  where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken || prior.covered)
   and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`
 
 /** The check per row of an outer query whose entry id is `profileId`: a kurikulum semester Luluskan would stop at */

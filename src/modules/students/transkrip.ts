@@ -5,8 +5,7 @@ import { AppError } from '../../lib/errors.ts'
 import { letterGrade, roundHalfUp } from '../../lib/letter-grade.ts'
 import { PROGRAM_STRUCTURE } from '../../types.ts'
 import { studentNilaiOf } from '../magang/grades.ts'
-import { latestCourseNilai } from '../offerings/nilai-math.ts'
-import { priorGradesSql } from './prior-grades.ts'
+import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { studentProfiles } from './schema.ts'
 
 // The transkrip rows (spec 2026-12-06-template-spi §2): one computation for the transkrip document and the student page

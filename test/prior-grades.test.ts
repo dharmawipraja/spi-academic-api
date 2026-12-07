@@ -37,13 +37,30 @@ test('imports one row per course and updates on re-import', async () => {
   expect((await importRows([['24FBS3001', 'D3', 'MK01', 2, '90']])).status).toBe(200)
   const again = await (await list(s.profileId)).json()
   expect(again.items).toEqual([{ ...first.items[0], semester: 2, score: 90 }])
-  // One audit row per import, with the row count
-  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grades_imported'))
-  expect(logs.map((l) => (l.after as { imported: number }).imported)).toEqual([1, 1])
-  // The row is about a student, so Log Audit shows its payload (Admin Sistem)
-  expect(logs.map((l) => l.entityType)).toEqual(['student', 'student'])
-  const page = await (await call(app, 'GET', '/api/audit-logs?action=student.prior_grades_imported', { cookie: await cookieFor(app, 'admin_sistem') })).json()
-  expect(page.items.map((i: { after: { imported: number } | null }) => i.after?.imported)).toEqual([1, 1])
+  // One audit row per imported row, on its entry, with what it replaced (audit 2026-12-08)
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grades_imported')).orderBy(auditLogs.createdAt)
+  expect(logs.map((l) => [l.entityType, l.entityId, l.before, l.after])).toEqual([
+    ['student', s.profileId, {}, { code: 'MK01', semester: 1, sks: 4, score: 82.5 }],
+    ['student', s.profileId, { semester: 1, sks: 4, score: 82.5 }, { code: 'MK01', semester: 2, sks: 4, score: 90 }],
+  ])
+  // Riwayat lists both, naming the course even where it didn't change
+  const riwayat = await (await call(app, 'GET', `/api/students/${s.profileId}/changes`, { cookie: await cookieFor(app) })).json()
+  expect(riwayat.items.filter((i: { action: string }) => i.action === 'student.prior_grades_imported').map((i: { changes: unknown }) => i.changes)).toEqual([
+    [{ field: 'code', from: null, to: 'MK01' }, { field: 'score', from: 82.5, to: 90 }, { field: 'semester', from: 1, to: 2 }],
+    [{ field: 'sks', from: null, to: 4 }, { field: 'code', from: null, to: 'MK01' }, { field: 'score', from: null, to: 82.5 }, { field: 'semester', from: null, to: 1 }],
+  ])
+})
+
+test('refuses a semester with no kuliah (owner, 2026-12-08)', async () => {
+  await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  await makeStudent({ nim: '24FBS3002', jurusan: 'FBS', level: 'd1' })
+  await makeCourse('MK01')
+  expect(await importErrors(await importRows([['24FBS3001', 'D3', 'MK01', 3, 80], ['24FBS3001', 'D3', 'MK01', 6, 80], ['24FBS3002', 'D1', 'MK01', 2, 80]]))).toEqual([
+    { row: 2, column: 'Semester', message: 'Semester 3 D3 adalah semester magang, tanpa mata kuliah' },
+    { row: 3, column: 'NIM', message: 'NIM 24FBS3001 D3 MK01 muncul lebih dari sekali' },
+    { row: 3, column: 'Semester', message: 'Semester 6 D3 adalah semester tugas akhir, tanpa mata kuliah' },
+    { row: 4, column: 'Semester', message: 'Semester 2 D1 adalah semester magang, tanpa mata kuliah' },
+  ])
 })
 
 test('refuses a nilai of 0, which no Lulus program can have', async () => {
@@ -140,7 +157,7 @@ test('a nilai sebelum sistem on the newer entry keeps Urungkan lanjut program wa
   await makeCourse('MK02')
   // The D1 entry is Lulus: its own row is locked, the D2 one isn't
   expect(await errorCode(await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]]))).toEqual([409, 'NILAI_TERKUNCI'])
-  expect((await importRows([['24FBS1001', 'D2', 'MK02', 3, 80]])).status).toBe(200)
+  expect((await importRows([['24FBS1001', 'D2', 'MK02', 2, 80]])).status).toBe(200)
   expect(await errorCode(await call(app, 'POST', `/api/students/${d2.profileId}/cancel-continue`, { cookie: await cookieFor(app) }))).toEqual([409, 'CONTINUE_IN_USE'])
   await db.insert(priorCourseGrades).values({ studentProfileId: d1.profileId, courseId: (await makeCourse('MK03')).id, semester: 1, sks: 3, score: '70' })
   // D2's list holds D1's row too, as the transkrip counts it; D1's holds only its own
