@@ -129,6 +129,10 @@ test('after saving pengaturan the transkrip carries SPI fields and a stable numb
   expect(await nextNumber()).toBe(2026)
   const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))
   expect(audit.map((a) => a.after)).toEqual([{ document: 'transkrip', format: 'docx', certificateNumber: 2025 }])
+  // The download is a row about the student, so Riwayat lists it with the number
+  const riwayat = await (await call(app, 'GET', `/api/students/${s.profileId}/changes`, { cookie: await cookieFor(app, 'staf_akademik') })).json()
+  const row = riwayat.items.find((i: { action: string }) => i.action === 'student.document_downloaded')
+  expect(row.changes).toContainEqual({ field: 'certificateNumber', from: null, to: 2025 })
 
   // A second download (as PDF) keeps the number
   const pdf = await download(s.profileId, 'transkrip', 'pdf')

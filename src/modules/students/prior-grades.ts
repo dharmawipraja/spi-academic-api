@@ -45,7 +45,7 @@ export const PRIOR_GRADE_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D3', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'code', header: 'Kode mata kuliah', example: 'MK01', text: true },
   { key: 'semester', header: 'Semester', example: '1', note: 'Semester mata kuliah ini: 1 sampai 2 untuk D1, 4 untuk D2, 6 untuk D3.' },
-  { key: 'score', header: 'Nilai', example: '82.5', note: '0 sampai 100, paling banyak dua angka di belakang koma.' },
+  { key: 'score', header: 'Nilai', example: '82.5', note: 'Di atas 0 sampai 100, paling banyak dua angka di belakang koma.' },
 ]
 const header = (key: string) => PRIOR_GRADE_COLUMNS.find((c) => c.key === key)!.header
 
@@ -54,7 +54,8 @@ const PriorGradeRow = z.object({
   level: z.string().trim().toLowerCase().pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3')),
   code: z.string().trim().min(1).transform((v) => v.toUpperCase()),
   semester: z.coerce.number('Semester harus angka').int('Semester harus angka bulat').min(1, 'Semester paling kecil 1'),
-  score: ScoreCell.unwrap(),
+  // Every nilai on a Lulus program is above 0, so a 0 would print as B-
+  score: ScoreCell.unwrap().refine((v) => v !== 0, 'Nilai harus di atas 0.'),
 })
 
 export const PriorGrades = z.object({
@@ -125,7 +126,7 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
           })
       }
       await recordAudit({
-        actorId: actor.id, action: 'student.prior_grades_imported',
+        actorId: actor.id, action: 'student.prior_grades_imported', entityType: 'student',
         after: { imported: planned.length, rows: planned.map((p) => ({ studentProfileId: p.entry.id, code: p.course.code, semester: p.semester, score: p.score })) }, ip: actor.ip,
       }, tx)
       if (dryRun) throw rollback
@@ -161,7 +162,9 @@ export async function deletePriorGrade(id: string, gradeId: string, actor: Actor
     await tx.delete(priorCourseGrades).where(eq(priorCourseGrades.id, gradeId))
     await recordAudit({
       actorId: actor.id, action: 'student.prior_grade_deleted', entityType: 'student', entityId: g.student_profile_id,
-      before: { code: g.code, semester: g.semester, sks: g.sks, score: Number(g.score) }, ip: actor.ip,
+      before: { code: g.code, semester: g.semester, sks: g.sks, score: Number(g.score) },
+      // Same keys, empty: Riwayat lists the fields of `after`
+      after: { code: null, semester: null, sks: null, score: null }, ip: actor.ip,
     }, tx)
     return listPriorGrades(id, tx)
   })

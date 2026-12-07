@@ -61,6 +61,13 @@ test('admin sistem and staf akademik save; dosen and pimpinan cannot', async () 
     ['settings', { directorName: 'Direktur admin_sistem' }, { directorName: 'Direktur staf_akademik' }],
   ])
 
+  // Log Audit shows the changed keys of a settings row
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=settings.updated', { cookie: await cookieFor(app, 'admin_sistem') })).json()
+  expect(page.items.map((i: { before: unknown; after: unknown }) => [i.before, i.after])).toEqual([
+    [{ directorName: 'Direktur admin_sistem' }, { directorName: 'Direktur staf_akademik' }],
+    [{ directorName: 'Hadi Suyatno, SE' }, { directorName: 'Direktur admin_sistem' }],
+  ])
+
   const cookie = await cookieFor(app, 'staf_akademik')
   expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, city: '   ' } })).status).toBe(422)
   expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, city: 'x'.repeat(201) } })).status).toBe(422)

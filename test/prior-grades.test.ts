@@ -40,6 +40,17 @@ test('imports one row per course and updates on re-import', async () => {
   // One audit row per import, with the row count
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grades_imported'))
   expect(logs.map((l) => (l.after as { imported: number }).imported)).toEqual([1, 1])
+  // The row is about a student, so Log Audit shows its payload (Admin Sistem)
+  expect(logs.map((l) => l.entityType)).toEqual(['student', 'student'])
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=student.prior_grades_imported', { cookie: await cookieFor(app, 'admin_sistem') })).json()
+  expect(page.items.map((i: { after: { imported: number } | null }) => i.after?.imported)).toEqual([1, 1])
+})
+
+test('refuses a nilai of 0, which no Lulus program can have', async () => {
+  await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  await makeCourse('MK01')
+  expect(await importErrors(await importRows([['24FBS3001', 'D3', 'MK01', 1, 0]])))
+    .toEqual([{ row: 2, column: 'Nilai', message: 'Nilai harus di atas 0.' }])
 })
 
 test('refuses a course that already has a nilai in a kelas kuliah of the chain', async () => {
@@ -100,6 +111,10 @@ test('locked once Lulus', async () => {
   expect([res.status, await res.json()]).toEqual([200, { items: [] }])
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grade_deleted'))
   expect([log.entityType, log.entityId]).toEqual(['student', s.profileId])
+  // after has the same keys, empty, so Riwayat's diff has something to walk
+  expect(log.after).toEqual({ code: null, semester: null, sks: null, score: null })
+  const page = await (await call(app, 'GET', '/api/audit-logs?action=student.prior_grade_deleted', { cookie: await cookieFor(app, 'admin_sistem') })).json()
+  expect(page.items[0].before).toMatchObject({ code: grade.code })
   // Another entry's grade id is not found under this one
   expect((await remove(s.profileId, grade.id)).status).toBe(404)
 })

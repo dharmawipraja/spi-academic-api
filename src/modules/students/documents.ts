@@ -114,7 +114,7 @@ async function transkripSnapshot(profileId: string, format: DocumentFormat, acto
     const [{ nameIndonesian }] = await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id))
     const [term] = await tx.select({ year: terms.academicYear }).from(terms).where(lt(terms.startedAt, witaNextDayStart(s.statusSince))).orderBy(desc(terms.startedAt)).limit(1)
     const transkrip = await transkripOf(tx, profileId)
-    await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student_profile', entityId: profileId, after: { document: 'transkrip', format, certificateNumber: number }, ip: actor.ip }, tx)
+    await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student', entityId: profileId, after: { document: 'transkrip', format, certificateNumber: number }, ip: actor.ip }, tx)
     return { s: { ...s, statusSince: s.statusSince }, settings, number, transkrip, bidangStudi: nameIndonesian ?? s.jurusan.name, academicYear: term?.year ?? fallbackAcademicYear(s.statusSince) }
   })
 }
@@ -134,6 +134,6 @@ export async function studentDocument(profileId: string, kind: DocumentKind, for
   const s = await getStudent(profileId)
   if (s.status !== 'lulus') throw belumLulus()
   const out = await output(s, kind, format, certificate(s, 'SERTIFIKAT KELULUSAN'))
-  await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student_profile', entityId: profileId, after: { document: kind, format }, ip: actor.ip })
+  await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student', entityId: profileId, after: { document: kind, format }, ip: actor.ip })
   return out
 }

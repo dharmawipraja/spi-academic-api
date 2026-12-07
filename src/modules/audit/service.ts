@@ -157,6 +157,7 @@ const HIDDEN: Record<string, readonly string[]> = {
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
+  settings: [],
   user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [],
   // A meeting's absensi per student is student data; its Materi note is not
   // The MoU's Drive file id: files reach people only through the app (owner, 2026-12-04)
