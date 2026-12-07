@@ -224,6 +224,13 @@ After a rollback to v1.4.3:
 - Its Urungkan mulai, Urungkan unggah tugas akhir, Program edit to D1 or D2 and Urungkan lanjut program fail with a server error wherever graders exist, because `exam_grades` restricts deleting the magang or tugas akhir.
 - Its Ganti pembimbing doesn't clear the pembimbing's parts, so they stay under the new dosen.
 
+### Release: audit fixes of 2026-12-08
+
+- Migration 0026 adds `student_profiles.certificate_label` (nullable). The release before ignores it, so a rollback is safe.
+- The session cookie is renamed to `__Host-sid`, so everyone signs in again once after the deploy. Tell the staff before.
+- Only Admin Sistem sees Pengaturan dokumen now. Tell Staf Akademik to ask Admin Sistem for any change there.
+- Deploy the API first, then the web: the web reads `lastCertificate` and calls Tarik kembali nomor.
+
 ### CI and deploys
 
 Each repo has three workflows in `.github/workflows`:
