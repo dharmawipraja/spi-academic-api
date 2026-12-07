@@ -623,7 +623,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
 }
 
 const notContinued = () => new AppError(409, 'NOT_CONTINUED', 'Data ini bukan hasil Lanjut program, atau mahasiswa sudah lanjut lagi ke program berikutnya, jadi tidak ada lanjut program yang bisa diurungkan.')
-const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
+const continueInUse = () => new AppError(409, 'CONTINUE_IN_USE', 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi, kelas kuliah yang ditambahkan sendiri atau di semester yang sudah ditutup, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.')
 
 /** The continued entry `id` is in use, so Urungkan lanjut program refuses it (CONTINUE_IN_USE); the student page reads it too */
 async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
@@ -635,6 +635,9 @@ async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
       eq(enrollments.source, 'manual'), isNotNull(enrollments.scoreKehadiran), isNotNull(enrollments.scoreTugas), isNotNull(enrollments.scoreSikap),
       isNotNull(enrollments.scorePraktik), isNotNull(enrollments.scoreUjian)))).limit(1)).length
     || !!(await tx.select({ id: meetingAttendance.meetingId }).from(meetingAttendance).where(eq(meetingAttendance.studentProfileId, id)).limit(1)).length
+    // A closed semester's class list never changes, even in its nilai days (audit 2026-12-08)
+    || !!(await tx.execute(sql`select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
+      where e.student_profile_id = ${id} and t.closed_at is not null limit 1`)).length
     || !!(await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
     || !!(await tx.select({ id: priorCourseGrades.id }).from(priorCourseGrades).where(eq(priorCourseGrades.studentProfileId, id)).limit(1)).length
     // Any magang, ended too: one made by mistake goes first with Urungkan mulai magang
@@ -669,6 +672,10 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       // delete (else the delete fails on the enrollments FK).
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       const locked = await lockKelas(tx, [open?.cohortId, left?.cohortId])
+      // The class rows lock, then the entry's rows: a Simpan nilai on one of them has committed and is seen below, or waits
+      // for this delete; Tutup semester can't close a term under it
+      await lockActiveTerm(tx)
+      await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).for('update')
       if (await continueUsed(tx, id)) throw continueInUse()
       // A tugas akhir (on a magang carried from the earlier entry) is a step staff undo by hand, and so is a nilai of it; dosen
       // picked alone go with the entry
@@ -679,7 +686,6 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       // Back into the kelas it left only while that still fits: Tahun masuk stays editable on a Naik program entry
       const leftKelas = left ? locked.get(left.cohortId) : undefined
       const kelas = leftKelas && matchesCohort(leftKelas, earlier) ? leftKelas.id : null
-      if (restore) await lockActiveTerm(tx)
       // The newer entry goes first: the earlier one may study again only once it is gone (status_periods_one_studying)
       await tx.delete(cohortMemberships).where(eq(cohortMemberships.studentProfileId, id))
       const classesDropped = (await tx.delete(enrollments).where(eq(enrollments.studentProfileId, id)).returning({ id: enrollments.id })).length

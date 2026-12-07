@@ -488,7 +488,7 @@ test('Urungkan lanjut program is refused once the new program has a nilai or abs
   expect(await blocked()).toBe(true)
   expect((await (await call(app, 'GET', `/api/students/${d1.profileId}`, { cookie })).json()).cancelContinueBlocked).toBe(false)
   const undo = await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })
-  expect([undo.status, (await undo.json()).error]).toEqual([409, { code: 'CONTINUE_IN_USE', message: 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi atau kelas kuliah yang ditambahkan sendiri, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.' }])
+  expect([undo.status, (await undo.json()).error]).toEqual([409, { code: 'CONTINUE_IN_USE', message: 'Program baru ini sudah dipakai (bukan In house lagi, atau sudah punya nilai, absensi, kelas kuliah yang ditambahkan sendiri atau di semester yang sudah ditutup, catatan magang atau data kelulusan), jadi lanjut programnya tidak bisa diurungkan.' }])
   expect(await codesOf(d2.id)).toEqual(['MK201'])
 })
 

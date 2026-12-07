@@ -299,6 +299,20 @@ test('Lulus locks its own and earlier entries', async () => {
   expect((await db.select().from(enrollments)).map((r) => r.scoreUjian)).toEqual(['70.00', '70.00'])
 })
 
+test('Keluarkan and Batalkan leave a Lulus student\'s counted rows alone (audit 2026-12-08)', async () => {
+  const { o, staf, e1, e2 } = await chain('naik_program', 'lulus')
+  const MSG = 'Ayu Lestari sudah Lulus dengan nilai kelas kuliah ini, jadi tidak bisa dikeluarkan atau dibatalkan. Urungkan lulus dulu bila perlu.'
+  for (const e of [e1, e2]) expect(await refusal(await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${e}`, { cookie: staf }))).toEqual([409, 'NILAI_TERKUNCI', MSG])
+  expect(await refusal(await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie: staf }))).toEqual([409, 'NILAI_TERKUNCI', MSG])
+  expect((await db.select().from(enrollments)).map((r) => r.leftReason)).toEqual([null, null])
+  expect((await db.select().from(classOfferings).where(eq(classOfferings.id, o.id)))[0].cancelledAt).toBeNull()
+})
+
+test('Keluarkan still takes off the row of a later program that is not Lulus', async () => {
+  const { o, staf, e2 } = await chain('lulus', 'in_house')
+  expect((await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${e2}`, { cookie: staf })).status).toBe(204)
+})
+
 test('D1 graduate continuing to D2 still gets D2 nilai', async () => {
   const { o, staf, e1, e2 } = await chain('lulus', 'in_house')
   expect((await save(staf, o.id, [{ enrollmentId: e2, scores: { ujian: 80 } }])).status).toBe(200)

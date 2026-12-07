@@ -24,6 +24,7 @@ const common = { tags: ['class-offerings'], security, middleware: allow('staf_ak
 const READERS = allow('staf_akademik', 'pimpinan')
 const READERS_AND_DOSEN = allow('staf_akademik', 'dosen', 'pimpinan')
 const closed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED)') }
+const closedOrLulus = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED), atau mahasiswanya sudah Lulus dengan nilai kelas ini (NILAI_TERKUNCI)') }
 const staleOrClosed = { 409: errors('Semester mata kuliah ini sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), atau jadwal/dosennya baru diubah orang lain sejak daftar `before` dimuat (STALE_CLASS)') }
 
 const planRoute = createRoute({
@@ -145,7 +146,7 @@ const cancelRoute = createRoute({
   method: 'post',
   path: '/{id}/cancel',
   request: { params: IdParam },
-  responses: { 200: { content: json(ClassOffering), description: 'Mata kuliah dibatalkan: tidak dibuat lagi oleh Buat mata kuliah, hilang dari daftar dan KRS' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), ...closed, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(ClassOffering), description: 'Mata kuliah dibatalkan: tidak dibuat lagi oleh Buat mata kuliah, hilang dari daftar dan KRS' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), ...closedOrLulus, 422: errors('Data tidak valid') },
 })
 
 const restoreRoute = createRoute({
@@ -173,7 +174,7 @@ const unenrollRoute = createRoute({
   method: 'delete',
   path: '/{id}/enrollments/{enrollmentId}',
   request: { params: IdParam.extend({ enrollmentId: z.uuid() }) },
-  responses: { 204: { description: 'Mahasiswa dikeluarkan dari mata kuliah' }, ...authErrors, ...closed, 404: errors('Data KRS tidak ditemukan'), 422: errors('Data tidak valid') },
+  responses: { 204: { description: 'Mahasiswa dikeluarkan dari mata kuliah' }, ...authErrors, ...closedOrLulus, 404: errors('Data KRS tidak ditemukan'), 422: errors('Data tidak valid') },
 })
 
 // Nilai: Staf Akademik on any kelas kuliah, a dosen on one they teach (404 otherwise)

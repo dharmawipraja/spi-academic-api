@@ -1,4 +1,4 @@
-import { and, eq, isNull, like } from 'drizzle-orm'
+import { and, eq, isNull, like, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -429,6 +429,36 @@ test('cancel refused once the new program is in use', async () => {
   // Nothing changed in the refused ones
   expect(await profile(a.profileId)).toMatchObject({ status: 'naik_program' })
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))).toHaveLength(0)
+})
+
+test('cancel after Lulus refused once the new program has a row in a closed semester (audit 2026-12-08)', async () => {
+  const term = await makeTerm({ closed: true })
+  const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027 })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const s = await d1({ status: 'lulus', statusSince: '2026-10-01' })
+  const d2 = await (await lanjut(s.profileId)).json()
+  // Joined by its kelas, no nilai yet, but the semester is closed (its nilai days may still run)
+  await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: o.id, source: 'kelas' })
+  await refused(await cancel(d2.id), 409, 'CONTINUE_IN_USE')
+  expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toHaveLength(1)
+})
+
+test('a nilai saved while the cancel runs is seen, not deleted (audit 2026-12-08)', async () => {
+  const term = await makeTerm({ isActive: true })
+  const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027 })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const s = await d1({ status: 'lulus', statusSince: '2026-10-01' })
+  const d2 = await (await lanjut(s.profileId)).json()
+  const [row] = await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: o.id, source: 'kelas' }).returning()
+  // The save holds the row until the cancel waits on it, then commits its nilai
+  let res!: Promise<Response>
+  await db.transaction(async (tx) => {
+    await tx.update(enrollments).set({ scoreUjian: '80' }).where(eq(enrollments.id, row.id))
+    res = cancel(d2.id)
+    while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
+  })
+  await refused(await res, 409, 'CONTINUE_IN_USE')
+  expect((await db.select().from(enrollments).where(eq(enrollments.id, row.id)))[0].scoreUjian).toBe('80.00')
 })
 
 test('cancel refused on a first entry, an older entry and an unknown id', async () => {

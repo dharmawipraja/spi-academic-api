@@ -32,6 +32,7 @@ import { classMeetings, classOfferings, enrollments, meetingAttendance, offering
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
 import { lockedByLulus } from './nilai.ts'
+import { lockRounds } from '../graduation/rounds.ts'
 import { COMPONENTS, finalScoreSql, score } from './nilai-math.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
@@ -574,13 +575,29 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
   }
 }
 
+/**
+ * Refuses (NILAI_TERKUNCI) when one of `profileIds` is, or continued into, a Lulus entry: Luluskan counted its rows, so
+ * taking one off a class would change a graduate's transkrip. Needs lockRounds, as Luluskan takes it.
+ */
+async function refuseLulusRows(tx: DbOrTx, profileIds: string[]): Promise<void> {
+  const lulus = [...(await lockedByLulus(tx, [...new Set(profileIds)]))]
+  if (!lulus.length) return
+  const names = await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId)).where(inArray(studentProfiles.id, lulus)).orderBy(asc(users.name))
+  throw new AppError(409, 'NILAI_TERKUNCI', `${[...new Set(names.map((n) => n.name))].join(', ')} sudah Lulus dengan nilai kelas kuliah ini, jadi tidak bisa dikeluarkan atau dibatalkan. Urungkan lulus dulu bila perlu.`)
+}
+
 export async function removeEnrollment(offeringId: string, enrollmentId: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
+    // The rounds lock first, as Luluskan and Simpan nilai take it, so a Lulus can't land on a row this takes off
+    await lockRounds(tx)
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
     const [offering] = await tx.select({ termId: classOfferings.termId }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
     if (!offering) throw offeringNotFound()
     await assertTermOpen(tx, offering.termId)
+    const [held] = await tx.select({ studentProfileId: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.id, enrollmentId), eq(enrollments.offeringId, offeringId), heldRow))
+    if (held) await refuseLulusRows(tx, [held.studentProfileId])
     // The row stays, marked: a re-run of Buat kelas kuliah and a kelas rejoin then know staff took the student out
     const [row] = await tx
       // A row already marked keeps the day it left (a continued seat's absensi days come back with it, enrollStudent)
@@ -731,12 +748,14 @@ const cancelled = classCancelled
  */
 export async function cancelOffering(id: string, actor: Actor): Promise<ClassOffering> {
   return db.transaction(async (tx) => {
+    await lockRounds(tx)
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
     const [locked] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
     if (locked.cancelledAt) return (await loadOffering(tx, id))!
+    await refuseLulusRows(tx, (await tx.select({ id: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.offeringId, id), heldRow))).map((r) => r.id))
     const before = (await loadDetail(tx, id))!
     await tx.update(classOfferings).set({ cancelledAt: sql`now()`, updatedAt: new Date() }).where(eq(classOfferings.id, id))
     // A row already marked status keeps its day (F10), which Pulihkan puts back with it
