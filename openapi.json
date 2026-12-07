@@ -4981,12 +4981,50 @@
                   "string",
                   "null"
                 ]
+              },
+              "lastCertificate": {
+                "$ref": "#/components/schemas/LastCertificate"
               }
             },
             "required": [
-              "confirmedAt"
+              "confirmedAt",
+              "lastCertificate"
             ]
           }
+        ]
+      },
+      "LastCertificate": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "studentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "label",
+          "studentId",
+          "name",
+          "nim"
         ]
       },
       "SettingsInput": {
@@ -9244,7 +9282,7 @@
             }
           },
           "409": {
-            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED), atau mahasiswanya sudah Lulus dengan nilai kelas ini (NILAI_TERKUNCI)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9501,7 +9539,7 @@
             }
           },
           "409": {
-            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED)",
+            "description": "Semester mata kuliah ini sudah lewat (TERM_CLOSED), atau mahasiswanya sudah Lulus dengan nilai kelas ini (NILAI_TERKUNCI)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17836,6 +17874,60 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/certificate/take-back": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nomor sertifikat tertinggi ditarik kembali; nomor berikutnya kembali ke nomor itu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Belum ada nomor sertifikat yang diberikan (TIDAK_ADA_NOMOR)",
             "content": {
               "application/json": {
                 "schema": {
