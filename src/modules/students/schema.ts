@@ -96,8 +96,11 @@ export const studentProfiles = pgTable('student_profiles', {
   // in src/db/invariants.ts, since a check can't read status_periods
   fromImport: boolean().notNull().default(false),
   // The n of the No Sertifikat, taken from app_settings.next_certificate_number at the entry's first transkrip download
-  // and kept through an Urungkan lulus (assignCertificateNumber). Named by hand: drizzle-kit would name it from the key.
+  // and kept through an Urungkan lulus (assignCertificateNumber); Tarik kembali nomor clears the highest one. Named by hand: drizzle-kit would name it from the key.
   certificateNumber: integer().unique('student_profiles_certificate_number_unique'),
+  // The whole No Sertifikat as first printed (2025/SPI-24/TD3/VIII/2026), so a later download prints the same text even
+  // after the angkatan or the Tanggal Kelulusan changes (owner, 2026-12-08)
+  certificateLabel: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

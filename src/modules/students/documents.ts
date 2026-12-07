@@ -7,7 +7,7 @@ import { witaNextDayStart } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { assignCertificateNumber, certificateLabel, getSettings } from '../settings/service.ts'
+import { assignCertificateNumber, certificateLabel, getSettings, lockCertificate } from '../settings/service.ts'
 import type { Settings } from '../settings/service.ts'
 import { terms } from '../terms/schema.ts'
 import { getStudent } from './service.ts'
@@ -50,12 +50,12 @@ export const fallbackAcademicYear = (day: string): number => {
   return month >= 7 ? year : year - 1
 }
 
-type TranskripData = { s: StudentSummary & { statusSince: string }; settings: Settings; number: number; transkrip: Transkrip; bidangStudi: string; academicYear: number }
+type TranskripData = { s: StudentSummary & { statusSince: string }; settings: Settings; label: string; transkrip: Transkrip; bidangStudi: string; academicYear: number }
 
 // String() already prints as the template does: 92, 88.2, 7.5, 3375
 const lecture = (r: TranskripRow) => (r.nameIndonesian && r.nameIndonesian !== r.name ? `${r.nameIndonesian}\n${r.name}` : r.name)
 
-function transkripDoc({ s, settings: k, number, transkrip: t, bidangStudi, academicYear }: TranskripData): Doc {
+function transkripDoc({ s, settings: k, label, transkrip: t, bidangStudi, academicYear }: TranskripData): Doc {
   const lulus = tanggal(s.statusSince)
   const born = s.birthPlace && s.birthDate ? `${s.birthPlace}, ${tanggal(s.birthDate)}` : '-'
   const programName = { d1: k.programNameD1, d2: k.programNameD2, d3: k.programNameD3 }[s.level]
@@ -66,7 +66,7 @@ function transkripDoc({ s, settings: k, number, transkrip: t, bidangStudi, acade
     blocks: [
       { kind: 'fields', rows: [['Tahun Akademik', `${academicYear}/${academicYear + 1}`]] },
       text('TRANSKRIP NILAI', { align: 'center', size: 14, bold: true, spaceAfter: 2 }),
-      text(`No Sertifikat: ${certificateLabel(number, k, { angkatan: s.angkatan, level: s.level, graduatedOn: s.statusSince })}`, { align: 'center', spaceAfter: 8 }),
+      text(`No Sertifikat: ${label}`, { align: 'center', spaceAfter: 8 }),
       { kind: 'fields', rows: [['Nama', s.name], ['Nomor Induk', s.nim], ['Tempat/Tanggal Lahir', born], ['Program', programName], ['Jurusan', k.jurusanLabel], ['Bidang Studi', bidangStudi], ['Tanggal Kelulusan', lulus]] },
       {
         kind: 'table',
@@ -94,28 +94,34 @@ function transkripDoc({ s, settings: k, number, transkrip: t, bidangStudi, acade
 }
 
 const belumLulus = () => new AppError(409, 'BELUM_LULUS', 'Dokumen kelulusan hanya untuk program yang sudah Lulus.')
-const belumDikonfirmasi = () => new AppError(409, 'PENGATURAN_BELUM_DIKONFIRMASI', 'Pengaturan dokumen belum disimpan. Minta Admin Sistem atau Staf Akademik memeriksa dan menyimpan halaman Pengaturan dokumen dulu.')
+const belumDikonfirmasi = () => new AppError(409, 'PENGATURAN_BELUM_DIKONFIRMASI', 'Pengaturan dokumen belum disimpan. Minta Admin Sistem memeriksa dan menyimpan halaman Pengaturan dokumen dulu.')
+const belumLengkap = (n: number) => new AppError(409, 'TRANSKRIP_BELUM_LENGKAP', `Transkrip belum lengkap: ${n} nilai belum ada, jadi belum bisa diunduh dan belum diberi nomor sertifikat. Urungkan lulus, lengkapi nilainya, lalu Luluskan lagi.`)
 
 /**
  * Everything the transkrip prints, read in one transaction that gives the entry its No Sertifikat (once) and audits the
- * download. Refused before any write while Pengaturan was never saved. The bytes are made after it ends: the settings row
+ * download. Refused, with nothing written, while Pengaturan was never saved or the transkrip has a row missing. The bytes are made after it ends: the settings row
  * lock it holds is the one every download and Pengaturan save waits on.
  */
 async function transkripSnapshot(profileId: string, format: DocumentFormat, actor: Actor): Promise<TranskripData> {
   return db.transaction(async (tx) => {
+    if ((await getStudent(profileId, tx)).status !== 'lulus') throw belumLulus()
+    if ((await getSettings(tx)).confirmedAt === null) throw belumDikonfirmasi()
+    // The settings row, then the entry: an Urungkan lulus of it has finished or waits, so what is read below holds
+    await lockCertificate(tx, profileId)
     const s = await getStudent(profileId, tx)
     if (s.status !== 'lulus') throw belumLulus()
     // Only Luluskan makes Lulus, and it always dates the period
     if (s.statusSince === null) throw new Error(`transkrip: Lulus entry ${profileId} has no Tanggal Kelulusan`)
-    if ((await getSettings(tx)).confirmedAt === null) throw belumDikonfirmasi()
-    // The first write here: it locks the settings row before anything else touches the entry
-    const number = await assignCertificateNumber(tx, profileId)
-    const settings = await getSettings(tx)
-    const [{ nameIndonesian }] = await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id))
-    const [term] = await tx.select({ year: terms.academicYear }).from(terms).where(lt(terms.startedAt, witaNextDayStart(s.statusSince))).orderBy(desc(terms.startedAt)).limit(1)
+    const graduatedOn = s.statusSince
     const transkrip = await transkripOf(tx, profileId)
+    // A number is for good, so never on a transkrip with a row left out (an exam with no average, a class with no nilai)
+    if (transkrip.missing > 0) throw belumLengkap(transkrip.missing)
+    const settings = await getSettings(tx)
+    const { number, label } = await assignCertificateNumber(tx, profileId, (n) => certificateLabel(n, settings, { angkatan: s.angkatan, level: s.level, graduatedOn }))
+    const [{ nameIndonesian }] = await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id))
+    const [term] = await tx.select({ year: terms.academicYear }).from(terms).where(lt(terms.startedAt, witaNextDayStart(graduatedOn))).orderBy(desc(terms.startedAt)).limit(1)
     await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student', entityId: profileId, after: { document: 'transkrip', format, certificateNumber: number }, ip: actor.ip }, tx)
-    return { s: { ...s, statusSince: s.statusSince }, settings, number, transkrip, bidangStudi: nameIndonesian ?? s.jurusan.name, academicYear: term?.year ?? fallbackAcademicYear(s.statusSince) }
+    return { s: { ...s, statusSince: graduatedOn }, settings, label, transkrip, bidangStudi: nameIndonesian ?? s.jurusan.name, academicYear: term?.year ?? fallbackAcademicYear(graduatedOn) }
   })
 }
 

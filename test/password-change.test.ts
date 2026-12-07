@@ -59,6 +59,9 @@ test('a write from a foreign origin is refused; no origin or our origin passes',
   expect((await evil.json()).error.code).toBe('BAD_ORIGIN')
   expect((await call(app, 'POST', '/api/auth/login', { json: body, origin: null })).status).toBe(401)
   expect((await call(app, 'GET', '/api/health', { origin: 'https://evil.test' })).status).toBe(200)
+  // A GET another site started (a link to a transkrip download) is refused; the app's own and a typed-in URL pass
+  const site = (value: string) => app.request('/api/health', { headers: { 'Sec-Fetch-Site': value } })
+  expect(await Promise.all(['cross-site', 'same-site', 'same-origin', 'none'].map(async (v) => (await site(v)).status))).toEqual([403, 403, 200, 200])
 })
 
 const change = (cookie: string, currentPassword: string) =>

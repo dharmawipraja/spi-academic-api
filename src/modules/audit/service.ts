@@ -45,6 +45,7 @@ export type AuditAction =
   | 'student.classes_added'
   | 'student.exported'
   | 'student.document_downloaded'
+  | 'student.certificate_taken_back'
   | 'student.prior_grades_imported'
   | 'student.prior_grade_deleted'
   | 'employee.updated'

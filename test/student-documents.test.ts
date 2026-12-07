@@ -45,10 +45,10 @@ const wordText = async (res: Response) => {
   return (await Promise.all(parts.map((f) => f.async('string')))).join('')
 }
 const code = async (res: Response) => [res.status, (await res.json()).error?.code]
-// Pengaturan saved once (by Staf Akademik), as a transkrip download needs, with `over` changed
+// Pengaturan saved once (by Admin Sistem), as a transkrip download needs, with `over` changed
 async function savePengaturan(over: Record<string, unknown> = {}) {
-  const cookie = await cookieFor(app, 'staf_akademik')
-  const { confirmedAt: _, ...current } = await (await call(app, 'GET', '/api/settings', { cookie })).json()
+  const cookie = await cookieFor(app, 'admin_sistem')
+  const { confirmedAt: _, lastCertificate: __, ...current } = await (await call(app, 'GET', '/api/settings', { cookie })).json()
   expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...current, ...over } })).status).toBe(200)
 }
 const nextNumber = async () => (await (await call(app, 'GET', '/api/settings', { cookie: await cookieFor(app, 'staf_akademik') })).json()).nextCertificateNumber
@@ -141,6 +141,21 @@ test('after saving pengaturan the transkrip carries SPI fields and a stable numb
   expect(await wordText(await download(s.profileId, 'transkrip', 'docx'))).toContain('2025/SPI-24/TD3/VIII/2026')
   expect(await numberOf(s.profileId)).toBe(2025)
   expect(await nextNumber()).toBe(2026)
+  // The text is the one first printed, even after the angkatan changes (owner, 2026-12-08)
+  await db.update(studentProfiles).set({ angkatan: 25 }).where(eq(studentProfiles.id, s.profileId))
+  expect(await wordText(await download(s.profileId, 'transkrip', 'docx'))).toContain('2025/SPI-24/TD3/VIII/2026')
+})
+
+test('a transkrip with a nilai missing is refused and takes no number', async () => {
+  await savePengaturan()
+  const s = await lulus()
+  // A Lulus from before the nilai ujian laporan magang (the old laporan upload): its exam has no average
+  const [m] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId))
+  await ownerDb.delete(examGrades).where(eq(examGrades.magangId, m.id))
+  expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
+  expect(await numberOf(s.profileId)).toBeNull()
+  expect(await nextNumber()).toBe(1)
+  expect(await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))).toEqual([])
 })
 
 test('empty birth fields print a dash', async () => {
