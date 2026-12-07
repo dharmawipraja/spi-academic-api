@@ -73,13 +73,18 @@ export async function updateSettings(input: SettingsInput, actor: Actor): Promis
 
 /**
  * Tarik kembali nomor (owner, 2026-12-08): takes the highest No Sertifikat back from its entry and steps the count back to
- * it, so a mistyped count can then be lowered in Pengaturan. Only the highest, so the running count keeps no gap behind it.
+ * it, so a mistyped count can then be lowered in Pengaturan. Only the highest, so the running count keeps no gap behind it,
+ * and only when it is still `expected`, the number the page showed.
  */
-export async function takeBackCertificate(actor: Actor): Promise<Settings> {
+export const TakeBackInput = z.object({ number: z.int().min(1) }).openapi('TakeBackInput')
+
+export async function takeBackCertificate(expected: number, actor: Actor): Promise<Settings> {
   return db.transaction(async (tx) => {
     const [settings] = await tx.select().from(appSettings).for('update')
     const last = await lastCertificate(tx)
     if (!last) throw new AppError(409, 'TIDAK_ADA_NOMOR', 'Belum ada nomor sertifikat yang diberikan.')
+    // The number the page showed: a transkrip downloaded since then gave a higher one, which isn't the one meant
+    if (last.number !== expected) throw new AppError(409, 'NOMOR_TERAKHIR_BERUBAH', `Nomor terakhir sekarang ${last.number}, bukan ${expected}: ada transkrip yang baru diunduh. Periksa lagi sebelum menarik kembali.`)
     // Locked like a download's entry, so a download of this entry finishes first or sees the number gone
     await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, last.studentId)).for('no key update')
     await tx.update(studentProfiles).set({ certificateNumber: null, certificateLabel: null, updatedAt: new Date() }).where(eq(studentProfiles.id, last.studentId))

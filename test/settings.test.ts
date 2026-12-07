@@ -50,7 +50,7 @@ test('only admin sistem saves (owner, 2026-12-08); staf akademik reads', async (
   }
   expect(statuses).toEqual([200, 403, 403, 403, 200])
   expect((await call(app, 'GET', '/api/settings', { cookie: await cookieFor(app, 'staf_akademik') })).status).toBe(200)
-  expect((await call(app, 'POST', '/api/settings/certificate/take-back', { cookie: await cookieFor(app, 'staf_akademik') })).status).toBe(403)
+  expect((await call(app, 'POST', '/api/settings/certificate/take-back', { cookie: await cookieFor(app, 'staf_akademik'), json: { number: 1 } })).status).toBe(403)
   const s = await (await call(app, 'GET', '/api/settings', { cookie: await cookieFor(app, 'admin_sistem') })).json()
   expect(s.confirmedAt).toEqual(expect.any(String))
   expect(s.directorName).toBe('Direktur admin_sistem lagi')
@@ -148,7 +148,7 @@ test('certificateLabel formats as SPI', () => {
 
 test('Tarik kembali nomor takes the highest number back and steps the count back to it (owner, 2026-12-08)', async () => {
   const cookie = await cookieFor(app, 'admin_sistem')
-  expect(await code(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie }))).toEqual([409, 'TIDAK_ADA_NOMOR'])
+  expect(await code(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1 } }))).toEqual([409, 'TIDAK_ADA_NOMOR'])
   const a = await makeStudent({ nim: '24FBS0001', jurusan: 'FBS', level: 'd3', name: 'Ayu' })
   const b = await makeStudent({ nim: '24FBS0002', jurusan: 'FBS', level: 'd3', name: 'Budi' })
   await db.transaction((tx) => assignCertificateNumber(tx, a.profileId, (n) => `${n}/A`))
@@ -158,7 +158,9 @@ test('Tarik kembali nomor takes the highest number back and steps the count back
   const before = await (await call(app, 'GET', '/api/settings', { cookie })).json()
   expect(before.lastCertificate).toEqual({ number: 1500, label: '1500/B', studentId: b.profileId, name: 'Budi', nim: '24FBS0002' })
 
-  const res = await call(app, 'POST', '/api/settings/certificate/take-back', { cookie })
+  // The page still showed 1 (Ayu's) when Budi's download gave 1500: nothing is taken back
+  expect(await code(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1 } }))).toEqual([409, 'NOMOR_TERAKHIR_BERUBAH'])
+  const res = await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1500 } })
   expect(res.status).toBe(200)
   const after = await res.json()
   expect([after.nextCertificateNumber, after.lastCertificate.number]).toEqual([1500, 1])

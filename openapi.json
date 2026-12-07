@@ -5106,6 +5106,18 @@
           "nextCertificateNumber"
         ]
       },
+      "TakeBackInput": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "number"
+        ]
+      },
       "StudentPage": {
         "type": "object",
         "properties": {
@@ -17895,6 +17907,16 @@
             "cookieAuth": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeBackInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Nomor sertifikat tertinggi ditarik kembali; nomor berikutnya kembali ke nomor itu",
@@ -17902,6 +17924,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -17927,7 +17959,17 @@
             }
           },
           "409": {
-            "description": "Belum ada nomor sertifikat yang diberikan (TIDAK_ADA_NOMOR)",
+            "description": "Belum ada nomor sertifikat yang diberikan (TIDAK_ADA_NOMOR), atau nomor terakhir bukan lagi nomor yang dikirim (NOMOR_TERAKHIR_BERUBAH)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
