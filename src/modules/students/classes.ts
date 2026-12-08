@@ -56,9 +56,11 @@ export const courseFitsChain = (profileId: SQLWrapper | string, courseId: SQLWra
       where ${chain} and e.course_id = ${courseId} and (e.left_reason is null or e.left_reason = 'status')))`
 }
 
-// The day a row of `enrollments` in the outer query is judged on: its term's ends_on once the term is closed, so a later
-// program's kelas move, magang or Lulus after that leaves the closed class as it was (audit 2026-12-09); null while open
-const asOf = sql`(select case when t.closed_at is not null then t.ends_on end from ${terms} t where t.id = ${enrollments}.term_id)`
+// The day a row of `enrollments` in the outer query is judged on: once its term is closed, the term's ends_on, or the day
+// of Tutup when that came first, so a later program's kelas move, magang or Lulus after that leaves the closed class as
+// it was (audit 2026-12-09); null while open
+const asOf = sql`(select case when t.closed_at is not null then least(t.ends_on, (t.closed_at at time zone 'Asia/Makassar')::date) end
+  from ${terms} t where t.id = ${enrollments}.term_id)`
 const witaDay = (col: string) => sql.raw(`(${col} at time zone 'Asia/Makassar')::date`)
 // Join condition: `nm` is the later entry `n`'s kelas membership on that day, or its open one while the term is open
 const memberThen = sql`nm.student_profile_id = n.id and (case when ${asOf} is null then nm.ended_at is null

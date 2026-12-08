@@ -238,7 +238,7 @@ After a rollback to v1.4.3:
 - Admin Sistem now sees Semester in the menu, only to use Buka lagi on a semester closed too early. Tell Admin Sistem.
 - Koreksi kehadiran now also turns an automatic "belum bayar biaya wisuda" Tidak ikut into Hadir, once the fee is ticked in the open gelombang.
 - An open gelombang's ceremony can be moved to a later day after its planned time has passed (a postponement).
-- A closed semester now judges a continued (Lanjut program) seat by the later program's status and kelas on the semester's end date. Closed classes may show such a student again where a later Cuti, magang or kelas move had hidden them.
+- A closed semester now judges a continued (Lanjut program) seat by the later program's status and kelas on the semester's end date (or the day of Tutup, when that came first). Closed classes may show such a student again where a later Cuti, magang or kelas move had hidden them.
 
 ### CI and deploys
 

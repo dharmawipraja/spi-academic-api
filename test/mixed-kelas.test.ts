@@ -691,6 +691,19 @@ test('a closed semester keeps a continued seat whatever the later program does a
   expect((await seen())[0]).toEqual([[null, 'cuti']])
 })
 
+// Tutup pressed before the ends_on: the day of Tutup counts, so a Cuti between Tutup and the ends_on changes nothing either
+test('a semester closed before its ends_on keeps a continued seat as it was on the day of Tutup', async () => {
+  const { kelas, term, d1, cookie, row } = await seatMeetings()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  await ownerDb.execute(sql`update terms set ends_on = ${dayFrom(5)}, is_active = false, closed_at = now() where id = ${term.id}`)
+  const seen = async () => ((await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}`, { cookie })).json()).students as { continuedAs: string | null; laterStatus: string | null }[])
+    .map((s) => [s.continuedAs, s.laterStatus])
+  expect(await seen()).toEqual([['d2', 'in_house']])
+  await setStatus(d2.id, 'cuti')
+  await ownerDb.execute(sql`update status_periods set started_on = ${dayFrom(1)} where student_profile_id = ${d2.id} and current`)
+  expect(await seen()).toEqual([['d2', 'in_house']])
+})
+
 test('Nilai mata kuliah heads a semester with the student\'s own kelas\'s semester, not a retake\'s, and tags each row with its program', async () => {
   const { kelas, term, d3, cookie } = await mixed()
   const junior = await makeCohort({ code: 'FBS-27A', intakeYear: 2027 })
