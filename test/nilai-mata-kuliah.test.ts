@@ -107,7 +107,7 @@ async function sheetClass(opts: { isActive?: boolean; closed?: boolean; weights?
 const enroll = async (offeringId: string, studentProfileId: string) =>
   (await db.insert(enrollments).values({ studentProfileId, offeringId }).returning({ id: enrollments.id }))[0].id
 const readSheet = (cookie: string, id: string) => call(app, 'GET', ROUTE(id), { cookie })
-const save = (cookie: string, id: string, rows: { enrollmentId: string; scores: Scores }[]) => call(app, 'PUT', ROUTE(id), { cookie, json: { rows } })
+const save = (cookie: string, id: string, rows: { enrollmentId: string; scores: Scores; before?: Scores }[]) => call(app, 'PUT', ROUTE(id), { cookie, json: { rows } })
 const refusal = async (res: Response) => { const b = await res.json(); return [res.status, b.error?.code, b.error?.message] }
 const teacher = async (offeringId: string) => {
   const d = await makeDosen({ name: 'Pak Dosen' })
@@ -153,6 +153,20 @@ test('staff saves and reads a sheet with the final', async () => {
     rows: [{ enrollmentId: e, studentProfileId: s.profileId, nim: '26FBS2001', name: 'Ayu', left: false, continuedAs: null, locked: false, scores: FULL, final: 71.75 }],
   })
   expect(await res.json()).toEqual(body)
+})
+
+test('a save whose changed cell someone else saved meanwhile is refused; without before it goes through (audit 2026-12-09)', async () => {
+  const { cohort, o, staf } = await sheetClass()
+  const s = await makeStudent({ cohortId: cohort.id, nim: '26FBS2001', name: 'Ayu' })
+  const e = await enroll(o.id, s.profileId)
+  // Both open the sheet empty; staff save tugas 70 first
+  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 70 }, before: { tugas: null } }])).status).toBe(200)
+  const late = await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 85, ujian: 60 }, before: { tugas: null, ujian: null } }])
+  expect([late.status, (await late.json()).error]).toEqual([409, { code: 'NILAI_BERUBAH', message: 'Nilai tugas Ayu baru diubah orang lain (sekarang 70). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.', details: { enrollmentId: e } }])
+  expect((await (await readSheet(staf, o.id)).json()).rows[0].scores).toMatchObject({ tugas: 70, ujian: null })
+  // A cell set to what is stored is no change, so no conflict; and the Excel import's path sends no before
+  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 70 }, before: { tugas: null } }])).status).toBe(200)
+  expect((await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 85 } }])).status).toBe(200)
 })
 
 test('only sent keys change and null empties one', async () => {

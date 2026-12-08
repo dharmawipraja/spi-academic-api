@@ -101,3 +101,14 @@ test('a student only ever sees their own wisuda', async () => {
   expect(await mine(a.cookie)).toMatchObject({ word: 'terdaftar', reason: null })
   expect(await mine(b.cookie)).toMatchObject({ word: 'tidak_ikut', reason: 'Tidak ada biaya' })
 })
+
+test('a Lulus D2 waiting for wisuda keeps its card while D3 is under way (audit 2026-12-09)', async () => {
+  const round = await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd2', totalFee: 20_000_000, outstandingBalance: 0, email: 'mhs3001@mail.test' })
+  const cookie = await loginAs(app, { email: s.email, password: s.password })
+  await makeCandidate({ profileId: s.profileId, roundId: round.id, laporanOn: '2026-10-05' })
+  const staf = await cookieFor(app)
+  // D3 carries the D2 laporan (latest_magang carried) but has no tugas akhir yet
+  expect((await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: staf, json: await lanjutBody({ level: 'd3' }) })).status).toBe(201)
+  expect(await mine(cookie)).toMatchObject({ status: 'lulus', word: 'belum_bayar', round: { name: ROUND.name, paymentInstructions: OPEN.paymentInstructions } })
+})

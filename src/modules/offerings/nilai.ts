@@ -57,12 +57,14 @@ export const NilaiSheet = z.object({
 export type NilaiSheet = z.infer<typeof NilaiSheet>
 export type NilaiSheetRow = z.infer<typeof NilaiSheetRow>
 
-// Only the components sent change; null empties one
+// Only the components sent change; null empties one. `before`, optional: the value each changed cell started from on the
+// page; when the stored one differs, someone saved in between and it is refused (NILAI_BERUBAH; audit 2026-12-09). The Excel
+// import and an older page send none.
 export const NilaiSheetInput = z.object({
-  rows: z.array(z.object({ enrollmentId: z.uuid(), scores: shape(Score.nullable().optional()).strict() }).strict()).max(500)
+  rows: z.array(z.object({ enrollmentId: z.uuid(), scores: shape(Score.nullable().optional()).strict(), before: shape(Score.nullable().optional()).strict().optional() }).strict()).max(500)
     .refine((l) => new Set(l.map((r) => r.enrollmentId)).size === l.length, 'Mahasiswa tidak boleh diulang'),
 }).strict().openapi('NilaiSheetInput')
-export type NilaiSheetInput = { rows: { enrollmentId: string; scores: Partial<Record<Component, number | null>> }[] }
+export type NilaiSheetInput = { rows: { enrollmentId: string; scores: Partial<Record<Component, number | null>>; before?: Partial<Record<Component, number | null>> }[] }
 
 const num = (v: string | null): number | null => (v === null ? null : Number(v))
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
@@ -190,6 +192,18 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
       after: Object.fromEntries(keys.map((c) => [c, r.scores[c]!])) as Partial<Record<Component, number | null>>,
     }
   }).filter((ch) => ch.keys.length)
+
+  // A changed cell someone else saved since the page loaded: theirs stays, and the page reloads before saving again
+  const stale = changes.flatMap((ch) => {
+    const before = input.rows.find((r) => r.enrollmentId === ch.row.id)?.before
+    return ch.keys.filter((c) => before && before[c] !== undefined && before[c] !== num(ch.row.scores[c])).map((c) => ({ ch, c }))
+  })[0]
+  if (stale) {
+    const [s] = await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, stale.ch.row.studentProfileId))
+    const now = num(stale.ch.row.scores[stale.c])
+    throw new AppError(409, 'NILAI_BERUBAH', `Nilai ${LABEL[stale.c].toLowerCase()} ${s.name} baru diubah orang lain (sekarang ${now ?? 'kosong'}). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.`, { enrollmentId: stale.ch.row.id })
+  }
 
   const locked = await lockedByLulus(tx, [...new Set(changes.map((ch) => ch.row.studentProfileId))])
   const lulus = changes.find((ch) => locked.has(ch.row.studentProfileId))

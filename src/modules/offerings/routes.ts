@@ -197,7 +197,7 @@ const saveNilaiRoute = createRoute({
     ...authErrors,
     400: errors('Ada mahasiswa yang tidak terdaftar di kelas kuliah ini (NOT_ON_LIST), atau komponennya berbobot 0 (KOMPONEN_TIDAK_DINILAI)'),
     404: errors('Kelas kuliah tidak ditemukan (CLASS_OFFERING_NOT_FOUND)'),
-    409: errors('Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai, atau untuk dosen sudah ditutup lebih dari 14 hari (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI)'),
+    409: errors('Nilai tidak bisa diisi sekarang: dibatalkan, semester belum dimulai, atau untuk dosen sudah ditutup lebih dari 14 hari (NILAI_DITUTUP), atau mahasiswanya sudah Lulus (NILAI_TERKUNCI), atau nilai yang diubah baru disimpan orang lain sejak `before` dimuat (NILAI_BERUBAH)'),
     422: errors('Data tidak valid'),
   },
 })

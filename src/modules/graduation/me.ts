@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -67,9 +67,11 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
     .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
     .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
     .leftJoin(graduationRounds, eq(graduationRounds.id, sql`coalesce(${wisudaStatus.roundId}, case when ${wisudaStatus.word} = 'sudah_diwisuda' then ${wisudaStatus.lastRoundId} end)`))
-    // Lulus (a wisuda record), or the laporan in, waiting for lunas (Cuti meanwhile too); not an entry left for a later program
-    .where(and(eq(students.userId, userId), or(isNotNull(wisudaStatus.recordId), and(ne(currentPeriods.status, 'naik_program'), isNotNull(latestMagang.laporanDriveId)))))
-    .orderBy(sql`coalesce(${wisudaStatus.word} = 'sudah_diwisuda', false)`, desc(studentProfiles.createdAt))
+    // Lulus (a wisuda record), or its last document in (a D3's tugas akhir, else the laporan), waiting for lunas while In
+    // house or on Cuti. Not a D3 that only carries its D2 laporan, nor an entry that left (audit 2026-12-09). A pending
+    // wisuda comes before a later program still studying, then the newest.
+    .where(and(eq(students.userId, userId), or(isNotNull(wisudaStatus.recordId), and(inArray(currentPeriods.status, ['in_house', 'cuti']), isNotNull(latestMagang.finalReceivedOn)))))
+    .orderBy(sql`coalesce(${wisudaStatus.word} = 'sudah_diwisuda', false)`, sql`${wisudaStatus.recordId} is null`, desc(studentProfiles.createdAt))
     .limit(1)
   if (!row) return null
   const { round } = row
