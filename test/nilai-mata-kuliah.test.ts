@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type ExcelJS from 'exceljs'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -127,6 +127,18 @@ test('generate does not replace cancelled classes that have nilai', async () => 
   expect(res.status).toBe(200)
   expect((await res.json()).items[0].skipped).toBe('Kelas kuliah di kelas ini yang dibatalkan sudah ada nilainya, jadi tidak bisa diganti ke semester ke-2.')
   expect(await db.select().from(classOfferings).where(eq(classOfferings.id, o.id))).toHaveLength(1)
+})
+
+test('generate replaces a cancelled run with no nilai, and the audit row names what went (audit 2026-12-09)', async () => {
+  const { cohort, course, term, cookie } = await setup()
+  expect((await generate(cookie, term.id, cohort.id)).status).toBe(200)
+  const [o] = await db.select().from(classOfferings)
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
+  await makePackage({ semester: 2, courseIds: [course.id] })
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: cohort.id, semester: 2 }] } })).status).toBe(200)
+  expect(await db.select().from(classOfferings).where(eq(classOfferings.id, o.id))).toEqual([])
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.generated')).orderBy(desc(auditLogs.createdAt)).limit(1)
+  expect(log.after).toMatchObject({ replaced: [{ cohortId: cohort.id, offeringsDeleted: 1, offeringIds: [o.id] }] })
 })
 
 test('staff saves and reads a sheet with the final', async () => {
@@ -550,6 +562,9 @@ test('template has the weighted columns and current scores', async () => {
   const res = await call(app, 'GET', TEMPLATE(o.id), { cookie: staf })
   expect(res.headers.get('content-disposition')).toBe('attachment; filename="nilai-MK201-FBS2-26A.xlsx"')
   expect(await readXlsx(res)).toEqual([HEAD7, ['26FBS2001', 'Ayu', '', '', '', '', '75'], ['26FBS2002', 'Budi', '', '', '', '', '']])
+  // Audited as the class export is (audit 2026-12-09)
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.nilai_template_downloaded'))
+  expect([log.entityId, log.after]).toEqual([o.id, { count: 2 }])
 })
 
 test('template shows only weighted components', async () => {

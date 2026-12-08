@@ -292,7 +292,7 @@ export const offeringRoutes = createRouter()
   .openapi(getNilaiRoute, async (c) => c.json(await getNilaiSheet(c.req.valid('param').id, c.get('user')), 200))
   .openapi(saveNilaiRoute, async (c) => c.json(await saveNilaiSheet(c.req.valid('param').id, c.req.valid('json'), c.get('user'), actorOf(c)), 200))
   .openapi(nilaiTemplateRoute, async (c) => {
-    const { file, filename } = await nilaiTemplate(c.req.valid('param').id, c.get('user'))
+    const { file, filename } = await nilaiTemplate(c.req.valid('param').id, c.get('user'), actorOf(c))
     return xlsxResponse(c, file, filename) as never
   })
   .openapi(importNilaiRoute, async (c) => {

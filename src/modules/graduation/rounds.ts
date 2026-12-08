@@ -1,4 +1,4 @@
-import { desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -89,7 +89,8 @@ export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> 
 // Students waiting for the next gelombang whose final document (the laporan, D3's tugas akhir) came in on or before `laporanBy` (its Pendaftaran tutup) join it
 // at `now` (a JavaScript moment, like every wisuda moment): the one rule a Lulus joins by (joinableRound). Nobody leaves.
 // Returns how many joined.
-async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: string): Promise<number> {
+// The NIMs taken in, for the audit row (names repeat)
+async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: string): Promise<string[]> {
   const everyone = await tx.select({ id: wisudaStatus.studentProfileId, laporanOn: joinDaySql, nim: students.nim, name: users.name }).from(wisudaStatus)
     .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
@@ -99,7 +100,7 @@ async function takeWaiting(tx: DbOrTx, roundId: string, now: Date, laporanBy: st
   // A waiting student is Lulus, so has a laporan; one without is stopped, not skipped over
   const waiting = everyone.filter((w) => laporanDayOf(w.laporanOn, w) <= laporanBy)
   if (waiting.length) await tx.insert(wisudaEntries).values(waiting.map((w) => ({ roundId, studentProfileId: w.id, joinedAt: now })))
-  return waiting.length
+  return waiting.map((w) => w.nim).sort()
 }
 
 const phaseOf = (r: Round, now: Date): RoundSummary['phase'] => {
@@ -166,8 +167,8 @@ export async function createRound(input: RoundInput, actor: Actor): Promise<Roun
         .insert(graduationRounds)
         .values({ ...input, ceremonyAt: input.ceremonyAt ? new Date(input.ceremonyAt) : null, location: input.location ?? null })
         .returning({ id: graduationRounds.id })
-      await takeWaiting(tx, round.id, new Date(), input.registrationClosesOn)
-      await recordAudit({ actorId: actor.id, action: 'graduation.round_created', entityType: 'graduation_round', entityId: round.id, after: input, ip: actor.ip }, tx)
+      const joined = await takeWaiting(tx, round.id, new Date(), input.registrationClosesOn)
+      await recordAudit({ actorId: actor.id, action: 'graduation.round_created', entityType: 'graduation_round', entityId: round.id, after: { ...input, joined: joined.length, ...(joined.length && { joinedNims: joined }) }, ip: actor.ip }, tx)
       return (await summaryOf(round.id, tx))!
     })
   } catch (err) {
@@ -204,11 +205,10 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
           .where(eq(graduationRounds.id, id))
         // While a round is open, everyone waiting has a laporan after its old Pendaftaran tutup. The new day takes in those
         // whose laporan came in by it, as if they had been on time (spec §6.3), even when that day has passed.
-        if (keys.includes('registrationClosesOn')) {
-          joined = await takeWaiting(tx, id, new Date(), next.registrationClosesOn)
-        }
+        const joinedNims = keys.includes('registrationClosesOn') ? await takeWaiting(tx, id, new Date(), next.registrationClosesOn) : []
+        joined = joinedNims.length
         const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-        const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('registrationClosesOn') ? { joined } : {}) }
+        const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('registrationClosesOn') ? { joined, ...(joined && { joinedNims }) } : {}) }
         await recordAudit({ actorId: actor.id, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before, after, ip: actor.ip }, tx)
       }
       return { ...(await summaryOf(id, tx, now))!, joined }
@@ -234,10 +234,13 @@ export async function deleteRound(id: string, actor: Actor, now = new Date()): P
     if (round.ceremonyAt && round.ceremonyAt.getTime() <= now.getTime()) {
       throw new AppError(409, 'ROUND_CEREMONY_PASSED', `Upacara ${round.name} sudah lewat (${formatTanggal(witaDate(round.ceremonyAt))}), jadi gelombangnya tidak bisa dihapus. Catat kehadiran dan tutup gelombangnya.`)
     }
-    const entries = await tx.delete(wisudaEntries).where(eq(wisudaEntries.roundId, id)).returning({ tidakIkutReason: wisudaEntries.tidakIkutReason })
+    const entries = await tx.delete(wisudaEntries).where(eq(wisudaEntries.roundId, id)).returning({ profileId: wisudaEntries.studentProfileId, tidakIkutReason: wisudaEntries.tidakIkutReason })
     await tx.delete(graduationRounds).where(eq(graduationRounds.id, id))
     const result = { returned: entries.length, tidakIkutDropped: entries.filter((e) => e.tidakIkutReason !== null).length }
-    await recordAudit({ actorId: actor.id, action: 'graduation.round_deleted', entityType: 'graduation_round', entityId: id, before: { name: round.name, registrationClosesOn: round.registrationClosesOn, ...result }, ip: actor.ip }, tx)
+    // Who was in it, so the audit log still says after the rows are gone (audit 2026-12-09)
+    const returnedNims = entries.length ? (await tx.select({ nim: students.nim }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .where(inArray(studentProfiles.id, entries.map((e) => e.profileId)))).map((r) => r.nim).sort() : []
+    await recordAudit({ actorId: actor.id, action: 'graduation.round_deleted', entityType: 'graduation_round', entityId: id, before: { name: round.name, registrationClosesOn: round.registrationClosesOn, ...result, ...(returnedNims.length && { returnedNims }) }, ip: actor.ip }, tx)
     return result
   })
 }

@@ -73,6 +73,9 @@ test('creating a round brings in everyone waiting, but not those who are Batal w
   expect(await roundOf(waiting.id)).toBe(round.id)
   expect(await roundOf(batal.id)).toBeNull()
   expect(await db.select({ joinedAt: wisudaEntries.joinedAt }).from(wisudaEntries)).toEqual([{ joinedAt: expect.any(Date) }])
+  // The audit row names who joined (audit 2026-12-09)
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created'))
+  expect(log.after).toMatchObject({ joined: 1, joinedNims: ['24FBS1001'] })
 })
 
 test('opening a gelombang whose Pendaftaran tutup has passed takes in only those whose laporan came in by it', async () => {

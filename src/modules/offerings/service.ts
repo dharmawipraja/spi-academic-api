@@ -26,7 +26,7 @@ import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termRank, termView 
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { roomInactive } from '../rooms/service.ts'
-import { continuedAsSql, copyScores, earlierEntries, heldRow, inOwnKurikulum, lastLeftScored, laterStatusSql, joinClasses, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
+import { continuedAsSql, copyScores, courseFitsChain, earlierEntries, heldRow, inOwnKurikulum, lastLeftScored, laterStatusSql, joinClasses, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
 import type { ScoreMove } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
@@ -190,6 +190,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     await tx.select({ id: classOfferings.id }).from(classOfferings).where(and(inArray(classOfferings.cohortId, ids), eq(classOfferings.termId, input.termId))).orderBy(asc(classOfferings.id)).for('update')
 
     const items: GenerateClassesResult['items'] = []
+    const replaced: { cohortId: string; offeringsDeleted: number; offeringIds: string[] }[] = []
     for (const { cohortId, semester } of input.cohorts) {
       const c = byId.get(cohortId)!
       const result = { cohort: { id: c.id, name: c.label }, semester, offeringsCreated: 0, enrollmentsCreated: 0 }
@@ -241,7 +242,9 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
           skip(`Kelas kuliah di kelas ini yang dibatalkan sudah ada nilainya, jadi tidak bisa diganti ke semester ke-${semester}.`)
           continue
         }
-        await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId)))
+        // Named in the audit row: their jadwal, meetings and dosen go with them (audit 2026-12-09)
+        const gone = await tx.delete(classOfferings).where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, input.termId))).returning({ id: classOfferings.id })
+        replaced.push({ cohortId, offeringsDeleted: gone.length, offeringIds: gone.map((g) => g.id) })
       }
 
       const created = await tx
@@ -303,7 +306,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
         .returning({ id: enrollments.id })
       items.push({ ...result, offeringsCreated: created.length, enrollmentsCreated: enrolled.length, skipped: null })
     }
-    await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items }, ip: actor.ip }, tx)
+    await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items, ...(replaced.length && { replaced }) }, ip: actor.ip }, tx)
     return { items }
   })
 }
@@ -539,12 +542,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       if (earlier.length || rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
       // A course of no kurikulum of the student's programs (this entry or an earlier one, its own jurusan and level, any
       // semester) is a slip, which would then hold up Luluskan; a course the chain already held stays open for a retake
-      const chain = sql`(${studentProfileId}::uuid in (x.id) or x.id in ${earlierEntries(studentProfileId)})`
-      const [fits] = await tx.execute<{ ok: boolean }>(sql`select exists (select 1 from ${studentProfiles} x
-          join ${curriculumPackages} k on k.jurusan_id = x.jurusan_id and k.level = x.level
-          join ${curriculumPackageCourses} pc on pc.package_id = k.id where ${chain} and pc.course_id = ${offering.courseId})
-        or exists (select 1 from ${enrollments} e join ${studentProfiles} x on x.id = e.student_profile_id
-          where ${chain} and e.course_id = ${offering.courseId} and (e.left_reason is null or e.left_reason = 'status')) as ok`)
+      const [fits] = await tx.execute<{ ok: boolean }>(sql`select ${courseFitsChain(sql`${studentProfileId}::uuid`, offering.courseId)} as ok`)
       if (!fits.ok) throw new AppError(409, 'COURSE_NOT_IN_KURIKULUM', 'Mata kuliah ini tidak ada di kurikulum program mahasiswa ini.')
       // A retake (manual) is a hand add into a class of a kelas the student is not in, as invariants.ts reads it; one into
       // their own kelas's class is a kelas row and leaves with a later kelas move. Read under the student lock a kelas move takes.
@@ -822,9 +820,9 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
       joined += into.length
       if (into.length) scoresMoved.push(...(await copyScores(tx, m.id, locked.termId, await lastLeftScored(tx, m.id, locked.termId, locked.courseId), into)))
     }
-    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(joined ? { studentsJoined: joined } : {}), ...(scoresMoved.length ? { scoresMoved } : {}), ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}) }, ip: actor.ip }, tx)
-    // A dosen pengganti on one of its meetings to come is held to the same rule
+    // A dosen pengganti on one of its meetings to come is held to the same rule; named in the audit row too (audit 2026-12-09)
     const fromMeetings = await dropInactiveMeetingLecturers(tx, id)
+    await recordAudit({ actorId: actor.id, action: 'class_offering.restored', entityType: 'class_offering', entityId: id, after: { studentsBack: back.length, ...(joined ? { studentsJoined: joined } : {}), ...(scoresMoved.length ? { scoresMoved } : {}), ...(gone.length ? { lecturersDropped: gone.map((u) => u.id) } : {}), ...(fromMeetings.length ? { meetingLecturersDropped: fromMeetings } : {}) }, ip: actor.ip }, tx)
     await syncMeetings(tx, id, actor)
     return { ...(await loadOffering(tx, id))!, droppedLecturers: [...new Set([...gone.map((u) => u.name), ...fromMeetings])] }
   })

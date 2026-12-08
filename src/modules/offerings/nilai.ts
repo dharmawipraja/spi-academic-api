@@ -234,11 +234,13 @@ export async function nilaiImportColumns(offeringId: string, viewer: SessionUser
 }
 
 /** The sheet as an Excel file, pre-filled with the current scores, so a dosen fills it in and uploads it back */
-export async function nilaiTemplate(offeringId: string, viewer: SessionUser): Promise<{ file: Uint8Array; filename: string }> {
+export async function nilaiTemplate(offeringId: string, viewer: SessionUser, actor: Actor): Promise<{ file: Uint8Array; filename: string }> {
   const sheet = await getNilaiSheet(offeringId, viewer)
   const [k] = await db.select({ code: courses.code, kelas: cohorts.label }).from(classOfferings)
     .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
   const rows = sheet.rows.map((r) => ({ nim: r.nim, name: r.name, ...Object.fromEntries(COMPONENTS.map((c) => [c, r.scores[c] ?? ''])) }))
+  // NIMs, names and scores leave the app, as with the class export (audit 2026-12-09)
+  await recordAudit({ actorId: actor.id, action: 'class_offering.nilai_template_downloaded', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
   return { file: await writeSheet(nilaiColumns(sheet.weights), rows), filename: `nilai-${k.code}-${k.kelas}.xlsx`.replace(/[^\w.-]+/g, '-') }
 }
 

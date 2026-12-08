@@ -42,6 +42,20 @@ export const earlierEntries = (profileId: SQLWrapper | string) => sql`(with recu
   union all select p.previous_profile_id from ${studentProfiles} p join chain on p.id = chain.id where p.previous_profile_id is not null)
   select id from chain)`
 
+/**
+ * Tambah mahasiswa may add the course for the entry `profileId`: it is in a kurikulum of the entry's programs (this entry or
+ * an earlier one, its own jurusan and level, any semester), or the chain already held it (a retake). enrollStudent refuses
+ * the rest with COURSE_NOT_IN_KURIKULUM; the add dialog's list leaves them out (filter.ts notInOffering).
+ */
+export const courseFitsChain = (profileId: SQLWrapper | string, courseId: SQLWrapper | string) => {
+  const chain = sql`(x.id = ${profileId} or x.id in ${earlierEntries(profileId)})`
+  return sql`(exists (select 1 from ${studentProfiles} x
+      join ${curriculumPackages} k on k.jurusan_id = x.jurusan_id and k.level = x.level
+      join ${curriculumPackageCourses} pc on pc.package_id = k.id where ${chain} and pc.course_id = ${courseId})
+    or exists (select 1 from ${enrollments} e join ${studentProfiles} x on x.id = e.student_profile_id
+      where ${chain} and e.course_id = ${courseId} and (e.left_reason is null or e.left_reason = 'status')))`
+}
+
 // For a row of `enrollments` in the outer query and a later entry `n` with its open kelas membership `nm`: the row is marked
 // `status`, of an entry `n` continued from, in a class of `n`'s kelas, and `n` holds no row of its own for the course that term.
 // Column names written out with the table: a one-table select renders drizzle's columns bare, which the inner tables make ambiguous

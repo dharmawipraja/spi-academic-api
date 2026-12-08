@@ -62,6 +62,7 @@ export type AuditAction =
   | 'class_offering.restored'
   | 'class_offering.meetings_synced'
   | 'class_offering.exported'
+  | 'class_offering.nilai_template_downloaded'
   | 'class_meeting.changed'
   | 'class_meeting.cancelled'
   | 'class_meeting.restored'

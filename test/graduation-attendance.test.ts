@@ -361,7 +361,8 @@ test('Hapus gelombang before the ceremony returns everyone to waiting with their
   expect(await statusOf(ayu.id)).toMatchObject({ word: 'menunggu', waitingBecause: 'belum_ada_gelombang', feePaidAt: expect.any(Date) })
   expect(await statusOf(budi.id)).toMatchObject({ word: 'menunggu', tidakIkutReason: null })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_deleted'))
-  expect([log.entityId, log.before]).toEqual([round.id, expect.objectContaining({ name: round.name, returned: 3, tidakIkutDropped: 1 })])
+  expect([log.entityId, log.before]).toEqual([round.id, expect.objectContaining({ name: round.name, returned: 3, tidakIkutDropped: 1, returnedNims: expect.arrayContaining([expect.any(String)]) })])
+  expect((log.before as { returnedNims: string[] }).returnedNims).toHaveLength(3)
 
   // Only before the ceremony, and never once closed
   const passed = await makeRound({ ...PASSED, name: 'Lewat' })

@@ -2,6 +2,7 @@ import { and, asc, eq, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
+import { auditLogs } from '../src/modules/audit/schema.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { expectedMeetings, syncMeetings } from '../src/modules/offerings/meetings.ts'
 import { classMeetings, classOfferings, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
@@ -386,6 +387,8 @@ test('a dosen pengganti on a meeting to come can\'t be switched off until replac
   const back = await (await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })).json()
   expect(back.droppedLecturers).toEqual(['Pak Andi'])
   expect(await lecturersOf(m.id)).toEqual([])
+  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.restored'))
+  expect(log.after).toMatchObject({ meetingLecturersDropped: ['Pak Andi'] })
 })
 
 test('a room used by a meeting can\'t be deleted', async () => {
