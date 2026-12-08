@@ -37,12 +37,30 @@ test('Total bayar 0 in kasir is belum diisi', async () => {
   expect(await row(s.studentId)).toMatchObject({ totalFee: null, paidAmount: 3_000_000 })
 })
 
+// Enough students with figures that one leaving kasir is under 5% of them, as at SPI (a few hundred)
+const listedMany = async (n: number) => {
+  const nims = Array.from({ length: n }, (_, i) => `26FBS3${String(i).padStart(3, '0')}`)
+  for (const nim of nims) await withFigures(nim, 1000, 500)
+  return nims.map((nim) => account(nim, 1000, 500))
+}
+
 test("a student kasir doesn't have loses their figures", async () => {
+  const listed = await listedMany(20)
   const s = await withFigures('26FBS1001', 1000, 500)
   fakeKasir.configured = true
-  fakeKasir.accounts = [other]
+  fakeKasir.accounts = listed
   await syncKasir()
   expect(await row(s.studentId)).toMatchObject({ totalFee: null, paidAmount: null })
+})
+
+test('the guard trips on either limit: 4 of 60 is under 10 students but over 5% (owner, 2026-12-09)', async () => {
+  const listed = await listedMany(56)
+  const left = []
+  for (let i = 0; i < 4; i++) left.push(await withFigures(`26FBS20${String(i).padStart(2, '0')}`, 1000, 500))
+  fakeKasir.configured = true
+  fakeKasir.accounts = listed
+  expect(await syncKasir()).toBe(true)
+  for (const s of left) expect(await row(s.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
 })
 
 test('a short answer that would blank many students keeps their figures (audit 2026-12-08)', async () => {

@@ -850,8 +850,9 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         if (await classesInUse(tx, id)) throw programHasClasses()
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
         if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
-        // The untouched rows go; the kelas's classes of the new kurikulum come with moveClasses below
-        classesDropped = (await tx.delete(enrollments).where(eq(enrollments.studentProfileId, id)).returning({ id: enrollments.id })).length
+        // The untouched rows go; the kelas's classes of the new kurikulum come with moveClasses below. A class staff took the
+        // student out of stays, marked: it is what keeps joinClasses from putting them back (audit 2026-12-09)
+        classesDropped = (await tx.delete(enrollments).where(and(eq(enrollments.studentProfileId, id), sql`${enrollments.leftReason} is distinct from 'removed'`)).returning({ id: enrollments.id })).length
       }
       // A program with no tugas akhir keeps none: the document and a nilai of it are undone by hand first, dosen picked alone
       // go with the change (as Urungkan lanjut program does); the entry lock above holds the row still

@@ -19,7 +19,7 @@ import { courses } from '../courses/schema.ts'
 import { employeeCourses } from '../employees/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classMeetings, classOfferings, meetingLecturers, offeringLecturers } from '../offerings/schema.ts'
-import { witaDate } from '../../lib/time.ts'
+import { witaDate, witaTime } from '../../lib/time.ts'
 import { terms } from '../terms/schema.ts'
 
 export const UserSummary = z
@@ -138,6 +138,11 @@ async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
 
 // A dosen who still teaches a class of a term that isn't over can't be switched off or lose the role either: the class
 // would keep a dosen who can no longer act (the owner, 2026-11-20). Staf Akademik replaces them on each class first.
+// A meeting later today is still to come until it starts, as Ubah jadwal treats it (offerings/meetings.ts; audit 2026-12-09)
+const stillToCome = (now: Date) => {
+  const today = witaDate(now)
+  return or(gt(classMeetings.date, today), and(eq(classMeetings.date, today), gt(classMeetings.startsAt, witaTime(now))))
+}
 async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
   const teaching = await tx.select({ code: courses.code, name: courses.name, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label })
     .from(offeringLecturers)
@@ -157,7 +162,7 @@ async function assertNotTeaching(tx: DbOrTx, id: string): Promise<void> {
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
-    .where(and(eq(meetingLecturers.userId, id), gt(classMeetings.date, witaDate(new Date())), isNull(terms.closedAt), isNull(classOfferings.cancelledAt)))
+    .where(and(eq(meetingLecturers.userId, id), stillToCome(new Date()), isNull(terms.closedAt), isNull(classOfferings.cancelledAt)))
   for (const s of subbing) if (!teaching.some((t) => t.code === s.code && t.label === s.label && t.intakeYear === s.intakeYear && t.intakeWave === s.intakeWave && t.jurusanCode === s.jurusanCode)) teaching.push(s)
   if (teaching.length) {
     const classes = teaching.map((t) => `${t.code} ${t.name} (${t.label})`)

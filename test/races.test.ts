@@ -709,3 +709,22 @@ test(`Buat kelas kuliah for two kelas and Isi dosen otomatis on the same semeste
     expect([a.status, b.status], `${await a.clone().text()} ${await b.clone().text()}`).toEqual([200, 200])
   }
 }, TIMEOUT + N * 400)
+
+// The transkrip download reads Lulus, then locks the settings row and the entry and reads it again: an Urungkan lulus
+// that commits in between leaves the entry with no number, never a number on an entry that isn't Lulus (audit 2026-12-09)
+test(`a transkrip download beside Urungkan lulus never numbers an entry that ends not Lulus (x${N})`, async () => {
+  const cookie = await cookieFor(app)
+  await ownerDb.execute(sql`update app_settings set confirmed_at = now()`)
+  for (let i = 0; i < N; i++) {
+    const s = await makeStudent({ nim: `24FBS7${String(i).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+    const [download, undo] = await Promise.all([
+      call(app, 'GET', `/api/students/${s.profileId}/documents/transkrip?format=pdf`, { cookie }),
+      after(i, () => call(app, 'POST', '/api/magang/lulus/undo', { cookie, json: { ids: [s.profileId] } })),
+    ])
+    expect([200, 409], await download.clone().text()).toContain(download.status)
+    expect(undo.status, await undo.clone().text()).toBe(200)
+    expect(await count(sql`select 1 from student_profiles p join current_periods cp on cp.student_profile_id = p.id
+      where p.id = ${s.profileId} and cp.status <> 'lulus' and p.certificate_number is not null`)).toBe(0)
+  }
+}, TIMEOUT)

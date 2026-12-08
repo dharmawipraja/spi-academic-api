@@ -95,7 +95,7 @@ function transkripDoc({ s, settings: k, label, transkrip: t, bidangStudi, academ
 
 const belumLulus = () => new AppError(409, 'BELUM_LULUS', 'Dokumen kelulusan hanya untuk program yang sudah Lulus.')
 const belumDikonfirmasi = () => new AppError(409, 'PENGATURAN_BELUM_DIKONFIRMASI', 'Pengaturan dokumen belum disimpan. Minta Admin Sistem memeriksa dan menyimpan halaman Pengaturan dokumen dulu.')
-const belumLengkap = (n: number) => new AppError(409, 'TRANSKRIP_BELUM_LENGKAP', `Transkrip belum lengkap: ${n} nilai belum ada, jadi belum bisa diunduh dan belum diberi nomor sertifikat. Urungkan lulus, lengkapi nilainya, lalu Luluskan lagi.`)
+const belumLengkap = (n: number) => new AppError(409, 'TRANSKRIP_BELUM_LENGKAP', `Transkrip belum lengkap: ${n} nilai belum ada, jadi belum bisa diunduh dan belum diberi nomor sertifikat. Urungkan lulus (atau Urungkan unggah laporan, bila Lulus-nya tercatat bersama unggahan laporan), lengkapi nilainya, lalu Luluskan lagi.`)
 
 /**
  * Everything the transkrip prints, read in one transaction that gives the entry its No Sertifikat (once) and audits the

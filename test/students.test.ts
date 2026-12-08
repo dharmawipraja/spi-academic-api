@@ -9,7 +9,7 @@ import { cohortMemberships, statusPeriods, studentProfiles, students } from '../
 import { witaDate } from '../src/lib/time.ts'
 import type { Level } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
-import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb, profileOf, setStatus } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, setStatus } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const app = createApp()
@@ -655,6 +655,19 @@ test('program can be corrected while its classes are untouched (owner, 2026-12-0
     const res = await patch(cookie, held.profileId, { level: 'd2' })
     expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
   }
+})
+
+test('a program fix keeps a class staff took the student out of, so the new kurikulum doesn\'t put them back (audit 2026-12-09)', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  const term = await makeTerm({ isActive: true })
+  const mk = await makeCourse('MK101')
+  for (const level of ['d1', 'd2'] as const) await makePackage({ jurusan: 'FBS', level, semester: 1, courseIds: [mk.id] })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const s = await makeStudent({ nim: '26FBS3005', cohortId: kelas.id })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas', leftReason: 'removed', leftAt: new Date() })
+  expect((await patch(cookie, s.profileId, { level: 'd2' })).status).toBe(200)
+  expect(await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))).toEqual([{ leftReason: 'removed' }])
 })
 
 test('the database takes a paid amount above the total, and a paid amount without a total', async () => {

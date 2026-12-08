@@ -41,7 +41,7 @@ export async function kasirAccounts(): Promise<Map<string, KasirAccount> | null>
   return (await readKasir())?.accounts ?? null
 }
 
-// More students losing their figures in one run than this many, and this share of those with figures, is a broken answer
+// More students losing their figures in one run than this many, or this share of those with figures, is a broken answer (owner, 2026-12-09)
 const MAX_BLANKED = 10
 const MAX_BLANKED_SHARE = 0.05
 
@@ -62,7 +62,7 @@ async function run(): Promise<boolean> {
   // Many at once is far more likely a broken kasir than many accounts closed, so those keep their last figures this run.
   const withFigures = rows.filter((s) => s.paidAmount !== null)
   const blanked = withFigures.filter((s) => !ambiguous.has(s.nim) && !accounts.has(s.nim)).length
-  const keepMissing = blanked > Math.max(MAX_BLANKED, withFigures.length * MAX_BLANKED_SHARE)
+  const keepMissing = blanked > Math.min(MAX_BLANKED, withFigures.length * MAX_BLANKED_SHARE)
   if (keepMissing) logger.error({ blanked, withFigures: withFigures.length }, 'kasir left out many students who have figures; their figures are kept')
   for (const s of rows) {
     // Kasir can't say which of two accounts is right, so the last good figures stay

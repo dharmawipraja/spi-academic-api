@@ -47,6 +47,15 @@ test.each([
   await expect(readSheet(await make(), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID', details: { errors: [{ row, message }] } })
 })
 
+test('the stored-row cap counts every sheet, not one at a time (audit 2026-12-09)', async () => {
+  const wb = new ExcelJS.Workbook()
+  wb.addWorksheet('Data').addRows([['Kode', 'Nama', 'No HP'], ['MK01', 'Budi', '']])
+  // Each sheet under the cap, together over it: exceljs would build all of them
+  for (const name of ['A', 'B']) wb.addWorksheet(name).addRows(Array.from({ length: 6_000 }, () => ['', '', ' ']))
+  const file = new File([await wb.xlsx.writeBuffer()], 'many.xlsx')
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'Maksimal 2000 baris per impor' }] } })
+})
+
 test('an xlsx with one cell on its last row reads only the stored rows', async () => {
   const wb = new ExcelJS.Workbook()
   const ws = wb.addWorksheet('Data')

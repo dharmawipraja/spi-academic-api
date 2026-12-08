@@ -6,7 +6,8 @@ import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
 const OPEN = { registrationClosesOn: '2099-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali' }
-const TODAY = witaDate(new Date())
+// Read at each use, not when the file loads, so a run crossing midnight WITA still matches what the API wrote
+const today = () => witaDate(new Date())
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 let nim = 1000
 const student = async (opts: { owes?: number; training?: boolean } = {}) => {
@@ -27,7 +28,7 @@ test('a student sees their word, what is left of biaya kuliah, the deadline and 
   await makeCandidate({ profileId: s.profileId, roundId: round.id })
   expect(await mine(s.cookie)).toEqual({
     status: 'lulus',
-    lulusOn: TODAY,
+    lulusOn: today(),
     // The wisuda record here is written straight to the database, with no laporan on a magang
     laporanReceivedOn: null,
     sisa: 4_500_000,
@@ -49,13 +50,13 @@ test('the date and location appear once staff fill them in', async () => {
   expect((await mine(s.cookie)).round).toMatchObject({ ceremonyAt: null, location: null })
   // On or after Pendaftaran tutup (31 Mar 2099)
   expect((await call(app, 'PATCH', `/api/graduation-rounds/${round.id}`, { cookie: await cookieFor(app), json: { ceremonyAt: '2099-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })).status).toBe(200)
-  expect(await mine(s.cookie)).toMatchObject({ word: 'terdaftar', feePaidOn: TODAY, sisa: null, round: { ceremonyAt: '2099-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })
+  expect(await mine(s.cookie)).toMatchObject({ word: 'terdaftar', feePaidOn: today(), sisa: null, round: { ceremonyAt: '2099-06-12T01:00:00.000Z', location: 'Bali Nusa Dua Convention Center' } })
 })
 
 test('a waiting student sees why; a graduate sees the gelombang they were diwisuda in', async () => {
   const waiting = await student()
   await makeCandidate({ profileId: waiting.profileId, roundId: null, feePaid: true })
-  expect(await mine(waiting.cookie)).toMatchObject({ word: 'menunggu', waitingBecause: 'belum_ada_gelombang', feePaidOn: TODAY, round: null })
+  expect(await mine(waiting.cookie)).toMatchObject({ word: 'menunggu', waitingBecause: 'belum_ada_gelombang', feePaidOn: today(), round: null })
 
   const closed = await makeRound({ name: 'Gelombang 2 · 2026', closed: true })
   const graduate = await student()
@@ -74,7 +75,7 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   body.set('studentProfileId', s.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
-  const waiting = { status: 'in_house', lulusOn: null, laporanReceivedOn: TODAY, sisa: 500_000, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
+  const waiting = { status: 'in_house', lulusOn: null, laporanReceivedOn: today(), sisa: 500_000, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
   expect(await mine(s.cookie)).toEqual(waiting)
   // Cuti after the laporan came in: the laporan is still theirs to see, and the card can say it is Cuti that holds Luluskan
   // back; only before any laporan is there nothing

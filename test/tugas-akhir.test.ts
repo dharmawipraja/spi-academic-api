@@ -15,7 +15,8 @@ import { fakeDrive } from './fake-drive.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
-const TODAY = witaDate(new Date())
+// Read at each use, not when the file loads, so a run crossing midnight WITA still matches what the API wrote
+const today = () => witaDate(new Date())
 
 const form = async (path: string, studentProfileId: string, file = new File([PDF], 'tugas-akhir.pdf')) => {
   const body = new FormData()
@@ -51,7 +52,7 @@ test('D3 uploads a tugas akhir once the magang passed, and uploading again repla
   const res = await send(s.profileId)
   expect([res.status, await res.json()]).toEqual([200, { outcome: 'diterima' }])
   const first = await taOf(s.profileId)
-  expect(first).toMatchObject({ name: '24FBS1001 - Ayu - D3 FBS - Tugas akhir.pdf', receivedOn: TODAY, driveId: 'drive-2' })
+  expect(first).toMatchObject({ name: '24FBS1001 - Ayu - D3 FBS - Tugas akhir.pdf', receivedOn: today(), driveId: 'drive-2' })
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'tugas_akhir.uploaded'))
   expect([log.entityType, log.entityId]).toEqual(['student', s.profileId])
 
@@ -63,7 +64,7 @@ test('D3 uploads a tugas akhir once the magang passed, and uploading again repla
   expect(fakeDrive.trashed).toEqual(['drive-2'])
   // The student page shows it
   const student = await (await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: await cookieFor(app) })).json()
-  expect(student.tugasAkhir).toEqual({ document: { name: second.name, url: `/api/students/${s.profileId}/tugas-akhir`, receivedOn: TODAY }, nilai: expect.objectContaining({ average: null, done: 0 }) })
+  expect(student.tugasAkhir).toEqual({ document: { name: second.name, url: `/api/students/${s.profileId}/tugas-akhir`, receivedOn: today() }, nilai: expect.objectContaining({ average: null, done: 0 }) })
   expect(student.tugasAkhir.nilai.graders.map((g: { role: string; dosen: unknown }) => [g.role, g.dosen])).toEqual([['pembimbing', null], ['penguji_1', null], ['penguji_2', null]])
   // ...as a download through the app, never a Drive link (owner, 2026-12-04), for whoever reads the student page
   for (const role of ['staf_akademik', 'pimpinan'] as const) {

@@ -7,7 +7,7 @@ import { expectedMeetings, syncMeetings } from '../src/modules/offerings/meeting
 import { classMeetings, classOfferings, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { witaDate } from '../src/lib/time.ts'
+import { witaDate, witaTime } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
 
 const app = createApp()
@@ -352,6 +352,16 @@ test('Batal dibatalkan and Kembalikan ke jadwal refuse to put a meeting on top o
   expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
   expect((await moveNext({})).status).toBe(200)
   expect((await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie })).status).toBe(200)
+})
+
+// Skipped in the last minutes of a WITA day, when no later start time is left today
+test.skipIf(witaTime(new Date()) >= '23:50')('a dosen pengganti on a meeting later today can\'t be switched off before it starts (audit 2026-12-09)', async () => {
+  const { patch, m } = await firstMeeting()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  await patch({ lecturerIds: [andi.id] })
+  await ownerDb.update(classMeetings).set({ date: witaDate(new Date()), startsAt: '23:58', endsAt: '23:59' }).where(eq(classMeetings.id, m.id))
+  const off = await call(app, 'PATCH', `/api/users/${andi.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } })
+  expect([off.status, (await off.json()).error?.code]).toEqual([409, 'STILL_TEACHING'])
 })
 
 test('Hapus pertemuan works only on a meeting marked perlu dicek', async () => {
