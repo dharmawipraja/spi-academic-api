@@ -7,7 +7,7 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { heldRow } from '../src/modules/students/classes.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, tookCourse } from './helpers.ts'
@@ -366,4 +366,23 @@ test('a class added mid-semester lists a student who joined the kelas after the 
   expect((await rowOf(sA.profileId)).source).toBe('generated')
   const lateRow = await rowOf(late.id)
   expect([lateRow.source, lateRow.createdAt]).toEqual(['kelas', joinedAt])
+})
+
+// Audit 2026-12-09: a late joiner with no kelas rows yet is listed from when their membership began; a member from before the
+// first run who has none is listed from the semester start, as the first run's members are
+test('a late joiner with no kelas rows is listed from their membership start; an earlier member without rows from the semester start', async () => {
+  const { term, a, cookie } = await setup()
+  const late = await makeStudent({ cohortId: a.id, nim: '26FBS2021' })
+  const early = await makeStudent({ cohortId: a.id, nim: '26FBS2022' })
+  const joinedAt = new Date('2099-01-01T02:00:00Z')
+  await db.update(cohortMemberships).set({ startedAt: joinedAt }).where(eq(cohortMemberships.studentProfileId, late.profileId))
+  await db.update(cohortMemberships).set({ startedAt: new Date('2020-01-01T02:00:00Z') }).where(eq(cohortMemberships.studentProfileId, early.profileId))
+  const [pkg] = await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1))
+  const added = await makeCourse('MK103', 2)
+  await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: added.id })
+  expect((await gen(cookie, term.id, a.id)).status).toBe(200)
+  const rows = async (profileId: string) => (await db.select().from(enrollments).where(eq(enrollments.studentProfileId, profileId))).map((r) => [r.source, r.source === 'kelas' ? r.createdAt : null])
+  // Neither had rows, so both take every class of the kelas this term
+  expect(await rows(late.profileId)).toEqual(Array(3).fill(['kelas', joinedAt]))
+  expect(await rows(early.profileId)).toEqual(Array(3).fill(['generated', null]))
 })

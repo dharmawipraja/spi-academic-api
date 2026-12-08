@@ -263,8 +263,12 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const ofKelas = alias(classOfferings, 'of_kelas')
       const madeNow = created.length ? inArray(classOfferings.id, created.map((o) => o.id)) : undefined
       // A member who came into the kelas after its first run this term holds only kelas rows here: a class added now lists
-      // them from when they joined (meetings.ts listedOn), as their other classes do, not from the semester's start
-      const joined = sql`(select case when bool_or(je.source = 'generated') then null else min(je.created_at) end
+      // them from when they joined (meetings.ts listedOn), as their other classes do, not from the semester's start. One with no
+      // kelas rows at all is listed from the start of their membership, but only when a class of this kelas this term was made
+      // before it began: without that test every member of a first run would count as a late joiner.
+      const joined = sql`(select case when bool_or(je.source = 'generated') then null when count(*) > 0 then min(je.created_at)
+          when exists (select 1 from ${classOfferings} eo where eo.cohort_id = ${cohortId} and eo.term_id = ${input.termId} and eo.created_at < ${cohortMemberships.startedAt})
+          then ${cohortMemberships.startedAt} end
         from ${enrollments} je join ${classOfferings} jo on jo.id = je.offering_id
         where je.student_profile_id = ${studentProfiles.id} and jo.cohort_id = ${cohortId} and jo.term_id = ${input.termId} and je.source <> 'manual')`
       const enrolled = await tx
