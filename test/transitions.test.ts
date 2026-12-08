@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { witaDate } from '../src/lib/time.ts'
+import { witaDate, witaDayStart } from '../src/lib/time.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
 import { examAverageSql, examDoneSql } from '../src/modules/magang/grades.ts'
 import { aspects, call, cookieFor, gradeExam, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse, switchOffTerm } from './helpers.ts'
@@ -20,10 +20,6 @@ const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 const PAST = '2026-01-10T02:00:00.000Z'
 const FUTURE = '2099-06-12T01:00:00.000Z'
-// A ceremony that has passed, for a gelombang that still takes today's laporan: the ceremony's day is on or after
-// Pendaftaran tutup (a rule), so both are today, the ceremony at the start of it
-const TODAY = witaDate(new Date())
-const CEREMONY_TODAY = new Date(`${TODAY}T00:00:00+08:00`).toISOString()
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 
 type Ctx = { staf: string; profileId: string; userId: string; candidateId?: string; roundId?: string; partnerB: string; dosenOwn: string; dosenOther: string; termId?: string; kelasA?: string; kelasB?: string; newProfileId?: string }
@@ -166,7 +162,11 @@ async function build(state: State): Promise<Ctx> {
   // Lulus the way it happens: a laporan uploaded for a Training student, the nilai ujian laporan magang passed, then Luluskan, into the open
   // gelombang (lulus_after_tutup: the laporan came after its Pendaftaran tutup, so waiting)
   const afterTutup = state === 'lulus_after_tutup'
-  const round = await makeRound({ registrationClosesOn: afterTutup ? '2026-01-05' : state === 'round_future_ceremony' ? '2099-03-31' : TODAY, ceremonyAt: state === 'round_future_ceremony' || afterTutup ? FUTURE : CEREMONY_TODAY })
+  // A ceremony that has passed, for a gelombang that still takes today's laporan: the ceremony's day is on or after
+  // Pendaftaran tutup (a rule), so both are today, the ceremony at the start of it. Read now, not when the file loads,
+  // so a run crossing midnight WITA doesn't close Pendaftaran before Luluskan
+  const today = witaDate(new Date())
+  const round = await makeRound({ registrationClosesOn: afterTutup ? '2026-01-05' : state === 'round_future_ceremony' ? '2099-03-31' : today, ceremonyAt: state === 'round_future_ceremony' || afterTutup ? FUTURE : witaDayStart(today).toISOString() })
   ctx.roundId = round.id
   await ok(upload(staf, s.profileId), 'upload')
   await passBoth()

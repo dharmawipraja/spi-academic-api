@@ -2,3 +2,8 @@
 # skip it, so CI and a new clone need this approval (pnpm approve-builds esbuild)
 allowBuilds:
   esbuild: true
+
+# exceljs 4.4.0 pins unzipper ^0.10, which has the Zip Slip advisory GHSA-2756-j7rr-9464 (fixed in 0.12.4). Only exceljs's
+# streaming reader uses it, which this app never calls. Drop this once exceljs takes a fixed unzipper.
+overrides:
+  unzipper: ^0.12.4
