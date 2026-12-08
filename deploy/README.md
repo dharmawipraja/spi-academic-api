@@ -231,6 +231,15 @@ After a rollback to v1.4.3:
 - Only Admin Sistem sees Pengaturan dokumen now. Tell Staf Akademik to ask Admin Sistem for any change there.
 - Deploy the API first, then the web: the web reads `lastCertificate` and calls Tarik kembali nomor.
 
+### Release: audit fixes of 2026-12-09
+
+- No migration.
+- Deploy the API first, then the web: the web calls `POST /api/terms/{id}/reopen` (Buka lagi) and sends `before` with nilai saves. An older web still works with the new API (`before` is optional).
+- Admin Sistem now sees Semester in the menu, only to use Buka lagi on a semester closed too early. Tell Admin Sistem.
+- Koreksi kehadiran now also turns an automatic "belum bayar biaya wisuda" Tidak ikut into Hadir, once the fee is ticked in the open gelombang.
+- An open gelombang's ceremony can be moved to a later day after its planned time has passed (a postponement).
+- A closed semester now judges a continued (Lanjut program) seat by the later program's status and kelas on the semester's end date. Closed classes may show such a student again where a later Cuti, magang or kelas move had hidden them.
+
 ### CI and deploys
 
 Each repo has three workflows in `.github/workflows`:
