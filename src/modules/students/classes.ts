@@ -56,7 +56,19 @@ export const courseFitsChain = (profileId: SQLWrapper | string, courseId: SQLWra
       where ${chain} and e.course_id = ${courseId} and (e.left_reason is null or e.left_reason = 'status')))`
 }
 
-// For a row of `enrollments` in the outer query and a later entry `n` with its open kelas membership `nm`: the row is marked
+// The day a row of `enrollments` in the outer query is judged on: its term's ends_on once the term is closed, so a later
+// program's kelas move, magang or Lulus after that leaves the closed class as it was (audit 2026-12-09); null while open
+const asOf = sql`(select case when t.closed_at is not null then t.ends_on end from ${terms} t where t.id = ${enrollments}.term_id)`
+const witaDay = (col: string) => sql.raw(`(${col} at time zone 'Asia/Makassar')::date`)
+// Join condition: `nm` is the later entry `n`'s kelas membership on that day, or its open one while the term is open
+const memberThen = sql`nm.student_profile_id = n.id and (case when ${asOf} is null then nm.ended_at is null
+  else ${witaDay('nm.started_at')} <= ${asOf} and (nm.ended_at is null or ${witaDay('nm.ended_at')} > ${asOf}) end)`
+// `n`'s status on that day (its last period begun by then), or today while the term is open
+const statusThen = sql`(case when ${asOf} is null then (select cp.status from ${currentPeriods} cp where cp.student_profile_id = n.id)
+  else (select sp.status from ${statusPeriods} sp where sp.student_profile_id = n.id and coalesce(sp.started_on, '2000-01-01') <= ${asOf}
+    order by sp.seq desc limit 1) end)`
+
+// For a row of `enrollments` in the outer query and a later entry `n` with its kelas membership `nm` (memberThen): the row is marked
 // `status`, of an entry `n` continued from, in a class of `n`'s kelas, and `n` holds no row of its own for the course that term.
 // Column names written out with the table: a one-table select renders drizzle's columns bare, which the inner tables make ambiguous
 const seatOf = sql`${enrollments}.left_reason = 'status'
@@ -71,23 +83,24 @@ const seatOf = sql`${enrollments}.left_reason = 'status'
 /**
  * For a row of `enrollments` in the outer query: the level of the later program it now counts for, else null. That is a
  * row marked `status` whose student has a later program, In house and in the class's kelas, holding no row of its own for
- * the course that term: the student still sits in the class on this row, so absensi lists them on it (2026-12-02).
+ * the course that term: the student still sits in the class on this row, so absensi lists them on it (2026-12-02). In a
+ * closed term, In house and the kelas are as of its ends_on (asOf).
  */
 export const continuedAsSql = sql<Level | null>`(select n.level from ${studentProfiles} n
-  join ${currentPeriods} ncp on ncp.student_profile_id = n.id and ncp.status = 'in_house'
-  join ${cohortMemberships} nm on nm.student_profile_id = n.id and nm.ended_at is null
-  where ${seatOf} limit 1)`
+  join ${cohortMemberships} nm on ${memberThen}
+  where ${statusThen} = 'in_house' and ${seatOf} limit 1)`
 
 /**
  * For a row of `enrollments` in the outer query marked `status`: the current status of the student's newest program, when
  * that is a later program than the row's (so a continued seat whose later program went on Cuti says Cuti, not Naik program); else null.
+ * In a closed term: the newest program begun by its ends_on, and its status then (asOf).
  */
-export const laterStatusSql = sql<StudentStatus | null>`(select ncp.status from ${studentProfiles} n
-  join ${currentPeriods} ncp on ncp.student_profile_id = n.id
+export const laterStatusSql = sql<StudentStatus | null>`(select ${statusThen} from ${studentProfiles} n
   where ${enrollments}.left_reason = 'status'
     and n.student_id = (select ep.student_id from ${studentProfiles} ep where ep.id = ${enrollments}.student_profile_id)
     and ${enrollments}.student_profile_id in ${earlierEntries(sql`n.id`)}
-    and not exists (select 1 from ${studentProfiles} x where x.previous_profile_id = n.id) limit 1)`
+    and (${asOf} is null or ${witaDay('n.created_at')} <= ${asOf})
+    and not exists (select 1 from ${studentProfiles} x where x.previous_profile_id = n.id and (${asOf} is null or ${witaDay('x.created_at')} <= ${asOf})) limit 1)`
 
 /**
  * The days the student sat in the class on such a row: each In house period of the later program it counts for, as
@@ -95,7 +108,7 @@ export const laterStatusSql = sql<StudentStatus | null>`(select ncp.status from 
  * the earlier program's own time away before the Lanjut is not among them (meetings.ts listedOn).
  */
 export const continuedSpansSql = sql<[string, string | null][] | null>`(select json_agg(json_build_array(p.started_on, q.started_on) order by p.seq) from ${studentProfiles} n
-  join ${cohortMemberships} nm on nm.student_profile_id = n.id and nm.ended_at is null
+  join ${cohortMemberships} nm on ${memberThen}
   join ${statusPeriods} p on p.student_profile_id = n.id and p.status = 'in_house'
   left join ${statusPeriods} q on q.student_profile_id = n.id and q.seq = p.seq + 1
   where ${seatOf})`

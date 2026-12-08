@@ -337,7 +337,7 @@ async function seatMeetings() {
     for (const m of meetings) out.push(((await (await call(app, 'GET', `/api/class-meetings/${m}/attendance`, { cookie })).json()).students as unknown[]).length > 0)
     return out
   }
-  return { kelas, d1, cookie, row, listed }
+  return { kelas, term, d1, cookie, row, listed }
 }
 
 test('a D1 row continued after a Cuti is not on the absensi of the meetings while on Cuti, and is again from the Lanjut program on', async () => {
@@ -665,6 +665,30 @@ test('the class list names the later program\'s status on a continued row: Cuti 
   expect(await later()).toEqual([[d1.profileId, 'd2', 'in_house']])
   await setStatus(d2.id, 'cuti')
   expect(await later()).toEqual([[d1.profileId, null, 'cuti']])
+})
+
+// Audit 2026-12-09: a closed semester's continued seat is judged on its ends_on, so what the later program does after that
+// (Cuti, another kelas) leaves the closed class as it was
+test('a closed semester keeps a continued seat whatever the later program does after its ends_on', async () => {
+  const { kelas, term, d1, cookie, row } = await seatMeetings()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  await ownerDb.execute(sql`update terms set ends_on = ${dayFrom(0)}, is_active = false, closed_at = now() where id = ${term.id}`)
+  const seen = async () => {
+    const detail = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}`, { cookie })).json()
+    return [detail.students.map((s: { continuedAs: string | null; laterStatus: string | null }) => [s.continuedAs, s.laterStatus]), detail.studentCount, await historyClasses(cookie, d2.id)]
+  }
+  const before = await seen()
+  expect(before).toEqual([[['d2', 'in_house']], 1, [[d1.profileId, false]]])
+  // After the ends_on: Cuti, then another kelas
+  await setStatus(d2.id, 'cuti')
+  await ownerDb.execute(sql`update status_periods set started_on = ${dayFrom(1)} where student_profile_id = ${d2.id} and current`)
+  const other = await makeCohort({ code: 'FBS-26C', intakeYear: 2026 })
+  await ownerDb.execute(sql`update cohort_memberships set ended_at = now() + interval '1 day' where student_profile_id = ${d2.id} and ended_at is null`)
+  await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id, started_at) values (${d2.id}, ${other.id}, now() + interval '1 day')`)
+  expect(await seen()).toEqual(before)
+  // Opened again (Buka lagi), the class follows the later program as it is now
+  await ownerDb.execute(sql`update terms set closed_at = null where id = ${term.id}`)
+  expect((await seen())[0]).toEqual([[null, 'cuti']])
 })
 
 test('Nilai mata kuliah heads a semester with the student\'s own kelas\'s semester, not a retake\'s, and tags each row with its program', async () => {
