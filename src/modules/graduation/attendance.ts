@@ -151,10 +151,14 @@ const endingOf = (r: InRound, hadir: Set<string>): { outcome: Outcome; tidakIkut
       : r.word === 'belum_lunas' ? { outcome: 'tidak_ikut', tidakIkutReason: BELUM_LUNAS_REASON, tidakIkutAuto: true }
         : { outcome: 'tidak_ikut', tidakIkutReason: r.tidakIkutReason, tidakIkutAuto: false }
 
-// Koreksi kehadiran can change what an entry ended as: Hadir and Tidak hadir, and Tidak ikut only when closing wrote
-// "biaya kuliah belum lunas" itself
+// A Tidak ikut closing wrote itself, for a payment: "biaya kuliah belum lunas", or "belum bayar biaya wisuda" for one who
+// paid at the venue (owner, 2026-12-09). Koreksi turns it into Hadir once paid, never into Tidak hadir.
+const automaticTidakIkut = (e: { tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
+  e.tidakIkutAuto && (e.tidakIkutReason === BELUM_LUNAS_REASON || e.tidakIkutReason === BELUM_BAYAR_REASON)
+
+// Koreksi kehadiran can change what an entry ended as: Hadir and Tidak hadir, and an automatic Tidak ikut into Hadir
 const correctable = (e: { outcome: Outcome | null; tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
-  e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && e.tidakIkutAuto && e.tidakIkutReason === BELUM_LUNAS_REASON)
+  e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && automaticTidakIkut(e))
 
 /**
  * Catat kehadiran dan tutup (spec §6.4), after the ceremony. The students staff ticked become Hadir (Sudah diwisuda),
@@ -226,8 +230,8 @@ const OUTCOME_WORDS: Record<Outcome, string> = { hadir: 'Hadir', tidak_hadir: 'T
 
 /**
  * Koreksi kehadiran (spec §6.4), one student of a closed gelombang at a time, with a reason, until a later gelombang has
- * closed. It flips Hadir and Tidak hadir, and turns Tidak ikut "biaya kuliah belum lunas" into Hadir once kasir shows lunas
- * (read fresh). Hadir needs the fee tick and no Batal wisuda, and takes the student out of the open gelombang. A student
+ * closed. It flips Hadir and Tidak hadir, and turns the Tidak ikut closing wrote itself ("biaya kuliah belum lunas", "belum
+ * bayar biaya wisuda") into Hadir once the fee is ticked and kasir shows lunas (read fresh; owner, 2026-12-09). Hadir needs the fee tick and no Batal wisuda, and takes the student out of the open gelombang. A student
  * made Tidak hadir waits, and joins the open gelombang their laporan day allows, as Ikutkan wisuda lagi does. Status
  * alumni doesn't change: closing gave it to both.
  */
@@ -265,12 +269,13 @@ export async function fixAttendance(roundId: string, body: z.infer<typeof Attend
     const from = entry.outcome!
     const to: Outcome = body.hadir ? 'hadir' : 'tidak_hadir'
     if (from === to) throw new AppError(400, 'FIX_NOT_ALLOWED', `Kehadirannya sudah tercatat ${OUTCOME_WORDS[to]} di ${round.name}. Tidak ada yang diubah.`)
-    const automaticLunas = entry.tidakIkutAuto && entry.tidakIkutReason === BELUM_LUNAS_REASON
-    if (from === 'tidak_ikut' && automaticLunas && to !== 'hadir') {
-      throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${BELUM_LUNAS_REASON}) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah kasir mencatat lunas.`)
+    const automatic = automaticTidakIkut(entry)
+    if (from === 'tidak_ikut' && automatic && to !== 'hadir') {
+      const after = entry.tidakIkutReason === BELUM_LUNAS_REASON ? 'setelah kasir mencatat lunas' : 'setelah biaya wisudanya ditandai dibayar'
+      throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}. Koreksinya hanya menjadi Hadir, ${after}.`)
     }
-    if (from === 'tidak_ikut' && !automaticLunas) {
-      throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}, jadi kehadirannya tidak bisa dikoreksi. Hanya Tidak ikut karena biaya kuliah belum lunas yang bisa menjadi Hadir.`)
+    if (from === 'tidak_ikut' && !automatic) {
+      throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}, jadi kehadirannya tidak bisa dikoreksi. Hanya Tidak ikut karena biaya kuliah belum lunas atau belum bayar biaya wisuda yang bisa menjadi Hadir.`)
     }
     const at = new Date()
     const audit: { before: Record<string, unknown>; after: Record<string, unknown> } = {

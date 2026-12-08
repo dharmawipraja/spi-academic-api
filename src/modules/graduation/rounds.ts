@@ -53,11 +53,10 @@ type Round = typeof graduationRounds.$inferSelect
 const notFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan. Muat ulang halaman Wisuda, lalu coba lagi.')
 const stillOpen = (name: string) => new AppError(409, 'ROUND_STILL_OPEN', `${name} masih terbuka. Tutup ${name} dulu setelah upacaranya, lalu buka gelombang baru.`)
 const closedRound = () => new AppError(409, 'ROUND_CLOSED', 'Gelombang ini sudah ditutup: hanya nama, waktu dan tempat upacaranya yang masih bisa diubah')
-// Once the ceremony has passed it stays in the past: moving it forward would reopen Hapus gelombang for a gelombang whose
-// ceremony already happened
-const ceremonyPassed = (r: Round) => new AppError(409, 'CEREMONY_PASSED', r.closedAt
-  ? `${r.name} sudah ditutup (upacaranya ${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggal upacaranya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal lain yang sudah lewat.`
-  : `Upacara ${r.name} sudah berlangsung (${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggalnya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal yang sudah lewat, lalu catat kehadiran dan tutup gelombangnya.`)
+// A closed gelombang's ceremony stays in the past: its attendance is recorded. An open one's may move to a day to come,
+// a postponement noticed after the planned time (owner, 2026-12-09); nobody's attendance is recorded before closing
+const ceremonyPassed = (r: Round) => new AppError(409, 'CEREMONY_PASSED',
+  `${r.name} sudah ditutup (upacaranya ${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggal upacaranya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal lain yang sudah lewat.`)
 const nameTaken = (name: string) => new AppError(409, 'ROUND_NAME_TAKEN', `Nama ${name} sudah dipakai gelombang lain. Pakai nama yang berbeda, misalnya dengan tahun atau nomor urutnya.`)
 
 // The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3)
@@ -196,7 +195,7 @@ export async function updateRound(id: string, patch: Partial<RoundInput>, actor:
       let joined = 0
       if (keys.length) {
         const next = { ...current, ...patch }
-        if (keys.includes('ceremonyAt') && round.ceremonyAt && round.ceremonyAt.getTime() <= now.getTime() && (!next.ceremonyAt || new Date(next.ceremonyAt).getTime() > now.getTime())) throw ceremonyPassed(round)
+        if (keys.includes('ceremonyAt') && round.closedAt && round.ceremonyAt && round.ceremonyAt.getTime() <= now.getTime() && (!next.ceremonyAt || new Date(next.ceremonyAt).getTime() > now.getTime())) throw ceremonyPassed(round)
         // Checked on the pair as it will be, so one request can move both
         assertCeremonyAfterRegistration(next)
         await tx

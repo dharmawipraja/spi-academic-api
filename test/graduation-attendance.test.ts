@@ -198,6 +198,25 @@ test('a paid student not lunas at closing becomes Tidak ikut "biaya kuliah belum
   expect(await brokenRules()).toEqual([])
 })
 
+test('Koreksi makes an automatic "belum bayar biaya wisuda" Hadir once the fee is ticked, and never Tidak hadir (owner, 2026-12-09)', async () => {
+  const round = await makeRound(PASSED)
+  const citra = await student(round.id, { name: 'Citra' })
+  await close(round.id, [])
+  expect(await entryOf(round.id, citra.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'belum bayar biaya wisuda' })
+  // Paid at the venue, but not ticked yet
+  expect((await errorOf(await fix(round.id, { id: citra.id, hadir: true, reason: 'Bayar di tempat' }))).code).toBe('BELUM_BAYAR')
+  expect(await errorOf(await fix(round.id, { id: citra.id, hadir: false, reason: 'Salah' }))).toMatchObject({ code: 'FIX_NOT_ALLOWED',
+    message: `Tercatat Tidak ikut (belum bayar biaya wisuda) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar.` })
+  // The tick belongs to an open gelombang (G-32): the next one takes her in, she is ticked there, and Koreksi takes her out
+  const next = await (await post('/api/graduation-rounds', { name: 'Gelombang Berikutnya', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: null, location: null })).json()
+  expect((await statusOf(citra.id)).roundId).toBe(next.id)
+  expect(await (await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids: [citra.id] })).json()).toMatchObject({ changed: 1 })
+  const fixed = await fix(round.id, { id: citra.id, hadir: true, reason: 'Bayar di tempat' })
+  expect(fixed.status, await fixed.clone().text()).toBe(204)
+  expect(await statusOf(citra.id)).toMatchObject({ word: 'sudah_diwisuda', roundId: null })
+  expect(await brokenRules()).toEqual([])
+})
+
 test('Koreksi refuses any other Tidak ikut and refuses after a later gelombang closed', async () => {
   const first = await makeRound({ ...PASSED, name: 'Gelombang 1' })
   const budi = await student(first.id, { name: 'Budi', feePaid: true })
@@ -206,11 +225,11 @@ test('Koreksi refuses any other Tidak ikut and refuses after a later gelombang c
   // Koreksi is for a closed gelombang
   expect((await errorOf(await fix(first.id, { id: budi.id, hadir: false, reason: 'Salah' }))).code).toBe('ROUND_NOT_CLOSED')
   await close(first.id, [budi.id])
-  for (const s of [citra, eka]) {
-    const res = await fix(first.id, { id: s.id, hadir: true, reason: 'Ternyata hadir' })
-    expect(res.status).toBe(400)
-    expect((await errorOf(res)).code).toBe('FIX_NOT_ALLOWED')
-  }
+  // Citra's "belum bayar biaya wisuda" waits for the tick (the test below); Eka's own reason never changes
+  expect((await errorOf(await fix(first.id, { id: citra.id, hadir: true, reason: 'Ternyata hadir' }))).code).toBe('BELUM_BAYAR')
+  const res = await fix(first.id, { id: eka.id, hadir: true, reason: 'Ternyata hadir' })
+  expect(res.status).toBe(400)
+  expect((await errorOf(res)).code).toBe('FIX_NOT_ALLOWED')
   expect((await fix(first.id, { id: crypto.randomUUID(), hadir: true, reason: 'X' })).status).toBe(404)
 
   const second = await makeRound({ ...PASSED, name: 'Gelombang 2' })

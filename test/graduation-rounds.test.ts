@@ -147,20 +147,16 @@ test('the same ceremony time written another way is not an edit', async () => {
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))).toEqual([])
 })
 
-// Moving a passed ceremony forward would let Hapus gelombang delete a gelombang whose ceremony already happened
-test('once the ceremony has passed it can be corrected to another past day, but not moved to a day to come or taken away', async () => {
+test('an open gelombang whose ceremony time passed is corrected to another past day, or postponed to a day to come (owner, 2026-12-09)', async () => {
   const round = await makeRound({ registrationClosesOn: '2026-01-05', ceremonyAt: '2026-01-10T02:00:00.000Z' })
-  for (const ceremonyAt of ['2099-06-12T01:00:00.000Z', null]) {
-    const res = await patch(round.id, { ceremonyAt })
-    expect(res.status, String(ceremonyAt)).toBe(409)
-    const { error } = await res.json()
-    expect(error.code).toBe('CEREMONY_PASSED')
-    expect(error.message).toContain('Upacara Gelombang 1 · 2027 sudah berlangsung (10 Jan 2026)')
-  }
   expect((await patch(round.id, { ceremonyAt: '2026-01-12T02:00:00.000Z' })).status).toBe(200)
-  // So the gelombang can still not be deleted
+  // Not deleted while the ceremony stands in the past
   const del = await call(app, 'DELETE', `/api/graduation-rounds/${round.id}`, { cookie: await cookieFor(app) })
   expect([del.status, (await del.json()).error.code]).toEqual([409, 'ROUND_CEREMONY_PASSED'])
+  // Postponed: noticed after the planned time, it moves to a day to come, and closing waits for it
+  expect((await patch(round.id, { ceremonyAt: '2099-06-12T01:00:00.000Z' })).status).toBe(200)
+  const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: await cookieFor(app), json: { hadir: [] } })
+  expect([close.status, (await close.json()).error.code]).toEqual([409, 'CEREMONY_NOT_PASSED'])
   // A ceremony still to come moves freely, and a gelombang with none yet takes one
   const coming = await makeRound({ name: 'Gelombang 2', closed: true, ceremonyAt: '2099-06-12T01:00:00.000Z', registrationClosesOn: '2099-03-31' })
   expect((await patch(coming.id, { ceremonyAt: '2099-07-12T01:00:00.000Z' })).status).toBe(200)

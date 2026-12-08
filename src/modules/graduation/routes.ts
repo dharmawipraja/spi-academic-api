@@ -44,7 +44,7 @@ const updateRoundRoute = createRoute({
     ...authErrors,
     400: errors('Tanggal upacara sebelum Pendaftaran tutup (CEREMONY_BEFORE_REGISTRATION)'),
     404: errors('Gelombang tidak ditemukan'),
-    409: errors('Gelombang sudah ditutup, nama gelombang sudah dipakai, atau upacaranya sudah lewat dan mau dipindah ke hari yang akan datang (CEREMONY_PASSED)'),
+    409: errors('Gelombang sudah ditutup, nama gelombang sudah dipakai, atau gelombangnya sudah ditutup dan upacaranya mau dipindah ke hari yang akan datang (CEREMONY_PASSED)'),
     422: errors('Data tidak valid'),
   },
 })

@@ -12690,7 +12690,7 @@
             }
           },
           "409": {
-            "description": "Gelombang sudah ditutup, nama gelombang sudah dipakai, atau upacaranya sudah lewat dan mau dipindah ke hari yang akan datang (CEREMONY_PASSED)",
+            "description": "Gelombang sudah ditutup, nama gelombang sudah dipakai, atau gelombangnya sudah ditutup dan upacaranya mau dipindah ke hari yang akan datang (CEREMONY_PASSED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21353,6 +21353,91 @@
           },
           "409": {
             "description": "Bukan semester yang sedang berjalan (TERM_NOT_ACTIVE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/terms/{id}/reopen": {
+      "post": {
+        "tags": [
+          "terms"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semester dibuka lagi (Tutup yang terlalu awal dibatalkan)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Term"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Semester tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bukan semester yang sedang berjalan (TERM_NOT_ACTIVE), atau kelas mahasiswa berubah sejak ditutup (KELAS_BERUBAH; details.nims)",
             "content": {
               "application/json": {
                 "schema": {

@@ -315,3 +315,51 @@ test('Hapus semester takes a never-started semester whose classes were all cance
   expect(await del(ran.id)).toEqual([409, 'TERM_IN_USE'])
   expect(await why(ran.id)).toBe('Semester Ganjil 2035/2036 sudah pernah dimulai, jadi tidak bisa dihapus.')
 })
+
+test('Buka lagi (Admin Sistem) undoes an early Tutup and catches up what changed meanwhile (owner, 2026-12-09)', async () => {
+  const staf = await cookieFor(app)
+  const admin = await cookieFor(app, 'admin_sistem')
+  const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const [o] = await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const s = await makeStudent({ nim: '26FBS4001', cohortId: kelas.id })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas' })
+  expect((await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })).status).toBe(200)
+  // Cuti while it was closed: the frozen list keeps the row as it was
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Sakit' } })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${t.id}/reopen`, { cookie: staf })).status).toBe(403)
+  const res = await call(app, 'POST', `/api/terms/${t.id}/reopen`, { cookie: admin })
+  expect([res.status, await res.json()]).toMatchObject([200, { id: t.id, isActive: true, closed: false }])
+  // Caught up as Mulai would: the Cuti marks the row
+  expect((await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId)))).toEqual([{ leftReason: 'status' }])
+  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.reopened'))
+  expect(audit).toMatchObject({ entityId: t.id, after: { closedAt: null, classesLeft: 1 } })
+  // Open again, it can be closed again
+  expect((await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })).status).toBe(200)
+})
+
+test('Buka lagi refuses a semester a later Mulai ended, and one where a student moved kelas while it was closed', async () => {
+  const staf = await cookieFor(app)
+  const admin = await cookieFor(app, 'admin_sistem')
+  const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const a = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const b = await makeCohort({ intakeYear: 2026, label: 'B' })
+  const [o] = await db.insert(classOfferings).values({ termId: t.id, cohortId: a.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const s = await makeStudent({ nim: '26FBS4002', cohortId: a.id })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas' })
+  await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { cohortId: b.id } })).status).toBe(200)
+  const moved = await call(app, 'POST', `/api/terms/${t.id}/reopen`, { cookie: admin })
+  expect([moved.status, (await moved.json()).error]).toMatchObject([409, { code: 'KELAS_BERUBAH', details: { nims: ['26FBS4002'] } }])
+  // Moved back, it opens
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { cohortId: a.id } })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${t.id}/reopen`, { cookie: admin })).status).toBe(200)
+  expect(await db.select({ offeringId: enrollments.offeringId, leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))).toEqual([{ offeringId: o.id, leftReason: null }])
+  // A semester a later Mulai ended stays closed
+  const next = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  expect((await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: staf })).status).toBe(409)
+  await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })
+  expect((await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: staf })).status).toBe(200)
+  const ended = await call(app, 'POST', `/api/terms/${t.id}/reopen`, { cookie: admin })
+  expect([ended.status, (await ended.json()).error.code]).toEqual([409, 'TERM_NOT_ACTIVE'])
+})

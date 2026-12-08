@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, min, ne, or } from 'drizzle-orm'
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, min, ne, or, sql } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -193,6 +193,40 @@ export async function closeTerm(id: string, actor: Actor): Promise<Term> {
     if (target.closedAt) return termView(target)
     const [row] = await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.closed', entityType: 'term', entityId: id, before: { closedAt: null }, after: { closedAt: row.closedAt }, ip: actor.ip }, tx)
+    return termView(row)
+  })
+}
+
+/**
+ * Buka lagi (owner, 2026-12-09, Admin Sistem): a Tutup pressed too early is undone while the semester is still the active
+ * one. What happened while it was closed is caught up as Mulai catches up (syncActiveTerm): those who left In house are
+ * marked, Lulus and Lanjut program included, and new kelas members join. A kelas move is not replayed: while an In house
+ * student holding classes this semester moved kelas meanwhile, it is refused with their names (KELAS_BERUBAH). The 14-day
+ * nilai days start again at the next Tutup.
+ */
+export async function reopenTerm(id: string, actor: Actor): Promise<Term> {
+  return db.transaction(async (tx) => {
+    // Same order as Tutup: class rows first, then the term row
+    await classRowsExclusive(tx)
+    const [target] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
+    if (!target) throw notFound()
+    if (!target.isActive) throw new AppError(409, 'TERM_NOT_ACTIVE', 'Hanya semester yang sedang berjalan yang bisa dibuka lagi. Semester yang sudah diganti dengan Mulai tetap ditutup.')
+    if (!target.closedAt) return termView(target)
+    // The kelas an In house student holding classes here is in now, against the one they were in at Tutup
+    const closedAt = target.closedAt.toISOString()
+    const moved = [...(await tx.execute(sql`select s.nim from student_profiles p join students s on s.id = p.student_id
+      join current_periods cp on cp.student_profile_id = p.id and cp.status = 'in_house'
+      where exists (select 1 from enrollments e where e.student_profile_id = p.id and e.term_id = ${id})
+      and (select m.cohort_id from cohort_memberships m where m.student_profile_id = p.id and m.ended_at is null)
+        is distinct from (select m.cohort_id from cohort_memberships m where m.student_profile_id = p.id
+          and m.started_at <= ${closedAt}::timestamptz and (m.ended_at is null or m.ended_at > ${closedAt}::timestamptz))
+      order by s.nim`))].map((r) => r.nim as string)
+    if (moved.length) {
+      throw new AppError(409, 'KELAS_BERUBAH', `Kelas ${moved.length} mahasiswa berubah sejak semester ditutup (${moved.join(', ')}), jadi semester ini tidak bisa dibuka lagi. Kembalikan mereka ke kelas sebelumnya dulu, buka lagi, lalu pindahkan lagi.`, { nims: moved })
+    }
+    const [row] = await tx.update(terms).set({ closedAt: null, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    const synced = await syncActiveTerm(tx)
+    await recordAudit({ actorId: actor.id, action: 'term.reopened', entityType: 'term', entityId: id, before: { closedAt: target.closedAt }, after: { closedAt: null, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }) }, ip: actor.ip }, tx)
     return termView(row)
   })
 }
