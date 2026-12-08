@@ -25,7 +25,7 @@ import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/sch
 import { WaitingBecause, WisudaWord, lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.ts'
-import { enrollments, meetingAttendance } from '../offerings/schema.ts'
+import { classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
@@ -638,6 +638,15 @@ async function classesInUse(tx: DbOrTx, id: string): Promise<boolean> {
       where e.student_profile_id = ${id} and t.closed_at is not null limit 1`)).length
 }
 
+/**
+ * Share-locks the classes the entry holds rows in, before its rows are locked: absensi locks its class row for update and
+ * never the student's rows, so this waits for an absensi save in flight (classesInUse then sees it) and one after waits for
+ * this (audit 2026-12-09). Class row before rows, as Simpan nilai takes them.
+ */
+async function lockEntryClasses(tx: DbOrTx, id: string): Promise<void> {
+  await tx.execute(sql`select o.id from ${classOfferings} o where o.id in (select e.offering_id from ${enrollments} e where e.student_profile_id = ${id}) order by o.id for share`)
+}
+
 /** The continued entry `id` is in use, so Urungkan lanjut program refuses it (CONTINUE_IN_USE); the student page reads it too */
 async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
   const newerPeriods = await periodsOf(tx, id)
@@ -681,6 +690,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       // The class rows lock, then the entry's rows: a Simpan nilai on one of them has committed and is seen below, or waits
       // for this delete; Tutup semester can't close a term under it
       await lockActiveTerm(tx)
+      await lockEntryClasses(tx, id)
       await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).for('update')
       if (await continueUsed(tx, id)) throw continueInUse()
       // A tugas akhir (on a magang carried from the earlier entry) is a step staff undo by hand, and so is a nilai of it; dosen
@@ -846,6 +856,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         // the wrong program joins classes at once): the kelas fits are secondary, so this answers first. The class rows lock,
         // then the entry's rows, so a Simpan nilai beside this has committed and is seen, or waits.
         await lockActiveTerm(tx)
+        await lockEntryClasses(tx, id)
         await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).for('update')
         if (await classesInUse(tx, id)) throw programHasClasses()
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)

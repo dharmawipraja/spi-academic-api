@@ -728,3 +728,29 @@ test(`a transkrip download beside Urungkan lulus never numbers an entry that end
       where p.id = ${s.profileId} and cp.status <> 'lulus' and p.certificate_number is not null`)).toBe(0)
   }
 }, TIMEOUT)
+
+// A program fix deletes the untouched class rows once it finds no absensi. An absensi save holds its class row for update
+// and writes its marks later; the fix waits for it and then refuses, never leaving a mark in a class the student left
+// (audit 2026-12-09). The save in flight is played by a transaction holding the class row.
+test('a program fix waits for an absensi save in flight and then refuses', async () => {
+  const cookie = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const mk = await makeCourse('AB101')
+  await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [mk.id] })
+  const kelas = await makeCohort({ level: 'd1', intakeYear: 2027, code: 'AB001' })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const s = await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '27FBS8001' })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas' })
+  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${o.id}, current_date - 1, '08:00', current_date - 1, '08:00', '10:00') returning id`))] as { id: string }[]
+  let fix: Promise<Response> | undefined
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select 1 from class_offerings where id = ${o.id} for update`)
+    fix = call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { level: 'd2' } })
+    await new Promise((done) => setTimeout(done, 300))
+    await tx.execute(sql`insert into meeting_attendance (meeting_id, student_profile_id, status) values (${m.id}, ${s.profileId}, 'hadir')`)
+  })
+  const res = await fix!
+  expect([res.status, (await res.json()).error?.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
+  expect(await count(sql`select 1 from enrollments where student_profile_id = ${s.profileId}`)).toBe(1)
+})
