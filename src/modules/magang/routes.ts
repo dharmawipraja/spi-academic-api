@@ -300,7 +300,7 @@ const fixRoute = createRoute({
     400: errors('Magang masih berjalan: belum ada tanggal berakhir (NO_END_DATE) atau dosen pembimbingnya diganti lewat Ganti dosen pembimbing (USE_GANTI_DOSEN); berakhir sebelum tempat terakhirnya dimulai (BEFORE_MAGANG_START) atau setelah laporannya diterima (LAPORAN_BEFORE_END); tanggal status keluar dari urutannya (PERIOD_DATE); bukan dosen (NOT_A_LECTURER); tanggal berhenti magang yang dihentikan Cuti atau Keluar diubah lewat Perbaiki di status itu (BERHENTI_DATE)'),
     ...authErrors,
     404: errors('Magang tidak ditemukan'),
-    409: errors('Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED), atau dosen pembimbing baru sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA)'),
+    409: errors('Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED), atau dosen pembimbing baru sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA), atau Pembimbing sudah mengisi nilai ujian laporan magang (NILAI_ADA)'),
     422: errors('Data tidak valid'),
   },
 })

@@ -237,19 +237,13 @@ export async function deleteEmptyGraders(tx: DbOrTx, target: ExamTarget): Promis
 }
 
 /**
- * The magang's dosen pembimbing changes: the ujian laporan pembimbing row is theirs, so its aspects go (the new dosen fills
- * them), in the caller's transaction, with one audit row when it had any
+ * The magang's dosen pembimbing changes: the ujian laporan pembimbing row is theirs, so it goes (the new dosen fills it), in
+ * the caller's transaction. Refused while it holds a nilai (NILAI_ADA), as the undos are: staff empty it first.
  */
-export async function clearPembimbingGrade(tx: DbOrTx, magangId: string, actor: Actor): Promise<void> {
+export async function clearPembimbingGrade(tx: DbOrTx, magangId: string): Promise<void> {
   const [row] = await tx.delete(examGrades).where(and(eq(examGrades.magangId, magangId), eq(examGrades.role, 'pembimbing'))).returning()
   const parts = partsOf('pembimbing', row)
-  const keys = PEMBIMBING_ASPECTS.filter((a) => parts[a] !== null)
-  if (!keys.length) return
-  const [{ profileId }] = await tx.select({ profileId: magang.studentProfileId }).from(magang).where(eq(magang.id, magangId))
-  await recordAudit({
-    actorId: actor.id, action: 'magang.nilai_saved', entityType: 'student', entityId: profileId,
-    before: { exam: 'ujian_laporan', role: 'pembimbing', ...pick(parts, keys) }, after: { exam: 'ujian_laporan', role: 'pembimbing', magangId, ...pick(partsOf('pembimbing', undefined), keys) }, ip: actor.ip,
-  }, tx)
+  if (PEMBIMBING_ASPECTS.some((a) => parts[a] !== null)) throw conflict('NILAI_ADA', `${ROLE_LABELS.pembimbing} sudah mengisi nilai. Kosongkan nilainya dulu, lalu ganti dosen pembimbingnya.`)
 }
 
 /**

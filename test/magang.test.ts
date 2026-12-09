@@ -721,11 +721,10 @@ test('Urungkan kembali under a switched-off dosen asks for a replacement and reo
 const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'ujian_laporan', ...json } })
 // One aspect of each grader's row: the pembimbing's ketepatan, a penguji's materi
 const graders = (magangId: string) => q(sql`select role, dosen_id, coalesce(score_ketepatan, score_materi) as score from exam_grades where magang_id = ${magangId} order by role`)
-const nilaiSaved = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.nilai_saved')).orderBy(auditLogs.createdAt)
 const dosenSama = 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.'
 
 // Review Focus 4
-test('a new dosen pembimbing on an ended magang clears the pembimbing\'s parts with an audit row and keeps the penguji\'s; a penguji can\'t become the pembimbing', async () => {
+test('a new dosen pembimbing on an ended magang is refused while the pembimbing\'s nilai is filled (NILAI_ADA), as the undos are; a penguji can\'t become the pembimbing', async () => {
   const s = await training()
   await back([s.profileId], '2026-10-20')
   await q(sql`update magang set laporan_drive_id = 'drive-x', laporan_name = 'x.pdf', laporan_received_on = '2026-10-21', laporan_received_at = '2026-10-21T03:00:00Z' where student_profile_id = ${s.profileId}`)
@@ -733,22 +732,18 @@ test('a new dosen pembimbing on an ended magang clears the pembimbing\'s parts w
   const penguji = await makeDosen({ name: 'Pak Uji' })
   expect((await nilai(s.profileId, { role: 'pembimbing', scores: aspects('pembimbing', 70) })).status).toBe(200)
   expect((await nilai(s.profileId, { role: 'penguji_1', dosenId: penguji.id, scores: aspects('penguji_1', 80) })).status).toBe(200)
-  const logs = (await nilaiSaved()).length
   // The penguji as pembimbing: refused, nothing changes
   const same = await fixMagang(m, { supervisorId: penguji.id })
   expect([same.status, (await same.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: dosenSama }])
-  expect(await graders(m)).toMatchObject([{ role: 'pembimbing', score: '70.00' }, { role: 'penguji_1', score: '80.00' }])
-  // Another dosen: the old pembimbing's parts go in the same step, audited; the penguji's stay
+  // Another dosen while the pembimbing's nilai is there: refused, nothing is lost
   const budi = await makeDosen({ name: 'Pak Budi' })
+  const filled = await fixMagang(m, { supervisorId: budi.id })
+  expect([filled.status, (await filled.json()).error]).toEqual([409, { code: 'NILAI_ADA', message: 'Pembimbing sudah mengisi nilai. Kosongkan nilainya dulu, lalu ganti dosen pembimbingnya.' }])
+  expect(await graders(m)).toMatchObject([{ role: 'pembimbing', score: '70.00' }, { role: 'penguji_1', score: '80.00' }])
+  // Emptied first, the change goes through and the penguji's stay
+  expect((await nilai(s.profileId, { role: 'pembimbing', scores: { format: null, bimbingan: null, ketepatan: null } })).status).toBe(200)
   expect((await fixMagang(m, { supervisorId: budi.id })).status).toBe(204)
   expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score: '80.00' }])
-  expect((await nilaiSaved()).slice(logs)).toMatchObject([{
-    entityType: 'student', entityId: s.profileId,
-    before: { exam: 'ujian_laporan', role: 'pembimbing', format: 70, bimbingan: 70, ketepatan: 70 }, after: { exam: 'ujian_laporan', role: 'pembimbing', magangId: m, format: null, bimbingan: null, ketepatan: null },
-  }])
-  // Nothing entered by the pembimbing: nothing to clear, no audit row
-  expect((await fixMagang(m, { supervisorId: (await makeDosen()).id })).status).toBe(204)
-  expect(await nilaiSaved()).toHaveLength(logs + 1)
 })
 
 test('dosen picked before Urungkan kembali stay on the magang: no penguji becomes its pembimbing, and Urungkan mulai deletes them; a part given blocks both undos', async () => {

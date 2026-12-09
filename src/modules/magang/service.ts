@@ -235,7 +235,7 @@ export async function changeSupervisor(target: BulkTarget, input: { supervisorId
       }
       for (const r of changing) {
         await tx.update(magang).set({ supervisorId: input.supervisorId, updatedAt: new Date() }).where(eq(magang.id, running.get(r.id)!.id))
-        await clearPembimbingGrade(tx, running.get(r.id)!.id, actor)
+        await clearPembimbingGrade(tx, running.get(r.id)!.id)
         await recordAudit({
           actorId: actor.id, action: 'magang.supervisor_changed', entityType: 'student', entityId: r.id,
           before: { supervisorId: running.get(r.id)!.supervisorId }, after: { supervisorId: input.supervisorId }, ip: actor.ip,
@@ -350,7 +350,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         } else if (last.step === 'pindah') await tx.delete(magangPlaces).where(eq(magangPlaces.id, place.id))
         else {
           await tx.update(magang).set({ endedOn: null, endedAs: null, ...(replacement && { supervisorId: replacement }), updatedAt: new Date() }).where(eq(magang.id, m.id))
-          if (replacement) await clearPembimbingGrade(tx, m.id, actor)
+          if (replacement) await clearPembimbingGrade(tx, m.id)
         }
         // A Keluar student's sessions ended with the Keluar; they sign in again, so nothing comes back
         await recordAudit({
@@ -479,7 +479,7 @@ export async function fixMagang(magangId: string, patch: { endedOn?: string; sup
         const clash = await pembimbingClash(tx, m.id, supervisorId)
         if (clash) throw new AppError(409, 'DOSEN_SAMA', clash)
         await tx.update(magang).set({ supervisorId, updatedAt: new Date() }).where(eq(magang.id, m.id))
-        await clearPembimbingGrade(tx, m.id, actor)
+        await clearPembimbingGrade(tx, m.id)
       }
       // The end moves with the period it began, not before the last place began nor after the laporan came in
       const periods = endedOn ? await moveMagangDay(tx, m.id, 'end', endedOn) : []

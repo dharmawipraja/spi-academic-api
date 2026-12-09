@@ -380,7 +380,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
           reopened.replacement = input.supervisorId
         }
         await tx.update(magang).set({ endedOn: null, endedAs: null, ...(reopened.replacement && { supervisorId: reopened.replacement }), updatedAt: new Date() }).where(eq(magang.id, reopened.magangId))
-        if (reopened.replacement) await clearPembimbingGrade(tx, reopened.magangId, actor)
+        if (reopened.replacement) await clearPembimbingGrade(tx, reopened.magangId)
       }
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_undone', entityType: 'student', entityId: entry.id,
