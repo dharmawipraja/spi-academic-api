@@ -477,7 +477,10 @@ export async function syncActiveTerm(tx: DbOrTx): Promise<{ classesLeft: number;
   const t = await openTerms(tx)
   if (!t) return { classesLeft: 0, classesJoined: 0 }
   const notInHouse = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) <> 'in_house'`
-  const marked = t.active ? await tx.update(enrollments).set({ leftAt: sql`now()`, leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id }) : []
+  // They left on the Sejak of the first period after their last In house one (a Cuti then Keluar left on the Cuti's day)
+  const leftInHouse = sql`(select min(p.started_on) from ${statusPeriods} p where p.student_profile_id = ${enrollments.studentProfileId}
+    and p.seq > coalesce((select max(q.seq) from ${statusPeriods} q where q.student_profile_id = ${enrollments.studentProfileId} and q.status = 'in_house'), -1))`
+  const marked = t.active ? await tx.update(enrollments).set({ leftAt: leftOn(leftInHouse), leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id }) : []
   const gone = t.later.length ? await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse, deletable)).returning({ id: enrollments.id }) : []
   const members = await tx.select({ profileId: cohortMemberships.studentProfileId, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))

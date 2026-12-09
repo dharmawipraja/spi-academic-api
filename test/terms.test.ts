@@ -338,6 +338,23 @@ test('Buka lagi (Admin Sistem) undoes an early Tutup and catches up what changed
   expect((await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })).status).toBe(200)
 })
 
+test('Buka lagi dates a row marked for a status change while closed to the day the student left In house, not the reopen', async () => {
+  const staf = await cookieFor(app)
+  const admin = await cookieFor(app, 'admin_sistem')
+  const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const [o] = await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const s = await makeStudent({ nim: '26FBS4003', cohortId: kelas.id })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas', createdAt: new Date('2026-08-01T00:00:00Z') })
+  await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })
+  // Cuti, then Keluar, both while closed: absensi stops listing them from the Cuti's Sejak
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json: { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-20' } })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/terms/${t.id}/reopen`, { cookie: admin })).status).toBe(200)
+  const [row] = await db.select({ leftAt: enrollments.leftAt, leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, s.profileId))
+  expect(row).toEqual({ leftAt: new Date('2026-10-04T16:00:00Z'), leftReason: 'status' })
+})
+
 test('Buka lagi refuses a semester a later Mulai ended, and one where a student moved kelas while it was closed', async () => {
   const staf = await cookieFor(app)
   const admin = await cookieFor(app, 'admin_sistem')
