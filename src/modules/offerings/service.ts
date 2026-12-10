@@ -623,7 +623,7 @@ export async function offeringMeetings(id: string, viewer: SessionUser): Promise
 const staleClass = (what: 'Jadwal' | 'Dosen', expected: string[] | undefined, current: string[]) => {
   const sorted = (l: string[]) => [...l].sort().join('\n')
   if (expected && (expected.length !== current.length || sorted(expected) !== sorted(current))) {
-    throw new AppError(409, 'STALE_CLASS', `${what} kelas kuliah ini baru diubah orang lain. Muat ulang.`)
+    throw new AppError(409, 'STALE_CLASS', `${what} kelas kuliah ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.`)
   }
 }
 

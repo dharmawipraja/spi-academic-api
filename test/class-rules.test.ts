@@ -412,7 +412,7 @@ test('a jadwal or dosen save started from a list someone else changed since is r
   // A starts from the empty jadwal and saves two rows; B, also started from empty, is refused
   expect((await put('slots', { slots: [senin, rabu], before: [] })).status).toBe(200)
   const stale = await put('slots', { slots: [selasa], before: [] })
-  expect([stale.status, (await stale.json()).error]).toEqual([409, { code: 'STALE_CLASS', message: 'Jadwal kelas kuliah ini baru diubah orang lain. Muat ulang.' }])
+  expect([stale.status, (await stale.json()).error]).toEqual([409, { code: 'STALE_CLASS', message: 'Jadwal kelas kuliah ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.' }])
   const shown = (await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()).slots
   expect(shown.map((s: { day: number }) => s.day)).toEqual([1, 3])
   // The rows as the page shows them (with the room's name), in another order, are the current list
@@ -422,7 +422,7 @@ test('a jadwal or dosen save started from a list someone else changed since is r
   const [a, b] = [await makeDosen({ name: 'Bu Sari' }), await makeDosen({ name: 'Pak Made' })]
   expect((await put('lecturers', { userIds: [a.id, b.id], before: [] })).status).toBe(200)
   const staleDosen = await put('lecturers', { userIds: [a.id], before: [] })
-  expect([staleDosen.status, (await staleDosen.json()).error]).toEqual([409, { code: 'STALE_CLASS', message: 'Dosen kelas kuliah ini baru diubah orang lain. Muat ulang.' }])
+  expect([staleDosen.status, (await staleDosen.json()).error]).toEqual([409, { code: 'STALE_CLASS', message: 'Dosen kelas kuliah ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.' }])
   expect((await put('lecturers', { userIds: [a.id], before: [b.id, a.id] })).status).toBe(200)
   expect((await put('lecturers', { userIds: [b.id] })).status).toBe(200)
   expect((await db.select().from(offeringLecturers)).map((l) => l.userId)).toEqual([b.id])
