@@ -17,6 +17,16 @@ export function scrubEvent<T extends Pick<Sentry.Event, 'request' | 'extra' | 'e
   return event
 }
 
+// A traced request's span lists every request header: here that would be Caddy's X-Proxy-Secret and the visitor's
+// address. beforeSend never sees spans, so they get the same treatment here.
+const SPAN_DROP = [/^http\.(request|response)\.header\.(?!user-agent$)/, /^(client|network\.peer|source)\.address$/, /^url\.query$/, /^user\./]
+export function scrubSpan<T extends { attributes: Record<string, unknown> }>(span: T): T {
+  for (const key of Object.keys(span.attributes)) {
+    if (SPAN_DROP.some((re) => re.test(key))) delete span.attributes[key]
+  }
+  return span
+}
+
 if (env.SENTRY_DSN) {
   Sentry.init({
     dsn: env.SENTRY_DSN,
@@ -36,5 +46,6 @@ if (env.SENTRY_DSN) {
       Sentry.pinoIntegration({ log: { levels: ['warn', 'error', 'fatal'] } }),
     ],
     beforeSend: scrubEvent,
+    beforeSendSpan: scrubSpan,
   })
 }

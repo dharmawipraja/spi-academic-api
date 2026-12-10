@@ -7,7 +7,7 @@ import * as Sentry from '@sentry/node'
 import pino from 'pino'
 import { expect, test, vi } from 'vitest'
 import { createLogger, logFileTargets, safeError } from '../src/lib/logger.ts'
-import { scrubEvent } from '../src/instrument.ts'
+import { scrubEvent, scrubSpan } from '../src/instrument.ts'
 import { AppError, handleError } from '../src/lib/errors.ts'
 import { createApp } from '../src/app.ts'
 import type { AppEnv } from '../src/types.ts'
@@ -74,6 +74,25 @@ test('scrubEvent strips request data, cookies, query and headers, extra and exce
   expect(out.request).toEqual({ headers: { 'user-agent': 'UA' } })
   expect(out.extra).toBeUndefined()
   expect(out.exception?.values?.[0]?.value).toBe('Failed query: insert')
+})
+
+test('scrubSpan keeps only the user-agent header, and drops client addresses and the query string', () => {
+  const attr = (value: string) => ({ value, type: 'string' as const })
+  const out = scrubSpan({
+    trace_id: 't', span_id: 's', name: 'GET /api/students/:id', start_timestamp: 0, status: 'ok', is_segment: true,
+    attributes: {
+      'http.route': attr('/api/students/:id'),
+      'http.request.header.user-agent': attr('UA'),
+      'http.request.header.x-proxy-secret': attr('the-proxy-secret'),
+      'http.request.header.x-forwarded-for': attr('1.2.3.4'),
+      'http.request.header.cookie': attr('sid=s'),
+      'http.response.header.set-cookie': attr('sid=s'),
+      'client.address': attr('1.2.3.4'),
+      'network.peer.address': attr('10.0.0.9'),
+      'url.query': attr('search=budi'),
+    },
+  })
+  expect(Object.keys(out.attributes).sort()).toEqual(['http.request.header.user-agent', 'http.route'])
 })
 
 test('an unexpected error becomes a 500 with the standard body and is reported to Sentry; an AppError is not', async () => {
