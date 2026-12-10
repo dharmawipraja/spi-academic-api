@@ -202,7 +202,7 @@ export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: Nil
     const [s] = await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
       .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, stale.ch.row.studentProfileId))
     const now = num(stale.ch.row.scores[stale.c])
-    throw new AppError(409, 'NILAI_BERUBAH', `Nilai ${LABEL[stale.c].toLowerCase()} ${s.name} baru diubah orang lain (sekarang ${now ?? 'kosong'}). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.`, { enrollmentId: stale.ch.row.id })
+    throw new AppError(409, 'NILAI_BERUBAH', `Nilai ${LABEL[stale.c].toLowerCase()} ${s.name} baru diubah orang lain (sekarang ${now ?? 'kosong'}). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.`, { enrollmentId: stale.ch.row.id })
   }
 
   const locked = await lockedByLulus(tx, [...new Set(changes.map((ch) => ch.row.studentProfileId))])

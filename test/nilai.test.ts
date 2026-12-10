@@ -275,7 +275,7 @@ test('a save sending `before` is refused when the aspect changed since (NILAI_BE
   expect((await save(s.profileId, { role: 'pembimbing', scores: { ketepatan: 70 } })).status).toBe(200)
   const stale = await give({ scores: { ketepatan: 85 }, before: { ketepatan: null } })
   expect([stale.status, (await stale.json()).error]).toEqual([409, {
-    code: 'NILAI_BERUBAH', message: 'Nilai Ketepatan waktu Pembimbing baru diubah orang lain (sekarang 70). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.',
+    code: 'NILAI_BERUBAH', message: 'Nilai Ketepatan waktu Pembimbing baru diubah orang lain (sekarang 70). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.',
   }])
   // Staf Akademik's own stale form too
   expect(await error(await save(s.profileId, { role: 'pembimbing', scores: { ketepatan: 60 }, before: { ketepatan: null } }))).toEqual([409, 'NILAI_BERUBAH'])

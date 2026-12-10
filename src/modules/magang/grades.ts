@@ -197,7 +197,7 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor): Pr
   const after = { dosenId, ...parts }
   const changed = own.filter((a) => parts[a] !== before[a])
   const stale = changed.find((a) => input.before?.[a] !== undefined && input.before[a] !== before[a])
-  if (stale) throw conflict('NILAI_BERUBAH', `Nilai ${ASPECT_LABELS[stale]} ${ROLE_LABELS[role]} baru diubah orang lain (sekarang ${before[stale] ?? 'kosong'}). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.`)
+  if (stale) throw conflict('NILAI_BERUBAH', `Nilai ${ASPECT_LABELS[stale]} ${ROLE_LABELS[role]} baru diubah orang lain (sekarang ${before[stale] ?? 'kosong'}). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.`)
   const keys = [...(dosenId !== before.dosenId ? ['dosenId'] : []), ...changed]
   if (!keys.length) return studentNilaiOf(tx, id)
   const now = new Date()

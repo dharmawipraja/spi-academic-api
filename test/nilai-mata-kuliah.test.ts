@@ -162,7 +162,7 @@ test('a save whose changed cell someone else saved meanwhile is refused; without
   // Both open the sheet empty; staff save tugas 70 first
   expect((await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 70 }, before: { tugas: null } }])).status).toBe(200)
   const late = await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 85, ujian: 60 }, before: { tugas: null, ujian: null } }])
-  expect([late.status, (await late.json()).error]).toEqual([409, { code: 'NILAI_BERUBAH', message: 'Nilai tugas Ayu baru diubah orang lain (sekarang 70). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.', details: { enrollmentId: e } }])
+  expect([late.status, (await late.json()).error]).toEqual([409, { code: 'NILAI_BERUBAH', message: 'Nilai tugas Ayu baru diubah orang lain (sekarang 70). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.', details: { enrollmentId: e } }])
   expect((await (await readSheet(staf, o.id)).json()).rows[0].scores).toMatchObject({ tugas: 70, ujian: null })
   // A cell set to what is stored is no change, so no conflict; and the Excel import's path sends no before
   expect((await save(staf, o.id, [{ enrollmentId: e, scores: { tugas: 70 }, before: { tugas: null } }])).status).toBe(200)
