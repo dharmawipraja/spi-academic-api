@@ -321,7 +321,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
           const kelasName = r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : ''
           const intake = kelasName || r() < 0.2 ? 2026 : 2025
           const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': intake, Program: level.toUpperCase(), Jurusan: code,
-            'Status perkuliahan': st, Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '',
+            'Status perkuliahan': st, 'Tempat lahir': 'Denpasar', 'Tanggal lahir': '2005-07-16', Alasan: st === 'Cuti' || st === 'Keluar' ? reason() : '',
             Kelas: kelasName, Angkatan: r() < 0.95 ? intake - 2000 : '', 'No HP': r() < 0.95 ? '081234567890' : '', 'Tempat magang': placed || r() < 0.08 ? `Hotel ${seed}` : '', 'Dosen pembimbing': placed || r() < 0.08 ? pick([`Dosen ${seed}`, `Dosen ${seed} B`])! : '',
             'Mulai magang': placed && r() < 0.6 ? '2026-02-01' : '',
             'Kembali dari tempat magang': (st === 'In house' && placed && r() < 0.8) || r() < 0.04 ? pick(['2026-03-01', '2026-10-20'])! : '' }
