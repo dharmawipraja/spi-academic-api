@@ -157,7 +157,7 @@ const automaticTidakIkut = (e: { tidakIkutReason: string | null; tidakIkutAuto: 
   e.tidakIkutAuto && (e.tidakIkutReason === BELUM_LUNAS_REASON || e.tidakIkutReason === BELUM_BAYAR_REASON)
 
 // Koreksi kehadiran can change what an entry ended as: Hadir and Tidak hadir, and an automatic Tidak ikut into Hadir
-const correctable = (e: { outcome: Outcome | null; tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
+export const correctable = (e: { outcome: Outcome | null; tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
   e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && automaticTidakIkut(e))
 
 /**

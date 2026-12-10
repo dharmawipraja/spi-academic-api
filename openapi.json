@@ -1827,6 +1827,9 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/WisudaOutcome"
+          },
+          "correctable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1848,7 +1851,8 @@
           "lunas",
           "sisa",
           "round",
-          "outcome"
+          "outcome",
+          "correctable"
         ]
       },
       "WisudaWord": {
@@ -16393,7 +16397,7 @@
             }
           },
           "409": {
-            "description": "Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED), atau dosen pembimbing baru sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA)",
+            "description": "Mahasiswa sudah Lulus atau Naik program (MAGANG_LOCKED), atau dosen pembimbing baru sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA), atau Pembimbing sudah mengisi nilai ujian laporan magang (NILAI_ADA)",
             "content": {
               "application/json": {
                 "schema": {

@@ -481,6 +481,9 @@ test('closing marks the reasons it writes itself, so a staff reason with the sam
   expect(await entryOf(round.id, auto.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas', tidakIkutAuto: true })
   expect(await entryOf(round.id, unpaid.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'belum bayar biaya wisuda', tidakIkutAuto: true })
   expect(await entryOf(round.id, typed.profileId)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas', tidakIkutAuto: false })
+  // The closed list says which ones Koreksi takes, so the page offers it only there
+  const list = await get(`/api/graduation-rounds/${round.id}/candidates`)
+  expect(list.map((c: { name: string; correctable: boolean }) => [c.name, c.correctable])).toEqual([['Ayu', true], ['Budi', false], ['Citra', true]])
   // Kasir now shows everyone lunas
   await ownerDb.execute(sql`update students set paid_amount = total_fee`)
   const refused = await fix(round.id, { id: typed.id, hadir: true, reason: 'Ternyata lunas' })

@@ -14,6 +14,7 @@ import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
+import { correctable } from './attendance.ts'
 import { graduationRounds, wisudaEntries, wisudaOutcomeEnum, wisudaRecords } from './schema.ts'
 import { WISUDA_WORDS, WISUDA_WORD_LABELS, WaitingBecause, WisudaWord, missingOf, wisudaStatus } from './words.ts'
 
@@ -27,6 +28,7 @@ export type ExportWord = z.infer<typeof ExportWord>
 // id is the wisuda record's, which the actions take. lunas: biaya kuliah, as the word reads it. sisa: what is left of
 // biaya kuliah while it isn't lunas (null when lunas, or when kasir has no Total bayar). round: the gelombang the row is
 // in. outcome: what the student ended a closed gelombang as, on that gelombang's list (null on every other list).
+// correctable: Koreksi kehadiran takes that outcome (attendance.ts correctable), so the page doesn't work the rule out itself.
 // laporan is null only on data that breaks "Lulus has a laporan" (src/db/invariants.ts).
 export const Candidate = z.object({
   id: z.string(),
@@ -48,6 +50,7 @@ export const Candidate = z.object({
   sisa: z.number().int().nullable(),
   round: z.object({ id: z.string(), name: z.string() }).nullable(),
   outcome: WisudaOutcome.nullable(),
+  correctable: z.boolean(),
 }).openapi('GraduationCandidate')
 export type Candidate = z.infer<typeof Candidate>
 
@@ -95,6 +98,7 @@ const toCandidate = ({ outstandingBalance, laporan: l, round, feePaidAt, ...r }:
     sisa,
     round: round?.id ? round : null,
     outcome: null,
+    correctable: false,
   }
 }
 
@@ -118,7 +122,7 @@ async function candidatesOf(round: Awaited<ReturnType<typeof roundOf>>): Promise
   const now = await candidatesWhere(inArray(wisudaStatus.studentProfileId, [...ended.keys()]))
   return now.map((c) => {
     const e = ended.get(c.studentProfileId)!
-    return { ...c, tidakIkutReason: e.tidakIkutReason, outcome: e.outcome, round: { id: round.id, name: round.name } }
+    return { ...c, tidakIkutReason: e.tidakIkutReason, outcome: e.outcome, correctable: correctable(e), round: { id: round.id, name: round.name } }
   })
 }
 
