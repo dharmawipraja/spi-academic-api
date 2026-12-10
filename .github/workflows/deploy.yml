@@ -31,6 +31,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Ask Coolify to deploy the tag's commit, wait for it, then ask the site
+        id: deploy
         env:
           TAG: ${{ inputs.tag }}
           COOLIFY_URL: ${{ vars.COOLIFY_URL }}
@@ -52,6 +53,7 @@ jobs:
             echo "::error::There is no tag $TAG. Nothing was deployed."
             exit 1
           fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           # Only the Release workflow makes a tag together with a GitHub Release by its bot. A tag pushed by hand may be on
           # a commit that never passed the checks, or isn't on main.
           author=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .author.login 2> /dev/null || true)
@@ -118,3 +120,32 @@ jobs:
           done
           echo "::error::Coolify deployed $TAG, but after a minute $health answers with \"${version:-nothing}\", not $sha. The API's logs are in Coolify."
           exit 1
+      - name: Tell Sentry the release is live in production, with its commits
+        env:
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ steps.deploy.outputs.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_PROJECT: spi-academic-api
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "::notice::SENTRY_AUTH_TOKEN isn't set, so Sentry wasn't told about this deploy."
+            exit 0
+          fi
+          sentry() {
+            curl --fail-with-body --silent --show-error --max-time 30 --header "Authorization: Bearer $SENTRY_AUTH_TOKEN" \
+              --header 'Content-Type: application/json' "$@"
+            local status=$?
+            echo
+            return $status
+          }
+          releases=https://sentry.io/api/0/organizations/sakala-e6/releases
+          # Named by the commit, as the events are. The release may exist already from an event, so it's made first
+          # (an existing one answers 208), then given its commit: Sentry lists the commits since the previous release
+          # through the GitHub integration, for suspect commits.
+          if sentry --data "{\"version\":\"$SHA\",\"projects\":[\"$SENTRY_PROJECT\"]}" "$releases/" &&
+            sentry --request PUT --data "{\"refs\":[{\"repository\":\"$GITHUB_REPOSITORY\",\"commit\":\"$SHA\"}]}" "$releases/$SHA/" &&
+            sentry --data '{"environment":"production"}' "$releases/$SHA/deploys/"; then
+            echo "Sentry knows $TAG is live in production."
+          else
+            echo "::warning::$TAG is deployed, but Sentry wasn't told (its answer is above). Events still carry the release."
+          fi
