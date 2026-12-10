@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { createGoogleDrive, driveFromEnv } from '../src/lib/google-drive.ts'
+import { AppError } from '../src/lib/errors.ts'
+import { createGoogleDrive, driveFromEnv, keepInDrive, type Drive } from '../src/lib/google-drive.ts'
 
 const config = { clientId: 'cid', clientSecret: 'secret', refreshToken: 'rt', folderPath: 'Akademik/Laporan-Mahasiswa' }
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31])
@@ -16,6 +17,8 @@ function fakeGoogle(opts: {
   token?: (n: number) => Response | undefined
   start?: (n: number) => Response | undefined
   hang?: boolean
+  // The upload session: the bytes PUT, or the empty status query (Content-Range bytes */n); 'hang' never answers
+  session?: (c: { headers: Headers; body: string }) => Response | 'hang' | undefined
 } = {}) {
   const calls: Call[] = []
   const count = { token: 0, start: 0, folders: 0 }
@@ -34,7 +37,11 @@ function fakeGoogle(opts: {
       const n = ++count.start
       return opts.start?.(n) ?? json({}, 200, { Location: `https://upload.test/session/${n}` })
     }
-    if (url.startsWith('https://upload.test/session/')) return json({ id: 'doc1', name: 'saved.pdf' })
+    if (url.startsWith('https://upload.test/session/')) {
+      const r = opts.session?.({ headers: new Headers(init?.headers), body })
+      if (r === 'hang') return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
+      return r ?? json({ id: 'doc1', name: 'saved.pdf' })
+    }
     if (url.includes('alt=media')) return url.includes('/gone?') ? json({ error: { errors: [{ reason: 'notFound' }] } }, 404) : new Response(new Uint8Array([37, 80, 68, 70]))
     if (init?.method === 'PATCH') return json({ id: 'doc1' })
     if (init?.method === 'POST') return json({ id: `folder${++count.folders}` })
@@ -154,6 +161,31 @@ test('a Google that never answers times out instead of hanging', async () => {
   const started = Date.now()
   await expect(createGoogleDrive(config, g.fetchImpl, { timeoutMs: 50, uploadTimeoutMs: 50 }).upload(file())).rejects.toMatchObject({ status: 502, code: 'DRIVE_UNAVAILABLE' })
   expect(Date.now() - started).toBeLessThan(2000)
+})
+
+test('an upload that times out asks the session: the file Google stored anyway is used, not left behind', async () => {
+  const stored = fakeGoogle({ existing: EXISTING, session: (c) => (c.body ? 'hang' : json({ id: 'doc1', name: 'saved.pdf' })) })
+  expect(await createGoogleDrive(config, stored.fetchImpl, { uploadTimeoutMs: 50 }).upload(file())).toEqual({ id: 'doc1', name: 'saved.pdf' })
+  const query = stored.calls.at(-1)!
+  expect([query.method, query.headers.get('Content-Range'), query.body]).toEqual(['PUT', `bytes */${PDF.length}`, ''])
+  // Not all there: the upload failed
+  const partial = fakeGoogle({ existing: EXISTING, session: (c) => (c.body ? 'hang' : new Response(null, { status: 308 })) })
+  await expect(createGoogleDrive(config, partial.fetchImpl, { uploadTimeoutMs: 50 }).upload(file())).rejects.toMatchObject({ status: 502, code: 'DRIVE_UNAVAILABLE' })
+})
+
+test('keepInDrive trashes the new file only when the save surely rolled back', async () => {
+  const trashed: string[] = []
+  const drive = { trash: async (id: string) => void trashed.push(id) } as unknown as Drive
+  const uploaded = { id: 'new', name: 'x.pdf' }
+  // Refused inside the transaction, or by Postgres itself: nothing was saved
+  for (const err of [new AppError(409, 'X', 'x'), Object.assign(new Error('dup'), { code: '23505' })]) {
+    await expect(keepInDrive(drive, uploaded, 'laporan', () => Promise.reject(err))).rejects.toBe(err)
+  }
+  expect(trashed).toEqual(['new', 'new'])
+  // The connection dropped: the commit may have landed, and Drive holds the only copy
+  const lost = Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' })
+  await expect(keepInDrive(drive, uploaded, 'laporan', () => Promise.reject(lost))).rejects.toBe(lost)
+  expect(trashed).toEqual(['new', 'new'])
 })
 
 test('without the Google settings, uploads say Drive is not set up', () => {

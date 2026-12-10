@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/node'
 import { env } from '../env.ts'
+import { pgError } from './db-errors.ts'
 import { AppError } from './errors.ts'
 import { logger } from './logger.ts'
 
@@ -120,6 +121,13 @@ export function createGoogleDrive(
           throw unavailable()
         }
         const done = await authed('upload', session, { method: 'PUT', headers: { 'Content-Type': file.mimeType }, body: file.bytes as Uint8Array<ArrayBuffer> }, { timeout: uploadTimeoutMs })
+          .catch(async (err: unknown) => {
+            // Google may have stored it all and answered too late: ask the session (Google's status query) before failing,
+            // so a stored file is used rather than left in the folder with no row pointing at it
+            const status = await request('upload status', session, { method: 'PUT', headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Range': `bytes */${file.bytes.length}` } }).catch(() => null)
+            if (status?.ok) return status
+            throw err
+          })
         return (await done.json()) as DriveFile
       }
     },
@@ -155,15 +163,19 @@ export function driveFromEnv(e: DriveEnv): Drive {
 
 /**
  * `uploaded` is in Drive already, sent outside any transaction; `save` records it in one and names the file it replaced.
- * A failed save takes the new file back out, so Drive holds no file the system doesn't know, and rethrows; the replaced
- * one goes to the trash once the save committed. `what` names the file in the log.
+ * A save that surely rolled back takes the new file back out, so Drive holds no file the system doesn't know, and rethrows;
+ * the replaced one goes to the trash once the save committed. `what` names the file in the log.
  */
 export async function keepInDrive<T>(drive: Drive, uploaded: DriveFile, what: string, save: () => Promise<{ result: T; replaced: string | null }>): Promise<T> {
   let saved: { result: T; replaced: string | null }
   try {
     saved = await save()
   } catch (err) {
-    await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, `uploaded ${what} not trashed after a failed save`))
+    // A refusal or a Postgres error (a SQLSTATE) rolled back. Anything else, a dropped connection most likely, may have
+    // lost only the commit's answer, and the row may point at this file, which Drive alone holds: keep it, log its id
+    if (err instanceof AppError || /^[0-9A-Z]{5}$/.test(pgError(err).code ?? '')) {
+      await drive.trash(uploaded.id).catch((e: unknown) => logger.error({ err: e, driveId: uploaded.id }, `uploaded ${what} not trashed after a failed save`))
+    } else logger.error({ code: pgError(err).code, driveId: uploaded.id }, `uploaded ${what} kept: the save may have committed`)
     throw err
   }
   if (saved.replaced) {
