@@ -1,9 +1,13 @@
+import * as Sentry from '@sentry/node'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 import * as schema from './schema.ts'
 import { env } from '../env.ts'
 
-const connect = (url: string, options?: postgres.Options<Record<string, never>>) => drizzle(postgres(url, options), { schema, casing: 'snake_case' })
+// Sentry times each query inside a traced request (src/instrument.ts), with the SQL's placeholders and never its values.
+// Without a DSN the wrapper does nothing.
+const connect = (url: string, options?: postgres.Options<Record<string, never>>) =>
+  drizzle(Sentry.instrumentPostgresJsSql(postgres(url, options)), { schema, casing: 'snake_case' })
 
 // A stuck query or a transaction left open is cut off instead of holding a connection and its locks
 export const db = connect(env.DATABASE_URL, { connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 } })

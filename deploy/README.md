@@ -313,7 +313,7 @@ Two things aren't in any backup:
 
 - UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
 - Coolify notifications: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
-- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` and the source map upload's variables on the web resource (setup step 5). Each event carries the deployed commit as its release.
+- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` and the source map upload's variables on the web resource (setup step 5). Each event carries the deployed commit as its release. The API also sends its warning and error log lines (Logs) and a trace of every request except the health check (Traces), which shows the slow routes and their database queries.
 - The nightly data check (below): a scheduled task that reports broken flow rules to Sentry and fails in Coolify. Sentry Crons also opens an issue when a night's run doesn't check in.
 - Logs: each resource's Logs tab in Coolify. For the API, that tab only goes back to the last deploy. The API also writes its log to daily files in the stack's `logs` volume, and those survive deploys. `info.<date>.<n>.log` has every line, and `error.<date>.<n>.log` has only the errors. Dates are UTC days. A file also rolls over at 20 MB, and the newest 14 of each kind are kept. To read them, open Coolify → Servers → Terminal:
 

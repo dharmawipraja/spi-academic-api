@@ -270,10 +270,11 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 
 ### 8.4 Error tracking (Sentry)
 - API: `src/instrument.ts` is loaded before the app with `node --import ./src/instrument.ts`, in both the `dev` script and the Docker `CMD`. It calls `Sentry.init` when `SENTRY_DSN` is set, with:
-  - `tracesSampleRate: 0`, so only errors are sent, with no performance tracing;
+  - a `tracesSampler` that traces every request except `/api/health`, which Docker and the uptime check call all day. Each trace is named by its route (`GET /api/students/:id`) and times the middleware and every database query; `src/db/client.ts` wraps postgres.js with `Sentry.instrumentPostgresJsSql`, and a query's span holds its SQL with placeholders, never the values;
   - a `dataCollection` setting that turns off user info, cookies, request bodies, query strings, stack-frame variables and database query data (Sentry v11 replaced `sendDefaultPii` with this);
   - a `beforeSend` that deletes `request.data`, `request.cookies`, `request.query_string` and every request header except `user-agent`.
-  - the Hono integration left out (`src/instrument.ts`): Sentry v11 turns it on by default, and it would send each 500 raw before `handleError` (`lib/errors.ts`) sends the cleaned copy.
+  - the Hono integration with `shouldHandleError: () => false`: it names the traces, and reporting errors stays with `handleError` (`lib/errors.ts`). Left at its default, it would send each 500 raw before `handleError` sends the cleaned copy;
+  - the pino integration for the `warn`, `error` and `fatal` levels only, so those log lines reach Sentry Logs after the logger's serializers and `redact` (section 8.3). The info level, one access line per request, stays out.
 - `handleError` reports only unexpected errors (anything that isn't an `AppError`, which means the 500s). The user is set as `{ id }` only, and the tags are `requestId` and the route path.
 - Web: `@sentry/react` with the same `beforeSend` rules. Session Replay is off. Route error boundaries report to Sentry.
 - Releases: each event carries the deployed commit, `APP_VERSION` on the API and the build's `SOURCE_COMMIT` on the web (injected by the Sentry Vite plugin).

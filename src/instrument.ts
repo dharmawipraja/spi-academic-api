@@ -25,9 +25,16 @@ if (env.SENTRY_DSN) {
     release: env.APP_VERSION,
     // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
     dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
-    tracesSampleRate: 0,
-    // Its Hono integration would also report each 500 itself, raw, before handleError (lib/errors.ts) sends the cleaned copy
-    integrations: (defaults) => defaults.filter((i) => i.name !== 'Hono'),
+    // Every request is traced (traffic is small) except the health check, which Docker and the uptime check call all day
+    tracesSampler: ({ normalizedRequest }) => (normalizedRequest?.url?.split('?')[0].endsWith('/api/health') ? 0 : 1),
+    integrations: (defaults) => [
+      ...defaults.filter((i) => i.name !== 'Hono'),
+      // Names each trace by its route and times the middleware. Reporting errors stays with handleError (lib/errors.ts),
+      // which sends a cleaned copy; Hono's own would send each 500 raw.
+      Sentry.honoIntegration({ shouldHandleError: () => false }),
+      // Warnings and errors only: the info level is one access line per request
+      Sentry.pinoIntegration({ log: { levels: ['warn', 'error', 'fatal'] } }),
+    ],
     beforeSend: scrubEvent,
   })
 }
