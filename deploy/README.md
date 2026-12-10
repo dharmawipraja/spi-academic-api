@@ -240,6 +240,14 @@ After a rollback to v1.4.3:
 - An open gelombang's ceremony can be moved to a later day after its planned time has passed (a postponement).
 - A closed semester now judges a continued (Lanjut program) seat by the later program's status and kelas on the semester's end date (or the day of Tutup, when that came first). Closed classes may show such a student again where a later Cuti, magang or kelas move had hidden them.
 
+### Release: review fixes of 2026-12-10
+
+- No migration.
+- Deploy the API first, then the web. The new web sends `before` with magang and tugas akhir nilai, and the old API refuses that with 422. An older web still works with the new API.
+- Changing the dosen pembimbing of a finished magang (Perbaiki) is now refused while the Pembimbing's nilai is filled. Tell Staf Akademik to empty that nilai first.
+- Buka lagi now dates a class row it marks for a status change to the day the student left In house, not the day of the reopen. A row an earlier Buka lagi marked keeps its date.
+- A log line "uploaded laporan kept: the save may have committed" (or tugas akhir, MoU) means the database lost its connection mid-save. Look up the logged Drive id in the database: if no row has it, trash the file in Drive by hand.
+
 ### CI and deploys
 
 Each repo has three workflows in `.github/workflows`:
