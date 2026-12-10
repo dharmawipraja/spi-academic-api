@@ -711,7 +711,8 @@ test(`Buat kelas kuliah for two kelas and Isi dosen otomatis on the same semeste
 }, TIMEOUT + N * 400)
 
 // The transkrip download reads Lulus, then locks the settings row and the entry and reads it again: an Urungkan lulus
-// that commits in between leaves the entry with no number, never a number on an entry that isn't Lulus (audit 2026-12-09)
+// that commits in between leaves the entry with no number, and one that comes after the number is refused
+// (UNDO_NOMOR_SERTIFIKAT), so never a number on an entry that isn't Lulus (audit 2026-12-09)
 test(`a transkrip download beside Urungkan lulus never numbers an entry that ends not Lulus (x${N})`, async () => {
   const cookie = await cookieFor(app)
   await ownerDb.execute(sql`update app_settings set confirmed_at = now()`)

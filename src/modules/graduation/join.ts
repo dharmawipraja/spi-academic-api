@@ -72,6 +72,10 @@ async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: str
     .innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNull(graduationRounds.closedAt)))
     .where(and(eq(wisudaEntries.studentProfileId, profileId), isNotNull(wisudaEntries.tidakIkutReason)))
   if (away) return new AppError(409, 'UNDO_TIDAK_IKUT', `Sedang Tidak ikut di ${away.name}. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.`)
+  // A transkrip download gave a No Sertifikat for good (owner, 2026-12-08), so the entry stays Lulus until Tarik kembali
+  // nomor takes it back. The caller holds the entry's row, as the download does, so one of them waits for the other.
+  const [given] = await tx.select({ n: studentProfiles.certificateNumber, label: studentProfiles.certificateLabel }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
+  if (given?.n != null) return new AppError(409, 'UNDO_NOMOR_SERTIFIKAT', `No Sertifikat ${given.label ?? given.n} sudah diberikan saat transkripnya diunduh. Minta Admin Sistem menarik nomor itu lewat Tarik kembali nomor di Pengaturan dokumen dulu, lalu Urungkan lagi.`)
   return null
 }
 

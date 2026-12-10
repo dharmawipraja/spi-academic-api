@@ -192,6 +192,10 @@ const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
     const row = await tookCourse(s.profileId, { courseId: (await makeCourse('MK101')).id, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 80 })
     await ownerDb.execute(sql`update enrollments set score_kehadiran = 0, score_tugas = 0, score_sikap = 0, score_praktik = 0, score_ujian = 0 where id = ${row.enrollmentId}`)
   }],
+  ['a No Sertifikat on a student who is In house', 'a No Sertifikat on an entry that is not Lulus', async () => {
+    const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+    await ownerDb.execute(sql`update student_profiles set certificate_number = 1 where id = ${s.profileId}`)
+  }],
   ['a wisuda record on a student who is not Lulus', 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', async () => {
     const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
     await makeCandidate({ profileId: s.profileId })

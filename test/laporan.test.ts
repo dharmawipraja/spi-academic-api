@@ -442,6 +442,10 @@ test('each undo refusal names its one cause', async () => {
   expect((await post('/api/students/alumni-status', { target: { ids: alumni.map((s) => s.profileId) }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' })).status).toBe(200)
   const later = await lulus('24FBS104')
   for (const s of later) expect((await post(`/api/students/${s.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  // A transkrip was downloaded, which gave the No Sertifikat for good (the one kept as text, and one from before the text was)
+  const numbered = await lulus('24FBS105')
+  await ownerDb.update(studentProfiles).set({ certificateNumber: 7, certificateLabel: '0007/SPI-24/TD1/X/2026' }).where(eq(studentProfiles.id, numbered[0].profileId))
+  await ownerDb.update(studentProfiles).set({ certificateNumber: 8 }).where(eq(studentProfiles.id, numbered[1].profileId))
 
   const cases: [Awaited<ReturnType<typeof lulus>>, string, string][] = [
     [attended, 'UNDO_ATTENDED', 'Sudah tercatat di Gelombang 1 · 2026, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.'],
@@ -450,16 +454,21 @@ test('each undo refusal names its one cause', async () => {
     [alumni, 'UNDO_ALUMNI', 'Status alumninya sudah diisi. Hapus status alumni dulu, lalu Urungkan lagi.'],
     [later, 'UNDO_LATER_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya dari kelulusan ini. Urungkan lanjut program dulu, lalu Urungkan lagi.'],
   ]
-  for (const [[byUpload, byLuluskan], code, message] of cases) {
+  const nomor = (no: string) => `No Sertifikat ${no} sudah diberikan saat transkripnya diunduh. Minta Admin Sistem menarik nomor itu lewat Tarik kembali nomor di Pengaturan dokumen dulu, lalu Urungkan lagi.`
+  const both = (message: string): [string, string] => [message, message]
+  for (const [[byUpload, byLuluskan], code, [uploadMessage, lulusMessage]] of [
+    ...cases.map(([pair, code, message]) => [pair, code, both(message)] as const),
+    [numbered, 'UNDO_NOMOR_SERTIFIKAT', [nomor('0007/SPI-24/TD1/X/2026'), nomor('8')]] as const,
+  ]) {
     const res = await undoUpload(byUpload.profileId)
     expect(res.status, code).toBe(409)
-    expect((await res.json()).error, code).toEqual({ code, message })
+    expect((await res.json()).error, code).toEqual({ code, message: uploadMessage })
     // Urungkan lulus answers the same cause as a skip that names the student
     const bulk = await undoLulus(byLuluskan.profileId)
-    expect([bulk.status, await bulk.json()], code).toEqual([200, { changed: 0, changedIds: [], skipped: [{ id: byLuluskan.profileId, nim: expect.any(String), name: expect.any(String), reason: code, message }] }])
+    expect([bulk.status, await bulk.json()], code).toEqual([200, { changed: 0, changedIds: [], skipped: [{ id: byLuluskan.profileId, nim: expect.any(String), name: expect.any(String), reason: code, message: lulusMessage }] }])
     for (const s of [byUpload, byLuluskan]) expect((await profileOf(s.profileId)).status).toBe('lulus')
   }
-  expect(await db.select().from(wisudaRecords)).toHaveLength(10)
+  expect(await db.select().from(wisudaRecords)).toHaveLength(12)
   expect(fakeDrive.trashed).toEqual([])
 })
 

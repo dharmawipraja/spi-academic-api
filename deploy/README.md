@@ -249,6 +249,15 @@ After a rollback to v1.4.3:
 - Changing the dosen pembimbing of a finished magang (Perbaiki) is now refused while the Pembimbing's nilai is filled. Tell Staf Akademik to empty that nilai first.
 - Buka lagi now dates a class row it marks for a status change to the day the student left In house, not the day of the reopen. A row an earlier Buka lagi marked keeps its date.
 - A log line "uploaded laporan kept: the save may have committed" (or tugas akhir, MoU) means the database lost its connection mid-save. Look up the logged Drive id in the database: if no row has it, trash the file in Drive by hand.
+- Urungkan lulus and Urungkan unggah laporan are now refused once a transkrip download has given the student a No Sertifikat. Admin Sistem has to take the number back first with Tarik kembali nomor, which only works on the latest number given. Tell Staf Akademik and Admin Sistem.
+- Before this release, an Urungkan after a download went through and left the number on a student who is no longer Lulus. The nightly data check now has a rule for that, "a No Sertifikat on an entry that is not Lulus". Before you release, run its query in `psql -U academic academic_prod` (see the nilai release above for how):
+
+  ```sql
+  select s.nim, p.certificate_number, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
+  join students s on s.id = p.student_id where p.certificate_number is not null and cp.status <> 'lulus';
+  ```
+
+  No rows is what you want. Any row is a student who got a number and was then undone. Ask the owner what to do with each before you release, or the first nightly check after it fails.
 
 ### CI and deploys
 

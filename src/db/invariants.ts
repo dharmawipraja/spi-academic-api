@@ -37,6 +37,11 @@ export const RULES: Rule[] = [
     select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
     left join wisuda_records r on r.student_profile_id = p.id
     join students s on s.id = p.student_id where (cp.status = 'lulus') <> (r.id is not null)` },
+  // A No Sertifikat goes to a Lulus entry only (the transkrip download), and every Urungkan of that Lulus refuses while it
+  // has one (UNDO_NOMOR_SERTIFIKAT); before that refusal an Urungkan could leave it behind
+  { name: 'a No Sertifikat on an entry that is not Lulus', broken: sql`
+    select s.nim, p.certificate_number, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
+    join students s on s.id = p.student_id where p.certificate_number is not null and cp.status <> 'lulus'` },
   // Lulus = a complete magang + lunas (spec 2026-11-18 §5): lunas is checked against kasir by the upload and Luluskan at
   // that moment; kasir's copy changes later, so only the laporan can be checked again here
   { name: 'Lulus whose latest magang has no laporan akhir', broken: sql`
