@@ -539,7 +539,7 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
   // The penguji picked stay, ready for the right laporan
   expect(await db.select({ role: examGrades.role, materi: examGrades.scoreMateri }).from(examGrades).where(eq(examGrades.magangId, m.id)).orderBy(examGrades.role))
     .toEqual([{ role: 'penguji_1', materi: null }, { role: 'penguji_2', materi: null }])
-})
+}, 20_000) // Several students taken through the flow: under a whole-suite run it took over the 5 s default
 
 test('every upload refusal happens before Drive', async () => {
   const cuti = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'cuti' })
