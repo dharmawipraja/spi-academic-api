@@ -21,6 +21,8 @@ if (env.SENTRY_DSN) {
   Sentry.init({
     dsn: env.SENTRY_DSN,
     environment: env.SENTRY_ENVIRONMENT,
+    // The deployed commit, as /api/health shows it, so an issue says which release it started in
+    release: env.APP_VERSION,
     // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
     dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
     tracesSampleRate: 0,

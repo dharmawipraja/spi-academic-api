@@ -93,6 +93,8 @@ New resource → `spi-academic-web`, branch `main`, build pack **Dockerfile**, e
 - `API_UPSTREAM`: `academic-api:3000`. On Coolify's network the API container answers to its compose service name, `academic-api`, which stays the same across deploys. Its full name (`academic-api-<uuid>-<deploy time>`) changes on every deploy, so don't use that. No other stack on this server may have a service with the same name, or requests would be split between the two.
 - `PROXY_SECRET`: the same value as on the API. The API only takes the visitor's address from requests that carry it, so another container on the server can't fake one. The web container won't start without these two.
 - `VITE_SENTRY_DSN`: the browser's Sentry DSN, marked as a build variable. Leave it out to keep Sentry off.
+- `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT`: build variables too, for the source map upload. Without the upload, a browser error in Sentry points into minified code. The token is an organization token from Sentry → Settings → Auth Tokens; the org and project are their slugs in Sentry's addresses. Leave all three out to skip the upload. The maps are never served.
+- Under Advanced → Build, set **Source commit availability** to **Available during build**, so the web's Sentry events carry the deployed commit as their release, like the API's. Without it the maps still upload, and the events have no release.
 - Under Advanced, set **Images to keep** to 5 and turn off **Auto Deploy**.
 
 Deploy, then open `https://<domain>/api/health`. It should answer `{"status":"ok","version":"<commit>"}`.
@@ -311,8 +313,8 @@ Two things aren't in any backup:
 
 - UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
 - Coolify notifications: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
-- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` on the web resource.
-- The nightly data check (below): a scheduled task that reports broken flow rules to Sentry and fails in Coolify.
+- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` and the source map upload's variables on the web resource (setup step 5). Each event carries the deployed commit as its release.
+- The nightly data check (below): a scheduled task that reports broken flow rules to Sentry and fails in Coolify. Sentry Crons also opens an issue when a night's run doesn't check in.
 - Logs: each resource's Logs tab in Coolify. For the API, that tab only goes back to the last deploy. The API also writes its log to daily files in the stack's `logs` volume, and those survive deploys. `info.<date>.<n>.log` has every line, and `error.<date>.<n>.log` has only the errors. Dates are UTC days. A file also rolls over at 20 MB, and the newest 14 of each kind are kept. To read them, open Coolify → Servers → Terminal:
 
   ```sh
@@ -333,6 +335,7 @@ Set it up once, in Coolify:
 2. **Name** `Pemeriksaan data`. **Command** `node --import ./src/instrument.ts src/scripts/check-data.ts`. **Container** `academic-api`. **Frequency** `0 19 * * *`, which is 03:00 WITA if the server's timezone is the default UTC (Coolify reads the frequency in the server's timezone). Leave **Run in a shell** on and the timeout at 300 seconds.
 3. Press **Execute Now** once. The run should show every rule as pass or skipped, under **Executions**. This also checks that the command finds the API's environment, since the docs don't say whether a task gets it.
 4. Coolify → Notifications → each channel you use → **Notification events**: turn on **Scheduled task failure**.
+5. With `SENTRY_DSN` set, the first run creates the `pemeriksaan-data` monitor under Sentry → Crons. After that, Sentry opens an issue when no run has checked in by 30 minutes past 19:00 UTC, or when a run throws, for example on a database it can't reach. Coolify can't report a task that never started. The schedule is written in `check-data.ts`: if you change the task's frequency, or the server isn't on UTC, change it there too, or Sentry reports a missed run every night.
 
 A broken rule means data the screens should never have produced. Read the run's output for the rows, find how they got that way in the audit log, and fix the cause before the data. Coolify sends at most one failure notification a day while failures continue. After 10 failed runs in a row it also disables the task, so the check stops: once the cause is fixed, check that the task is still on.
 

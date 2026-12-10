@@ -22,10 +22,14 @@ if (import.meta.main) {
   const { db } = await import('../db/client.ts')
   let exitCode = 1
   try {
-    const run = await runCheck(db, (message) => Sentry.captureMessage(message, 'error'))
-    // The run's own log, for whoever looks into it: up to three offending rows per broken rule
-    for (const r of run.results) console.log(JSON.stringify({ rule: r.name, status: r.status, count: r.count, ...(r.sample.length ? { sample: r.sample } : {}) }))
-    exitCode = run.exitCode
+    // Sentry Crons: a night with no check-in, or a run that throws, raises an issue, which a broken rule's message alone
+    // can't. The schedule must match the Coolify task's frequency (deploy/README.md, Nightly data check).
+    exitCode = await Sentry.withMonitor('pemeriksaan-data', async () => {
+      const run = await runCheck(db, (message) => Sentry.captureMessage(message, 'error'))
+      // The run's own log, for whoever looks into it: up to three offending rows per broken rule
+      for (const r of run.results) console.log(JSON.stringify({ rule: r.name, status: r.status, count: r.count, ...(r.sample.length ? { sample: r.sample } : {}) }))
+      return run.exitCode
+    }, { schedule: { type: 'crontab', value: '0 19 * * *' }, timezone: 'UTC', checkinMargin: 30, maxRuntime: 10 })
   } catch (err) {
     console.error(err)
     Sentry.captureException(err)

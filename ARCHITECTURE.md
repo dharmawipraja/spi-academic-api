@@ -276,6 +276,9 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
   - the Hono integration left out (`src/instrument.ts`): Sentry v11 turns it on by default, and it would send each 500 raw before `handleError` (`lib/errors.ts`) sends the cleaned copy.
 - `handleError` reports only unexpected errors (anything that isn't an `AppError`, which means the 500s). The user is set as `{ id }` only, and the tags are `requestId` and the route path.
 - Web: `@sentry/react` with the same `beforeSend` rules. Session Replay is off. Route error boundaries report to Sentry.
+- Releases: each event carries the deployed commit, `APP_VERSION` on the API and the build's `SOURCE_COMMIT` on the web (injected by the Sentry Vite plugin).
+- Web source maps: the production build uploads them with `@sentry/bundler-plugins` when `SENTRY_AUTH_TOKEN` is set, and writes none to `dist`, so the site never serves our source.
+- The nightly data check runs inside `Sentry.withMonitor('pemeriksaan-data', …)`, so a night with no run raises an issue too. Its schedule in `src/scripts/check-data.ts` must match the Coolify task's.
 - Sentry's free tier is enough. If the quota fills up, fix the errors filling it before paying for more.
 
 ### 8.5 Uptime and backups
