@@ -123,6 +123,10 @@ async function build(state: State): Promise<Ctx> {
   if (state === 'menunggu_lunas_after_cuti') {
     for (const json of [{ status: 'cuti', statusReason: 'Sakit' }, { status: 'in_house' }]) await ok(call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: staf, json }), 'cuti, lalu in house')
   }
+  if (state === 'diluluskan_numbered') {
+    await ownerDb.execute(sql`update app_settings set confirmed_at = now()`)
+    await ok(call(app, 'GET', `/api/students/${s.profileId}/documents/transkrip?format=pdf`, { cookie: staf }), 'unduh transkrip')
+  }
   if (state === 'diluluskan_paid') {
     const [record] = await q(sql`select id from wisuda_records where student_profile_id = ${s.profileId}`)
     await ok(call(app, 'POST', '/api/graduation-candidates/actions', { cookie: staf, json: { action: 'tandai_bayar', ids: [record.id] } }), 'tandai bayar')
