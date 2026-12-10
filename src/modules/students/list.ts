@@ -8,7 +8,7 @@ import type { Column } from '../../lib/spreadsheet.ts'
 import { witaDate } from '../../lib/time.ts'
 import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
 import type { Actor } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { type AuditEntry, recordDownload } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -268,7 +268,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
   const rows = summaries(await selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)))
   // The file leaves with NIK, phone and payments in it, so who took it and how much is kept
   const { sort: _sort, dir: _dir, ...filter } = q
-  await recordAudit({ actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip })
+  const audit: AuditEntry = { actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip }
   const list = q.magang?.length === 1 ? q.magang[0] : undefined
   if (list) {
     // The tugas akhir nilai, for the lists that show it. shortcut: reads every tugas_akhir row (D3 only, a few hundred), filter by the listed ids if it grows
@@ -294,6 +294,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
       tugasAkhirNilai: hasTugasAkhir(s.level) ? nilaiText(ta.get(s.id) ?? { average: null, done: 0 }) : '',
       tuition: tuitionLunas(s) ? 'Lunas' : s.totalFee === null || s.outstandingBalance === null ? 'Total bayar belum diisi' : `sisa ${rupiah(s.outstandingBalance)}`,
     })))
+    await recordDownload(audit)
     return { file, filename: `magang-${list}.xlsx` }
   }
   const file = await writeSheet(EXPORT_COLUMNS, rows.map((s) => ({
@@ -330,5 +331,6 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     laporan: s.magang.laporan?.receivedOn ?? '',
     ujianLaporanNilai: ujianLaporanText(s),
   })))
+  await recordDownload(audit)
   return { file, filename: 'database-mahasiswa.xlsx' }
 }

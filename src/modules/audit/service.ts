@@ -128,6 +128,9 @@ export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<n
   return row.id
 }
 
+/** A download's or export's audit row: written once the file is built, so a failed build records nothing, and in a transaction as every audit row is */
+export const recordDownload = (entry: AuditEntry): Promise<number> => db.transaction((tx) => recordAudit(entry, tx))
+
 export const AuditLogEntry = z
   .object({
     id: z.string(),

@@ -9,7 +9,7 @@ import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordDownload } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
@@ -158,7 +158,6 @@ export async function exportCandidates(roundId: string, filter: { word?: ExportW
   const rows = (await candidatesOf(round))
     .filter((c) => !filter.word || (round.closedAt ? (c.outcome === 'hadir' ? 'sudah_diwisuda' : c.outcome) : c.word) === filter.word)
     .filter((c) => !term || c.name.toLowerCase().includes(term) || c.nim.toLowerCase().includes(term))
-  await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', entityId: roundId, after: { count: rows.length, filter }, ip: actor.ip })
   const bytes = round.closedAt
     ? await writeSheet(CLOSED_COLUMNS, rows.map((c) => ({ ...person(c), outcome: c.outcome ? OUTCOME_LABELS[c.outcome] : '', reason: c.tidakIkutReason ?? '' })))
     : await writeSheet(OPEN_COLUMNS, rows.map((c) => ({
@@ -170,6 +169,7 @@ export async function exportCandidates(roundId: string, filter: { word?: ExportW
       word: WISUDA_WORD_LABELS[c.word],
       reason: c.tidakIkutReason ?? c.batalReason ?? '',
     })))
+  await recordDownload({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', entityId: roundId, after: { count: rows.length, filter }, ip: actor.ip })
   return { bytes, filename: `wisuda-${slug(round.name) || 'gelombang'}${filter.word ? `-${filter.word.replaceAll('_', '-')}` : ''}.xlsx` }
 }
 
@@ -185,6 +185,7 @@ function waitingText(c: Candidate): string {
 /** Menunggu gelombang wisuda berikutnya as an Excel file (G-24), with why each waits and whether the fee is already ticked */
 export async function exportWaiting(actor: Actor): Promise<Uint8Array> {
   const rows = await listWaiting()
-  await recordAudit({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', after: { count: rows.length, list: 'menunggu' }, ip: actor.ip })
-  return writeSheet(WAITING_COLUMNS, rows.map((c) => ({ ...person(c), because: waitingText(c), fee: c.feePaidAt ? 'Sudah' : 'Belum' })))
+  const bytes = await writeSheet(WAITING_COLUMNS, rows.map((c) => ({ ...person(c), because: waitingText(c), fee: c.feePaidAt ? 'Sudah' : 'Belum' })))
+  await recordDownload({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', after: { count: rows.length, list: 'menunggu' }, ip: actor.ip })
+  return bytes
 }

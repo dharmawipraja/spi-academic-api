@@ -5,7 +5,7 @@ import { DOCX_MIME, PDF_MIME, renderDocx, renderPdf } from '../../lib/documents.
 import type { Block, Doc } from '../../lib/documents.ts'
 import { witaNextDayStart } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordAudit, recordDownload } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { assignCertificateNumber, certificateLabel, getSettings, lockCertificate } from '../settings/service.ts'
 import type { Settings } from '../settings/service.ts'
@@ -140,6 +140,6 @@ export async function studentDocument(profileId: string, kind: DocumentKind, for
   const s = await getStudent(profileId)
   if (s.status !== 'lulus') throw belumLulus()
   const out = await output(s, kind, format, certificate(s, 'SERTIFIKAT KELULUSAN'))
-  await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student', entityId: profileId, after: { document: kind, format }, ip: actor.ip })
+  await recordDownload({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student', entityId: profileId, after: { document: kind, format }, ip: actor.ip })
   return out
 }

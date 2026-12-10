@@ -7,7 +7,7 @@ import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
 import type { Actor, EmployeeRole, Role } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordDownload } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses, employeeProfiles } from './schema.ts'
@@ -129,8 +129,7 @@ export async function exportEmployees(query: Filter & Sorting, actor: Actor, vie
   const rows = await summaries(employeeWhere(q), db, undefined, orderBy(q))
   // The filter as asked; the actor's role already says whether the view was dosen only
   const { sort: _sort, dir: _dir, ...filter } = query
-  await recordAudit({ actorId: actor.id, action: 'employee.exported', entityType: 'employee', after: { count: rows.length, filter }, ip: actor.ip })
-  return writeSheet(EXPORT_COLUMNS, rows.map((e) => ({
+  const file = await writeSheet(EXPORT_COLUMNS, rows.map((e) => ({
     name: e.name,
     employeeNumber: e.employeeNumber ?? '',
     position: e.position ?? '',
@@ -140,4 +139,6 @@ export async function exportEmployees(query: Filter & Sorting, actor: Actor, vie
     phone: e.phone ?? '',
     status: e.isActive ? 'Aktif' : 'Nonaktif',
   })))
+  await recordDownload({ actorId: actor.id, action: 'employee.exported', entityType: 'employee', after: { count: rows.length, filter }, ip: actor.ip })
+  return file
 }

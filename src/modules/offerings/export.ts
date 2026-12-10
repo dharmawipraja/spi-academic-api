@@ -3,7 +3,7 @@ import { db } from '../../db/client.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import type { Actor, SessionUser } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordDownload } from '../audit/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { terms } from '../terms/schema.ts'
@@ -89,6 +89,7 @@ export async function exportClass(offeringId: string, viewer: SessionUser, actor
       final: n?.final ?? '',
     }
   })
-  await recordAudit({ actorId: actor.id, action: 'class_offering.exported', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
-  return { file: await writeSheet(columns, rows), filename: fileName(`kelas-kuliah-${k.code}-${k.kelas}`) }
+  const file = await writeSheet(columns, rows)
+  await recordDownload({ actorId: actor.id, action: 'class_offering.exported', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
+  return { file, filename: fileName(`kelas-kuliah-${k.code}-${k.kelas}`) }
 }
