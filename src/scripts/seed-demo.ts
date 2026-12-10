@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, like, not, or } from 'drizzle-orm'
+import { connectOwner, db as appDb } from '../db/client.ts'
 import type { DbOrTx } from '../db/client.ts'
 import { newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
@@ -350,7 +351,7 @@ async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
 
 if (import.meta.main) {
   // The reset removes the demo users' audit rows, which only the owner may do
-  const db = (await import('../db/client.ts')).connectOwner()
+  const db = connectOwner()
   const nodeEnv = process.env.NODE_ENV
   try {
     if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db, { nodeEnv })).removed} mahasiswa contoh`)
@@ -360,6 +361,6 @@ if (import.meta.main) {
     process.exitCode = 1
   } finally {
     await db.$client.end()
-    await (await import('../db/client.ts')).db.$client.end() // the app pool Lanjut program used
+    await appDb.$client.end() // the app pool Lanjut program used
   }
 }

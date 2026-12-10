@@ -158,8 +158,7 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
         if (taken) throw exists()
       }
       const keys = (['label', 'currentSemester', 'intakeWave'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
-      const before = (await load(id, tx))!
-      if (!keys.length) return before
+      if (!keys.length) return (await load(id, tx))!
       const changes = Object.fromEntries(keys.map((k) => [k, patch[k]]))
       await tx.update(cohorts).set({ ...changes, updatedAt: new Date() }).where(eq(cohorts.id, id))
       const updated = (await load(id, tx))!
@@ -216,13 +215,17 @@ export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = fal
   const taken = new Set(labels.length ? (await db.select({ label: cohorts.label }).from(cohorts).where(inArray(cohorts.label, labels))).map((c) => c.label) : [])
 
   const targets: (typeof cohorts.$inferInsert)[] = []
+  // Every row's code, a refused row's too, so a repeat of it is named on this upload
+  const seen = new Set<string>()
   for (const { row, data: d } of valid) {
     const jurusanId = jurusanByCode.get(d.jurusan)
     const before = extra.length
+    const repeated = seen.has(d.label)
+    seen.add(d.label)
     if (!jurusanId) extra.push({ row, column: header('jurusan'), message: `Jurusan ${d.jurusan} tidak ditemukan` })
     if (d.currentSemester > LAST_SEMESTER) extra.push({ row, column: header('currentSemester'), message: OUT_OF_RANGE })
     if (!jurusanId) continue
-    if (targets.some((t) => t.label === d.label)) {
+    if (repeated) {
       extra.push({ row, column: header('label'), message: `Kelas ${d.label} muncul lebih dari sekali` })
     } else if (taken.has(d.label)) {
       extra.push({ row, column: header('label'), message: TAKEN })

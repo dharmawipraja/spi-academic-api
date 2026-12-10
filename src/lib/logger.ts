@@ -13,7 +13,7 @@ type Raw = Error & { code?: unknown; constraint_name?: unknown; table_name?: unk
 export function safeError(err: unknown) {
   if (err instanceof DrizzleQueryError && !err.cause) return { name: err.name, message: err.message.split('\nparams:')[0] }
   const e = (err instanceof DrizzleQueryError ? err.cause : err) as Raw
-  if (!(e instanceof Error)) return { message: 'non-error thrown' }
+  if (!(e instanceof Error)) return { name: 'NonError', message: 'non-error thrown' }
   // Postgres data exceptions (SQLSTATE 22xxx) quote the offending input, e.g. invalid input syntax for type uuid: "..."
   const mask = (s?: string) => (typeof e.code === 'string' && e.code.startsWith('22') ? s?.replace(/"[^"]*"/g, '"?"') : s)
   return { name: e.name, message: mask(e.message), code: e.code, constraint: e.constraint_name, table: e.table_name, stack: mask(e.stack) }

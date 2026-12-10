@@ -444,7 +444,7 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
   }))
 }
 
-export const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
+const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
 
 export const OFFERING_SORTS = ['course', 'kelas', 'studentCount'] as const
 const SORT_COLUMNS = {

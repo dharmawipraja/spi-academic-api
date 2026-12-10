@@ -255,12 +255,27 @@ test('only active dosen can be assigned', async () => {
 test('bad slot times are a 422', async () => {
   const { o1, cookie } = await generated()
   const good = { day: 1, startsAt: '07:30', endsAt: '09:00', roomId: null }
-  for (const bad of [{ startsAt: '09:00', endsAt: '07:30' }, { startsAt: '24:00' }, { day: 8 }, { day: 0 }, { startsAt: '05:30' }, { endsAt: '22:30' }]) {
+  for (const bad of [{ startsAt: '09:00', endsAt: '07:30' }, { startsAt: '09:00' }, { startsAt: '24:00' }, { day: 8 }, { day: 0 }, { startsAt: '05:30' }, { endsAt: '22:30' }]) {
     expect((await put(cookie, o1, 'slots', { slots: [{ ...good, ...bad }] })).status).toBe(422)
   }
   // Two rows of one class that overlap on the same day; back to back, or on another day, is fine
   expect((await put(cookie, o1, 'slots', { slots: [good, { ...good, startsAt: '08:00', endsAt: '10:00' }] })).status).toBe(422)
   expect((await put(cookie, o1, 'slots', { slots: [good, { ...good, startsAt: '09:00', endsAt: '10:00' }, { ...good, day: 2 }] })).status).toBe(200)
+})
+
+test('a class takes at most 14 jadwal rows and 10 different dosen; an unknown class or semester is a 404', async () => {
+  const { o1, cookie } = await generated()
+  const at = (i: number) => ({ day: (i % 7) + 1, startsAt: `${String(8 + Math.floor(i / 7)).padStart(2, '0')}:00`, endsAt: `${String(9 + Math.floor(i / 7)).padStart(2, '0')}:00`, roomId: null })
+  expect((await put(cookie, o1, 'slots', { slots: Array.from({ length: 14 }, (_, i) => at(i)) })).status).toBe(200)
+  expect((await put(cookie, o1, 'slots', { slots: Array.from({ length: 15 }, (_, i) => at(i)) })).status).toBe(422)
+  const dosen = await makeDosen()
+  expect((await put(cookie, o1, 'lecturers', { userIds: [dosen.id, dosen.id] })).status).toBe(422)
+  const many = await Promise.all(Array.from({ length: 11 }, () => makeDosen()))
+  expect((await put(cookie, o1, 'lecturers', { userIds: many.map((d) => d.id) })).status).toBe(422)
+  const unknown = '00000000-0000-4000-8000-000000000000'
+  expect((await put(cookie, unknown, 'slots', { slots: [at(0)] })).status).toBe(404)
+  expect((await put(cookie, unknown, 'lecturers', { userIds: [dosen.id] })).status).toBe(404)
+  expect((await call(app, 'GET', `/api/class-offerings/plan?termId=${unknown}`, { cookie })).status).toBe(404)
 })
 
 test('a lecturer sees only the classes they teach, and never student contact details', async () => {

@@ -82,6 +82,8 @@ test('of two targeted profiles of one person, one becomes current and the other 
 test('bad bodies and other roles', async () => {
   const a = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   expect((await post('', { target: { ids: [] }, status: 'keluar' })).status).toBe(422)
+  // At most 2,000 ids in one change
+  expect((await post('/preview', { target: { ids: Array.from({ length: 2001 }, () => crypto.randomUUID()) }, status: 'keluar' })).status).toBe(422)
   expect((await post('/preview', { target: { ids: [a.profileId, a.profileId] }, status: 'keluar' })).status).toBe(422)
   for (const status of ['lulus', 'alumni']) {
     expect((await post('', { target: { ids: [a.profileId] }, status })).status).toBe(422)

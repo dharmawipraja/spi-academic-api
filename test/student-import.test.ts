@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { latestMagang } from '../src/modules/magang/schema.ts'
 import { currentPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf, readXlsx, sheetFile, upload } from './helpers.ts'
 import { fakeKasir, fakeKasirClient } from './fake-kasir.ts'
@@ -90,6 +91,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     bad({ 'Status perkuliahan': 'Alumni' }),
     bad({ 'Status perkuliahan': 'Lulus' }),
     bad({ NIM: '' }),
+    bad({ Gender: 'constructor' }), // a name every plain object has
   ])
   expect(res.status).toBe(422)
   expect(await errorsOf(res)).toEqual([
@@ -101,6 +103,7 @@ test('bad cells are listed by row and column and nothing is written', async () =
     { row: 6, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Magang, Cuti, Keluar' },
     { row: 7, column: 'Status perkuliahan', message: 'Status harus salah satu: In house, Magang, Cuti, Keluar' },
     { row: 8, column: 'NIM', message: 'Wajib diisi' },
+    { row: 9, column: 'Gender', message: 'Gender harus Laki-laki atau Perempuan' },
   ])
   expect(await db.select().from(studentProfiles)).toEqual([])
 })
@@ -197,6 +200,8 @@ test('imported students cannot log in until an admin resets their password', asy
   expect(res.status).toBe(401)
   expect((await res.json()).error.code).toBe('INVALID_CREDENTIALS')
   const [row] = await db.select({ userId: students.userId }).from(students)
+  // The account itself is active and waits for a first password change; only the unknown password keeps them out
+  expect(await db.select({ active: users.isActive, mustChange: users.mustChangePassword }).from(users).where(eq(users.id, row.userId))).toEqual([{ active: true, mustChange: true }])
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const { temporaryPassword } = await (await call(app, 'POST', `/api/users/${row.userId}/reset-password`, { cookie: admin })).json()
   expect((await login(temporaryPassword)).status).toBe(200)

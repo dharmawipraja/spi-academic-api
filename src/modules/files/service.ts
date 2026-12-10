@@ -102,8 +102,9 @@ export async function openFile(user: SessionUser, id: string) {
   // Wait for open so a missing file becomes a 404 instead of a broken stream
   try {
     await new Promise<void>((resolve, reject) => stream.once('open', () => resolve()).once('error', reject))
-  } catch {
-    logger.error({ fileId: file.id }, 'file row exists but the file is missing on disk')
+  } catch (err) {
+    // ENOENT is a missing file; anything else (EACCES, EMFILE) says why it couldn't be opened
+    logger.error({ fileId: file.id, code: (err as NodeJS.ErrnoException).code }, 'file row exists but the file could not be opened')
     throw notFound()
   }
   return { file, body: Readable.toWeb(stream) as ReadableStream }

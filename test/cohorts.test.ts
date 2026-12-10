@@ -4,7 +4,7 @@ import { db } from '../src/db/client.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { eq } from 'drizzle-orm'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
-import { call, cookieFor, jurusanId, makeCohort, makeStudent, sheetFile, upload } from './helpers.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -114,10 +114,13 @@ test('the kelas import refuses a code used by another kelas in the file or in th
   const cookie = await cookieFor(app)
   await makeCohort({ jurusan: 'HK', code: 'X1' })
   const head = ['Jurusan', 'Program', 'Tahun masuk', 'Gelombang masuk', 'Kelas', 'Semester sekarang']
-  const file = await sheetFile([head, ['FBS', 'D2', 2026, '', 'Y1', 1], ['FBS', 'D1', 2025, '', 'y1', 1], ['FBS', 'D2', 2026, '', 'X1', 1]])
+  // Rows 5 and 6 repeat a code whose first row is refused for something else: the repeat is still named
+  const file = await sheetFile([head, ['FBS', 'D2', 2026, '', 'Y1', 1], ['FBS', 'D1', 2025, '', 'y1', 1], ['FBS', 'D2', 2026, '', 'X1', 1], ['ZZ', 'D2', 2026, '', 'Q1', 1], ['FBS', 'D2', 2026, '', 'Q1', 1]])
   expect((await (await upload(app, '/api/cohorts/import', { cookie, file })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Kelas', message: 'Kelas Y1 muncul lebih dari sekali' },
     { row: 4, column: 'Kelas', message: 'Kode kelas ini sudah dipakai kelas lain. Cari kodenya di halaman Kelas tanpa filter.' },
+    { row: 5, column: 'Jurusan', message: 'Jurusan ZZ tidak ditemukan' },
+    { row: 6, column: 'Kelas', message: 'Kelas Q1 muncul lebih dari sekali' },
   ])
 })
 
@@ -163,4 +166,12 @@ test('a kelas file without the Gelombang masuk column imports as Reguler', async
   const file = await sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang'], ['FBS', 'D2', 2026, 'A', 1]])
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file })).json()).toEqual({ imported: 1 })
   expect((await db.select().from(cohorts))[0].intakeWave).toBe('reguler')
+})
+
+test('deleting an unknown kelas is a 404, and the kelas template has the import columns', async () => {
+  const cookie = await cookieFor(app)
+  expect((await call(app, 'DELETE', '/api/cohorts/00000000-0000-4000-8000-000000000000', { cookie })).status).toBe(404)
+  const res = await call(app, 'GET', '/api/cohorts/import-template', { cookie })
+  expect(res.status).toBe(200)
+  expect((await readXlsx(res))[0]).toEqual(['Jurusan', 'Tahun masuk', 'Gelombang masuk', 'Kelas', 'Semester sekarang'])
 })

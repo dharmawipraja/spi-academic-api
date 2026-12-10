@@ -152,16 +152,20 @@ export async function importCourses(rows: SheetRow[], actor: Actor, dryRun = fal
   const extra: ImportError[] = []
 
   const seen = new Set<string>()
+  const repeats = new Set<number>()
   for (const { row, values } of rows) {
     const code = values.code.trim().toUpperCase()
     if (!code) continue
-    if (seen.has(code)) extra.push({ row, column: header('code'), message: `Kode ${code} muncul lebih dari sekali` })
+    if (seen.has(code)) {
+      extra.push({ row, column: header('code'), message: `Kode ${code} muncul lebih dari sekali` })
+      repeats.add(row)
+    }
     seen.add(code)
   }
 
   const existing = valid.length ? await db.select({ code: courses.code }).from(courses).where(inArray(courses.code, valid.map((v) => v.data.code))) : []
   const taken = new Set(existing.map((e) => e.code))
-  for (const v of valid) if (taken.has(v.data.code)) extra.push({ row: v.row, column: header('code'), message: 'Kode mata kuliah sudah digunakan' })
+  for (const v of valid) if (taken.has(v.data.code) && !repeats.has(v.row)) extra.push({ row: v.row, column: header('code'), message: 'Kode mata kuliah sudah digunakan' })
 
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], COURSE_COLUMNS)
   if (dryRun) return { imported: valid.length }

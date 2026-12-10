@@ -91,12 +91,12 @@ test('the employee import reads roles the way SPI writes them, all or nothing', 
   const bad = await sheetFile([head,
     ['Budi', 'budi@spi.test', null, null, 'Dosen Tetap', 'Dosen; staf akademik'],
     ['Sari', 'sari@spi.test', null, null, null, 'Mahasiswa'],
-    ['Rina', 'rina@spi.test', null, null, null, 'Rektor'],
+    ['Rina', 'rina@spi.test', null, null, null, 'Rektor; Dosen; Dekan'],
     ['Dewi', 'dewi@spi.test', null, '1'.repeat(51), 'x'.repeat(201), 'dosen'],
   ])
   expect((await (await upload(app, '/api/employees/import', { cookie, file: bad })).json()).error.details.errors).toEqual([
     { row: 3, column: 'Peran', message: 'Peran "Mahasiswa" tidak dikenal' },
-    { row: 4, column: 'Peran', message: 'Peran "Rektor" tidak dikenal' },
+    { row: 4, column: 'Peran', message: 'Peran "Rektor", "Dekan" tidak dikenal' },
     { row: 5, column: 'NIP', message: 'Isi tidak valid' },
     { row: 5, column: 'Jabatan', message: 'Isi tidak valid' },
   ])
@@ -287,4 +287,19 @@ test('losing the Dosen role clears the mata kuliah list', async () => {
   expect((await call(app, 'PUT', `/api/users/${user.id}/roles`, { cookie: admin, json: { roles: ['staf_akademik'] } })).status).toBe(200)
   const list = await (await call(app, 'GET', '/api/employees', { cookie: admin })).json()
   expect(list.items.find((e: { userId: string }) => e.userId === user.id).courses).toEqual([])
+})
+
+test('a taken email or NIP refuses a new employee, a taken email refuses an edit, and the list pages', async () => {
+  const cookie = await cookieFor(app, 'admin_sistem')
+  const add = (json: object) => call(app, 'POST', '/api/employees', { cookie, json: { name: 'Budi', roles: ['dosen'], ...json } })
+  expect((await add({ email: 'budi@spi.test', employeeNumber: '1987' })).status).toBe(201)
+  expect((await (await add({ email: 'BUDI@spi.test' })).json()).error.code).toBe('EMAIL_TAKEN')
+  expect((await (await add({ email: 'lain@spi.test', employeeNumber: '1987' })).json()).error.code).toBe('EMPLOYEE_NUMBER_TAKEN')
+  const other = await makeDosen()
+  expect((await (await call(app, 'PATCH', `/api/employees/${other.id}`, { cookie, json: { email: 'budi@spi.test' } })).json()).error.code).toBe('EMAIL_TAKEN')
+  const page = async (n: number) => (await call(app, 'GET', `/api/employees?pageSize=1&page=${n}&sort=name`, { cookie })).json()
+  const [one, two] = [await page(1), await page(2)]
+  expect(one.total).toBeGreaterThanOrEqual(3)
+  expect([one.items.length, two.items.length, two.page]).toEqual([1, 1, 2])
+  expect(two.items[0].userId).not.toBe(one.items[0].userId)
 })

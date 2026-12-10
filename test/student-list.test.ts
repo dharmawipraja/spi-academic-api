@@ -422,3 +422,12 @@ test('filters, sorts and downloads by gelombang masuk', async () => {
   expect(head.indexOf('Gelombang masuk')).toBe(head.indexOf('Tahun masuk') + 1)
   expect(rows[0][head.indexOf('Gelombang masuk')]).toBe('Non-reguler')
 })
+
+test('a page past the end is empty with the true total, and % and _ in the search are plain characters', async () => {
+  const all = (await list()).total
+  expect(await list('?page=99&pageSize=20')).toMatchObject({ items: [], page: 99, total: all })
+  // Unescaped, _ would match any one character and % anything, so every student would come back
+  expect((await list('?search=_')).total).toBe(0)
+  expect((await list('?search=%25')).total).toBe(0)
+  expect((await list('?search=a_')).total).toBe(0)
+})

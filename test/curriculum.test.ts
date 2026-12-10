@@ -51,6 +51,8 @@ test('the curriculum import adds courses to packages, all or nothing', async () 
   expect(await db.select().from(curriculumPackages)).toEqual([])
   const good = await sheetFile([head, ['FBS', 'D1', 1, 'MK01'], ['FBS', 'D3', 5, 'MK02']])
   expect(await (await upload(app, '/api/curriculum-packages/import', { cookie, file: good })).json()).toEqual({ imported: 2 })
+  // One audit row for the import, with its count; the refused upload wrote none
+  expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'curriculum_package.imported'))).map((a) => a.after)).toEqual([{ count: 2 }])
 })
 
 test('Pimpinan can read packages but not change them', async () => {

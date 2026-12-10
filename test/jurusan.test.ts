@@ -48,3 +48,15 @@ test('the Indonesian name of a jurusan round-trips, trims, and null clears it', 
   const cleared = await call(app, 'PATCH', `/api/jurusan/${j.id}`, { cookie, json: { nameIndonesian: null } })
   expect((await cleared.json()).nameIndonesian).toBeNull()
 })
+
+test('a jurusan code edit is stored uppercase, may keep its own code, and refuses another jurusan\'s code; an unknown jurusan is a 404', async () => {
+  const cookie = await cookieFor(app)
+  const j = await (await call(app, 'POST', '/api/jurusan', { cookie, json: { code: 'TBG', name: 'Tata Boga' } })).json()
+  const patch = (json: object, id = j.id) => call(app, 'PATCH', `/api/jurusan/${id}`, { cookie, json })
+  expect((await (await patch({ code: 'tbx' })).json()).code).toBe('TBX')
+  expect((await patch({ code: 'TBX', name: 'Tata Boga' })).status).toBe(200)
+  expect((await (await patch({ code: 'fbs' })).json()).error.code).toBe('JURUSAN_CODE_TAKEN')
+  const unknown = '00000000-0000-4000-8000-000000000000'
+  expect((await patch({ name: 'X' }, unknown)).status).toBe(404)
+  expect((await call(app, 'DELETE', `/api/jurusan/${unknown}`, { cookie })).status).toBe(404)
+})

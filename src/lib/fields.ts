@@ -2,7 +2,7 @@ import { z } from '@hono/zod-openapi'
 import { INTAKE_WAVES, LEVELS } from '../types.ts'
 import { witaDate } from './time.ts'
 import type { IntakeWave, Level } from '../types.ts'
-import { MANUAL_STATUSES, STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
+import { GENDER_LABELS, MANUAL_STATUSES, STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
 export const Name = z.string().trim().min(1).max(200)
@@ -95,13 +95,15 @@ export const AsalCell = z
     return m?.[1] as Level
   })
 
-const GENDER_WORDS: Record<string, Gender> = { 'laki-laki': 'l', l: 'l', perempuan: 'p', p: 'p' }
+// A Map, so a cell like "constructor" finds nothing instead of an object's own property: the label or its letter, any case
+const GENDER_WORDS = new Map<string, Gender>(Object.entries(GENDER_LABELS).flatMap(([g, label]) => [[label.toLowerCase(), g as Gender], [g, g as Gender]]))
 export const GenderCell = z
   .string()
   .transform((v, ctx): Gender => {
-    const g = GENDER_WORDS[lower(v)]
-    if (!g) ctx.issues.push({ code: 'custom', message: 'Gender harus Laki-laki atau Perempuan', input: v })
-    return g
+    const g = GENDER_WORDS.get(lower(v))
+    if (g) return g
+    ctx.issues.push({ code: 'custom', message: 'Gender harus Laki-laki atau Perempuan', input: v })
+    return z.NEVER
   })
 
 // Why a status was given: Cuti, Keluar, Tidak ikut, Batal wisuda

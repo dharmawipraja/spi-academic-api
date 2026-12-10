@@ -245,13 +245,15 @@ const ROLE_BY_NAME = new Map(EMPLOYEE_ROLES.flatMap((r) => [[key(r), r], [key(RO
 const RolesCell = z.string().transform((v, ctx) => {
   const names = v.split(/[,;]/).map((s) => s.trim()).filter(Boolean)
   const roles = new Set<EmployeeRole>()
+  const unknown: string[] = []
   for (const name of names) {
     const role = ROLE_BY_NAME.get(key(name))
-    if (!role) {
-      ctx.issues.push({ code: 'custom', message: `Peran "${name}" tidak dikenal`, input: v })
-      return z.NEVER
-    }
-    roles.add(role)
+    if (role) roles.add(role)
+    else unknown.push(`"${name}"`)
+  }
+  if (unknown.length) {
+    ctx.issues.push({ code: 'custom', message: `Peran ${unknown.join(', ')} tidak dikenal`, input: v })
+    return z.NEVER
   }
   if (!roles.size) {
     ctx.issues.push({ code: 'custom', message: 'Wajib diisi', input: v })

@@ -57,6 +57,12 @@ test('a course import writes every row or none, and the same file twice changes 
   const again = await (await upload(app, '/api/courses/import', { cookie, file: good })).json()
   expect(again.error.details.errors.map((e: { message: string }) => e.message)).toEqual(['Kode mata kuliah sudah digunakan', 'Kode mata kuliah sudah digunakan', 'Kode mata kuliah sudah digunakan'])
   expect(await db.select().from(courses)).toHaveLength(3)
+  // A code both repeated in the file and already in the system gets one error per row, not two in one cell
+  const twice = await sheetFile([HEAD, ['MK01', 'Lagi', null, 2, null, null, null, null, null], ['mk01', 'Lagi', null, 2, null, null, null, null, null]])
+  expect((await (await upload(app, '/api/courses/import', { cookie, file: twice })).json()).error.details.errors).toEqual([
+    { row: 2, column: 'Kode', message: 'Kode mata kuliah sudah digunakan' },
+    { row: 3, column: 'Kode', message: 'Kode MK01 muncul lebih dari sekali' },
+  ])
 
   // An old template, with no Bobot Sikap column, still imports
   const old = await sheetFile([OLD_HEAD, ['MK06', 'Bar 3', 2, 10, 20, 40, 30]])
