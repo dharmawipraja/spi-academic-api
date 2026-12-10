@@ -470,7 +470,7 @@ test('each undo refusal names its one cause', async () => {
   }
   expect(await db.select().from(wisudaRecords)).toHaveLength(12)
   expect(fakeDrive.trashed).toEqual([])
-})
+}, 20_000) // Twelve students taken through the flow: under a whole-suite run on CI it took over the 5 s default
 
 test('only the latest step is undone: each Urungkan refuses the other step\'s Lulus, and a laporan with a later step', async () => {
   await makeRound(OPEN)
