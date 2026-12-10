@@ -352,7 +352,7 @@ A broken rule means data the screens should never have produced. Read the run's 
 
 ## Restore
 
-Not yet tested on Coolify; see [Last test](#last-test). Anything saved after the backup was taken is lost.
+Tested on Coolify on 2026-12-11; see [Last test](#last-test). Anything saved after the backup was taken is lost.
 
 1. Stop the API (the API resource → Stop), so nobody writes into a half-restored database.
 2. Restore the database from one of these:
@@ -374,7 +374,6 @@ Not yet tested on Coolify; see [Last test](#last-test). Anything saved after the
    docker run --rm -v <that volume>:/data -v /root/restore:/in alpine:3.20 tar xzf /in/<archive> -C /data
    ```
 
-   Check the archive's format during the first restore test, and fix this command if Coolify's archive isn't a `.tar.gz`.
 4. Redeploy the API. Start alone would skip `migrate`, which brings an older backup's schema up to date and applies `academic_app`'s permissions again before the API starts.
 
 The restored database still points at the laporan akhir in Drive. One replaced after the backup was taken is in the Drive owner's trash for 30 days: restore it from there, or upload it again from the Wisuda page.
@@ -388,9 +387,11 @@ The restored database still points at the laporan akhir in Drive. One replaced a
 
 ### Last test
 
-Not yet done on Coolify. The restore was last tested on 2026-11-07 with the old setup (rsync and Caddy on a plain VPS), and it has changed since. On 2026-11-14 the pre-deploy dump command above was run on a local copy of this stack (a PostgreSQL 18 container and `compose.coolify.yml`): it put the database back as it was at the dump, and the API redeployed on it. Restoring a nightly backup through Coolify is still untested. Before go-live:
+2026-12-11, on Coolify, into a temporary PostgreSQL 18 resource in a separate project, deleted afterwards. Production wasn't touched and stayed up.
 
-1. Make a second PostgreSQL resource and import the newest nightly backup into it. Compare row counts with the live database.
-2. Restore a pre-deploy dump into it with the command above, pointed at the second resource's internal URL.
-3. Extract the newest uploads archive into a scratch volume and spot-check a few files.
-4. Delete the second resource, then write down here the date, the backup sizes and how long each step took.
+1. **Nightly backup:** the database resource's Import Backup → Storage, `spi-academic-backups`, file path `/data/coolify/backups/databases/spi-team-0/postgresql-database-<uuid>/pg-dump-academic_prod-<epoch>-<id>.dmp` (the live resource's Backups page has it; Check File confirms it's in S3). The 2026-12-09 18:00 UTC backup, 151 KB, downloaded in under a second and restored without errors. Every table matched the live database, except the 2 audit rows and 1 session created after the backup. Coolify asks for your account password before it restores.
+2. **Pre-deploy dump:** the 2026-12-08 dump, 136 KB, restored in 2 seconds without errors, into a new database in the temporary container (`docker exec <container> createdb …`, then the dump piped to `pg_restore --no-owner --no-acl --single-transaction`). It holds 21 migrations, so it lacks the tables later ones add; the redeploy in step 4 above adds them.
+3. **Uploads:** Coolify's archive is a `.tar.gz` with the volume's contents at its root, so the command above is right as written. The 2026-12-09 archive extracted cleanly; the volume was still empty, so there were no files to check. Not checked: whether these archives also reach S3.
+4. Deleting the temporary resource: untick **Run Docker Cleanup**, which would also remove the older images kept for rollbacks.
+
+The test didn't restore into production or redeploy the API on a restored database.
