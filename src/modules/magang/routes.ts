@@ -133,7 +133,7 @@ const nilaiRoute = createRoute({
     ...authErrors,
     400: errors('Dosen bukan dosen yang aktif (NOT_A_LECTURER)'),
     404: errors('Mahasiswa tidak ditemukan'),
-    409: errors('Sudah Lulus atau Naik program, atau magangnya milik program yang sudah Lulus (NILAI_TERKUNCI); magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI); programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA); nilai tanpa laporan (LAPORAN_BELUM_ADA), tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA) atau tanpa dosennya (PENGUJI_BELUM_ADA); dosen yang sudah menjadi penilai lain ujian itu (DOSEN_SAMA); atau menghapus dosen yang sudah mengisi nilai (NILAI_ADA)'),
+    409: errors('Sudah Lulus atau Naik program, atau magangnya milik program yang sudah Lulus (NILAI_TERKUNCI); magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI); programnya tidak punya tugas akhir (TUGAS_AKHIR_TIDAK_ADA); nilai tanpa laporan (LAPORAN_BELUM_ADA), tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA) atau tanpa dosennya (PENGUJI_BELUM_ADA); dosen yang sudah menjadi penilai lain ujian itu (DOSEN_SAMA); menghapus dosen yang sudah mengisi nilai (NILAI_ADA), atau nilai yang diubah baru disimpan orang lain sejak `before` dimuat (NILAI_BERUBAH)'),
     422: errors('Data tidak valid, termasuk dosen untuk Pembimbing ujian laporan magang (itu dosen pembimbing magangnya), atau aspek milik peran lain (ASPEK_SALAH)'),
   },
 })
@@ -374,7 +374,7 @@ const myNilaiRoute = createRoute({
     200: { content: json(DosenExamNilai), description: 'Nilai aspek peran dosen ini di ujian itu disimpan (sebagai Pembimbing, Penguji 1 atau Penguji 2, dari siapa dia di ujian itu); yang tidak dikirim tidak berubah, null mengosongkan. Jawabannya hanya nilainya sendiri, bobot perannya, hasilnya, dan rata-rata ujian setelah ketiga dosen lengkap' },
     ...authErrors,
     404: errors('Mahasiswa tidak ditemukan, atau dosen ini bukan penilai ujian itu'),
-    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), atau nilai tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA)'),
+    409: errors('Sudah Lulus atau Naik program (NILAI_TERKUNCI), magang terakhirnya belum Kembali (MAGANG_BELUM_KEMBALI), nilai tanpa laporan (LAPORAN_BELUM_ADA) atau tanpa tugas akhir (TUGAS_AKHIR_BELUM_ADA), atau nilai yang diubah baru disimpan orang lain sejak `before` dimuat (NILAI_BERUBAH)'),
     422: errors('Data tidak valid, atau aspek milik peran lain (ASPEK_SALAH)'),
   },
 })

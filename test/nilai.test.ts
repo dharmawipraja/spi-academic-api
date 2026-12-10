@@ -267,6 +267,25 @@ test('a dosen saves only their own row: the pembimbing theirs, a penguji theirs;
   expect((await call(app, 'PATCH', '/api/me/nilai', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId, exam: 'ujian_laporan', scores: pg(10) } })).status).toBe(403)
 })
 
+test('a save sending `before` is refused when the aspect changed since (NILAI_BERUBAH), for staff and the dosen alike', async () => {
+  const pembimbing = await makeDosen({ name: 'Pak Budi' })
+  const s = await withLaporan('24FBS1001', pembimbing.id)
+  const give = async (json: object) => call(app, 'PATCH', '/api/me/nilai', { cookie: await loginAs(app, pembimbing), json: { studentProfileId: s.profileId, exam: 'ujian_laporan', ...json } })
+  // The dosen opened the form on an empty row; Staf Akademik saved 70 meanwhile
+  expect((await save(s.profileId, { role: 'pembimbing', scores: { ketepatan: 70 } })).status).toBe(200)
+  const stale = await give({ scores: { ketepatan: 85 }, before: { ketepatan: null } })
+  expect([stale.status, (await stale.json()).error]).toEqual([409, {
+    code: 'NILAI_BERUBAH', message: 'Nilai Ketepatan waktu Pembimbing baru diubah orang lain (sekarang 70). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.',
+  }])
+  // Staf Akademik's own stale form too
+  expect(await error(await save(s.profileId, { role: 'pembimbing', scores: { ketepatan: 60 }, before: { ketepatan: null } }))).toEqual([409, 'NILAI_BERUBAH'])
+  const m = await magangOf(s.profileId)
+  expect((await gradesOf(m.id)).map((g) => lastPart(g))).toEqual(['70.00'])
+  // From what is stored now it goes through; without `before` a save replaces, as before
+  expect((await give({ scores: { ketepatan: 85 }, before: { ketepatan: 70 } })).status).toBe(200)
+  expect((await save(s.profileId, { role: 'pembimbing', scores: { ketepatan: 90 } })).status).toBe(200)
+})
+
 test('locked once Lulus, for staff and the dosen alike', async () => {
   const pembimbing = await makeDosen()
   const s = await withLaporan('24FBS1001', pembimbing.id)

@@ -81,20 +81,22 @@ const PartsIn = z.object(Object.fromEntries(ASPECTS.map((a) => [a, Score.nullabl
 
 // Staf Akademik: one grader of one exam. `dosenId` picks (or with null removes) the grader; the ujian laporan pembimbing is
 // the magang's own dosen pembimbing, so it takes none. `scores`: only the aspects sent change, null empties one; only the
-// role's own aspects may be sent.
+// role's own aspects may be sent. `before`: each sent aspect as the form loaded it; one stored differently now was saved
+// by someone else meanwhile, and the save is refused (NILAI_BERUBAH). Without it a save replaces what is there.
 export const GradeBody = z.object({
   studentProfileId: z.uuid(),
   exam: z.enum(EXAMS),
   role: z.enum(GRADER_ROLES),
   dosenId: z.uuid().nullable().optional(),
   scores: PartsIn.optional(),
+  before: PartsIn.optional(),
 }).strict().refine((b) => !(b.exam === 'ujian_laporan' && b.role === 'pembimbing' && b.dosenId !== undefined), {
   path: ['dosenId'], message: 'Pembimbing ujian laporan magang adalah dosen pembimbing magangnya. Ganti lewat Ganti dosen pembimbing.',
 }).openapi('GradeBody')
 export type GradeBody = z.infer<typeof GradeBody>
 
 // A dosen: their own aspects of one exam; who they are on it is worked out from who they are
-export const DosenGradeBody = z.object({ studentProfileId: z.uuid(), exam: z.enum(EXAMS), scores: PartsIn }).strict().openapi('DosenGradeBody')
+export const DosenGradeBody = z.object({ studentProfileId: z.uuid(), exam: z.enum(EXAMS), scores: PartsIn, before: PartsIn.optional() }).strict().openapi('DosenGradeBody')
 export type DosenGradeBody = z.infer<typeof DosenGradeBody>
 
 // What a dosen gets back: their own row, their role's weights and the exam's average, nothing of the other graders
@@ -194,6 +196,8 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor): Pr
 
   const after = { dosenId, ...parts }
   const changed = own.filter((a) => parts[a] !== before[a])
+  const stale = changed.find((a) => input.before?.[a] !== undefined && input.before[a] !== before[a])
+  if (stale) throw conflict('NILAI_BERUBAH', `Nilai ${ASPECT_LABELS[stale]} ${ROLE_LABELS[role]} baru diubah orang lain (sekarang ${before[stale] ?? 'kosong'}). Muat ulang, periksa, lalu simpan lagi. Tidak ada yang disimpan.`)
   const keys = [...(dosenId !== before.dosenId ? ['dosenId'] : []), ...changed]
   if (!keys.length) return studentNilaiOf(tx, id)
   const now = new Date()
@@ -287,7 +291,7 @@ async function roleOf(tx: DbOrTx, profileId: string, exam: Exam, dosenId: string
  * don't grade is not found, so a dosen learns nothing about other students. Answers their row and the exam's average only.
  */
 export async function saveDosenGrade(input: DosenGradeBody, actor: Actor, dosenId: string): Promise<DosenExamNilai> {
-  const { studentProfileId: id, exam, scores } = input
+  const { studentProfileId: id, exam, scores, before } = input
   try {
     return await db.transaction(async (tx) => {
       await lockRounds(tx)
@@ -295,7 +299,7 @@ export async function saveDosenGrade(input: DosenGradeBody, actor: Actor, dosenI
       const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       const role = entry && await roleOf(tx, id, exam, dosenId)
       if (!role) throw studentNotFound()
-      const nilai = await applyGrade(tx, { studentProfileId: id, exam, role, scores }, actor)
+      const nilai = await applyGrade(tx, { studentProfileId: id, exam, role, scores, before }, actor)
       const e = (exam === 'ujian_laporan' ? nilai.ujianLaporan : nilai.tugasAkhir)!
       const own = e.graders.find((g) => g.role === role)!
       return { role, weights: role === 'pembimbing' ? e.weights.pembimbing : e.weights.penguji, scores: own.scores, result: own.result, average: e.average, done: e.done }
