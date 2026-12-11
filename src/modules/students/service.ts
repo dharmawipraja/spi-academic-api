@@ -1016,13 +1016,15 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const header = (key: string) => STUDENT_COLUMNS.find((c) => c.key === key)!.header
   const extra: ImportError[] = []
 
-  // NIM and email are checked on every row, even one with other errors, so one upload lists them all (readSheet trims cells)
-  const nimOf = (values: Record<string, string>) => values.nim.toUpperCase()
-  const emailOf = (values: Record<string, string>) => normalizeEmail(values.email)
+  // NIM, email and NIK are checked on every row, even one with other errors, so one upload lists them all. A value
+  // that fails its format already has that error, so it is not also called a repeat.
+  const nimOf = (values: Record<string, string>) => Nim.safeParse(values.nim).data ?? ''
+  const emailOf = (values: Record<string, string>) => (Email.safeParse(values.email).success ? normalizeEmail(values.email) : '')
+  const nikOf = (values: Record<string, string>) => Nik.safeParse(values.nik ?? '').data ?? ''
   const nims = rows.map((r) => nimOf(r.values)).filter(Boolean)
   const emails = rows.map((r) => emailOf(r.values)).filter(Boolean)
   const takenEmails = new Set(emails.length ? (await db.select({ email: users.email }).from(users).where(inArray(users.email, emails))).map((r) => r.email) : [])
-  const niks = rows.map((r) => r.values.nik).filter(Boolean)
+  const niks = rows.map((r) => nikOf(r.values)).filter(Boolean)
   const holders = (col: typeof students.nim | typeof students.nik, vals: string[]) =>
     vals.length ? db.select({ v: col, name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId)).where(inArray(col, vals)) : []
   const takenNims = new Map((await holders(students.nim, nims)).map((r) => [r.v, r.name]))
@@ -1037,7 +1039,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     else if (nim && takenNims.has(nim)) extra.push({ row, column: header('nim'), message: nimTaken(takenNims.get(nim)).message })
     if (email && seenEmails.has(email)) extra.push({ row, column: header('email'), message: `Email ${email} muncul lebih dari sekali` })
     else if (email && takenEmails.has(email)) extra.push({ row, column: header('email'), message: 'Email sudah digunakan' })
-    const nik = values.nik
+    const nik = nikOf(values)
     if (nik && seenNiks.has(nik)) extra.push({ row, column: header('nik'), message: `NIK ${nik} muncul lebih dari sekali` })
     else if (nik && takenNiks.has(nik)) extra.push({ row, column: header('nik'), message: nikTaken(takenNiks.get(nik)).message })
     if (nik) seenNiks.add(nik)

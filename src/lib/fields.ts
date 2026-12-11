@@ -1,7 +1,7 @@
 import { z } from '@hono/zod-openapi'
 import { INTAKE_WAVES, LEVELS } from '../types.ts'
 import { witaDate } from './time.ts'
-import type { IntakeWave, Level } from '../types.ts'
+import type { Level } from '../types.ts'
 import { GENDER_LABELS, MANUAL_STATUSES, STUDENT_STATUS_LABELS } from '../modules/students/schema.ts'
 import type { Gender, StudentStatus } from '../modules/students/schema.ts'
 
@@ -73,13 +73,11 @@ export const WaveCell = z
   .optional()
   .transform((v) => (v ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_') || 'reguler')
   .pipe(z.enum(INTAKE_WAVES, 'Gelombang masuk harus Reguler atau Non-reguler'))
-  .transform((v): IntakeWave => v)
 
 export const ProgramCell = z
   .string()
   .transform((v) => v.trim().toLowerCase())
   .pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3'))
-  .transform((v): Level => v)
 
 const lower = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 

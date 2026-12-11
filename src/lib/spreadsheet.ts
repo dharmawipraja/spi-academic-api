@@ -24,7 +24,8 @@ const MAX_CELL_CHARS = 2000
 
 // Sorted by row, then by column order (no column first); without `columns`, rows keep their input order
 export function importFailed(errors: ImportError[], columns: readonly Column[] = []): AppError {
-  const at = (e: ImportError) => (e.column === undefined ? -1 : columns.findIndex((c) => c.header === e.column))
+  // No column first, then the file's column order; a column not in the list goes last
+  const at = (e: ImportError) => (e.column === undefined ? -1 : columns.findIndex((c) => c.header === e.column) + 1 || columns.length + 1)
   const sorted = [...errors].sort((a, b) => a.row - b.row || at(a) - at(b))
   return new AppError(422, 'IMPORT_INVALID', `Impor dibatalkan: ${sorted.length} kesalahan. Perbaiki file lalu unggah ulang.`, { errors: sorted })
 }
@@ -270,9 +271,12 @@ export async function writeTemplate(columns: readonly Column[]): Promise<Uint8Ar
   const data = fillSheet(wb, 'Data', columns, [])
   columns.forEach((c, i) => {
     if (!c.options) return
-    // shortcut: a per-cell list validation (exceljs has no range form), fine at 2,000 rows; the formula caps at 255 characters
+    // Excel cuts a list formula at 255 characters and splits it on commas, so such a list would not offer what it says
+    const list = c.options.join(',')
+    if (list.length > 253 || c.options.some((o) => /[,"]/.test(o))) throw new Error(`Template column ${c.header}: its options do not fit a dropdown`)
+    // shortcut: a per-cell list validation (exceljs has no range form), fine at 2,000 rows
     for (let r = 2; r <= MAX_IMPORT_ROWS + 1; r++) {
-      data.getCell(r, i + 1).dataValidation = { type: 'list', allowBlank: true, formulae: [`"${c.options.join(',')}"`], showErrorMessage: true, errorStyle: 'stop', error: 'Pilih dari daftar' }
+      data.getCell(r, i + 1).dataValidation = { type: 'list', allowBlank: true, formulae: [`"${list}"`], showErrorMessage: true, errorStyle: 'stop', error: 'Pilih dari daftar' }
     }
   })
   const guide = wb.addWorksheet('Petunjuk')

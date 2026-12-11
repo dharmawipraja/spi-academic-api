@@ -6,6 +6,7 @@ import { actorOf } from '../../lib/request.ts'
 import { STAFF_ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { ClosePreview, closePreview } from '../offerings/nilai.ts'
+import { termKindEnum } from './schema.ts'
 import { TERM_SORTS, Term, activateTerm, closeTerm, createTerm, deleteTerm, listTerms, reopenTerm, updateTermDates } from './service.ts'
 
 const common = { tags: ['terms'], security }
@@ -24,7 +25,7 @@ const createTermRoute = createRoute({
   middleware: allow('staf_akademik'),
   method: 'post',
   path: '/',
-  request: { body: { content: json(z.object({ academicYear: z.number().int().min(2000).max(2100), kind: z.enum(['ganjil', 'genap']), startsOn: z.iso.date(), endsOn: z.iso.date() })), required: true } },
+  request: { body: { content: json(z.object({ academicYear: z.number().int().min(2000).max(2100), kind: z.enum(termKindEnum.enumValues), startsOn: z.iso.date(), endsOn: z.iso.date() })), required: true } },
   responses: { 201: { content: json(Term), description: 'Semester dibuat' }, ...authErrors, 400: errors('Tanggal selesai tidak setelah tanggal mulai, lebih dari setahun, tahun tanggal mulai bukan tahun semester ini, atau bertumpuk dengan semester lain (TERM_DATES)'), 409: errors('Semester ini sudah ada (TERM_EXISTS), atau lebih lama dari semester yang sudah berjalan (TERM_OLDER)'), 422: errors('Data tidak valid') },
 })
 

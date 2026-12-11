@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { boolean, check, date, integer, pgEnum, pgTable, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 
 export const termKindEnum = pgEnum('term_kind', ['ganjil', 'genap'])
+export type TermKind = (typeof termKindEnum.enumValues)[number]
 
 export const terms = pgTable('terms', {
   id: uuid().primaryKey().defaultRandom(),

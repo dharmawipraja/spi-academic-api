@@ -142,13 +142,22 @@ test('a template has headers alone on "Data" and the example on "Contoh"', async
   await expect(readSheet(new File([bytes], 't.xlsx'), COLS)).rejects.toMatchObject({ details: { errors: [{ row: 0, message: 'File tidak berisi data' }] } })
 })
 
-test('importFailed orders by row, then column order, no column first', () => {
-  const err = importFailed([{ row: 3, column: 'No HP', message: 'b' }, { row: 3, column: 'Kode', message: 'a' }, { row: 2, message: 'c' }], COLS)
+test('importFailed orders by row, then column order, no column first and a column not in the list last', () => {
+  const err = importFailed([{ row: 3, column: 'Lain', message: 'd' }, { row: 3, column: 'No HP', message: 'b' }, { row: 3, message: 'e' }, { row: 3, column: 'Kode', message: 'a' }, { row: 2, message: 'c' }], COLS)
   expect((err.details as { errors: unknown[] }).errors).toEqual([
     { row: 2, message: 'c' },
+    { row: 3, message: 'e' },
     { row: 3, column: 'Kode', message: 'a' },
     { row: 3, column: 'No HP', message: 'b' },
+    { row: 3, column: 'Lain', message: 'd' },
   ])
+})
+
+test('a dropdown list Excel would cut or split is refused when the template is built', async () => {
+  const col = (options: string[]) => [{ key: 'x', header: 'X', example: '', options }]
+  await expect(writeTemplate(col(['A, B', 'C']))).rejects.toThrow('X')
+  await expect(writeTemplate(col(Array.from({ length: 30 }, (_, i) => `Pilihan nomor ${i}`)))).rejects.toThrow('X')
+  await expect(writeTemplate(col(['A', 'B']))).resolves.toBeInstanceOf(Uint8Array)
 })
 
 // One deflated entry of 51 MB of "a": a few KB zipped, over the 50 MB inflate budget
@@ -182,7 +191,7 @@ test.each([
     return new Uint8Array(b)
   }],
 ])('the unzip guard is not fooled by %s', async (_, make) => {
-  await expect(readSheet(new File([make()], 'bomb.xlsx'), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID' })
+  await expect(readSheet(new File([make()], 'bomb.xlsx'), COLS)).rejects.toMatchObject({ status: 422, code: 'IMPORT_INVALID', details: { errors: [{ row: 0, message: 'File terlalu besar untuk diimpor' }] } })
 })
 
 // Extra XML after the cells of the first sheet, the way Excel itself writes it

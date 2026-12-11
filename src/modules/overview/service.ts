@@ -11,7 +11,7 @@ import { partners } from '../partners/schema.ts'
 import { heldRow } from '../students/classes.ts'
 import { longMagang, runningMagang } from '../students/filter.ts'
 import { currentPeriods, studentProfiles } from '../students/schema.ts'
-import { terms } from '../terms/schema.ts'
+import { termKindEnum, terms } from '../terms/schema.ts'
 
 const Count = z.number().int()
 export const Overview = z.object({
@@ -20,7 +20,7 @@ export const Overview = z.object({
   angkatan: z.array(z.object({ angkatan: Count, masuk: Count, studying: Count, lulus: Count, keluar: Count })),
   keluar: z.object({ year: Count, count: Count }),
   term: z.object({
-    academicYear: Count, kind: z.enum(['ganjil', 'genap']), closed: z.boolean(),
+    academicYear: Count, kind: z.enum(termKindEnum.enumValues), closed: z.boolean(),
     classes: Count, withoutDosen: Count, withoutJadwal: Count,
     meetingsHeld: Count, meetingsWithoutAbsensi: Count,
     absensi: z.object({ hadir: Count, izin: Count, sakit: Count, alpa: Count }),

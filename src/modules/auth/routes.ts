@@ -1,6 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { deleteCookie } from 'hono/cookie'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
+import { security } from '../../lib/openapi.ts'
 import { clientIp } from '../../lib/request.ts'
 import { requireSession } from './middleware.ts'
 import { Me, changePassword, login } from './service.ts'
@@ -8,7 +9,6 @@ import { env } from '../../env.ts'
 import { SESSION_COOKIE, revokeSession, setSessionCookie } from './sessions.ts'
 
 const errors = (description: string) => ({ content: { 'application/json': { schema: ErrorSchema } }, description })
-const security = [{ cookieAuth: [] }]
 
 const loginRoute = createRoute({
   method: 'post',

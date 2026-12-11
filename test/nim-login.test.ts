@@ -31,3 +31,10 @@ test('a deactivated student cannot log in with their NIM', async () => {
   await db.update(users).set({ isActive: false }).where(eq(users.id, s.userId))
   expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: '26FBS2001', password: s.password } })).status).toBe(401)
 })
+
+test('% and _ in a typed NIM or email are plain characters, so they match no one', async () => {
+  const s = await makeStudent({ nim: '26FBS2001', jurusan: 'FBS', level: 'd1', email: 'ayu@mail.test' })
+  for (const identifier of ['26FBS200_', '26FBS%', '%', '_yu@mail.test', 'ayu@%']) {
+    expect((await call(app, 'POST', '/api/auth/login', { json: { identifier, password: s.password } })).status, identifier).toBe(401)
+  }
+})

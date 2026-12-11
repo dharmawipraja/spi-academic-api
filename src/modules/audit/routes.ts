@@ -1,5 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
+import { security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { requireAuth, requireRole } from '../auth/middleware.ts'
 import { AUDIT_SORTS, AuditLogEntry, listAuditLogs } from './service.ts'
@@ -15,7 +16,7 @@ const Day = z
 
 const listRoute = createRoute({
   tags: ['audit'],
-  security: [{ cookieAuth: [] }],
+  security,
   middleware: [...requireAuth, requireRole('admin_sistem')] as const,
   method: 'get',
   path: '/',

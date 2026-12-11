@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { addStep } from '../src/modules/students/periods.ts'
-import { studentProfiles } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
 import { makeCandidate } from './graduation-helpers.ts'
 
@@ -230,4 +230,13 @@ test('a Lulus skip names the Urungkan of the step that made the Lulus', async ()
   const res = await (await post('', { target: { ids: [s.profileId] }, status: 'cuti', reason: 'Sakit' })).json()
   expect(res.skipped).toEqual([{ id: s.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED',
     message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan unggah laporan di halaman mahasiswa.' }])
+})
+
+test('a bulk change leaves the payment figures and their Diperbarui date alone', async () => {
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  const at = new Date('2026-11-01T02:00:00Z')
+  await db.update(students).set({ totalFee: 20_000_000, paidAmount: 5_000_000, balanceUpdatedAt: at }).where(eq(students.id, s.studentId))
+  expect(await (await post('', { target: { ids: [s.profileId] }, status: 'cuti', reason: 'Sakit' })).json()).toMatchObject({ changed: 1 })
+  const [row] = await db.select().from(students).where(eq(students.id, s.studentId))
+  expect(row).toMatchObject({ totalFee: 20_000_000, paidAmount: 5_000_000, balanceUpdatedAt: at })
 })

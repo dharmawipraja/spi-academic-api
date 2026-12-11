@@ -13,7 +13,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { ClassOffering, offeringViews } from '../offerings/service.ts'
 import { partners } from '../partners/schema.ts'
-import { termStartedSql, terms } from '../terms/schema.ts'
+import { termKindEnum, termStartedSql, terms } from '../terms/schema.ts'
 import { continuedAsSql, heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
@@ -40,7 +40,7 @@ export const StudentHistory = z.object({
     profileId: z.string(),
     level: Level,
     // started: Mulai semester has run (termStartedSql); a term not started yet holds the classes made ahead for it
-    term: z.object({ academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), started: z.boolean() }),
+    term: z.object({ academicYear: z.number().int(), kind: z.enum(termKindEnum.enumValues), started: z.boolean() }),
     course: z.object({ code: z.string(), name: z.string() }),
     // The student stopped attending mid-term (magang, Cuti, Keluar, or Lanjut program into another kelas): the row is kept,
     // marked, as the class list shows it ("berhenti ikut"). A row a later program still sits on (continuedAs) is not left.

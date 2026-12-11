@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { DEMO_EMAIL_DOMAIN, DEMO_ROUND, resetDemo, seedDemo } from '../src/scripts/seed-demo.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { recordAudit } from '../src/modules/audit/service.ts'
 import { RULES, checkData } from '../src/db/invariants.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers } from '../src/modules/offerings/schema.ts'
@@ -142,8 +143,12 @@ test('reset removes only demo students, class enrollments included', async () =>
   const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
   const realDosen = await makeDosen()
   await db.insert(partners).values({ name: 'Mitra Asli', type: 'hotel', startDate: '2026-01-01', endDate: '2027-01-01' })
+  // Real people's history stays
+  await recordAudit({ actorId: null, action: 'student.updated', entityType: 'student', entityId: real.profileId, after: { name: 'Asli' }, ip: null })
+  await recordAudit({ actorId: null, action: 'user.updated', entityType: 'user', entityId: realDosen.id, after: { name: 'Asli' }, ip: null })
 
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })
+  expect((await db.select({ entityId: auditLogs.entityId }).from(auditLogs).where(inArray(auditLogs.entityId, [real.profileId, realDosen.id]))).map((r) => r.entityId).sort()).toEqual([real.profileId, realDosen.id].sort())
   expect((await db.select().from(partners)).map((p) => p.name)).toEqual(['Mitra Asli'])
   expect(await db.select({ id: studentProfiles.id }).from(studentProfiles)).toEqual([{ id: real.profileId }])
   expect(await db.select().from(enrollments)).toHaveLength(0)

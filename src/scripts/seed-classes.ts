@@ -12,6 +12,7 @@ import { generateClasses, planClasses, setLecturers, setSlots } from '../modules
 import { students } from '../modules/students/schema.ts'
 import { rooms } from '../modules/rooms/schema.ts'
 import { terms } from '../modules/terms/schema.ts'
+import type { TermKind } from '../modules/terms/schema.ts'
 import { activateTerm, usualTermDates } from '../modules/terms/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { LEVEL_SEMESTERS, semesterKind } from '../types.ts'
@@ -92,7 +93,7 @@ const DAYS = [1, 2, 3, 4, 5, 6]
 const PERIODS: [string, string][] = [['08:00', '10:00'], ['10:00', '12:00'], ['13:00', '15:00'], ['15:00', '17:00']]
 
 // The term the date falls in: Ganjil from August to January, Genap from February to July
-export function termOn(now: Date): { academicYear: number; kind: 'ganjil' | 'genap' } {
+export function termOn(now: Date): { academicYear: number; kind: TermKind } {
   const day = witaDate(now)
   const year = Number(day.slice(0, 4)), month = Number(day.slice(5, 7))
   return month >= 8 ? { academicYear: year, kind: 'ganjil' } : month === 1 ? { academicYear: year - 1, kind: 'ganjil' } : { academicYear: year - 1, kind: 'genap' }

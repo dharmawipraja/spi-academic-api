@@ -16,7 +16,7 @@ const inUse = () => new AppError(409, 'JURUSAN_IN_USE', 'Jurusan masih dipakai o
 
 const view = (r: typeof jurusan.$inferSelect): Jurusan => ({ id: r.id, code: r.code, name: r.name, nameIndonesian: r.nameIndonesian })
 
-// Races past the pre-check land on the unique index; the foreign key guards deletes
+// The unique index on code answers a taken code, racing or not; the foreign key guards deletes
 const mapPgError = (err: unknown): unknown => {
   const { code } = pgError(err)
   return code === '23505' ? codeTaken() : code === '23503' ? inUse() : err
@@ -31,8 +31,6 @@ export async function listJurusan(q: { page: number; pageSize: number }) {
 export async function createJurusan(input: { code: string; name: string; nameIndonesian?: string | null }, actor: Actor): Promise<Jurusan> {
   try {
     return await db.transaction(async (tx) => {
-      const [taken] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, input.code))
-      if (taken) throw codeTaken()
       const [row] = await tx.insert(jurusan).values(input).returning()
       await recordAudit({ actorId: actor.id, action: 'jurusan.created', entityType: 'jurusan', entityId: row.id, after: input, ip: actor.ip }, tx)
       return view(row)
@@ -48,10 +46,6 @@ export async function updateJurusan(id: string, patch: { code?: string; name?: s
       const [current] = await tx.select().from(jurusan).where(eq(jurusan.id, id)).for('update')
       if (!current) throw notFound()
       const keys = (['code', 'name', 'nameIndonesian'] as const).filter((k) => patch[k] !== undefined && patch[k] !== current[k])
-      if (patch.code !== undefined && patch.code !== current.code) {
-        const [taken] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, patch.code))
-        if (taken) throw codeTaken()
-      }
       if (!keys.length) return view(current)
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = Object.fromEntries(keys.map((k) => [k, patch[k]]))

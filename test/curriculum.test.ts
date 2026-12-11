@@ -155,3 +155,20 @@ test('a magang or tugas akhir semester takes no mata kuliah, on the board or in 
   ])
   expect(await db.select().from(curriculumPackages)).toEqual([])
 })
+
+test('the package list filters by jurusan and program, orders by jurusan, program and semester, and pages', async () => {
+  const cookie = await cookieFor(app)
+  const [fbs, hk] = [await jurusanId('FBS'), await jurusanId('HK')]
+  const c = await makeCourse('MK01')
+  for (const [j, path] of [[hk, 'd2/1'], [fbs, 'd3/1'], [fbs, 'd2/2'], [fbs, 'd2/1']] as const) {
+    expect((await call(app, 'PUT', `/api/curriculum-packages/${j}/${path}`, { cookie, json: { courseIds: [c.id] } })).status).toBe(200)
+  }
+  const list = async (q = '') => (await (await call(app, 'GET', `/api/curriculum-packages?${q}`, { cookie })).json()) as { items: { jurusan: { code: string }; level: string; semester: number }[]; total: number }
+  const keys = async (q?: string) => (await list(q)).items.map((p) => `${p.jurusan.code} ${p.level} ${p.semester}`)
+  expect(await keys()).toEqual(['FBS d2 1', 'FBS d2 2', 'FBS d3 1', 'HK d2 1'])
+  expect(await keys(`jurusanId=${fbs}`)).toEqual(['FBS d2 1', 'FBS d2 2', 'FBS d3 1'])
+  expect(await keys(`jurusanId=${fbs}&level=d2`)).toEqual(['FBS d2 1', 'FBS d2 2'])
+  expect(await keys('level=d3')).toEqual(['FBS d3 1'])
+  expect(await list('pageSize=2&page=2')).toMatchObject({ total: 4, items: [{ level: 'd3' }, { jurusan: { code: 'HK' } }] })
+  expect((await call(app, 'GET', '/api/curriculum-packages?level=d4', { cookie })).status).toBe(422)
+})

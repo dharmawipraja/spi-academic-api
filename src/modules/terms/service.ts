@@ -10,7 +10,8 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
 import { deletable, syncActiveTerm } from '../students/classes.ts'
-import { termStarted, terms } from './schema.ts'
+import { termKindEnum, termStarted, terms } from './schema.ts'
+import type { TermKind } from './schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
 import { COMPONENTS, score } from '../offerings/nilai-math.ts'
@@ -20,7 +21,7 @@ export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TE
 
 export const Term = z
   .object({
-    id: z.string(), academicYear: z.number().int(), kind: z.enum(['ganjil', 'genap']), name: z.string(), isActive: z.boolean(),
+    id: z.string(), academicYear: z.number().int(), kind: z.enum(termKindEnum.enumValues), name: z.string(), isActive: z.boolean(),
     startsOn: z.string().nullable(), endsOn: z.string().nullable(),
     // Closed by Tutup semester (or by Mulai of a later one it skipped): its classes and rosters are history and can't change
     closed: z.boolean(),
@@ -42,7 +43,7 @@ export async function lockActiveTerm(tx: DbOrTx): Promise<typeof terms.$inferSel
 }
 
 /** The usual days of a term, which the Semester form suggests: Ganjil August to January, Genap February to July */
-export const usualTermDates = (academicYear: number, kind: 'ganjil' | 'genap') => kind === 'ganjil'
+export const usualTermDates = (academicYear: number, kind: TermKind) => kind === 'ganjil'
   ? { startsOn: `${academicYear}-08-01`, endsOn: `${academicYear + 1}-01-31` }
   : { startsOn: `${academicYear + 1}-02-01`, endsOn: `${academicYear + 1}-07-31` }
 
@@ -60,7 +61,7 @@ export const termView = (r: typeof terms.$inferSelect): Term => ({
   closed: r.closedAt !== null,
 })
 
-const nameOf = (r: { academicYear: number; kind: string }) => termView({ ...r, kind: r.kind as 'ganjil' | 'genap' } as typeof terms.$inferSelect).name
+const nameOf = (r: { academicYear: number; kind: string }) => termView({ ...r, kind: r.kind as TermKind } as typeof terms.$inferSelect).name
 
 /** Refuses a change to the classes of a closed semester (the owner, 2026-11-20: no corrections to past rosters for now). The caller holds classRowsShared (or the term row) first, so Tutup semester cannot commit between this read and its write. */
 export async function assertTermOpen(tx: DbOrTx, termId: string): Promise<void> {
@@ -85,7 +86,7 @@ export async function listTerms(q: { page: number; pageSize: number; sort?: (typ
 // Ubah tanggal passes the stored dates: data from before these rules may break them, and a save is refused only for what
 // it changes (the start's year when the start moves, a term it newly overlaps), so such a term's dates never get stuck.
 const MAX_TERM_DAYS = 366
-async function assertTermDates(tx: DbOrTx, t: { id?: string; academicYear: number; kind: 'ganjil' | 'genap' }, d: { startsOn: string; endsOn: string }, stored?: { startsOn: string | null; endsOn: string | null }): Promise<void> {
+async function assertTermDates(tx: DbOrTx, t: { id?: string; academicYear: number; kind: TermKind }, d: { startsOn: string; endsOn: string }, stored?: { startsOn: string | null; endsOn: string | null }): Promise<void> {
   if (d.endsOn <= d.startsOn) throw new AppError(400, 'TERM_DATES', 'Tanggal selesai harus setelah tanggal mulai')
   if (Date.parse(d.endsOn) - Date.parse(d.startsOn) > MAX_TERM_DAYS * 24 * 60 * 60 * 1000) throw new AppError(400, 'TERM_DATES', 'Satu semester paling lama satu tahun. Periksa tahun tanggal selesai.')
   const year = t.kind === 'ganjil' ? t.academicYear : t.academicYear + 1
@@ -97,7 +98,7 @@ async function assertTermDates(tx: DbOrTx, t: { id?: string; academicYear: numbe
   if (other) throw new AppError(400, 'TERM_DATES', `Tanggalnya bertumpuk dengan semester ${termView(other).name} (${formatTanggal(other.startsOn!)} sampai ${formatTanggal(other.endsOn!)}).`)
 }
 
-export async function createTerm(input: { academicYear: number; kind: 'ganjil' | 'genap'; startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
+export async function createTerm(input: { academicYear: number; kind: TermKind; startsOn: string; endsOn: string }, actor: Actor): Promise<Term> {
   try {
     return await db.transaction(async (tx) => {
       // As Ubah tanggal and Mulai: one at a time, so the date and rank checks see every other term

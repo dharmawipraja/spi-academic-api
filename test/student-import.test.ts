@@ -299,6 +299,13 @@ test('a NIK another student already has, or one that is twice in the file, is a 
   expect(await db.select().from(studentProfiles)).toHaveLength(1)
 })
 
+test('a bad NIM, email or NIK typed twice gets only its format error, not a repeat error as well', async () => {
+  const row = (nim: string, email: string, nik: string) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', email, '', '', '', '', nik]
+  const res = await run([row('2', 'bukan-email', '123'), row('2', 'bukan-email', '123')])
+  expect(res.status).toBe(422)
+  expect((await errorsOf(res)).filter((e: { message: string }) => e.message.includes('lebih dari sekali'))).toEqual([])
+})
+
 test('import refuses an existing NIM with the Lanjut program hint, and reads Asal', async () => {
   const old = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Dewi Lama' })
   const row = (nim: string, level: string, asal: string) => header.map((h) => ({ NIM: nim, Nama: 'Ayu', Gender: 'P', 'Tahun masuk': 2026, Program: level, Jurusan: 'FBS', 'Status perkuliahan': 'In house', Asal: asal })[h as 'NIM'] ?? '')

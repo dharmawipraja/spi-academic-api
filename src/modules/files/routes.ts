@@ -1,5 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
+import { security } from '../../lib/openapi.ts'
 import { requireAuth } from '../auth/middleware.ts'
 import { openFile } from './service.ts'
 
@@ -11,7 +12,7 @@ const encodeName = (name: string) => encodeURIComponent(name).replace(/['()*]/g,
 
 const downloadRoute = createRoute({
   tags: ['files'],
-  security: [{ cookieAuth: [] }],
+  security,
   middleware: [...requireAuth] as const,
   method: 'get',
   path: '/{id}',
