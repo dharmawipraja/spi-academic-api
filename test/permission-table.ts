@@ -79,6 +79,8 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/students/bulk-status/preview', label: 'Pratinjau ubah status massal', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/bulk-status', label: 'Ubah status perkuliahan massal', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
+  { op: 'POST /api/students/login-activation/preview', label: 'Pratinjau aktifkan akun login', roles: STAF, source: 'student logins spec 2026-12-11' },
+  { op: 'POST /api/students/login-activation', label: 'Aktifkan akun login', roles: STAF, source: 'student logins spec 2026-12-11' },
   { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/{id}/cancel-continue', label: 'Urungkan lanjut program', roles: STAF, source: 'L15' },
   { op: 'POST /api/students/prior-grades/import', label: 'Impor nilai sebelum sistem', roles: STAF, source: 'Template SPI 2026-12-06 §6' },
