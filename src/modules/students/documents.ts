@@ -115,7 +115,8 @@ async function transkripSnapshot(profileId: string, format: DocumentFormat, acto
     const graduatedOn = s.statusSince
     const transkrip = await transkripOf(tx, profileId)
     // A number is for good, so never on a transkrip with a row left out (an exam with no average, a class with no nilai)
-    if (transkrip.missing > 0) throw belumLengkap(transkrip.missing)
+    // A Lulus entry has no 0 (Luluskan needs every nilai above 0); were one there, its row would be missing from the print
+    if (transkrip.missing + transkrip.failed > 0) throw belumLengkap(transkrip.missing + transkrip.failed)
     const settings = await getSettings(tx)
     const { number, label } = await assignCertificateNumber(tx, profileId, (n) => certificateLabel(n, settings, { angkatan: s.angkatan, level: s.level, graduatedOn }))
     const [{ nameIndonesian }] = await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id))

@@ -78,10 +78,24 @@ test('missing nilai are counted, not totalled', async () => {
   expect(t).toMatchObject({ missing: 2, totalKredit: 902, totalKn: 7 + 2700, ipk: 3 })
 })
 
+// A 0 is not passed (Lulus needs every nilai above 0): it isn't a B-, it stays out of the rows and the IPK sementara and is
+// counted apart (decision by dharmawipraja, 2026-12-11)
+test('a nilai of 0 is counted as not passed, not totalled', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
+  await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+  const term = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK01', 2)).id, termId: term.id, score: 90 })
+  await tookCourse(s.profileId, { courseId: (await makeCourse('MK02', 2)).id, termId: term.id, score: 0 })
+
+  const t = await transkripOf(db, s.profileId)
+  expect(t.rows.map((r) => [r.source, r.angka])).toEqual([['kuliah', 90], ['magang', 80]])
+  expect(t).toMatchObject({ failed: 1, missing: 0, totalKredit: 602, totalKn: 7.5 + 1800 })
+})
+
 test('no rows: ipk is null', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   // No magang yet: its nilai is missing
-  expect(await transkripOf(db, s.profileId)).toEqual({ rows: [], totalKredit: 0, totalKn: 0, ipk: null, missing: 1 })
+  expect(await transkripOf(db, s.profileId)).toEqual({ rows: [], totalKredit: 0, totalKn: 0, ipk: null, missing: 1, failed: 0 })
 })
 
 test('GET /api/students/{id}/transkrip: pimpinan 200, dosen 403', async () => {

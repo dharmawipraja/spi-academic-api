@@ -6667,6 +6667,9 @@
           },
           "missing": {
             "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
           }
         },
         "required": [
@@ -6674,7 +6677,8 @@
           "totalKredit",
           "totalKn",
           "ipk",
-          "missing"
+          "missing",
+          "failed"
         ]
       },
       "TranskripRow": {

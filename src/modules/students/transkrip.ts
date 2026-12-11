@@ -28,6 +28,8 @@ export const Transkrip = z.object({
   totalKn: z.number(),
   ipk: z.number().nullable(),
   missing: z.number().int(),
+  // Nilai of 0, not passed (Lulus needs every nilai above 0): left out of the rows and totals like a missing one
+  failed: z.number().int(),
 }).openapi('Transkrip')
 export type Transkrip = z.infer<typeof Transkrip>
 
@@ -45,6 +47,8 @@ type Line = { semester: number; code: string; nameIndonesian: string | null; nam
  * a course whose counted class row has none (the latest entry's when several have one), by semester then code; then the
  * magang (nilai ujian laporan magang, magangSks), then for a D3 the tugas akhir (tugasAkhirSks). A class row without a final
  * that no nilai sebelum sistem covers, and an exam with no average, count in `missing` and are left out of rows and totals.
+ * A nilai of 0 is not passed: it is no B-, and counts in `failed`, out of the rows and totals too (decision by
+ * dharmawipraja, 2026-12-11).
  */
 export async function transkripOf(tx: DbOrTx, profileId: string): Promise<Transkrip> {
   const [entry] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
@@ -73,9 +77,10 @@ export async function transkripOf(tx: DbOrTx, profileId: string): Promise<Transk
     else lines.push({ semester: 0, code: '', ...e, nilai })
   }
 
-  const rows = lines.map(({ nilai, kredit, nameIndonesian, name, source }, i): TranskripRow => {
+  const passed = lines.filter((l) => l.nilai > 0)
+  const rows = passed.map(({ nilai, kredit, nameIndonesian, name, source }, i): TranskripRow => {
     const { angka, letter, points } = letterGrade(nilai)
     return { no: i + 1, nameIndonesian, name, kredit, angka, letter, kn: kredit * points, source }
   })
-  return { rows, ...totals(rows), missing }
+  return { rows, ...totals(rows), missing, failed: lines.length - passed.length }
 }
