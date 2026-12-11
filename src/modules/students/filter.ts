@@ -23,6 +23,11 @@ const Wisuda = z.enum(WISUDA_WORDS)
 const Alumni = z.enum(alumniStatusEnum.enumValues)
 const Gender = z.enum(genderEnum.enumValues)
 const Origin = z.enum(['baru', 'lanjut'])
+// Akun login, read from the account: no usable password yet; a temporary one not yet changed (past the login's 7 days:
+// kedaluwarsa); or the student's own
+export const LOGIN_STATES = ['belum_aktif', 'menunggu', 'kedaluwarsa', 'aktif'] as const
+export type LoginState = (typeof LOGIN_STATES)[number]
+const Login = z.enum(LOGIN_STATES)
 // A dosen's id, or 'none' for students with no running magang
 export const NO_SUPERVISOR = 'none'
 const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
@@ -43,6 +48,7 @@ export const StudentFilter = z.object({
   wisuda: z.array(Wisuda).optional(),
   alumni: z.array(Alumni).optional(),
   origin: z.array(Origin).optional(),
+  login: z.array(Login).optional(),
   // The Magang lists; Cuti, Keluar, Lulus and Naik program entries are in none
   magang: z.array(MagangState).optional(),
   // The nilai Luluskan reads of a student back from magang (state.ts nilaiStateSql): one missing, one failed, or all passed
@@ -74,6 +80,7 @@ export const StudentFilterQuery = z.object({
   wisuda: many(Wisuda),
   alumni: many(Alumni),
   origin: many(Origin),
+  login: many(Login),
   magang: many(MagangState),
   nilai: many(NilaiState),
   partner: many(z.uuid()),
@@ -84,12 +91,18 @@ export const StudentFilterQuery = z.object({
   notInOffering: z.uuid().optional(),
 })
 
-export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'magang' | 'nilai' | 'partner' | 'kelas' | 'angkatan'
+export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'status' | 'payment' | 'gender' | 'supervisor' | 'wisuda' | 'alumni' | 'origin' | 'login' | 'magang' | 'nilai' | 'partner' | 'kelas' | 'angkatan'
 
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
 // jurusan, currentPeriods (the status), and left-joins wisudaStatus (the wisuda word) and latestMagang (each on its
 // student_profile_id), where Tempat magang and dosen pembimbing live
 export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
+
+// The 7 days match the login's TEMPORARY_PASSWORD_EXPIRED (auth/service.ts). '!unusable' is UNUSABLE_PASSWORD_HASH inline,
+// so the facet's GROUP BY on this expression works (a bound parameter would differ between SELECT and GROUP BY)
+export const loginStateOf = sql<LoginState>`case when ${users.passwordHash} = '!unusable' then 'belum_aktif'
+  when not ${users.mustChangePassword} then 'aktif'
+  when ${users.passwordSetAt} < now() - interval '7 days' then 'kedaluwarsa' else 'menunggu' end`
 
 // The student went on to a later program from this entry (Lanjut program)
 export const hasLaterEntry = sql<boolean>`exists (select 1 from student_profiles n where n.previous_profile_id = ${studentProfiles.id})`
@@ -123,6 +136,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
   const wisuda = pick('wisuda')
   const alumni = pick('alumni')
   const origin = pick('origin')
+  const login = pick('login')
   const magang = pick('magang')
   const nilai = pick('nilai')
   const partner = pick('partner')
@@ -159,6 +173,7 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     wisuda ? inArray(wisudaStatus.word, wisuda) : undefined,
     alumni ? inArray(studentProfiles.alumniStatus, alumni) : undefined,
     origin ? inArray(originOf, origin) : undefined,
+    login ? inArray(loginStateOf, login) : undefined,
     magang ? inArray(magangStateSql, magang) : undefined,
     nilai ? inArray(nilaiStateSql, nilai) : undefined,
   )

@@ -18,7 +18,7 @@ import { latestMagang, tugasAkhir } from '../magang/schema.ts'
 import { MAGANG_STATES, NILAI_STATES, magangStateSql, nilaiStateSql } from '../magang/state.ts'
 import type { MagangState } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
-import { NO_KELAS, NO_SUPERVISOR, PAYMENTS, openKelas, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
+import { LOGIN_STATES, NO_KELAS, NO_SUPERVISOR, PAYMENTS, loginStateOf, openKelas, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
@@ -27,7 +27,7 @@ export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'intak
 export type StudentSort = z.infer<typeof StudentSort>
 export const SortDir = z.enum(['asc', 'desc'])
 
-const facetKeys = ['intakeYear', 'intakeWave', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'magang', 'nilai', 'partner', 'kelas', 'angkatan'] as const satisfies readonly FacetKey[]
+const facetKeys = ['intakeYear', 'intakeWave', 'level', 'jurusan', 'status', 'payment', 'gender', 'supervisor', 'wisuda', 'alumni', 'origin', 'login', 'magang', 'nilai', 'partner', 'kelas', 'angkatan'] as const satisfies readonly FacetKey[]
 export const StudentPage = z.object({
   items: z.array(StudentSummary),
   page: z.number().int(),
@@ -112,7 +112,7 @@ async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: Retu
 }
 
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
-  const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, magang, nilai, partner, kelas, angkatan, allJurusan] = await Promise.all([
+  const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, login, magang, nilai, partner, kelas, angkatan, allJurusan] = await Promise.all([
     facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
     facetCounts(f, 'intakeWave', sql<string>`${studentProfiles.intakeWave}::text`),
     facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
@@ -124,6 +124,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'wisuda', sql<string>`${wisudaStatus.word}`),
     facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
     facetCounts(f, 'origin', originOf),
+    facetCounts(f, 'login', loginStateOf),
     // Its null group (no list) is left out by withZeros, as wisuda's is
     facetCounts(f, 'magang', magangStateSql as SQL<string>),
     facetCounts(f, 'nilai', nilaiStateSql as SQL<string>),
@@ -146,6 +147,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     wisuda: withZeros(WISUDA_WORDS, wisuda),
     alumni: withZeros(alumniStatusEnum.enumValues, alumni),
     origin: withZeros(['baru', 'lanjut'], origin),
+    login: withZeros(LOGIN_STATES, login),
     magang: withZeros(MAGANG_STATES, magang),
     nilai: withZeros(NILAI_STATES, nilai),
     partner,
@@ -221,6 +223,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'updated', header: 'Diperbarui', example: '' },
   { key: 'email', header: 'Email', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
+  { key: 'login', header: 'Akun login', example: '' },
   { key: 'cohort', header: 'Kelas', example: '' },
   // The latest magang: its current place, dosen, Mulai, Kembali (not a Berhenti day, M-25) and the day its laporan came in
   { key: 'ojtPartner', header: 'Tempat magang', example: '' },
@@ -254,6 +257,8 @@ function monthsSince(from: string): number {
   const [y2, m2, d2] = witaDate(new Date()).split('-').map(Number)
   return (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0)
 }
+
+const LOGIN_STATE_LABELS = { belum_aktif: 'Belum aktif', menunggu: 'Menunggu login', kedaluwarsa: 'Kedaluwarsa', aktif: 'Aktif' } as const
 
 function originText({ kind, fromLevel, fromStatus }: StudentSummary['origin']) {
   if (kind === 'baru') return 'Baru'
@@ -323,6 +328,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     updated: s.balanceUpdatedAt ? witaDate(new Date(s.balanceUpdatedAt)) : '',
     email: s.email ?? '',
     phone: s.phone ?? '',
+    login: LOGIN_STATE_LABELS[s.loginState],
     cohort: s.cohort?.name ?? '',
     ojtPartner: s.ojtPartner?.name ?? '',
     supervisor: s.supervisor?.name ?? '',

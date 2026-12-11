@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, max, ne, or, sql } from 'drizzle-orm'
 import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { alias } from 'drizzle-orm/pg-core'
-import { hasLaterEntry } from './filter.ts'
+import { LOGIN_STATES, hasLaterEntry, loginStateOf } from './filter.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -158,6 +158,8 @@ export const StudentSummary = z.object({
   }),
   // The student went on to a later program from this entry
   hasLaterProgram: z.boolean(),
+  // Akun login (filter.ts loginStateOf); one account, so every program of the student shows the same
+  loginState: z.enum(LOGIN_STATES),
   // Status alumni, set by hand; null until a Lulus student has one
   alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: IsoDay.nullable(), workplace: z.string().nullable() }).nullable(),
   // Where the student is in wisuda (wisuda_status); null before Lulus. roundName: the open gelombang the student is in,
@@ -309,6 +311,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ojtPartner: { id: partners.id, name: partners.name },
       supervisor: { id: supervisorUser.id, name: supervisorUser.name },
       isActive: users.isActive,
+      loginState: loginStateOf,
       cameFromLevel: studentProfiles.cameFromLevel,
       previous: { id: previousProfile.id, level: previousProfile.level, status: previousStatus },
       hasLaterProgram: hasLaterEntry,

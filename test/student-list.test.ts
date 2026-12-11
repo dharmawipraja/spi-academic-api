@@ -7,6 +7,8 @@ import { witaDate } from '../src/lib/time.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
+import { users } from '../src/modules/auth/schema.ts'
+import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
 import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
 import { gradeAll, makeCandidate, makeRound } from './graduation-helpers.ts'
 
@@ -136,7 +138,7 @@ test('the download holds every matching row with labels', async () => {
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toContain('database-mahasiswa.xlsx')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tempat lahir', 'Tanggal lahir', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima', 'Nilai ujian laporan magang'])
+  expect(rows[0]).toEqual(['NIM', 'NIK', 'Nama', 'Gender', 'Tempat lahir', 'Tanggal lahir', 'Tahun masuk', 'Gelombang masuk', 'Angkatan', 'Program', 'Asal', 'Jurusan', 'Status perkuliahan', 'Sejak', 'Status wisuda', 'Gelombang', 'Status alumni', 'Tempat kerja', 'Alumni sejak', 'Total bayar', 'Sudah dibayar', 'Sisa bayar', 'Diperbarui', 'Email', 'No HP', 'Akun login', 'Kelas', 'Tempat magang', 'Dosen pembimbing', 'Mulai magang', 'Kembali dari tempat magang', 'Laporan diterima', 'Nilai ujian laporan magang'])
   expect(rows.slice(1).map((r) => [...r.slice(0, 13), ...r.slice(19, 23)])).toEqual([
     ['25HK2001', '', 'Citra Wulan', 'Perempuan', 'Denpasar', '2005-07-16', '2025', 'Reguler', '25', 'D2', 'Baru', 'HK', 'In house', '0', '0', '0', ''],
     ['26HK1001', '', 'Dani Putra', 'Laki-laki', 'Denpasar', '2005-07-16', '2026', 'Reguler', '26', 'D1', 'Baru', 'HK', 'In house', '4500000', '0', '4500000', ''],
@@ -201,7 +203,8 @@ test('sorting by Tempat magang or Dosen pembimbing keeps students without one la
   // The list and the download name the partner
   expect((await list('?sort=ojtPartner')).items[0].ojtPartner).toEqual({ id: kuta.id, name: 'Kuta Harbour Hotel' })
   const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?sort=ojtPartner', { cookie }))
-  expect(sheet[1].slice(26, 28)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
+  const at = sheet[0].indexOf('Tempat magang')
+  expect(sheet[1].slice(at, at + 2)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
 })
 
 test('the Wisuda and Alumni filters combine, each with its counts', async () => {
@@ -307,6 +310,14 @@ test('totals count a continued student once even when only their D1 row shows', 
   const r = await list('?intakeYear=2024&level=d1')
   expect(r.items).toHaveLength(1)
   expect(r.totals).toMatchObject({ lunas: 0, belumLunas: 1, outstanding: 2400 })
+})
+
+test('export has Akun login next to the contact columns', async () => {
+  const s = await makeStudent({ nim: '31FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2031 })
+  await db.update(users).set({ mustChangePassword: false }).where(eq(users.id, s.userId))
+  const [head, row] = await readXlsx(await call(app, 'GET', '/api/students/export?search=31FBS1001', { cookie }))
+  expect(head.slice(head.indexOf('No HP'), head.indexOf('No HP') + 2)).toEqual(['No HP', 'Akun login'])
+  expect(row[head.indexOf('Akun login')]).toBe('Aktif')
 })
 
 test('export has Asal', async () => {
@@ -430,4 +441,18 @@ test('a page past the end is empty with the true total, and % and _ in the searc
   expect((await list('?search=_')).total).toBe(0)
   expect((await list('?search=%25')).total).toBe(0)
   expect((await list('?search=a_')).total).toBe(0)
+})
+
+test('the Akun login column and facet read the account\'s password state', async () => {
+  const set = async (nim: string, v: Partial<typeof users.$inferInsert>) =>
+    db.update(users).set(v).where(eq(users.id, (await makeStudent({ nim, jurusan: 'FBS', level: 'd1', intakeYear: 2031 })).userId))
+  await set('31FBS1001', { passwordHash: UNUSABLE_PASSWORD_HASH })
+  await set('31FBS1002', { mustChangePassword: true, passwordSetAt: new Date() })
+  await set('31FBS1003', { mustChangePassword: true, passwordSetAt: new Date(Date.now() - 8 * 24 * 3600_000) })
+  await set('31FBS1004', { mustChangePassword: false })
+  const r = await list('?intakeYear=2031')
+  expect(Object.fromEntries(r.items.map((i: { nim: string; loginState: string }) => [i.nim, i.loginState])))
+    .toEqual({ '31FBS1001': 'belum_aktif', '31FBS1002': 'menunggu', '31FBS1003': 'kedaluwarsa', '31FBS1004': 'aktif' })
+  expect(counts(r.facets.login)).toEqual({ belum_aktif: 1, menunggu: 1, kedaluwarsa: 1, aktif: 1 })
+  expect((await list('?intakeYear=2031&login=menunggu&login=kedaluwarsa')).items.map((i: { nim: string }) => i.nim).sort()).toEqual(['31FBS1002', '31FBS1003'])
 })
