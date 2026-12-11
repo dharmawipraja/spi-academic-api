@@ -60,3 +60,7 @@ test('a non-uuid id gets 422', async () => {
   expect(res.status).toBe(422)
   expect(await res.text()).not.toContain('invalid input syntax')
 })
+
+test('a second policy for the same purpose is refused, not silently swapped in', () => {
+  expect(() => registerFilePolicy('test_finance', () => true)).toThrow('test_finance')
+})

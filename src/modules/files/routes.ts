@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
-import { security } from '../../lib/openapi.ts'
+import { badOrigin, security } from '../../lib/openapi.ts'
 import { requireAuth } from '../auth/middleware.ts'
 import { openFile } from './service.ts'
 
@@ -20,6 +20,7 @@ const downloadRoute = createRoute({
   responses: {
     200: { content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } }, description: 'Isi file' },
     401: errors('Belum masuk'),
+    ...badOrigin,
     404: errors('File tidak ditemukan'),
     422: errors('Data tidak valid'),
   },

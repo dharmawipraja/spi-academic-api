@@ -1,4 +1,5 @@
 import { and, asc, eq, isNull } from 'drizzle-orm'
+import { IsoDay } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { users } from '../auth/schema.ts'
@@ -18,8 +19,8 @@ export const SupervisedStudents = z.object({
     // A magang always has a place
     ojtPartner: z.object({ id: z.string(), name: z.string() }),
     // Mulai (null when the import didn't know it), and the day the student started at the current place
-    startedOn: z.string().nullable(),
-    placeSince: z.string().nullable(),
+    startedOn: IsoDay.nullable(),
+    placeSince: IsoDay.nullable(),
     phone: z.string(),
   })),
 }).openapi('SupervisedStudents')

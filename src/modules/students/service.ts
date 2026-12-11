@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, max, ne, or, sql } from 'drizzle-orm'
+import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { alias } from 'drizzle-orm/pg-core'
 import { hasLaterEntry } from './filter.ts'
 import { z } from '@hono/zod-openapi'
@@ -48,7 +49,7 @@ import type { Gender, StudentStatus } from './schema.ts'
 // D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive and the nilai of its three dosen (magang/
 // grades.ts), each null until there. Here, not in the magang module, so the student schema needs no import back from it.
 export const TugasAkhir = z.object({
-  document: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+  document: z.object({ name: z.string(), url: z.string(), receivedOn: IsoDay }).nullable(),
   nilai: z.union([ExamNilai, z.null()]),
 }).openapi('TugasAkhir')
 export type TugasAkhir = z.infer<typeof TugasAkhir>
@@ -88,7 +89,7 @@ export const StudentSummary = z.object({
   gender: z.enum(genderEnum.enumValues),
   // Null for a student made before both became required
   birthPlace: z.string().nullable(),
-  birthDate: z.string().nullable(),
+  birthDate: IsoDay.nullable(),
   intakeYear: z.number().int(),
   intakeWave: z.enum(INTAKE_WAVES),
   angkatan: z.number().int(),
@@ -96,7 +97,7 @@ export const StudentSummary = z.object({
   jurusan: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   status: z.enum(studentStatusEnum.enumValues),
   // The WITA day (YYYY-MM-DD) the current status began; null when unknown (imported rows)
-  statusSince: z.string().nullable(),
+  statusSince: IsoDay.nullable(),
   // Why the student is on Cuti or Keluar; null for the other statuses
   statusReason: z.string().nullable(),
   // All three are null while Total bayar is belum diisi
@@ -104,7 +105,7 @@ export const StudentSummary = z.object({
   paidAmount: z.number().int().nullable(),
   // Sisa bayar: totalFee - paidAmount, computed by the database
   outstandingBalance: z.number().int().nullable(),
-  balanceUpdatedAt: z.string().nullable(),
+  balanceUpdatedAt: IsoInstant.nullable(),
   // The newest change to any of the student's programs, on one student's own answers (not the list). An edit form keeps
   // the one it opened with and sends it back, so a save over someone else's newer change is refused (STUDENT_CHANGED).
   version: z.string().optional(),
@@ -126,7 +127,7 @@ export const StudentSummary = z.object({
   // CONTINUE_IN_USE (the same check). False for an entry not made by Lanjut program. TUGAS_AKHIR_ADA is a separate refusal.
   cancelContinueBlocked: z.boolean().optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
-  kasirSyncedAt: z.string().nullable(),
+  kasirSyncedAt: IsoInstant.nullable(),
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
@@ -138,11 +139,11 @@ export const StudentSummary = z.object({
   // akhir in Google Drive (the folder's sharing decides who can open it); each null when unknown or not there
   magang: z.object({
     state: MagangState.nullable(),
-    startedOn: z.string().nullable(),
-    endedOn: z.string().nullable(),
+    startedOn: IsoDay.nullable(),
+    endedOn: IsoDay.nullable(),
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
-    placeSince: z.string().nullable(),
-    laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+    placeSince: IsoDay.nullable(),
+    laporan: z.object({ name: z.string(), url: z.string(), receivedOn: IsoDay }).nullable(),
     // The nilai ujian laporan magang of the latest magang: the average of its three dosen once all are done (magang/
     // grades.ts), and how many are done (0 to 3). Every grader's parts: GET /api/students/{id}/nilai.
     ujianLaporan: z.object({ average: z.number().nullable(), done: z.number().int() }),
@@ -158,7 +159,7 @@ export const StudentSummary = z.object({
   // The student went on to a later program from this entry
   hasLaterProgram: z.boolean(),
   // Status alumni, set by hand; null until a Lulus student has one
-  alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: z.string().nullable(), workplace: z.string().nullable() }).nullable(),
+  alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: IsoDay.nullable(), workplace: z.string().nullable() }).nullable(),
   // Where the student is in wisuda (wisuda_status); null before Lulus. roundName: the open gelombang the student is in,
   // else the latest closed one they were in. lulusVia: the step that made the entry Lulus, so the page offers its own
   // Urungkan (Urungkan unggah laporan or Urungkan lulus).

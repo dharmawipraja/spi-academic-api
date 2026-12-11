@@ -5,9 +5,10 @@ import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../
 import { actorOf } from '../../lib/request.ts'
 import { allow } from '../auth/middleware.ts'
 import {
-  ClassOffering, ClassOfferingDetail, ClassPlan, ClassWeek, FillLecturersResult, GenerateClassesResult, LecturerOption,
-  RestoredOffering, SlotKey, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, generateClasses, getOffering, listLecturers, listOfferings, planClasses, removeEnrollment, restoreOffering, setLecturers, setSlots, OFFERING_SORTS,
+  ClassOffering, ClassOfferingDetail, ClassWeek, FillLecturersResult, LecturerOption,
+  RestoredOffering, SlotKey, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, getOffering, listLecturers, listOfferings, removeEnrollment, restoreOffering, setLecturers, setSlots, OFFERING_SORTS,
 } from './service.ts'
+import { ClassPlan, GenerateClassesResult, generateClasses, planClasses } from './generation.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, penggantiMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
@@ -43,7 +44,8 @@ const generateRoute = createRoute({
     body: {
       content: json(z.object({
         termId: z.uuid(),
-        cohorts: z.array(z.object({ cohortId: z.uuid(), semester: z.number().int().min(1) })).min(1)
+        // Every kelas of a semester in one run; SPI has a few dozen, so 200 leaves room and stops a runaway request
+        cohorts: z.array(z.object({ cohortId: z.uuid(), semester: z.number().int().min(1) })).min(1).max(200)
           .refine((l) => new Set(l.map((c) => c.cohortId)).size === l.length, 'Kelas tidak boleh diulang'),
       })),
       required: true,

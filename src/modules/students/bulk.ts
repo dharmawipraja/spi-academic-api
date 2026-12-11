@@ -7,7 +7,7 @@ import { Skip } from '../../lib/skip.ts'
 import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import type { Actor } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordAudits } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -202,12 +202,10 @@ async function applyInTransaction(body: BulkStatusBody, actor: Actor): Promise<B
     for (const r of changing) await addStep(tx, r.id, { status: body.status, startedOn: since, reason, actor })
     // A student who has left can't sign in, so the sessions they still hold end here
     if (body.status === 'keluar') for (const userId of new Set(changing.map((r) => r.userId))) await revokeUserSessions(userId, {}, tx)
-    for (const r of changing) {
-      await recordAudit({
-        actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: r.id, before: { status: r.status, statusSince: r.statusSince },
-        after: { status: body.status, statusSince: since, statusReason: reason, ...(r.status === 'training' && { magang: 'berhenti' }) }, ip: actor.ip,
-      }, tx)
-    }
+    await recordAudits(changing.map((r) => ({
+      actorId: actor.id, action: 'student.updated' as const, entityType: 'student', entityId: r.id, before: { status: r.status, statusSince: r.statusSince },
+      after: { status: body.status, statusSince: since, statusReason: reason, ...(r.status === 'training' && { magang: 'berhenti' }) }, ip: actor.ip,
+    })), tx)
     return { changed: changing.length, changedIds: changing.map((r) => r.id), skipped }
   })
 }

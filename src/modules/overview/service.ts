@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi'
+import { IsoInstant } from '../../lib/openapi.ts'
 import { and, asc, count, desc, eq, exists, isNull, lt, not, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -29,7 +30,7 @@ export const Overview = z.object({
   }).nullable(),
   magang: z.object({ running: Count, overSixMonths: Count, partners: z.array(z.object({ name: z.string(), count: Count })) }),
   lulus: z.object({ year: Count, count: Count }),
-  wisuda: z.object({ name: z.string(), ceremonyAt: z.string().nullable(), joined: Count, terdaftar: Count }).nullable(),
+  wisuda: z.object({ name: z.string(), ceremonyAt: IsoInstant.nullable(), joined: Count, terdaftar: Count }).nullable(),
   alumni: z.object({ onBoard: Count, landbase: Count, alumni: Count, belumDiisi: Count }),
 }).openapi('Overview')
 type Overview = z.infer<typeof Overview>

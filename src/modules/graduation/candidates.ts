@@ -1,4 +1,5 @@
 import { asc, eq, inArray } from 'drizzle-orm'
+import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -40,12 +41,12 @@ export const Candidate = z.object({
   phone: z.string().nullable(),
   word: WisudaWord,
   missing: z.array(z.string()),
-  feePaidAt: z.string().nullable(),
+  feePaidAt: IsoInstant.nullable(),
   tidakIkutReason: z.string().nullable(),
   batalReason: z.string().nullable(),
   waitingBecause: WaitingBecause.nullable(),
   lastRoundName: z.string().nullable(),
-  laporan: z.object({ name: z.string(), url: z.string(), receivedOn: z.string() }).nullable(),
+  laporan: z.object({ name: z.string(), url: z.string(), receivedOn: IsoDay }).nullable(),
   lunas: z.boolean(),
   sisa: z.number().int().nullable(),
   round: z.object({ id: z.string(), name: z.string() }).nullable(),

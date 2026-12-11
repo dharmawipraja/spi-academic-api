@@ -1,4 +1,5 @@
 import { and, asc, count, eq, exists, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
+import { IsoInstant } from '../../lib/openapi.ts'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -30,7 +31,7 @@ export const UserSummary = z
     roles: z.array(z.enum(ROLES)),
     isActive: z.boolean(),
     mustChangePassword: z.boolean(),
-    createdAt: z.string(),
+    createdAt: IsoInstant,
   })
   .openapi('UserSummary')
 export type UserSummary = z.infer<typeof UserSummary>

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { users } from '../src/modules/auth/schema.ts'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCourse, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 
@@ -302,4 +302,10 @@ test('a taken email or NIP refuses a new employee, a taken email refuses an edit
   expect(one.total).toBeGreaterThanOrEqual(3)
   expect([one.items.length, two.items.length, two.page]).toEqual([1, 1, 2])
   expect(two.items[0].userId).not.toBe(one.items[0].userId)
+})
+
+test('the unique constraints a lost NIP or email race lands on still have the names the service matches', async () => {
+  // employees/service.ts mapPgError turns these two into EMPLOYEE_NUMBER_TAKEN and EMAIL_TAKEN; a rename breaks that silently
+  const rows = await db.execute<{ conname: string }>(sql`select conname from pg_constraint where contype = 'u' and conname in ('employee_profiles_employeeNumber_unique', 'users_email_unique') order by conname`)
+  expect([...rows].map((r) => r.conname)).toEqual(['employee_profiles_employeeNumber_unique', 'users_email_unique'])
 })

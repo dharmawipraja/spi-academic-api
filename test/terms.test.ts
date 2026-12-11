@@ -50,6 +50,14 @@ test('two simultaneous activations leave exactly one active term and no 500', as
   expect((await db.select().from(terms).where(eq(terms.isActive, true)))).toHaveLength(1)
 })
 
+test('two first activations, with no term ever started, also leave one active term and no 500', async () => {
+  const cookie = await cookieFor(app)
+  const [a, b] = await Promise.all([body(2026, 'ganjil'), body(2026, 'genap')].map(async (json) => (await call(app, 'POST', '/api/terms', { cookie, json })).json()))
+  const res = await Promise.all([a, b].map((t) => call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })))
+  expect(res.map((r) => r.status).sort()).toEqual([200, 409])
+  expect((await db.select().from(terms).where(eq(terms.isActive, true)))).toHaveLength(1)
+})
+
 test('a term needs its dates in order, and activating one closes every earlier term for good', async () => {
   const cookie = await cookieFor(app)
   const bad = await call(app, 'POST', '/api/terms', { cookie, json: { ...body(2026, 'ganjil'), endsOn: '2026-07-31' } })

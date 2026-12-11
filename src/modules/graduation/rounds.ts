@@ -1,4 +1,5 @@
 import { desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { IsoInstant } from '../../lib/openapi.ts'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -36,13 +37,13 @@ const COUNT_KEYS = [...WISUDA_WORDS, 'tidak_hadir'] as const
 type CountKey = (typeof COUNT_KEYS)[number]
 export const RoundSummary = RoundInput.extend({
   id: z.string(),
-  ceremonyAt: z.string().nullable(),
+  ceremonyAt: IsoInstant.nullable(),
   location: z.string().nullable(),
-  closedAt: z.string().nullable(),
+  closedAt: IsoInstant.nullable(),
   phase: RoundPhase,
   counts: z.object(Object.fromEntries(COUNT_KEYS.map((k) => [k, Count])) as Record<CountKey, typeof Count>),
   // When the payment figures were last read from kasir (null until the first sync since the API started)
-  kasirSyncedAt: z.string().nullable(),
+  kasirSyncedAt: IsoInstant.nullable(),
 }).openapi('RoundSummary')
 export type RoundSummary = z.infer<typeof RoundSummary>
 

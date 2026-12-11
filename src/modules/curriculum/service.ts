@@ -85,7 +85,8 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
   const refused = input.courseIds.length ? noKuliah(input.level, input.semester) : null
   if (refused) throw new AppError(400, 'SEMESTER_TANPA_KULIAH', refused)
   return db.transaction(async (tx) => {
-    const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId))
+    // Share lock: the jurusan cannot be deleted between this check and the package insert (a 500 before)
+    const [j] = await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, input.jurusanId)).for('share')
     if (!j) throw new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
     // Share lock: a course cannot be deleted between this check and the link insert
     const found = input.courseIds.length ? await tx.select({ id: courses.id }).from(courses).where(inArray(courses.id, input.courseIds)).for('share') : []

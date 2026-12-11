@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
@@ -755,3 +755,42 @@ test('a program fix waits for an absensi save in flight and then refuses', async
   expect([res.status, (await res.json()).error?.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
   expect(await count(sql`select 1 from enrollments where student_profile_id = ${s.profileId}`)).toBe(1)
 })
+
+test(`a Kurikulum save and deleting its jurusan at the same moment: one wins, never a 500 (x${N})`, async () => {
+  const cookie = await cookieFor(app)
+  const course = await makeCourse('MK01')
+  for (let i = 0; i < N; i++) {
+    const j = await (await call(app, 'POST', '/api/jurusan', { cookie, json: { code: `RC${'ABCDEFGHIJ'[i % 10]}${'ABCDEFGHIJ'[Math.floor(i / 10) % 10]}`, name: `Race ${i}` } })).json()
+    const [save, del] = await after(i, async () => Promise.all([
+      call(app, 'PUT', `/api/curriculum-packages/${j.id}/d1/1`, { cookie, json: { courseIds: [course.id] } }),
+      call(app, 'DELETE', `/api/jurusan/${j.id}`, { cookie }),
+    ]))
+    // Saved first: the jurusan is in use. Deleted first: the save finds no jurusan
+    expect([save.status, del.status]).toEqual(save.status === 200 ? [200, 409] : [404, 204])
+  }
+}, TIMEOUT)
+
+test(`Buat kelas kuliah and a hand add of the same student to the same course in another kelas: one counted row, never a 500 (x${N})`, async () => {
+  const cookie = await cookieFor(app)
+  const course = await makeCourse('MK101')
+  // Two courses, so the student keeps a row in their own kelas whichever wins: holding every course of it elsewhere is
+  // flagged by the nightly class rule even with no race (an open question, 2026-12-11)
+  await makePackage({ jurusan: 'FBS', level: 'd2', semester: 1, courseIds: [course.id, (await makeCourse('MK102')).id] })
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  for (let i = 0; i < N; i++) {
+    const own = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: `A${i}`, currentSemester: 1 })
+    const other = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: `B${i}`, currentSemester: 1 })
+    await makeStudent({ cohortId: other.id, nim: `26FBS30${String(i).padStart(2, '0')}` })
+    await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: other.id, semester: 1 }] } })
+    const [otherClass] = await db.select({ id: classOfferings.id }).from(classOfferings).where(and(eq(classOfferings.cohortId, other.id), eq(classOfferings.courseId, course.id)))
+    const s = await makeStudent({ cohortId: own.id, nim: `26FBS40${String(i).padStart(2, '0')}` })
+    const [run, add] = await after(i, async () => Promise.all([
+      call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: own.id, semester: 1 }] } }),
+      call(app, 'POST', `/api/class-offerings/${otherClass.id}/enrollments`, { cookie, json: { studentProfileId: s.profileId } }),
+    ]))
+    expect(run.status).toBe(200)
+    expect(add.status).not.toBe(500)
+    expect(await count(sql`select 1 from enrollments where student_profile_id = ${s.profileId} and course_id = ${course.id} and (left_reason is null or left_reason = 'status')`)).toBe(1)
+  }
+  expect(await broken()).toEqual([])
+}, TIMEOUT)

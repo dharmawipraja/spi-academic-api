@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, isNotNull, isNull } from 'drizzle-orm'
+import { IsoInstant } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -29,7 +30,7 @@ export type SettingsInput = z.infer<typeof SettingsInput>
 // The highest No Sertifikat given out, the only one Tarik kembali nomor can take back (owner, 2026-12-08)
 const LastCertificate = z.object({ number: z.int(), label: z.string().nullable(), studentId: z.uuid(), name: z.string(), nim: z.string() }).openapi('LastCertificate')
 
-export const Settings = SettingsInput.extend({ confirmedAt: z.string().nullable(), lastCertificate: LastCertificate.nullable() }).openapi('Settings')
+export const Settings = SettingsInput.extend({ confirmedAt: IsoInstant.nullable(), lastCertificate: LastCertificate.nullable() }).openapi('Settings')
 export type Settings = z.infer<typeof Settings>
 
 const KEYS = Object.keys(SettingsInput.shape) as (keyof SettingsInput)[]

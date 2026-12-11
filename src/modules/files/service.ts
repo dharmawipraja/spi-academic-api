@@ -85,6 +85,8 @@ type FilePolicy = (user: SessionUser, file: FileRecord) => boolean | Promise<boo
 const policies = new Map<string, FilePolicy>()
 
 export function registerFilePolicy(purpose: string, canRead: FilePolicy): void {
+  // Two modules claiming one purpose would leave whichever loaded last in charge of who reads its files
+  if (policies.has(purpose)) throw new Error(`File policy for ${purpose} is already registered`)
   policies.set(purpose, canRead)
 }
 

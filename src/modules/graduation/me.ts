@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
+import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -17,8 +18,8 @@ import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.
 // can say what holds a Cuti student's laporan back (Luluskan refuses them) before any word applies.
 export const MyGraduation = z.object({
   status: z.enum(studentStatusEnum.enumValues),
-  lulusOn: z.string().nullable(),
-  laporanReceivedOn: z.string().nullable(),
+  lulusOn: IsoDay.nullable(),
+  laporanReceivedOn: IsoDay.nullable(),
   sisa: z.number().int().nullable(),
   word: WisudaWord.nullable(),
   reason: z.string().nullable(),
@@ -26,12 +27,12 @@ export const MyGraduation = z.object({
   lastRoundName: z.string().nullable(),
   round: z.object({
     name: z.string(),
-    ceremonyAt: z.string().nullable(),
+    ceremonyAt: IsoInstant.nullable(),
     location: z.string().nullable(),
-    registrationClosesOn: z.string(),
+    registrationClosesOn: IsoDay,
     paymentInstructions: z.string(),
   }).nullable(),
-  feePaidOn: z.string().nullable(),
+  feePaidOn: IsoDay.nullable(),
 }).openapi('MyGraduation')
 export type MyGraduation = z.infer<typeof MyGraduation>
 

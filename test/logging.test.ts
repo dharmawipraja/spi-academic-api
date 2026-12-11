@@ -195,3 +195,21 @@ test('a NUL byte in a text value is a 422, not a 500, and never reaches Sentry',
   expect(Sentry.captureException).not.toHaveBeenCalled()
   expect(logLines.join('')).not.toContain('a\\u0000b')
 })
+
+test('each request leaves one access line with who, what and how long, never the query string', async () => {
+  // accessLog writes through the real module's logger, not the swapped one above
+  const actual = await vi.importActual<typeof import('../src/lib/logger.ts')>('../src/lib/logger.ts')
+  const info = vi.spyOn(actual.logger, 'info').mockImplementation(() => undefined)
+  try {
+    const { loginAs, createUser } = await import('./helpers.ts')
+    const app = createApp()
+    const user = await createUser({ roles: ['staf_akademik'] })
+    const cookie = await loginAs(app, user)
+    await app.request('/api/auth/me?token=rahasia', { headers: { Cookie: cookie } })
+    const lines = info.mock.calls.filter((c) => c[1] === 'request').map((c) => c[0] as Record<string, unknown>)
+    expect(lines.at(-1)).toEqual({ requestId: expect.any(String), userId: user.id, method: 'GET', path: '/api/auth/me', status: 200, ms: expect.any(Number) })
+    expect(JSON.stringify(lines)).not.toContain('rahasia')
+  } finally {
+    info.mockRestore()
+  }
+})

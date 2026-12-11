@@ -1,4 +1,5 @@
 import { and, count, desc, eq, gte, lt } from 'drizzle-orm'
+import { IsoInstant } from '../../lib/openapi.ts'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -128,6 +129,11 @@ export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<n
   return row.id
 }
 
+/** Many audit rows in one insert, as a bulk change writes them (2,000 rows stay well under Postgres's 65,535 parameters) */
+export async function recordAudits(entries: AuditEntry[], tx: DbOrTx = db): Promise<void> {
+  if (entries.length) await tx.insert(auditLogs).values(entries)
+}
+
 /** A download's or export's audit row: written once the file is built, so a failed build records nothing, and in a transaction as every audit row is */
 export const recordDownload = (entry: AuditEntry): Promise<number> => db.transaction((tx) => recordAudit(entry, tx))
 
@@ -141,7 +147,7 @@ export const AuditLogEntry = z
     before: z.unknown(),
     after: z.unknown(),
     ip: z.string().nullable(),
-    createdAt: z.string(),
+    createdAt: IsoInstant,
   })
   .openapi('AuditLogEntry')
 export type AuditLogEntry = z.infer<typeof AuditLogEntry>

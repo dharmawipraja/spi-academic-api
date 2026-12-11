@@ -87,7 +87,9 @@
             ]
           },
           "createdAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
           }
         },
         "required": [
@@ -341,13 +343,17 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "endsOn": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "closed": {
             "type": "boolean"
@@ -888,13 +894,17 @@
             ]
           },
           "originalDate": {
-            "type": "string"
+            "type": "string",
+            "format": "date",
+            "example": "2026-08-01"
           },
           "originalStartsAt": {
             "type": "string"
           },
           "date": {
-            "type": "string"
+            "type": "string",
+            "format": "date",
+            "example": "2026-08-01"
           },
           "startsAt": {
             "type": "string"
@@ -1753,7 +1763,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
           },
           "tidakIkutReason": {
             "type": [
@@ -1789,7 +1801,9 @@
                 "type": "string"
               },
               "receivedOn": {
-                "type": "string"
+                "type": "string",
+                "format": "date",
+                "example": "2026-08-01"
               }
             },
             "required": [
@@ -2063,7 +2077,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               },
               "location": {
                 "type": [
@@ -2078,7 +2094,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               },
               "phase": {
                 "$ref": "#/components/schemas/RoundPhase"
@@ -2126,7 +2144,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               }
             },
             "required": [
@@ -4002,13 +4022,17 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "laporanReceivedOn": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "sisa": {
             "type": [
@@ -4057,7 +4081,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               },
               "location": {
                 "type": [
@@ -4066,7 +4092,9 @@
                 ]
               },
               "registrationClosesOn": {
-                "type": "string"
+                "type": "string",
+                "format": "date",
+                "example": "2026-08-01"
               },
               "paymentInstructions": {
                 "type": "string"
@@ -4084,7 +4112,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           }
         },
         "required": [
@@ -4151,13 +4181,17 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
                 },
                 "placeSince": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
                 },
                 "phone": {
                   "type": "string"
@@ -4243,7 +4277,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "exam": {
             "type": "string",
@@ -4272,7 +4308,9 @@
                     "type": "string"
                   },
                   "receivedOn": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-08-01"
                   }
                 },
                 "required": [
@@ -4952,7 +4990,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               },
               "joined": {
                 "type": "integer"
@@ -5065,10 +5105,14 @@
             ]
           },
           "startDate": {
-            "type": "string"
+            "type": "string",
+            "format": "date",
+            "example": "2026-08-01"
           },
           "endDate": {
-            "type": "string"
+            "type": "string",
+            "format": "date",
+            "example": "2026-08-01"
           },
           "mou": {
             "type": [
@@ -5083,7 +5127,9 @@
                 "type": "string"
               },
               "uploadedAt": {
-                "type": "string"
+                "type": "string",
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               }
             },
             "required": [
@@ -5148,7 +5194,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           }
         },
         "required": [
@@ -5170,7 +5218,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date-time",
+                "example": "2026-08-01T01:30:00.000Z"
               },
               "lastCertificate": {
                 "$ref": "#/components/schemas/LastCertificate"
@@ -5516,7 +5566,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "intakeYear": {
             "type": "integer"
@@ -5573,7 +5625,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date",
+            "example": "2026-08-01"
           },
           "statusReason": {
             "type": [
@@ -5603,7 +5657,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
           },
           "version": {
             "type": "string"
@@ -5677,7 +5733,9 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
           },
           "email": {
             "type": [
@@ -5765,13 +5823,17 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date",
+                "example": "2026-08-01"
               },
               "endedOn": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date",
+                "example": "2026-08-01"
               },
               "endedAs": {
                 "type": [
@@ -5788,7 +5850,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date",
+                "example": "2026-08-01"
               },
               "laporan": {
                 "type": [
@@ -5803,7 +5867,9 @@
                     "type": "string"
                   },
                   "receivedOn": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-08-01"
                   }
                 },
                 "required": [
@@ -5913,7 +5979,9 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "format": "date",
+                "example": "2026-08-01"
               },
               "workplace": {
                 "type": [
@@ -6042,7 +6110,9 @@
                 "type": "string"
               },
               "receivedOn": {
-                "type": "string"
+                "type": "string",
+                "format": "date",
+                "example": "2026-08-01"
               }
             },
             "required": [
@@ -6688,7 +6758,9 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
                 },
                 "cameFromLevel": {
                   "type": [
@@ -6847,13 +6919,17 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date-time",
+                  "example": "2026-08-01T01:30:00.000Z"
                 },
                 "endedAt": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date-time",
+                  "example": "2026-08-01T01:30:00.000Z"
                 },
                 "endedBy": {
                   "type": [
@@ -6902,13 +6978,17 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
                 },
                 "endedOn": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
                 },
                 "supervisor": {
                   "type": "object",
@@ -7031,7 +7111,9 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
                 },
                 "reason": {
                   "type": [
@@ -7323,7 +7405,9 @@
             "type": "boolean"
           },
           "createdAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
           }
         },
         "required": [
@@ -7567,6 +7651,16 @@
               }
             }
           },
+          "403": {
+            "description": "Asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {
@@ -7613,6 +7707,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -7640,6 +7744,16 @@
           },
           "401": {
             "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7703,6 +7817,16 @@
           },
           "401": {
             "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7857,7 +7981,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7960,7 +8084,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8081,7 +8205,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8157,7 +8281,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8232,7 +8356,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8318,7 +8442,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8413,7 +8537,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8485,7 +8609,8 @@
                         "semester"
                       ]
                     },
-                    "minItems": 1
+                    "minItems": 1,
+                    "maxItems": 200
                   }
                 },
                 "required": [
@@ -8528,7 +8653,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8669,7 +8794,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8769,7 +8894,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8845,7 +8970,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8920,7 +9045,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9036,7 +9161,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9139,7 +9264,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9263,7 +9388,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9377,7 +9502,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9464,7 +9589,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9560,7 +9685,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9646,7 +9771,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9721,7 +9846,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9806,7 +9931,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9891,7 +10016,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9984,7 +10109,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10070,7 +10195,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10185,7 +10310,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10337,7 +10462,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10440,7 +10565,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10560,7 +10685,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10636,7 +10761,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10711,7 +10836,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10797,7 +10922,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10927,7 +11052,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11006,7 +11131,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11125,7 +11250,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11190,7 +11315,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11276,7 +11401,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11452,7 +11577,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11585,7 +11710,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11720,7 +11845,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11818,7 +11943,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11921,7 +12046,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12057,7 +12182,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12132,7 +12257,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12224,7 +12349,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12319,6 +12444,16 @@
               }
             }
           },
+          "403": {
+            "description": "Asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "File tidak ditemukan",
             "content": {
@@ -12377,7 +12512,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12422,7 +12557,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12469,7 +12604,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12533,7 +12668,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12607,7 +12742,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12671,7 +12806,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12733,7 +12868,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12860,7 +12995,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12943,7 +13078,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13031,7 +13166,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13106,7 +13241,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13211,7 +13346,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13309,7 +13444,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13412,7 +13547,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13500,7 +13635,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13595,7 +13730,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13709,7 +13844,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13785,7 +13920,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13894,7 +14029,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13976,7 +14111,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14081,7 +14216,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14157,7 +14292,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14242,7 +14377,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14348,7 +14483,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14413,7 +14548,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14548,7 +14683,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14662,7 +14797,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14747,7 +14882,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14823,7 +14958,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14938,7 +15073,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15033,7 +15168,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15128,7 +15263,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15213,7 +15348,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15326,7 +15461,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15460,7 +15595,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15569,7 +15704,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15696,7 +15831,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15790,7 +15925,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15857,7 +15992,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15951,7 +16086,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16025,7 +16160,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16109,7 +16244,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16183,7 +16318,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16267,7 +16402,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16341,7 +16476,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16419,7 +16554,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16517,7 +16652,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16592,7 +16727,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16678,7 +16813,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16773,7 +16908,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16817,7 +16952,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16861,7 +16996,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16905,7 +17040,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16949,7 +17084,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17017,7 +17152,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17095,7 +17230,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17199,7 +17334,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17273,7 +17408,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17376,7 +17511,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17477,7 +17612,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17573,7 +17708,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17639,7 +17774,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17761,7 +17896,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17919,7 +18054,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17993,7 +18128,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18055,7 +18190,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18139,7 +18274,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18540,7 +18675,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18735,7 +18870,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19125,7 +19260,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19221,7 +19356,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19315,7 +19450,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19389,7 +19524,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19463,7 +19598,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19538,7 +19673,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19613,7 +19748,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19688,7 +19823,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19898,7 +20033,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -19981,7 +20116,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20085,7 +20220,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20180,7 +20315,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20265,7 +20400,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20340,7 +20475,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20426,7 +20561,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20511,7 +20646,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20597,7 +20732,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20692,7 +20827,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20776,7 +20911,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20861,7 +20996,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20958,7 +21093,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21034,7 +21169,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21130,7 +21265,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21262,7 +21397,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21362,7 +21497,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21437,7 +21572,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21522,7 +21657,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21607,7 +21742,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21692,7 +21827,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21801,7 +21936,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21887,7 +22022,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22047,7 +22182,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22162,7 +22297,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22271,7 +22406,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22396,7 +22531,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22489,7 +22624,7 @@
             }
           },
           "403": {
-            "description": "Tidak memiliki akses",
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {

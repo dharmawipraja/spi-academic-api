@@ -57,7 +57,7 @@ export const kelasCode = (g: { jurusanCode: string; level: Level; intakeYear: nu
 const columns = {
   id: cohorts.id,
   // The programs of its members who haven't finished: In house, on magang or on Cuti. Buat kelas kuliah leaves out the Cuti
-  // ones (offerings/service.ts kelasPrograms)
+  // ones (students/classes.ts kelasPrograms)
   programs: sql<Level[]>`(select coalesce(json_agg(distinct p.level order by p.level), '[]') from ${cohortMemberships} m
     join ${studentProfiles} p on p.id = m.student_profile_id join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id
     where m.cohort_id = ${cohorts.id} and m.ended_at is null and cp.status in ('in_house', 'training', 'cuti'))`,

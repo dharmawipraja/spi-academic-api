@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, isNotNull, or, sql } from 'drizzle-orm'
+import { IsoDay } from '../../lib/openapi.ts'
 import { unionAll } from 'drizzle-orm/pg-core'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -13,7 +14,7 @@ import { GRADER_ROLES, Grader, examNilaiOf } from './grades.ts'
 import type { GraderRole } from './grades.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
 
-const Document = z.object({ name: z.string(), url: z.string(), receivedOn: z.string() })
+const Document = z.object({ name: z.string(), url: z.string(), receivedOn: IsoDay })
 
 // What a dosen sees of one exam to grade: no payment or wisuda data, and nothing of the other two graders but the average
 // once all three are in. The exam's document, once in, is there for every dosen listed on either exam of the student
@@ -26,7 +27,7 @@ export const NilaiStudent = z.object({
   level: z.string(),
   ojtPartner: z.string(),
   // The Kembali dari tempat magang day
-  returnedOn: z.string().nullable(),
+  returnedOn: IsoDay.nullable(),
   exam: z.enum(EXAMS),
   role: z.enum(GRADER_ROLES),
   // The laporan akhir for the ujian laporan, the tugas akhir for the tugas akhir; null while it is not in

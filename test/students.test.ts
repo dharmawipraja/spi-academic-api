@@ -297,6 +297,17 @@ test('a kelas must match jurusan and tahun masuk, whatever the program', async (
   expect(history.map((m) => m.endedAt === null)).toEqual([false])
 })
 
+test('changing jurusan or program while in a kelas: another jurusan is refused, another program keeps the kelas', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, label: 'A' })
+  const s = await (await post(cookie, { level: 'd1', cohortId: kelas.id })).json()
+  const otherJurusan = await patch(cookie, s.id, { jurusanId: await jurusanId('HK') })
+  expect([otherJurusan.status, (await otherJurusan.json()).error.code]).toEqual([400, 'COHORT_MISMATCH'])
+  const otherProgram = await patch(cookie, s.id, { level: 'd2' })
+  expect(otherProgram.status).toBe(200)
+  expect(await otherProgram.json()).toMatchObject({ level: 'd2', cohort: { id: kelas.id } })
+})
+
 test('moving a student keeps the old membership', async () => {
   const cookie = await cookieFor(app)
   const a = await makeCohort({ label: 'A' })

@@ -1,4 +1,5 @@
 import { and, asc, count, eq, ilike, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -20,17 +21,17 @@ export const Partner = z.object({
   name: z.string(),
   type: z.enum(partnerTypeEnum.enumValues),
   // The MoU's term
-  startDate: z.string(),
-  endDate: z.string(),
+  startDate: IsoDay,
+  endDate: IsoDay,
   // The MoU in Google Drive (the folder's sharing decides who can open it); null until one is uploaded
-  mou: z.object({ name: z.string(), url: z.string(), uploadedAt: z.string() }).nullable(),
+  mou: z.object({ name: z.string(), url: z.string(), uploadedAt: IsoInstant }).nullable(),
 }).openapi('Partner')
 export type Partner = z.infer<typeof Partner>
 // The list adds how many magang run there now
 export const PartnerListItem = Partner.extend({ activeMagang: z.number().int() }).openapi('PartnerListItem')
 
 // What a Tempat magang picker needs; mouEndedOn is the MoU's end day, only when it has passed (the document stays with Staf Akademik)
-export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).extend({ mouEndedOn: z.string().nullable() }).openapi('PartnerOption')
+export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).extend({ mouEndedOn: IsoDay.nullable() }).openapi('PartnerOption')
 
 export type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string }
 

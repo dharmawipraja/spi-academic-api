@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi'
+import { IsoDay } from '../../lib/openapi.ts'
 import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
@@ -184,9 +185,9 @@ export const Meeting = z.object({
   offeringId: z.string(),
   // Pertemuan ke-N among the mata kuliah's meetings that aren't cancelled, in date order; null when cancelled
   number: z.number().int().nullable(),
-  originalDate: z.string(),
+  originalDate: IsoDay,
   originalStartsAt: z.string(),
-  date: z.string(),
+  date: IsoDay,
   startsAt: z.string(),
   endsAt: z.string(),
   room: z.object({ id: z.string(), name: z.string() }).nullable(),

@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -29,7 +30,7 @@ export const StudentHistory = z.object({
     intakeYear: z.number().int(),
     intakeWave: z.enum(INTAKE_WAVES),
     status: z.enum(studentStatusEnum.enumValues),
-    statusSince: z.string().nullable(),
+    statusSince: IsoDay.nullable(),
     // Only on the first entry: the program the student did before the system (Asal "Lanjut dari D1 (sebelum sistem)").
     // A later entry's asal is the entry before it in this list.
     cameFromLevel: Level.nullable(),
@@ -57,8 +58,8 @@ export const StudentHistory = z.object({
     cohort: z.object({ id: z.string(), name: z.string() }),
     // null: the kelas the program began in, written with the entry (made or imported); that row's own time is not the day
     // the student joined, so it is left out
-    startedAt: z.string().nullable(),
-    endedAt: z.string().nullable(),
+    startedAt: IsoInstant.nullable(),
+    endedAt: IsoInstant.nullable(),
     endedBy: z.enum(['moved', 'lulus', 'naik_program', 'removed']).nullable(),
   })),
   // This entry's magang, newest first; Mulai is the first place's day. Each place oldest first, from the day it began
@@ -66,8 +67,8 @@ export const StudentHistory = z.object({
   magang: z.array(z.object({
     id: z.string(),
     endedAs: z.enum(magangEndEnum.enumValues).nullable(),
-    startedOn: z.string().nullable(),
-    endedOn: z.string().nullable(),
+    startedOn: IsoDay.nullable(),
+    endedOn: IsoDay.nullable(),
     supervisor: z.object({ id: z.string(), name: z.string() }),
     // movedBy: the dosen whose own Pindah tempat made this place ("Dipindah oleh ..."), null otherwise
     places: z.array(z.object({ id: z.string(), partner: z.object({ id: z.string(), name: z.string() }), from: z.string().nullable(), to: z.string().nullable(), movedBy: z.object({ name: z.string() }).nullable() })),
@@ -79,7 +80,7 @@ export const StudentHistory = z.object({
   periods: z.array(z.object({
     id: z.string(),
     status: z.enum(studentStatusEnum.enumValues),
-    startedOn: z.string().nullable(),
+    startedOn: IsoDay.nullable(),
     reason: z.string().nullable(),
     by: z.string().nullable(),
     editable: z.boolean(),

@@ -1,4 +1,5 @@
 import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, min, ne, or, sql } from 'drizzle-orm'
+import { IsoDay } from '../../lib/openapi.ts'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -22,7 +23,7 @@ export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TE
 export const Term = z
   .object({
     id: z.string(), academicYear: z.number().int(), kind: z.enum(termKindEnum.enumValues), name: z.string(), isActive: z.boolean(),
-    startsOn: z.string().nullable(), endsOn: z.string().nullable(),
+    startsOn: IsoDay.nullable(), endsOn: IsoDay.nullable(),
     // Closed by Tutup semester (or by Mulai of a later one it skipped): its classes and rosters are history and can't change
     closed: z.boolean(),
   })

@@ -400,3 +400,53 @@ test('Reguler kelas come before Non-reguler ones of the same year, in the plan a
   const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&pageSize=100`, { cookie })).json()
   expect([...new Set(list.items.map((o: { cohort: { name: string } }) => o.cohort.name))]).toEqual(['FBS2-26A', 'FBS2-26B', 'FBS2-26NA'])
 })
+
+test('one Buat kelas kuliah run takes at most 200 kelas', async () => {
+  const cookie = await cookieFor(app)
+  const term = await makeTerm({ isActive: true })
+  const cohorts = Array.from({ length: 201 }, () => ({ cohortId: crypto.randomUUID(), semester: 1 }))
+  expect((await gen(cookie, term.id, cohorts)).status).toBe(422)
+})
+
+test('a kelas with classes but no studying member left still has its plan row, with nobody to add', async () => {
+  const { cohort, term, s1, cookie } = await setup()
+  await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
+  await setStatus(s1.profileId, 'cuti')
+  const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
+  expect((await res.json()).items).toEqual([expect.objectContaining({
+    cohort: { id: cohort.id, name: 'FBS2-26A' }, generated: true, existingClasses: 2, missingCourses: 0, activeStudents: 0, programs: [], cutiPrograms: ['d2'], proposedSemester: 1,
+  })])
+})
+
+test('dosen and jadwal changes are audited with what was there before and after', async () => {
+  const { o1, cookie } = await generated()
+  const sari = await makeDosen({ name: 'Bu Sari' })
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  await put(cookie, o1, 'lecturers', { userIds: [sari.id] })
+  await put(cookie, o1, 'lecturers', { userIds: [andi.id, sari.id] })
+  const first = { day: 1, startsAt: '07:30', endsAt: '09:00', roomId: null }
+  await put(cookie, o1, 'slots', { slots: [first] })
+  await put(cookie, o1, 'slots', { slots: [] })
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.entityId, o1)).orderBy(auditLogs.id)
+  const of = (action: string) => logs.filter((l) => l.action === action).map((l) => [l.before, l.after])
+  expect(of('class_offering.lecturers_changed')).toEqual([
+    [{ userIds: [] }, { userIds: [sari.id] }],
+    [{ userIds: [sari.id] }, { userIds: [andi.id, sari.id].sort() }],
+  ])
+  expect(of('class_offering.schedule_changed')).toEqual([
+    [{ slots: [] }, { slots: [first] }],
+    [{ slots: [expect.objectContaining({ day: 1, startsAt: '07:30', endsAt: '09:00' })] }, { slots: [] }],
+  ])
+})
+
+test('the class list pages, and a kelas that has classes cannot be deleted even with nobody in it', async () => {
+  const { cohort, term, s1, cookie } = await generated()
+  const page = async (n: number) => (await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&pageSize=1&page=${n}`, { cookie })).json())
+  expect(await page(1)).toMatchObject({ total: 2, items: [{ course: { code: 'MK101' } }] })
+  expect(await page(2)).toMatchObject({ total: 2, items: [{ course: { code: 'MK102' } }] })
+  expect((await page(3)).items).toEqual([])
+  await db.update(cohortMemberships).set({ endedAt: new Date() }).where(eq(cohortMemberships.studentProfileId, s1.profileId))
+  const res = await call(app, 'DELETE', `/api/cohorts/${cohort.id}`, { cookie })
+  expect(res.status).toBe(409)
+  expect(await db.select().from(classOfferings)).toHaveLength(2)
+})

@@ -27,7 +27,19 @@ import { makeRound } from './graduation-helpers.ts'
 const NOW = new Date('2026-11-05T00:00:00Z')
 // An entry with its current status and Sejak
 const P = { ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since }
-const snapshot = () => db.select({ nim: students.nim, status: currentPeriods.status, level: studentProfiles.level }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).orderBy(students.nim, studentProfiles.level)
+// Everything a demo walkthrough shows of a student, so a second run that reshuffled names, dates or kelas would show here
+const snapshot = () => db
+  .select({
+    nim: students.nim, status: currentPeriods.status, since: currentPeriods.since, reason: currentPeriods.reason, level: studentProfiles.level,
+    name: users.name, email: users.email, phone: users.phone, gender: students.gender, birthDate: students.birthDate,
+    angkatan: studentProfiles.angkatan, intakeYear: studentProfiles.intakeYear, intakeWave: studentProfiles.intakeWave, jurusan: jurusan.code,
+  })
+  .from(studentProfiles)
+  .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+  .innerJoin(students, eq(students.id, studentProfiles.studentId))
+  .innerJoin(users, eq(users.id, students.userId))
+  .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+  .orderBy(students.nim, studentProfiles.level)
 
 test('the demo set is the same every run and covers every option', { timeout: 30_000 }, async () => {
   const a = await seedDemo(ownerDb, { now: NOW })

@@ -1,7 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { deleteCookie } from 'hono/cookie'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
-import { security } from '../../lib/openapi.ts'
+import { badOrigin, security } from '../../lib/openapi.ts'
 import { clientIp } from '../../lib/request.ts'
 import { requireSession } from './middleware.ts'
 import { Me, changePassword, login } from './service.ts'
@@ -23,6 +23,7 @@ const loginRoute = createRoute({
   responses: {
     200: { content: { 'application/json': { schema: z.object({ user: Me }) } }, description: 'Berhasil masuk' },
     401: errors('Email/NIM atau kata sandi salah'),
+    ...badOrigin,
     422: errors('Data tidak valid'),
     429: errors('Terlalu banyak percobaan'),
   },
@@ -34,7 +35,7 @@ const logoutRoute = createRoute({
   tags: ['auth'],
   security,
   middleware: [requireSession] as const,
-  responses: { 204: { description: 'Berhasil keluar' }, 401: errors('Belum masuk') },
+  responses: { 204: { description: 'Berhasil keluar' }, 401: errors('Belum masuk'), ...badOrigin },
 })
 
 const changePasswordRoute = createRoute({
@@ -53,6 +54,7 @@ const changePasswordRoute = createRoute({
     204: { description: 'Kata sandi diganti' },
     400: errors('Kata sandi lama salah, atau kata sandi baru sama dengan yang lama'),
     401: errors('Belum masuk'),
+    ...badOrigin,
     409: errors('Kata sandi baru saja diubah atau direset di tempat lain'),
     422: errors('Data tidak valid'),
     429: errors('Terlalu banyak percobaan'),
@@ -65,7 +67,7 @@ const meRoute = createRoute({
   tags: ['auth'],
   security,
   middleware: [requireSession] as const,
-  responses: { 200: { content: { 'application/json': { schema: Me } }, description: 'Pengguna saat ini' }, 401: errors('Belum masuk') },
+  responses: { 200: { content: { 'application/json': { schema: Me } }, description: 'Pengguna saat ini' }, 401: errors('Belum masuk'), ...badOrigin },
 })
 
 export const authRoutes = createRouter()

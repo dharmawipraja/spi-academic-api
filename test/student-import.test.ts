@@ -523,3 +523,13 @@ test('a kelas switched to Non-reguler during the import is checked again', async
   }
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })
+
+test('the import cleans emails and phones: a repeat in other casing is caught, and a phone missing its 0 gets it back while 62 becomes +62', async () => {
+  const row = (nim: string, email: string, phone: string | number) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', email, phone]
+  const repeat = await run([row('26FBS1001', 'Ayu@Mail.test', '081234567890'), row('26FBS1002', ' ayu@mail.TEST ', '081234567891')])
+  expect(await errorsOf(repeat)).toEqual([{ row: 3, column: 'Email', message: 'Email ayu@mail.test muncul lebih dari sekali' }])
+  // Two students may share a phone (a parent's), so a phone is never a repeat
+  expect(await (await run([row('26FBS1001', 'A@mail.test', 81234567890), row('26FBS1002', '', '6281234567890')])).json()).toMatchObject({ imported: 2 })
+  const stored = await db.select({ email: users.email, phone: users.phone }).from(users).innerJoin(students, eq(students.userId, users.id)).orderBy(asc(students.nim))
+  expect(stored).toEqual([{ email: 'a@mail.test', phone: '081234567890' }, { email: null, phone: '+6281234567890' }])
+})
