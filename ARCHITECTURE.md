@@ -107,7 +107,7 @@ drizzle/     generated migrations
 | Charts | shadcn charts (Recharts) | Only the Pimpinan dashboard. |
 | Dates | `Intl.DateTimeFormat` | Shown in `Asia/Makassar`. No date library until a task needs date arithmetic, and then `date-fns`. |
 | Error tracking, tracing, replay | `@sentry/react` | Only when `VITE_SENTRY_DSN` is set. See section 8.4. |
-| Tests | `vitest`; Playwright from Phase 4 | Unit tests for logic in `src/lib/`; one end-to-end test through the spine: generate classes, the lecturer enters nilai for a kelas kuliah, the student sees them. There is no publish step. |
+| Tests | `vitest`; Playwright from Phase 4; `@tanstack/oracles` with `fast-check` | Unit tests for logic in `src/lib/`; one end-to-end test through the spine: generate classes, the lecturer enters nilai for a kelas kuliah, the student sees them. There is no publish step. Oracle files (`src/**/*.oracle.ts`, `pnpm test:oracles`, checked for gaps with `oracle-gaps`) state the jadwal helpers' laws and test them against generated weeks: the generator, shrinking and mutant check would be far more than 20 lines by hand. |
 
 ### Layout
 
