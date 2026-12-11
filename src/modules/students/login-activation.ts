@@ -1,0 +1,122 @@
+import { eq, inArray, sql } from 'drizzle-orm'
+import { z } from '@hono/zod-openapi'
+import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
+import { env } from '../../env.ts'
+import { AppError } from '../../lib/errors.ts'
+import { getMailer } from '../../lib/gmail.ts'
+import { logger } from '../../lib/logger.ts'
+import { UNUSABLE_PASSWORD_HASH, newTemporaryPassword } from '../../lib/passwords.ts'
+import { Skip, skipOf } from '../../lib/skip.ts'
+import { EMPLOYEE_ROLES } from '../../types.ts'
+import type { Actor } from '../../types.ts'
+import { recordAudits } from '../audit/service.ts'
+import { leftSpi } from '../auth/identifier.ts'
+import { userRoles, users } from '../auth/schema.ts'
+import { studentPasswordEmail } from '../users/account-email.ts'
+import { BulkTarget, targets } from './bulk.ts'
+import { students } from './schema.ts'
+
+// Gmail sends one at a time: 100 keeps a run within a couple of minutes (a kelas is about 30)
+export const LOGIN_ACTIVATION_LIMIT = 100
+const TEMPORARY_PASSWORD_MS = 7 * 24 * 60 * 60_000
+
+export const LoginActivationBody = z.object({ target: BulkTarget, resend: z.boolean().default(false) }).openapi('LoginActivationBody')
+export type LoginActivationBody = z.infer<typeof LoginActivationBody>
+// sending: the accounts the apply would email; skipped: who it leaves out and why. A student's programs are one account.
+export const LoginActivationPreview = z.object({
+  sending: z.number().int(),
+  skipped: z.array(Skip),
+  limit: z.number().int(),
+  tooMany: z.boolean(),
+  mailConfigured: z.boolean(),
+}).openapi('LoginActivationPreview')
+export type LoginActivationPreview = z.infer<typeof LoginActivationPreview>
+// sentIds and every skip's id: the first picked program entry of the account, so the screen can tick it
+export const LoginActivationResult = z.object({ sent: z.number().int(), sentIds: z.array(z.string()), failed: z.array(Skip), skipped: z.array(Skip) }).openapi('LoginActivationResult')
+export type LoginActivationResult = z.infer<typeof LoginActivationResult>
+
+type Account = { id: string; userId: string; nim: string; name: string; email: string | null; hash: string; mustChange: boolean; setAt: Date; left: boolean; pegawai: boolean }
+
+/** The picked students' accounts, one per person (their first picked program entry); locked for the apply */
+async function accountsOf(tx: DbOrTx, target: BulkTarget, lock: boolean): Promise<Account[]> {
+  const first = new Map<string, { id: string; nim: string; name: string }>()
+  for (const r of await targets(target, tx, lock)) if (!first.has(r.userId)) first.set(r.userId, { id: r.id, nim: r.nim, name: r.name })
+  if (!first.size) return []
+  const q = tx
+    .select({
+      userId: users.id, email: users.email, hash: users.passwordHash, mustChange: users.mustChangePassword, setAt: users.passwordSetAt, left: leftSpi,
+      pegawai: sql<boolean>`exists (select 1 from ${userRoles} where ${userRoles.userId} = ${users.id} and ${inArray(userRoles.role, [...EMPLOYEE_ROLES])})`,
+    })
+    // The join (one student row per account) keeps the column names qualified, which leftSpi's subquery needs
+    .from(users).innerJoin(students, eq(students.userId, users.id)).where(inArray(users.id, [...first.keys()])).orderBy(users.id)
+  // Locked and read again after any wait, so two runs at once never both send to one account
+  const rows = lock ? await q.for('update', { of: users }) : await q
+  return rows.map((r) => ({ ...first.get(r.userId)!, ...r }))
+}
+
+const SKIPS = {
+  LEFT_SPI: 'Sudah keluar dari SPI, jadi tidak bisa masuk.',
+  PEGAWAI: 'Akun ini juga akun pegawai. Kata sandinya diatur Admin Sistem di Pengguna.',
+  NO_EMAIL: 'Belum ada email. Isi emailnya di halaman mahasiswa dulu.',
+  ALREADY_ACTIVE: 'Akun loginnya sudah aktif: mahasiswa ini sudah membuat kata sandi sendiri.',
+  WAITING: 'Kata sandi sementara sudah dikirim dan belum dipakai. Centang Kirim ulang untuk mengirim kata sandi baru.',
+  EXPIRED: 'Kata sandi sementara sudah lewat 7 hari. Centang Kirim ulang untuk mengirim yang baru.',
+} as const
+
+/** Who gets an email (resent: their temporary password is replaced) and who is skipped, in the order the screen reads */
+function decide(accounts: Account[], resend: boolean) {
+  const send: (Account & { email: string; resent: boolean })[] = []
+  const skipped: Skip[] = []
+  for (const a of accounts) {
+    const skip = (reason: keyof typeof SKIPS, as: string = reason) => skipped.push(skipOf(a, as, SKIPS[reason]))
+    const waiting = a.hash !== UNUSABLE_PASSWORD_HASH && a.mustChange
+    if (a.left) skip('LEFT_SPI')
+    else if (a.pegawai) skip('PEGAWAI')
+    else if (!a.email) skip('NO_EMAIL')
+    else if (a.hash !== UNUSABLE_PASSWORD_HASH && !a.mustChange) skip('ALREADY_ACTIVE')
+    else if (waiting && !resend) skip(Date.now() - a.setAt.getTime() > TEMPORARY_PASSWORD_MS ? 'EXPIRED' : 'WAITING', 'WAITING')
+    else send.push({ ...a, email: a.email, resent: waiting })
+  }
+  return { send, skipped }
+}
+
+export async function previewLoginActivation(body: LoginActivationBody): Promise<LoginActivationPreview> {
+  const { send, skipped } = decide(await accountsOf(db, body.target, false), body.resend)
+  return { sending: send.length, skipped, limit: LOGIN_ACTIVATION_LIMIT, tooMany: send.length > LOGIN_ACTIVATION_LIMIT, mailConfigured: getMailer() !== null }
+}
+
+/**
+ * Aktifkan akun login: a new temporary password for each account picked, saved in one transaction, then emailed one by
+ * one to the account's own address. A failed email leaves that account waiting (Kirim ulang reaches it); the rest stand.
+ */
+export async function applyLoginActivation(body: LoginActivationBody, actor: Actor): Promise<LoginActivationResult> {
+  const mailer = getMailer()
+  if (!mailer) throw new AppError(409, 'MAIL_NOT_CONFIGURED', 'Email SPI belum diatur, jadi akun login belum bisa diaktifkan. Hubungi Admin Sistem.')
+  const { set, skipped } = await db.transaction(async (tx) => {
+    const { send, skipped } = decide(await accountsOf(tx, body.target, true), body.resend)
+    if (send.length > LOGIN_ACTIVATION_LIMIT) {
+      throw new AppError(400, 'TOO_MANY_ACCOUNTS', `Paling banyak ${LOGIN_ACTIVATION_LIMIT} mahasiswa sekali kirim. Pilih lebih sedikit, misalnya per kelas.`)
+    }
+    const set: { account: (typeof send)[number]; temporaryPassword: string }[] = []
+    for (const account of send) {
+      const { temporaryPassword, passwordHash } = await newTemporaryPassword()
+      await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, account.userId))
+      set.push({ account, temporaryPassword })
+    }
+    await recordAudits(send.map((a) => ({ actorId: actor.id, action: a.resent ? 'student.login_resent' as const : 'student.login_activated' as const, entityType: 'user', entityId: a.userId, ip: actor.ip })), tx)
+    return { set, skipped }
+  })
+  const sentIds: string[] = []
+  const failed: Skip[] = []
+  for (const { account: a, temporaryPassword } of set) {
+    try {
+      await mailer.send({ to: a.email, ...studentPasswordEmail({ name: a.name, nim: a.nim || null, email: a.email, temporaryPassword, loginUrl: `${env.APP_ORIGIN}/login` }) })
+      sentIds.push(a.id)
+    } catch (err) {
+      logger.warn({ userId: a.userId, err }, 'student temporary password email not sent')
+      failed.push(skipOf(a, 'SEND_FAILED', 'Email tidak terkirim. Coba Kirim ulang nanti.'))
+    }
+  }
+  return { sent: sentIds.length, sentIds, failed, skipped }
+}

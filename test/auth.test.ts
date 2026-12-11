@@ -184,7 +184,10 @@ test('a temporary password stops working 7 days after it was set, until Admin Si
   await db.delete(sessions).where(eq(sessions.userId, u.id))
   await setDaysAgo(7.1)
   const res = await login()
-  expect([res.status, (await res.json()).error.code]).toEqual([401, 'TEMPORARY_PASSWORD_EXPIRED'])
+  const { error } = await res.json()
+  expect([res.status, error.code]).toEqual([401, 'TEMPORARY_PASSWORD_EXPIRED'])
+  // A student's comes from Staf Akademik (Aktifkan akun login), a pegawai's from Admin Sistem
+  expect(error.message).toBe('Kata sandi sementara ini sudah lewat 7 hari. Minta yang baru ke SPI: Staf Akademik untuk mahasiswa, Admin Sistem untuk pegawai.')
   expect(res.headers.get('set-cookie')).toBeNull()
   expect(await db.select().from(sessions).where(eq(sessions.userId, u.id))).toEqual([])
   // A wrong password still gets the usual answer, so the message tells nothing to whoever doesn't know the password

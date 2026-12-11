@@ -18,6 +18,8 @@ export type AuditAction =
   | 'user.updated'
   | 'user.roles_changed'
   | 'user.password_reset'
+  | 'student.login_activated'
+  | 'student.login_resent'
   | 'jurusan.created'
   | 'jurusan.updated'
   | 'jurusan.deleted'

@@ -10,36 +10,48 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 
 type Account = { name: string; email: string; temporaryPassword: string; loginUrl: string }
 
+// The words that differ between a pegawai's new account and a student's Aktifkan akun login
+type Copy = { subject: string; intro: string; idLabel: string; idValue: (a: Account) => string; expiry: string; notYou: string; from: string }
+const PEGAWAI: Copy = {
+  subject: 'Akun SPI Portal Anda sudah dibuat',
+  intro: 'Akun SPI Portal Anda sudah dibuat. Masuk pertama kali dengan data berikut:',
+  idLabel: 'Email',
+  idValue: (a) => a.email,
+  expiry: 'Setelah masuk, Anda akan diminta membuat kata sandi baru. Kata sandi sementara ini tidak berlaku lagi setelah itu.',
+  notYou: 'Bila Anda tidak bekerja di SPI Bali, abaikan email ini dan balas untuk memberi tahu kami.',
+  from: 'Admin Sistem SPI Bali',
+}
+
 /**
  * A new account's sign-in email, in the shape Google Workspace and Microsoft 365 send when an admin adds a user: where
  * to sign in, the username and temporary password, that it must be changed at first sign-in, and how to spot a fake.
  * Plain text plus a simple HTML version with inline styles only, no images or tracking.
  * shortcut: the password itself travels by email; a one-time set-password link would keep it out of inboxes. Switch if accounts get phished.
  */
-export function temporaryPasswordEmail(a: Account): Omit<Mail, 'to'> {
-  const subject = 'Akun SPI Portal Anda sudah dibuat'
+export function temporaryPasswordEmail(a: Account, c: Copy = PEGAWAI): Omit<Mail, 'to'> {
+  const subject = c.subject
   const text = [
     `Halo ${a.name},`,
     '',
-    'Akun SPI Portal Anda sudah dibuat. Masuk pertama kali dengan data berikut:',
+    c.intro,
     '',
     `Alamat: ${a.loginUrl}`,
-    `Email: ${a.email}`,
+    `${c.idLabel}: ${c.idValue(a)}`,
     `Kata sandi sementara: ${a.temporaryPassword}`,
     '',
-    'Setelah masuk, Anda akan diminta membuat kata sandi baru. Kata sandi sementara ini tidak berlaku lagi setelah itu.',
+    c.expiry,
     '',
     'Jaga keamanan akun Anda:',
     '- Jangan bagikan kata sandi ini kepada siapa pun. SPI Bali tidak pernah meminta kata sandi lewat email, telepon, atau WhatsApp.',
-    '- Bila Anda tidak bekerja di SPI Bali, abaikan email ini dan balas untuk memberi tahu kami.',
+    `- ${c.notYou}`,
     '',
     'Ada kendala saat masuk? Balas email ini.',
     '',
     'Salam,',
-    'Admin Sistem SPI Bali',
+    c.from,
   ].join('\n')
 
-  const e = { name: escapeHtml(a.name), email: escapeHtml(a.email), password: escapeHtml(a.temporaryPassword), url: escapeHtml(a.loginUrl) }
+  const e = { name: escapeHtml(a.name), id: escapeHtml(c.idValue(a)), idLabel: escapeHtml(c.idLabel), intro: escapeHtml(c.intro), expiry: escapeHtml(c.expiry), notYou: escapeHtml(c.notYou), from: escapeHtml(c.from), password: escapeHtml(a.temporaryPassword), url: escapeHtml(a.loginUrl) }
   const p = 'margin:0 0 16px;font-size:15px;line-height:1.5;color:#1f2937'
   const label = 'padding:4px 12px 4px 0;font-size:14px;color:#6b7280;white-space:nowrap'
   const html = `<!doctype html>
@@ -48,20 +60,20 @@ export function temporaryPasswordEmail(a: Account): Omit<Mail, 'to'> {
 <div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:8px;padding:28px 24px">
 <p style="margin:0 0 20px;font-size:13px;font-weight:600;letter-spacing:.04em;color:#173a6b">SPI PORTAL</p>
 <p style="${p}">Halo ${e.name},</p>
-<p style="${p}">Akun SPI Portal Anda sudah dibuat. Masuk pertama kali dengan data berikut:</p>
+<p style="${p}">${e.intro}</p>
 <table role="presentation" style="margin:0 0 20px;border-collapse:collapse">
-<tr><td style="${label}">Email</td><td style="padding:4px 0;font-size:15px;color:#1f2937">${e.email}</td></tr>
+<tr><td style="${label}">${e.idLabel}</td><td style="padding:4px 0;font-size:15px;color:#1f2937">${e.id}</td></tr>
 <tr><td style="${label}">Kata sandi sementara</td><td style="padding:4px 0"><code style="font-family:Menlo,Consolas,monospace;font-size:16px;background:#f3f4f6;border-radius:4px;padding:4px 8px;color:#111827">${e.password}</code></td></tr>
 </table>
 <p style="margin:0 0 20px"><a href="${e.url}" style="display:inline-block;background:#173a6b;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;border-radius:6px;padding:10px 18px">Masuk ke SPI Portal</a></p>
-<p style="${p}">Setelah masuk, Anda akan diminta membuat kata sandi baru. Kata sandi sementara ini tidak berlaku lagi setelah itu.</p>
+<p style="${p}">${e.expiry}</p>
 <p style="margin:0 0 8px;font-size:14px;font-weight:600;color:#1f2937">Jaga keamanan akun Anda</p>
 <ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:1.5;color:#374151">
 <li>Jangan bagikan kata sandi ini kepada siapa pun. SPI Bali tidak pernah meminta kata sandi lewat email, telepon, atau WhatsApp.</li>
-<li>Bila Anda tidak bekerja di SPI Bali, abaikan email ini dan balas untuk memberi tahu kami.</li>
+<li>${e.notYou}</li>
 </ul>
 <p style="${p}">Ada kendala saat masuk? Balas email ini.</p>
-<p style="margin:0;font-size:15px;line-height:1.5;color:#1f2937">Salam,<br>Admin Sistem SPI Bali</p>
+<p style="margin:0;font-size:15px;line-height:1.5;color:#1f2937">Salam,<br>${e.from}</p>
 <p style="margin:24px 0 0;font-size:12px;line-height:1.5;color:#9ca3af">Tombol tidak bisa diklik? Buka ${e.url}</p>
 </div>
 </body></html>`
@@ -83,4 +95,17 @@ export async function emailTemporaryPassword(account: { userId: string; name: st
     logger.warn({ userId: account.userId, err }, 'temporary password email not sent')
     return 'failed'
   }
+}
+
+/** A student's Aktifkan akun login email: they log in with their NIM (when they have one) or this email, within 7 days */
+export function studentPasswordEmail(a: Account & { nim: string | null }): Omit<Mail, 'to'> {
+  return temporaryPasswordEmail(a, {
+    subject: 'Akun SPI Portal Anda sudah aktif',
+    intro: 'Akun SPI Portal Anda sudah aktif. Masuk pertama kali dengan data berikut:',
+    idLabel: a.nim ? 'NIM atau email' : 'Email',
+    idValue: () => (a.nim ? `${a.nim} atau ${a.email}` : a.email),
+    expiry: 'Kata sandi sementara ini berlaku 7 hari. Setelah masuk, Anda akan diminta membuat kata sandi baru, dan kata sandi sementara ini tidak berlaku lagi.',
+    notYou: 'Bila Anda bukan mahasiswa SPI Bali, abaikan email ini dan balas untuk memberi tahu kami.',
+    from: 'Bagian Akademik SPI Bali',
+  })
 }

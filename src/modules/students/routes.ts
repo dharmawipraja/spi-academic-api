@@ -14,6 +14,7 @@ import { StudentNilai, getStudentNilai } from '../magang/grades.ts'
 import { StudentCourseNilai, studentCourseNilai } from '../offerings/nilai.ts'
 import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
+import { LOGIN_ACTIVATION_LIMIT, LoginActivationBody, LoginActivationPreview, LoginActivationResult, applyLoginActivation, previewLoginActivation } from './login-activation.ts'
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
@@ -83,6 +84,35 @@ const bulkApplyRoute = createRoute({
     ...authErrors,
     400: errors('Status Magang dipilih (USE_MULAI_MAGANG: Magang dimulai dengan Mulai magang); tidak ada yang diubah'),
     422: errors('Data tidak valid, atau alasan kosong untuk Cuti dan Keluar'),
+  },
+})
+
+// Aktifkan akun login, both registered before /{id}
+const loginActivationPreviewRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/login-activation/preview',
+  request: { body: { content: json(LoginActivationBody), required: true } },
+  responses: {
+    200: { content: json(LoginActivationPreview), description: 'Apa yang dilakukan Aktifkan akun login dengan isian yang sama: berapa akun yang dikirimi kata sandi sementara (sending, satu per mahasiswa walau programnya lebih dari satu), siapa yang dilewati beserta alasannya, apakah melewati batas (tooMany), dan apakah email SPI sudah diatur (mailConfigured)' },
+    ...authErrors,
+    422: errors('Data tidak valid'),
+  },
+})
+
+const loginActivationRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/login-activation',
+  request: { body: { content: json(LoginActivationBody), required: true } },
+  responses: {
+    200: { content: json(LoginActivationResult), description: 'Setiap akun yang dipilih mendapat kata sandi sementara baru (berlaku 7 hari) yang dikirim ke emailnya sendiri. Yang emailnya gagal terkirim disebut di failed (SEND_FAILED) dan tetap Menunggu login; yang dilewati disebut di skipped.' },
+    ...authErrors,
+    400: errors(`Lebih dari ${LOGIN_ACTIVATION_LIMIT} akun sekali kirim (TOO_MANY_ACCOUNTS); tidak ada yang diubah`),
+    409: errors('Email SPI belum diatur (MAIL_NOT_CONFIGURED); tidak ada yang diubah'),
+    422: errors('Data tidak valid'),
   },
 })
 
@@ -358,6 +388,8 @@ export const studentRoutes = createRouter()
   })
   .openapi(bulkPreviewRoute, async (c) => c.json(await previewBulkStatus(c.req.valid('json')), 200))
   .openapi(bulkApplyRoute, async (c) => c.json(await applyBulkStatus(c.req.valid('json'), actorOf(c)), 200))
+  .openapi(loginActivationPreviewRoute, async (c) => c.json(await previewLoginActivation(c.req.valid('json')), 200))
+  .openapi(loginActivationRoute, async (c) => c.json(await applyLoginActivation(c.req.valid('json'), actorOf(c)), 200))
   .openapi(alumniStatusRoute, async (c) => c.json(await applyAlumniStatus(c.req.valid('json'), actorOf(c)), 200))
   .openapi(createStudentRoute, async (c) => c.json(await createStudent(c.req.valid('json'), actorOf(c)), 201))
   .openapi(courseNilaiRoute, async (c) => c.json(await studentCourseNilai(c.req.valid('param').id), 200))

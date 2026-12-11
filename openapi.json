@@ -3514,6 +3514,18 @@
               ]
             }
           },
+          "login": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "belum_aktif",
+                "menunggu",
+                "kedaluwarsa",
+                "aktif"
+              ]
+            }
+          },
           "magang": {
             "type": "array",
             "items": {
@@ -5472,6 +5484,12 @@
                   "$ref": "#/components/schemas/FacetCount"
                 }
               },
+              "login": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetCount"
+                }
+              },
               "magang": {
                 "type": "array",
                 "items": {
@@ -5515,6 +5533,7 @@
               "wisuda",
               "alumni",
               "origin",
+              "login",
               "magang",
               "nilai",
               "partner",
@@ -5965,6 +5984,15 @@
           "hasLaterProgram": {
             "type": "boolean"
           },
+          "loginState": {
+            "type": "string",
+            "enum": [
+              "belum_aktif",
+              "menunggu",
+              "kedaluwarsa",
+              "aktif"
+            ]
+          },
           "alumni": {
             "type": [
               "object",
@@ -6094,6 +6122,7 @@
           "isActive",
           "origin",
           "hasLaterProgram",
+          "loginState",
           "alumni",
           "graduation"
         ]
@@ -6338,6 +6367,114 @@
           "status"
         ],
         "additionalProperties": false
+      },
+      "LoginActivationPreview": {
+        "type": "object",
+        "properties": {
+          "sending": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skip"
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "tooMany": {
+            "type": "boolean"
+          },
+          "mailConfigured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sending",
+          "skipped",
+          "limit",
+          "tooMany",
+          "mailConfigured"
+        ]
+      },
+      "LoginActivationBody": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 2000
+                  }
+                },
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "$ref": "#/components/schemas/StudentFilter"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "resend": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "LoginActivationResult": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "integer"
+          },
+          "sentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skip"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skip"
+            }
+          }
+        },
+        "required": [
+          "sent",
+          "sentIds",
+          "failed",
+          "skipped"
+        ]
       },
       "AlumniStatusResult": {
         "type": "object",
@@ -18567,6 +18704,23 @@
             "schema": {
               "type": "array",
               "items": {
+                "type": "string",
+                "enum": [
+                  "belum_aktif",
+                  "menunggu",
+                  "kedaluwarsa",
+                  "aktif"
+                ]
+              }
+            },
+            "required": false,
+            "name": "login",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
                 "$ref": "#/components/schemas/MagangState"
               }
             },
@@ -19173,6 +19327,23 @@
             "schema": {
               "type": "array",
               "items": {
+                "type": "string",
+                "enum": [
+                  "belum_aktif",
+                  "menunggu",
+                  "kedaluwarsa",
+                  "aktif"
+                ]
+              }
+            },
+            "required": false,
+            "name": "login",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
                 "$ref": "#/components/schemas/MagangState"
               }
             },
@@ -19594,6 +19765,164 @@
           },
           "422": {
             "description": "Data tidak valid, atau alasan kosong untuk Cuti dan Keluar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/login-activation/preview": {
+      "post": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginActivationBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Apa yang dilakukan Aktifkan akun login dengan isian yang sama: berapa akun yang dikirimi kata sandi sementara (sending, satu per mahasiswa walau programnya lebih dari satu), siapa yang dilewati beserta alasannya, apakah melewati batas (tooMany), dan apakah email SPI sudah diatur (mailConfigured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginActivationPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/login-activation": {
+      "post": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginActivationBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Setiap akun yang dipilih mendapat kata sandi sementara baru (berlaku 7 hari) yang dikirim ke emailnya sendiri. Yang emailnya gagal terkirim disebut di failed (SEND_FAILED) dan tetap Menunggu login; yang dilewati disebut di skipped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginActivationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Lebih dari 100 akun sekali kirim (TOO_MANY_ACCOUNTS); tidak ada yang diubah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Email SPI belum diatur (MAIL_NOT_CONFIGURED); tidak ada yang diubah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {

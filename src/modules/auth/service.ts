@@ -107,7 +107,7 @@ async function checkLogin(input: { identifier: string; password: string }, meta:
   })
   if (outcome.kind === 'blocked') throw blocked(outcome.block)
   if (outcome.kind === 'failed') throw new AppError(401, 'INVALID_CREDENTIALS', 'Email/NIM atau kata sandi salah')
-  if (outcome.kind === 'expired') throw new AppError(401, 'TEMPORARY_PASSWORD_EXPIRED', 'Kata sandi sementara ini sudah lewat 7 hari. Minta Admin Sistem mereset kata sandi Anda.')
+  if (outcome.kind === 'expired') throw new AppError(401, 'TEMPORARY_PASSWORD_EXPIRED', 'Kata sandi sementara ini sudah lewat 7 hari. Minta yang baru ke SPI: Staf Akademik untuk mahasiswa, Admin Sistem untuk pegawai.')
   const session = outcome.session
   const found = await getSessionUser(session.token)
   // The account was switched off, or the student set to Keluar, while the password was being checked: the session that

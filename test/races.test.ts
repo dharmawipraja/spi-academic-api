@@ -14,6 +14,9 @@ import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { gradeAll, makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
+import { fakeMail } from './fake-mail.ts'
+import { users } from '../src/modules/auth/schema.ts'
+import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
 
 const app = createApp()
 const N = Number(process.env.RACE_N ?? 4)
@@ -810,3 +813,23 @@ test('a NIP another save commits while a new employee waits on it answers EMPLOY
   const res = await pending!
   expect([res.status, (await res.json()).error?.code]).toEqual([409, 'EMPLOYEE_NUMBER_TAKEN'])
 })
+
+test(`two Aktifkan akun login at once send one password per account (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const email = `race${i}@mail.test`
+    const s = await makeStudent({ nim: `31FBS9${String(i).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1', intakeYear: 2031 })
+    await db.update(users).set({ passwordHash: UNUSABLE_PASSWORD_HASH, email }).where(eq(users.id, s.userId))
+    const json = { target: { ids: [s.profileId] }, resend: false }
+    const results = await Promise.all([
+      call(app, 'POST', '/api/students/login-activation', { cookie: one, json }),
+      after(i, () => call(app, 'POST', '/api/students/login-activation', { cookie: two, json })),
+    ])
+    for (const r of results) expect(r.status, await r.clone().text()).toBe(200)
+    const mails = fakeMail.sent.filter((m) => m.to === email)
+    expect(mails.length).toBe(1)
+    const password = mails[0].text.match(/Kata sandi sementara: (\S+)/)![1]
+    expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: email, password } })).status).toBe(200)
+  }
+}, TIMEOUT)
