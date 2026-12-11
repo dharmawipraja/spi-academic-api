@@ -19872,7 +19872,7 @@
         },
         "responses": {
           "200": {
-            "description": "Setiap akun yang dipilih mendapat kata sandi sementara baru (berlaku 7 hari) yang dikirim ke emailnya sendiri. Yang emailnya gagal terkirim disebut di failed (SEND_FAILED) dan tetap Menunggu login; yang dilewati disebut di skipped.",
+            "description": "Setiap akun yang dipilih mendapat kata sandi sementara baru (berlaku 7 hari) yang dikirim ke emailnya sendiri. Yang emailnya gagal terkirim disebut di failed (SEND_FAILED; setelah tiga gagal berturut-turut sisanya tidak dicoba) dan tetap Menunggu login, begitu pula yang kata sandinya diubah lagi sebelum emailnya terkirim (PASSWORD_CHANGED); yang dilewati disebut di skipped.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19923,6 +19923,16 @@
           },
           "422": {
             "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Gmail tidak bisa dihubungi saat diperiksa sebelum mulai (MAIL_UNREACHABLE); tidak ada yang diubah",
             "content": {
               "application/json": {
                 "schema": {

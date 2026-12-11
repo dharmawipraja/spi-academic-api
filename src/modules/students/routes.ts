@@ -108,10 +108,11 @@ const loginActivationRoute = createRoute({
   path: '/login-activation',
   request: { body: { content: json(LoginActivationBody), required: true } },
   responses: {
-    200: { content: json(LoginActivationResult), description: 'Setiap akun yang dipilih mendapat kata sandi sementara baru (berlaku 7 hari) yang dikirim ke emailnya sendiri. Yang emailnya gagal terkirim disebut di failed (SEND_FAILED) dan tetap Menunggu login; yang dilewati disebut di skipped.' },
+    200: { content: json(LoginActivationResult), description: 'Setiap akun yang dipilih mendapat kata sandi sementara baru (berlaku 7 hari) yang dikirim ke emailnya sendiri. Yang emailnya gagal terkirim disebut di failed (SEND_FAILED; setelah tiga gagal berturut-turut sisanya tidak dicoba) dan tetap Menunggu login, begitu pula yang kata sandinya diubah lagi sebelum emailnya terkirim (PASSWORD_CHANGED); yang dilewati disebut di skipped.' },
     ...authErrors,
     400: errors(`Lebih dari ${LOGIN_ACTIVATION_LIMIT} akun sekali kirim (TOO_MANY_ACCOUNTS); tidak ada yang diubah`),
     409: errors('Email SPI belum diatur (MAIL_NOT_CONFIGURED); tidak ada yang diubah'),
+    503: errors('Gmail tidak bisa dihubungi saat diperiksa sebelum mulai (MAIL_UNREACHABLE); tidak ada yang diubah'),
     422: errors('Data tidak valid'),
   },
 })

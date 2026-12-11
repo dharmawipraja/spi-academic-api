@@ -20,6 +20,7 @@ import { students } from './schema.ts'
 // Gmail sends one at a time: 100 keeps a run within a couple of minutes (a kelas is about 30)
 export const LOGIN_ACTIVATION_LIMIT = 100
 const TEMPORARY_PASSWORD_MS = 7 * 24 * 60 * 60_000
+const MAX_FAILED_IN_A_ROW = 3
 
 export const LoginActivationBody = z.object({ target: BulkTarget, resend: z.boolean().default(false) }).openapi('LoginActivationBody')
 export type LoginActivationBody = z.infer<typeof LoginActivationBody>
@@ -36,7 +37,7 @@ export type LoginActivationPreview = z.infer<typeof LoginActivationPreview>
 export const LoginActivationResult = z.object({ sent: z.number().int(), sentIds: z.array(z.string()), failed: z.array(Skip), skipped: z.array(Skip) }).openapi('LoginActivationResult')
 export type LoginActivationResult = z.infer<typeof LoginActivationResult>
 
-type Account = { id: string; userId: string; nim: string; name: string; email: string | null; hash: string; mustChange: boolean; setAt: Date; left: boolean; pegawai: boolean }
+type Account = { id: string; userId: string; nim: string; name: string; email: string | null; hash: string; mustChange: boolean; setAt: Date; active: boolean; left: boolean; pegawai: boolean }
 
 /** The picked students' accounts, one per person (their first picked program entry); locked for the apply */
 async function accountsOf(tx: DbOrTx, target: BulkTarget, lock: boolean): Promise<Account[]> {
@@ -45,7 +46,7 @@ async function accountsOf(tx: DbOrTx, target: BulkTarget, lock: boolean): Promis
   if (!first.size) return []
   const q = tx
     .select({
-      userId: users.id, email: users.email, hash: users.passwordHash, mustChange: users.mustChangePassword, setAt: users.passwordSetAt, left: leftSpi,
+      userId: users.id, email: users.email, hash: users.passwordHash, mustChange: users.mustChangePassword, setAt: users.passwordSetAt, active: users.isActive, left: leftSpi,
       pegawai: sql<boolean>`exists (select 1 from ${userRoles} where ${userRoles.userId} = ${users.id} and ${inArray(userRoles.role, [...EMPLOYEE_ROLES])})`,
     })
     // The join (one student row per account) keeps the column names qualified, which leftSpi's subquery needs
@@ -56,6 +57,7 @@ async function accountsOf(tx: DbOrTx, target: BulkTarget, lock: boolean): Promis
 }
 
 const SKIPS = {
+  INACTIVE: 'Akunnya dinonaktifkan Admin Sistem, jadi tidak bisa masuk. Minta Admin Sistem mengaktifkannya dulu.',
   LEFT_SPI: 'Sudah keluar dari SPI, jadi tidak bisa masuk.',
   PEGAWAI: 'Akun ini juga akun pegawai. Kata sandinya diatur Admin Sistem di Pengguna.',
   NO_EMAIL: 'Belum ada email. Isi emailnya di halaman mahasiswa dulu.',
@@ -71,7 +73,9 @@ function decide(accounts: Account[], resend: boolean) {
   for (const a of accounts) {
     const skip = (reason: keyof typeof SKIPS, as: string = reason) => skipped.push(skipOf(a, as, SKIPS[reason]))
     const waiting = a.hash !== UNUSABLE_PASSWORD_HASH && a.mustChange
-    if (a.left) skip('LEFT_SPI')
+    // The login refuses a switched-off account, so a password would only mislead
+    if (!a.active) skip('INACTIVE')
+    else if (a.left) skip('LEFT_SPI')
     else if (a.pegawai) skip('PEGAWAI')
     else if (!a.email) skip('NO_EMAIL')
     else if (a.hash !== UNUSABLE_PASSWORD_HASH && !a.mustChange) skip('ALREADY_ACTIVE')
@@ -93,29 +97,49 @@ export async function previewLoginActivation(body: LoginActivationBody): Promise
 export async function applyLoginActivation(body: LoginActivationBody, actor: Actor): Promise<LoginActivationResult> {
   const mailer = getMailer()
   if (!mailer) throw new AppError(409, 'MAIL_NOT_CONFIGURED', 'Email SPI belum diatur, jadi akun login belum bisa diaktifkan. Hubungi Admin Sistem.')
+  // getMailer only knows the settings exist: a revoked token is found here, before any password is replaced
+  await mailer.ping().catch((err: unknown) => {
+    logger.warn({ err }, 'gmail sign-in check failed before Aktifkan akun login')
+    throw new AppError(503, 'MAIL_UNREACHABLE', 'Email SPI tidak bisa dihubungi sekarang, jadi tidak ada kata sandi yang diubah. Coba lagi nanti atau hubungi Admin Sistem.')
+  })
   const { set, skipped } = await db.transaction(async (tx) => {
     const { send, skipped } = decide(await accountsOf(tx, body.target, true), body.resend)
     if (send.length > LOGIN_ACTIVATION_LIMIT) {
       throw new AppError(400, 'TOO_MANY_ACCOUNTS', `Paling banyak ${LOGIN_ACTIVATION_LIMIT} mahasiswa sekali kirim. Pilih lebih sedikit, misalnya per kelas.`)
     }
-    const set: { account: (typeof send)[number]; temporaryPassword: string }[] = []
+    const set: { account: (typeof send)[number]; temporaryPassword: string; passwordHash: string }[] = []
     for (const account of send) {
       const { temporaryPassword, passwordHash } = await newTemporaryPassword()
       await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, account.userId))
-      set.push({ account, temporaryPassword })
+      set.push({ account, temporaryPassword, passwordHash })
     }
     await recordAudits(send.map((a) => ({ actorId: actor.id, action: a.resent ? 'student.login_resent' as const : 'student.login_activated' as const, entityType: 'user', entityId: a.userId, ip: actor.ip })), tx)
     return { set, skipped }
   })
   const sentIds: string[] = []
   const failed: Skip[] = []
-  for (const { account: a, temporaryPassword } of set) {
+  let failedInARow = 0
+  for (const { account: a, temporaryPassword, passwordHash } of set) {
+    const notSent = skipOf(a, 'SEND_FAILED', 'Email tidak terkirim. Centang Kirim ulang dan coba lagi nanti.')
+    // Gmail down mid-run: each try waits up to 15 s, so after three in a row the rest are not tried
+    if (failedInARow >= MAX_FAILED_IN_A_ROW) {
+      failed.push(notSent)
+      continue
+    }
+    // Read again: a Kirim ulang or a reset since the commit means this password no longer works, and the email may have changed
+    const [now] = await db.select({ hash: users.passwordHash, email: users.email }).from(users).where(eq(users.id, a.userId))
+    if (now?.hash !== passwordHash || !now.email) {
+      failed.push(skipOf(a, 'PASSWORD_CHANGED', 'Kata sandinya diubah lagi sebelum email ini terkirim, jadi email ini tidak dikirim.'))
+      continue
+    }
     try {
-      await mailer.send({ to: a.email, ...studentPasswordEmail({ name: a.name, nim: a.nim || null, email: a.email, temporaryPassword, loginUrl: `${env.APP_ORIGIN}/login` }) })
+      await mailer.send({ to: now.email, ...studentPasswordEmail({ name: a.name, nim: a.nim || null, email: now.email, temporaryPassword, loginUrl: `${env.APP_ORIGIN}/login` }) })
       sentIds.push(a.id)
+      failedInARow = 0
     } catch (err) {
       logger.warn({ userId: a.userId, err }, 'student temporary password email not sent')
-      failed.push(skipOf(a, 'SEND_FAILED', 'Email tidak terkirim. Coba Kirim ulang nanti.'))
+      failed.push(notSent)
+      failedInARow++
     }
   }
   return { sent: sentIds.length, sentIds, failed, skipped }

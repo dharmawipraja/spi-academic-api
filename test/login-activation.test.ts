@@ -134,3 +134,56 @@ test('only Staf Akademik', async () => {
     expect((await send([s.profileId], false, await cookieFor(app, role))).status).toBe(403)
   }
 })
+
+test('a switched-off account is skipped, not emailed a password it cannot use', async () => {
+  const s = await fresh('31FBS1001')
+  await db.update(users).set({ isActive: false }).where(eq(users.id, s.userId))
+  expect((await preview([s.profileId])).skipped).toMatchObject([{ reason: 'INACTIVE' }])
+  expect(await (await send([s.profileId])).json()).toMatchObject({ sent: 0 })
+  expect(fakeMail.sent).toEqual([])
+  expect(await stateOf('31FBS1001')).toBe('belum_aktif')
+})
+
+test('Gmail that cannot be reached is found before any password changes', async () => {
+  const s = await fresh('31FBS1001')
+  await send([s.profileId])
+  const first = passwordIn('31fbs1001@mail.test')!
+  fakeMail.pingFails = true
+  expect(await code(await send([s.profileId], true))).toEqual([503, 'MAIL_UNREACHABLE'])
+  expect((await login('31FBS1001', first)).status).toBe(200)
+})
+
+test('when sends keep failing the rest are not tried, and those students stay waiting', async () => {
+  const made = []
+  for (let i = 0; i < 6; i++) made.push(await fresh(`31FBS${1001 + i}`))
+  let tried = 0
+  fakeMail.fail = true
+  fakeMail.beforeSend = async () => { tried++ }
+  const r = await (await send(made.map((s) => s.profileId))).json()
+  expect(r.sent).toBe(0)
+  expect(r.failed.map((f: { reason: string }) => f.reason)).toEqual(Array(6).fill('SEND_FAILED'))
+  expect(tried).toBe(3)
+})
+
+test('one failed email leaves the others activated', async () => {
+  const [a, b] = [await fresh('31FBS1001'), await fresh('31FBS1002')]
+  fakeMail.beforeSend = async (m) => { fakeMail.fail = m.to === '31fbs1001@mail.test' }
+  const r = await (await send([a.profileId, b.profileId])).json()
+  expect(r).toMatchObject({ sent: 1, sentIds: [b.profileId], failed: [{ nim: '31FBS1001', reason: 'SEND_FAILED' }] })
+})
+
+test('a password replaced while the emails go out is not mailed', async () => {
+  const [a, b] = [await fresh('31FBS1001'), await fresh('31FBS1002')]
+  // As the first email goes out (accounts go in id order), Admin Sistem or another run gives the other student another password
+  const other = new Map([['31fbs1001@mail.test', b], ['31fbs1002@mail.test', a]])
+  let replaced = ''
+  fakeMail.beforeSend = async (m) => {
+    if (replaced) return
+    replaced = m.to === '31fbs1001@mail.test' ? '31FBS1002' : '31FBS1001'
+    await db.update(users).set({ passwordHash: await hashPassword('lain-sama-sekali-1') }).where(eq(users.id, other.get(m.to)!.userId))
+  }
+  const r = await (await send([a.profileId, b.profileId])).json()
+  expect(r.sent).toBe(1)
+  expect(r.failed).toMatchObject([{ nim: replaced, reason: 'PASSWORD_CHANGED' }])
+  expect(fakeMail.sent.map((m) => m.to)).not.toContain(`${replaced.toLowerCase()}@mail.test`)
+})
