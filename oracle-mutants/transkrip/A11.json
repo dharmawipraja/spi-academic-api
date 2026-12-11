@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A11",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "c)}`), sql` + `)}) / 100.0, 2) end`",
+ "replace": "c)}`), sql` + `)}) / 100.0, 1) end`",
+ "intent": "a final rounded to 1 decimal",
+ "author": "claude (transkrip oracle)"
+}

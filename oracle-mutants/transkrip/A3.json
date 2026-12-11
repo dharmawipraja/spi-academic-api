@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A3",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "::int desc, chain.depth",
+ "replace": "::int asc, chain.depth",
+ "intent": "the earliest term counts, not the latest",
+ "author": "claude (transkrip oracle)"
+}

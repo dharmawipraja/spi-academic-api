@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A9",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "select chain.root, p.previous_profile_id, chain.depth + 1 from chain join student_profiles p on p.id = chain.id where p.previous_profile_id is not null",
+ "replace": "select chain.root, p.id, chain.depth + 1 from chain join student_profiles p on p.previous_profile_id = chain.id",
+ "intent": "a later entry's classes count, the earlier's don't",
+ "author": "claude (transkrip oracle)"
+}

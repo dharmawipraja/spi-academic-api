@@ -17,7 +17,7 @@ import {
 } from './exam-sql.ts'
 import type { Aspect, Exam, GraderRole } from './exam-sql.ts'
 import { Score, countedMagang } from './nilai.ts'
-import { examGrades, magang, tugasAkhir } from './schema.ts'
+import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
 
 // The exams, their average and the nilai schemas: exam-sql.ts, which state.ts, invariants.ts and the student schema read
 // without this module's imports
@@ -68,6 +68,17 @@ export async function studentNilaiOf(tx: DbOrTx, profileId: string): Promise<Stu
     ujianLaporan: m ? await examNilaiOf(tx, { exam: 'ujian_laporan', magangId: m.id }) : null,
     tugasAkhir: ta ? await examNilaiOf(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id }) : null,
   }
+}
+
+/**
+ * The two exams' nilai alone, for the transkrip: the ujian laporan on the entry's counted magang (latest_magang), the
+ * tugas akhir on its own row; null with no such magang or row, or no average yet (examAverageSql). One query.
+ */
+export async function examAveragesOf(tx: DbOrTx, profileId: string): Promise<{ ujianLaporan: number | null; tugasAkhir: number | null }> {
+  const [r] = await tx.execute<{ ujian_laporan: string | null; tugas_akhir: string | null }>(sql`select
+    ${examAverageSql('ujian_laporan', sql`(select ${latestMagang.magangId} from ${latestMagang} where ${latestMagang.studentProfileId} = ${profileId})`)} as ujian_laporan,
+    ${examAverageSql('tugas_akhir', sql`(select ${tugasAkhir.id} from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${profileId})`)} as tugas_akhir`)
+  return { ujianLaporan: num(r.ujian_laporan), tugasAkhir: num(r.tugas_akhir) }
 }
 
 /** A student's nilai of both exams, every grader's aspects, for their page (GET /api/students/{id}/nilai); an unknown entry is not found */

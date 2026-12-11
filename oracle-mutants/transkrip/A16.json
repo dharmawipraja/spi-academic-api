@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A16",
+ "source": "src/modules/magang/exam-sql.ts",
+ "find": "count(result) = 3 then round(avg(result), 2)",
+ "replace": "count(result) = 3 then round(avg(result), 1)",
+ "intent": "an exam average rounded to 1 decimal",
+ "author": "claude (transkrip oracle)"
+}

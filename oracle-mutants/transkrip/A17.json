@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A17",
+ "source": "src/modules/magang/exam-sql.ts",
+ "find": "sql`coalesce(p.${sql.raw(`weight_${a}`)}, ${sql.raw(String(ASPECT_WEIGHTS[a]))})`",
+ "replace": "sql`${sql.raw(String(ASPECT_WEIGHTS[a]))}`",
+ "intent": "frozen exam weights ignored",
+ "author": "claude (transkrip oracle)"
+}

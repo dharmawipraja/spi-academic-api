@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A1",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "${enrollments.leftReason} = 'status') and ${termStartedSql}",
+ "replace": "${enrollments.leftReason} = 'moved') and ${termStartedSql}",
+ "intent": "a row moved away counts, one left for a status doesn't",
+ "author": "claude (transkrip oracle)"
+}

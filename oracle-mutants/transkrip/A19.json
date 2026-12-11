@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A19",
+ "source": "src/modules/magang/exam-sql.ts",
+ "find": "${sql.join(aspects.map((a) => sql`${s(a)} * ${w(a)}`), sql` + `)}) / 100.0, 2)",
+ "replace": "${sql.join(aspects.map((a) => sql`${s(a)} * ${w(a)}`), sql` + `)}) / 100.0, 1)",
+ "intent": "a grader's result rounded to 1 decimal",
+ "author": "claude (transkrip oracle)"
+}

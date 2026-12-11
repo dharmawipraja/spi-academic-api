@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A14",
+ "source": "src/modules/students/transkrip.ts",
+ "find": "order by course_id, depth`",
+ "replace": "order by course_id, depth desc`",
+ "intent": "the earliest entry's prior grade wins",
+ "author": "claude (transkrip oracle)"
+}

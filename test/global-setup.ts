@@ -13,8 +13,11 @@ export default async function setup(project: TestProject) {
     const name = new URL(url).pathname.slice(1)
     if (!name.endsWith('_test')) throw new Error(`Tests only run against a *_test database, not ${name}`)
   }
-  const sql = postgres(ownerUrl, { onnotice: () => {} })
+  // One connection, so the lock below holds for all of it: oracle-gaps starts several copies at once, and two role
+  // changes at the same time fail (tuple concurrently updated)
+  const sql = postgres(ownerUrl, { onnotice: () => {}, max: 1 })
   try {
+    await sql`select pg_advisory_lock(hashtext('academic test setup'))`
     const owner = drizzle(sql)
     await migrate(owner, { migrationsFolder: './drizzle' })
     await setupAppRole(owner, appUrl)

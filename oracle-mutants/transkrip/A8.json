@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A8",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "coalesce(${classOfferings.sks}, c.sks) as sks",
+ "replace": "c.sks as sks",
+ "intent": "the course's SKS over the class's own",
+ "author": "claude (transkrip oracle)"
+}

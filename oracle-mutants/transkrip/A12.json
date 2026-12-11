@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A12",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "is null`), sql` and `)})`",
+ "replace": "is null`), sql` or `)})`",
+ "intent": "a row with any component empty counts as no nilai",
+ "author": "claude (transkrip oracle)"
+}

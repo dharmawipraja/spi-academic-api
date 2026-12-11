@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A5",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "chain.depth, ${enrollments.createdAt} desc",
+ "replace": "chain.depth desc, ${enrollments.createdAt} desc",
+ "intent": "the earlier entry wins a term both took",
+ "author": "claude (transkrip oracle)"
+}

@@ -4,7 +4,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { letterGrade, roundHalfUp } from '../../lib/letter-grade.ts'
 import { PROGRAM_STRUCTURE } from '../../types.ts'
-import { studentNilaiOf } from '../magang/grades.ts'
+import { examAveragesOf } from '../magang/grades.ts'
 import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { studentProfiles } from './schema.ts'
 
@@ -40,7 +40,9 @@ export function totals(rows: { kredit: number; kn: number }[]): { totalKredit: n
   return { totalKredit, totalKn, ipk: totalKredit ? roundHalfUp(totalKn / totalKredit, 2) : null }
 }
 
-type Line = { semester: number; code: string; nameIndonesian: string | null; name: string; kredit: number; nilai: number; source: TranskripRow['source'] }
+type Line = { nameIndonesian: string | null; name: string; kredit: number; nilai: number; source: TranskripRow['source'] }
+// A mata kuliah's line sorts by semester, then code; the exams follow them
+type CourseLine = Line & { semester: number; code: string }
 
 /**
  * The entry's transkrip: every mata kuliah of its chain with a final (latestCourseNilai) and every nilai sebelum sistem of
@@ -63,18 +65,18 @@ export async function transkripOf(tx: DbOrTx, profileId: string): Promise<Transk
   const covered = new Set(prior.map((p) => p.code))
   let missing = kuliah.filter((k) => k.final === null && !covered.has(k.code)).length
   const lines: Line[] = [
-    ...kuliah.filter((k) => k.final !== null).map((k): Line => ({ semester: k.semester, code: k.code, nameIndonesian: k.name_indonesian, name: k.name, kredit: k.sks, nilai: Number(k.final), source: 'kuliah' })),
-    ...prior.filter((p) => !graded.has(p.code)).map((p): Line => ({ semester: p.semester, code: p.code, nameIndonesian: p.name_indonesian, name: p.name, kredit: p.sks, nilai: Number(p.score), source: 'sebelum_sistem' })),
+    ...kuliah.filter((k) => k.final !== null).map((k): CourseLine => ({ semester: k.semester, code: k.code, nameIndonesian: k.name_indonesian, name: k.name, kredit: k.sks, nilai: Number(k.final), source: 'kuliah' })),
+    ...prior.filter((p) => !graded.has(p.code)).map((p): CourseLine => ({ semester: p.semester, code: p.code, nameIndonesian: p.name_indonesian, name: p.name, kredit: p.sks, nilai: Number(p.score), source: 'sebelum_sistem' })),
   ].sort((a, b) => a.semester - b.semester || a.code.localeCompare(b.code))
 
   const { magangSks, tugasAkhirSks } = PROGRAM_STRUCTURE[entry.level]
-  const { ujianLaporan, tugasAkhir } = await studentNilaiOf(tx, profileId)
-  const exams: (Omit<Line, 'semester' | 'code' | 'nilai'> & { nilai: number | null })[] = [{ nilai: ujianLaporan?.average ?? null, kredit: magangSks, source: 'magang', nameIndonesian: 'Praktek Kerja Lapangan', name: 'On The Job Training' }]
-  if (tugasAkhirSks !== null) exams.push({ nilai: tugasAkhir?.average ?? null, kredit: tugasAkhirSks, source: 'tugas_akhir', nameIndonesian: 'Tugas Akhir', name: 'Final Paper' })
+  const { ujianLaporan, tugasAkhir } = await examAveragesOf(tx, profileId)
+  const exams: (Omit<Line, 'nilai'> & { nilai: number | null })[] = [{ nilai: ujianLaporan, kredit: magangSks, source: 'magang', nameIndonesian: 'Praktek Kerja Lapangan', name: 'On The Job Training' }]
+  if (tugasAkhirSks !== null) exams.push({ nilai: tugasAkhir, kredit: tugasAkhirSks, source: 'tugas_akhir', nameIndonesian: 'Tugas Akhir', name: 'Final Paper' })
   // An exam not there yet (no counted magang, no tugas akhir row) is missing like one with no average
   for (const { nilai, ...e } of exams) {
     if (nilai === null) missing++
-    else lines.push({ semester: 0, code: '', ...e, nilai })
+    else lines.push({ ...e, nilai })
   }
 
   const passed = lines.filter((l) => l.nilai > 0)

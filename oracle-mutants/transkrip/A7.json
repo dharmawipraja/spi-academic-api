@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A7",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "${noNilaiSql} and bool_or(",
+ "replace": "false and bool_or(",
+ "intent": "an empty newer row replaces a pass",
+ "author": "claude (transkrip oracle)"
+}

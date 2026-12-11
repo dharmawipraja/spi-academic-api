@@ -21,9 +21,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tanstack/oracles": "^0.0.5",
     "@types/node": "^24.19.2",
     "@types/pdfmake": "^0.3.5",
     "drizzle-kit": "^0.31.11",
+    "fast-check": "^4.11.0",
     "pino-pretty": "^13.2.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
@@ -31,8 +33,9 @@
   "scripts": {
     "dev": "LISTEN_HOST=127.0.0.1 node --env-file=.env --import ./src/instrument.ts --watch src/index.ts | pino-pretty",
     "test": "vitest run",
+    "test:oracles": "vitest run --config vitest.oracle.config.ts",
     "typecheck": "tsc --noEmit",
-    "check": "pnpm typecheck && pnpm test && pnpm audit --prod --audit-level high",
+    "check": "pnpm typecheck && pnpm test && pnpm test:oracles && pnpm audit --prod --audit-level high",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file=.env src/db/migrate.ts",
     "seed:admin": "node --env-file=.env src/scripts/seed-admin.ts",

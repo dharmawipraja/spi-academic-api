@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A6",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "bool_or((${finalScoreSql}) > 0)",
+ "replace": "bool_or((${finalScoreSql}) >= 0)",
+ "intent": "a 0 counts as a pass for the empty-row rule",
+ "author": "claude (transkrip oracle)"
+}

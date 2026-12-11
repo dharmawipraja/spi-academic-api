@@ -67,9 +67,9 @@ type Col = (a: Aspect) => SQLWrapper
 const anyEmpty = (aspects: readonly Aspect[], s: Col) => sql.join(aspects.map((a) => sql`${s(a)} is null`), sql` or `)
 // The 'pembimbing' literal inline: these run inside grouped queries (below)
 const byRole = <T>(role: SQLWrapper, f: (aspects: readonly Aspect[]) => SQL): SQL<T> => sql<T>`case ${role} when 'pembimbing' then ${f(PEMBIMBING_ASPECTS)} else ${f(PENGUJI_ASPECTS)} end`
-/** One grader's result: Σ score × weight / 100 over their role's aspects, rounded to 2 decimals; null while one is empty */
+/** One grader's result: Σ score × weight / 100 over their role's aspects, rounded to 2 decimals; null while one is empty, as SQL arithmetic with a null is */
 export const graderResultSql = (role: SQLWrapper, s: Col, w: Col) =>
-  byRole<string | null>(role, (aspects) => sql`case when ${anyEmpty(aspects, s)} then null else round((${sql.join(aspects.map((a) => sql`${s(a)} * ${w(a)}`), sql` + `)}) / 100.0, 2) end`)
+  byRole<string | null>(role, (aspects) => sql`round((${sql.join(aspects.map((a) => sql`${s(a)} * ${w(a)}`), sql` + `)}) / 100.0, 2)`)
 /** Whether one of the grader's role's aspects is still empty */
 export const graderMissingSql = (role: SQLWrapper, s: Col) => byRole<boolean>(role, (aspects) => sql`(${anyEmpty(aspects, s)})`)
 

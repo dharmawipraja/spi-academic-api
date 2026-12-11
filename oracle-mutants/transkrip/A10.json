@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A10",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "sql`(${w(c)} > 0 and ${s(c)} is null)`",
+ "replace": "sql`(${w(c)} >= 0 and ${s(c)} is null)`",
+ "intent": "an empty component weighed 0 holds the final back",
+ "author": "claude (transkrip oracle)"
+}
