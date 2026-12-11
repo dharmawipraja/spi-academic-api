@@ -12,6 +12,7 @@ import { EMPLOYEE_ROLES } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudits } from '../audit/service.ts'
 import { leftSpi } from '../auth/identifier.ts'
+import { revokeUserSessions } from '../auth/sessions.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { studentPasswordEmail } from '../users/account-email.ts'
 import { BulkTarget, targets } from './bulk.ts'
@@ -102,15 +103,24 @@ export async function applyLoginActivation(body: LoginActivationBody, actor: Act
     logger.warn({ err }, 'gmail sign-in check failed before Aktifkan akun login')
     throw new AppError(503, 'MAIL_UNREACHABLE', 'Email SPI tidak bisa dihubungi sekarang, jadi tidak ada kata sandi yang diubah. Coba lagi nanti atau hubungi Admin Sistem.')
   })
+  const tooMany = () => new AppError(400, 'TOO_MANY_ACCOUNTS', `Paling banyak ${LOGIN_ACTIVATION_LIMIT} mahasiswa sekali kirim. Pilih lebih sedikit, misalnya per kelas.`)
+  // Decided first without locks: a pick over the limit is refused before anything is locked, and the passwords (a slow
+  // hash each) are made now, so the students stay locked only for the saving
+  const planned = decide(await accountsOf(db, body.target, false), body.resend).send
+  if (planned.length > LOGIN_ACTIVATION_LIMIT) throw tooMany()
+  const made = new Map<string, Awaited<ReturnType<typeof newTemporaryPassword>>>()
+  for (const a of planned) made.set(a.userId, await newTemporaryPassword())
   const { set, skipped } = await db.transaction(async (tx) => {
+    // Decided again on the locked rows: another run or an edit may have changed them meanwhile
     const { send, skipped } = decide(await accountsOf(tx, body.target, true), body.resend)
-    if (send.length > LOGIN_ACTIVATION_LIMIT) {
-      throw new AppError(400, 'TOO_MANY_ACCOUNTS', `Paling banyak ${LOGIN_ACTIVATION_LIMIT} mahasiswa sekali kirim. Pilih lebih sedikit, misalnya per kelas.`)
-    }
+    if (send.length > LOGIN_ACTIVATION_LIMIT) throw tooMany()
     const set: { account: (typeof send)[number]; temporaryPassword: string; passwordHash: string }[] = []
     for (const account of send) {
-      const { temporaryPassword, passwordHash } = await newTemporaryPassword()
+      // One that became sendable meanwhile (rare) gets its password here
+      const { temporaryPassword, passwordHash } = made.get(account.userId) ?? await newTemporaryPassword()
       await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, account.userId))
+      // A new password ends the sessions of the old one, as a reset does (ARCHITECTURE 7)
+      if (account.resent) await revokeUserSessions(account.userId, {}, tx)
       set.push({ account, temporaryPassword, passwordHash })
     }
     await recordAudits(send.map((a) => ({ actorId: actor.id, action: a.resent ? 'student.login_resent' as const : 'student.login_activated' as const, entityType: 'user', entityId: a.userId, ip: actor.ip })), tx)

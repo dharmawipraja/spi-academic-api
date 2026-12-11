@@ -833,3 +833,41 @@ test(`two Aktifkan akun login at once send one password per account (x${N})`, as
     expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: email, password } })).status).toBe(200)
   }
 }, TIMEOUT)
+
+test(`two Kirim ulang at once leave each account one working password, and it was mailed (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const email = `ulang${i}@mail.test`
+    const s = await makeStudent({ nim: `31FBS8${String(i).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1', intakeYear: 2031 })
+    await db.update(users).set({ passwordHash: UNUSABLE_PASSWORD_HASH, email }).where(eq(users.id, s.userId))
+    const json = { target: { ids: [s.profileId] }, resend: true }
+    const results = await Promise.all([
+      call(app, 'POST', '/api/students/login-activation', { cookie: one, json }),
+      after(i, () => call(app, 'POST', '/api/students/login-activation', { cookie: two, json })),
+    ])
+    for (const r of results) expect(r.status, await r.clone().text()).toBe(200)
+    const mailed = fakeMail.sent.filter((m) => m.to === email).map((m) => m.text.match(/Kata sandi sementara: (\S+)/)![1])
+    const works = []
+    for (const password of mailed) works.push((await call(app, 'POST', '/api/auth/login', { json: { identifier: email, password } })).status === 200)
+    expect(works.filter(Boolean).length).toBe(1)
+  }
+}, TIMEOUT)
+
+test(`two Aktifkan akun login on different programs of one student send one email (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const email = `dua${i}@mail.test`
+    const nim = `31FBS7${String(i).padStart(3, '0')}`
+    const d1 = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', intakeYear: 2031, status: 'naik_program' })
+    const d2 = await makeStudent({ nim, userId: d1.userId, jurusan: 'FBS', level: 'd2', intakeYear: 2031 })
+    await db.update(users).set({ passwordHash: UNUSABLE_PASSWORD_HASH, email }).where(eq(users.id, d1.userId))
+    const results = await Promise.all([
+      call(app, 'POST', '/api/students/login-activation', { cookie: one, json: { target: { ids: [d1.profileId] } } }),
+      after(i, () => call(app, 'POST', '/api/students/login-activation', { cookie: two, json: { target: { ids: [d2.profileId] } } })),
+    ])
+    for (const r of results) expect(r.status, await r.clone().text()).toBe(200)
+    expect(fakeMail.sent.filter((m) => m.to === email).length).toBe(1)
+  }
+}, TIMEOUT)

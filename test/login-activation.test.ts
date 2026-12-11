@@ -1,12 +1,20 @@
 import { eq, inArray } from 'drizzle-orm'
-import { expect, test } from 'vitest'
+import { sql } from 'drizzle-orm'
+import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../src/lib/passwords.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
-import { call, cookieFor, makeStudent } from './helpers.ts'
+import { call, cookieFor, makeStudent, ownerDb } from './helpers.ts'
 import { fakeMail } from './fake-mail.ts'
+
+// While set, runs each time a temporary password is made, so a test can look at the database at that moment
+const probe = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }))
+vi.mock('../src/lib/passwords.ts', async (original) => {
+  const real = await original<typeof import('../src/lib/passwords.ts')>()
+  return { ...real, newTemporaryPassword: async () => { await probe.run?.(); return real.newTemporaryPassword() } }
+})
 
 const app = createApp()
 const PREVIEW = '/api/students/login-activation/preview'
@@ -186,4 +194,30 @@ test('a password replaced while the emails go out is not mailed', async () => {
   expect(r.sent).toBe(1)
   expect(r.failed).toMatchObject([{ nim: replaced, reason: 'PASSWORD_CHANGED' }])
   expect(fakeMail.sent.map((m) => m.to)).not.toContain(`${replaced.toLowerCase()}@mail.test`)
+})
+
+test('kirim ulang ends the session the student still holds', async () => {
+  const s = await fresh('31FBS1001')
+  await send([s.profileId])
+  const cookie = (await login('31FBS1001', passwordIn('31fbs1001@mail.test')!)).headers.get('set-cookie')!.split(';')[0]
+  expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(200)
+  await send([s.profileId], true)
+  expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(401)
+})
+
+test('passwords are made before the students are locked, so a long run never holds them up', async () => {
+  const [a, b] = [await fresh('31FBS1001'), await fresh('31FBS1002')]
+  const locked: string[] = []
+  probe.run = async () => {
+    for (const s of [a, b]) {
+      await ownerDb.execute(sql`select 1 from users where id = ${s.userId} for update nowait`).catch(() => locked.push(s.userId))
+      await ownerDb.execute(sql`select 1 from student_profiles where id = ${s.profileId} for update nowait`).catch(() => locked.push(s.profileId))
+    }
+  }
+  try {
+    expect(await (await send([a.profileId, b.profileId])).json()).toMatchObject({ sent: 2 })
+  } finally {
+    probe.run = null
+  }
+  expect(locked).toEqual([])
 })
