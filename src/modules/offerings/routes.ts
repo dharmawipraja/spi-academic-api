@@ -11,7 +11,7 @@ import {
 import { ClassPlan, GenerateClassesResult, generateClasses, planClasses } from './generation.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
-import { HHMM, Meeting, WeekMeeting, cancelMeeting, penggantiMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
+import { HHMM, Meeting, WeekMeeting, cancelMeeting, dosenMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
 import { exportClass, exportOfferings } from './export.ts'
 import { NilaiSheet, NilaiSheetInput, getNilaiSheet, importNilaiSheet, nilaiImportColumns, nilaiTemplate, saveNilaiSheet } from './nilai.ts'
@@ -253,6 +253,13 @@ const myMeetingsRoute = createRoute({
   responses: { 200: { content: json(z.object({ items: z.array(WeekMeeting) })), description: 'Pertemuan semester aktif tempat dosen ini menjadi dosen pengganti' }, ...authErrors },
 })
 
+const teachingMeetingsRoute = createRoute({
+  tags: ['me'], security, middleware: allow('dosen'),
+  method: 'get',
+  path: '/teaching-meetings',
+  responses: { 200: { content: json(z.object({ items: z.array(WeekMeeting) })), description: 'Semua pertemuan semester aktif yang diajar dosen ini, termasuk sebagai dosen pengganti (Beranda dosen)' }, ...authErrors },
+})
+
 const lecturerListRoute = createRoute({
   tags: ['class-offerings'],
   security,
@@ -311,7 +318,8 @@ export const offeringRoutes = createRouter()
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
 
 export const meRoutes = createRouter()
-  .openapi(myMeetingsRoute, async (c) => c.json({ items: await penggantiMeetings(db, c.get('user').id) }, 200))
+  .openapi(myMeetingsRoute, async (c) => c.json({ items: await dosenMeetings(db, c.get('user').id, true) }, 200))
+  .openapi(teachingMeetingsRoute, async (c) => c.json({ items: await dosenMeetings(db, c.get('user').id) }, 200))
   .openapi(krsRoute, async (c) => c.json(await myKrs(c.get('user').id), 200))
   .openapi(teachingRoute, async (c) => c.json(await myTeaching(c.get('user').id), 200))
 

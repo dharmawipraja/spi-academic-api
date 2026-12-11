@@ -58,6 +58,7 @@ const gradedBy = (dosenId: string) => {
     .select({
       profileId: sql<string>`${studentProfiles.id}`.as('profile_id'), exam: sql<string>`'ujian_laporan'`.as('exam'), role: sql<string>`coalesce(${examGrades.role}::text, 'pembimbing')`.as('role'),
       targetId: sql<string>`${magang.id}`.as('target_id'), missing: sql<boolean>`(${examGrades.id} is null or ${incomplete})`.as('missing'),
+      hasDocument: sql<boolean>`${magang.laporanDriveId} is not null`.as('has_document'),
     })
     .from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
@@ -70,6 +71,7 @@ const gradedBy = (dosenId: string) => {
     .select({
       profileId: sql<string>`${studentProfiles.id}`.as('profile_id'), exam: sql<string>`'tugas_akhir'`.as('exam'), role: sql<string>`${examGrades.role}::text`.as('role'),
       targetId: sql<string>`${tugasAkhir.id}`.as('target_id'), missing: sql<boolean>`${incomplete}`.as('missing'),
+      hasDocument: sql<boolean>`true`.as('has_document'),
     })
     .from(examGrades)
     .innerJoin(tugasAkhir, eq(tugasAkhir.id, examGrades.tugasAkhirId))
@@ -83,7 +85,8 @@ const gradedBy = (dosenId: string) => {
 
 export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
   const g = gradedBy(dosenId)
-  const [{ total }] = await db.select({ total: count() }).from(g)
+  // toGrade: rows still missing this dosen's parts whose document is in, as the list marks them (the Beranda's count)
+  const [{ total, toGrade }] = await db.select({ total: count(), toGrade: sql<number>`count(*) filter (where ${g.missing} and ${g.hasDocument})`.mapWith(Number) }).from(g)
   const rows = await db
     .select({
       id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, level: studentProfiles.level,
@@ -116,7 +119,7 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
       weights: r.role === 'pembimbing' ? nilai.weights.pembimbing : nilai.weights.penguji, scores: own.scores, result: own.result, average: nilai.average, done: nilai.done,
     })
   }
-  return { items, page: q.page, pageSize: q.pageSize, total }
+  return { items, page: q.page, pageSize: q.pageSize, total, toGrade }
 }
 
 /** The laporan or tugas akhir PDF of a student a dosen is listed for on either exam, read from Drive; 404 for anyone else's */

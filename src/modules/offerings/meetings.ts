@@ -434,14 +434,17 @@ export async function dropInactiveMeetingLecturers(tx: DbOrTx, offeringId: strin
   return [...new Set(gone.map((g) => g.name))]
 }
 
-/** A dosen's dosen pengganti meetings in the active semester: those they are a dosen of, on a mata kuliah they don't teach. */
-export async function penggantiMeetings(tx: DbOrTx, userId: string): Promise<WeekMeeting[]> {
+/**
+ * The active semester's meetings a dosen is a dosen of, on live mata kuliah: all of them (the Beranda dosen), or only
+ * those on a mata kuliah they don't teach (their dosen pengganti meetings).
+ */
+export async function dosenMeetings(tx: DbOrTx, userId: string, penggantiOnly = false): Promise<WeekMeeting[]> {
   const rows = await tx.selectDistinct({ id: classMeetings.id, offeringId: classMeetings.offeringId }).from(meetingLecturers)
     .innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId))
     .innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
     .where(and(eq(meetingLecturers.userId, userId), eq(terms.isActive, true), isNull(classOfferings.cancelledAt),
-      notExists(tx.select().from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, classMeetings.offeringId), eq(offeringLecturers.userId, userId))))))
+      penggantiOnly ? notExists(tx.select().from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, classMeetings.offeringId), eq(offeringLecturers.userId, userId)))) : undefined))
   if (!rows.length) return []
   const offeringIds = [...new Set(rows.map((r) => r.offeringId))]
   const [info, views] = await Promise.all([offeringInfo(tx, inArray(classOfferings.id, offeringIds)), meetingViews(tx, offeringIds)])

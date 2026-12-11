@@ -314,6 +314,8 @@ test('a dosen sees one item per exam they grade, with their own role and parts, 
   expect((await list(asX)).items).toMatchObject([{ id: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', document: null, scores: pb(null), done: 0, average: null }])
   expect((await list(asY)).items).toEqual([])
   expect((await download(asY, s.profileId)).status).toBe(404)
+  // toGrade, the Beranda's count: rows still missing this dosen's parts whose document is in
+  expect((await list(asX)).toGrade).toBe(0)
 
   // The laporan in: penguji 1 is listed, with the laporan as a download through the API
   const body = new FormData()
@@ -321,12 +323,14 @@ test('a dosen sees one item per exam they grade, with their own role and parts, 
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
   expect((await list(asY)).items).toMatchObject([{ exam: 'ujian_laporan', role: 'penguji_1', weights: W.penguji, document: { url: `/api/me/nilai-students/${s.profileId}/laporan` } }])
+  expect([(await list(asX)).toGrade, (await list(asY)).toGrade]).toEqual([1, 1])
   expect((await save(s.profileId, { role: 'penguji_2', dosenId: z.id })).status).toBe(200)
   expect((await save(s.profileId, { role: 'pembimbing', scores: pb(60) })).status).toBe(200)
   expect((await save(s.profileId, { role: 'penguji_1', scores: pg(80) })).status).toBe(200)
   expect((await save(s.profileId, { role: 'penguji_2', scores: pg(100) })).status).toBe(200)
   // Own parts and result, the exam's average once all three are in
   expect((await list(asY)).items[0]).toMatchObject({ scores: pg(80), result: 80, average: 80, done: 3 })
+  expect([(await list(asX)).toGrade, (await list(asY)).toGrade]).toEqual([0, 0])
   expect((await list(asX)).items[0]).toMatchObject({ scores: pb(60), result: 60, average: 80, done: 3 })
 
   // Tugas akhir: its graders are listed once the document is in; x is both pembimbing and penguji 1 of this student
@@ -343,6 +347,7 @@ test('a dosen sees one item per exam they grade, with their own role and parts, 
   expect(mine[0].exam).toBe('tugas_akhir')
   expect((await list(asY)).items.map((i: { exam: string; role: string }) => [i.exam, i.role])).toEqual([['tugas_akhir', 'pembimbing'], ['ujian_laporan', 'penguji_1']])
   expect((await list(asX)).total).toBe(2)
+  expect((await list(asX)).toGrade).toBe(1)
 
   // Either document for a dosen listed on either exam; nothing for anyone else or for staff
   for (const doc of ['laporan', 'tugas-akhir']) {
@@ -358,6 +363,7 @@ test('a dosen sees one item per exam they grade, with their own role and parts, 
   const give = await call(app, 'PATCH', '/api/me/nilai', { cookie: asX, json: { studentProfileId: s.profileId, exam: 'tugas_akhir', scores: pg(70) } })
   expect(await give.json()).toMatchObject({ role: 'penguji_1', scores: pg(70), result: 70 })
   expect((await list(asX)).items.find((i: { exam: string }) => i.exam === 'tugas_akhir')).toMatchObject({ result: 70, done: 1, average: null })
+  expect((await list(asX)).toGrade).toBe(0)
 })
 
 test('a student leaves the dosen list once Lulus, and the nilai are locked for the dosen too', async () => {

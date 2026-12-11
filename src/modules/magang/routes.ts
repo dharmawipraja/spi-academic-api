@@ -362,7 +362,7 @@ const myNilaiStudentsRoute = createRoute({
   method: 'get',
   path: '/nilai-students',
   request: { query: PaginationQuery },
-  responses: { 200: { content: json(pageSchema(NilaiStudent).openapi('NilaiStudentPage')), description: 'Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, bobot dan nilai aspek perannya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(pageSchema(NilaiStudent).extend({ toGrade: z.number().int() }).openapi('NilaiStudentPage')), description: 'Ujian yang dinilai dosen ini, satu baris per mahasiswa per ujian, untuk mahasiswa In house yang sudah kembali dari tempat magang: ujian laporan magang (Pembimbing selalu, Penguji 1 dan 2 setelah laporan akhirnya diterima) dan tugas akhir D3 (ketiga dosen setelah tugas akhirnya diterima). Berisi perannya, bobot dan nilai aspek perannya sendiri dan hasilnya, serta rata-rata ujian setelah ketiga dosen lengkap (done dari 3); yang belum lengkap diisi dosen ini lebih dulu' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const myNilaiRoute = createRoute({

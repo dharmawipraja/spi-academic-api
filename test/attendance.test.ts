@@ -248,6 +248,27 @@ test('a dosen sees the meetings of their mata kuliah and their pengganti meeting
   expect((await (await call(app, 'GET', '/api/me/meetings', { cookie: sariCookie })).json()).items).toEqual([])
 })
 
+test('Beranda dosen: every active-semester meeting a dosen teaches, their own and as pengganti, not one handed to another', async () => {
+  const { staf, o, sari, meetingOn } = await setup()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const [asSari, asAndi] = [await loginAs(app, sari), await loginAs(app, andi)]
+  const covered = await meetingOn('2026-10-12')
+  const handed = await meetingOn('2026-10-19')
+  await db.insert(meetingLecturers).values({ meetingId: covered.id, userId: andi.id })
+  await db.delete(meetingLecturers).where(and(eq(meetingLecturers.meetingId, handed.id), eq(meetingLecturers.userId, sari.id)))
+  const ids = async (cookie: string) => {
+    const res = await call(app, 'GET', '/api/me/teaching-meetings', { cookie })
+    expect(res.status).toBe(200)
+    return ((await res.json()).items as { id: string; offering: { id: string } }[])
+  }
+  const sariMeetings = await ids(asSari)
+  expect(sariMeetings.map((m) => m.id)).toEqual(expect.arrayContaining([covered.id, (await meetingOn(HELD)).id]))
+  expect(sariMeetings.map((m) => m.id)).not.toContain(handed.id)
+  expect(sariMeetings.every((m) => m.offering.id === o.id)).toBe(true)
+  expect((await ids(asAndi)).map((m) => m.id)).toEqual([covered.id])
+  expect((await call(app, 'GET', '/api/me/teaching-meetings', { cookie: staf })).status).toBe(403)
+})
+
 // Final review fixes
 test('a student whose class row is gone stays listed and counted where they have a status, and can be emptied', async () => {
   const { staf, o, enrol, meetingOn } = await setup()

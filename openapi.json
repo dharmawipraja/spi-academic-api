@@ -4231,13 +4231,17 @@
           },
           "total": {
             "type": "integer"
+          },
+          "toGrade": {
+            "type": "integer"
           }
         },
         "required": [
           "items",
           "page",
           "pageSize",
-          "total"
+          "total",
+          "toGrade"
         ]
       },
       "NilaiStudent": {
@@ -16878,6 +16882,61 @@
         "responses": {
           "200": {
             "description": "Pertemuan semester aktif tempat dosen ini menjadi dosen pengganti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WeekMeeting"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/teaching-meetings": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semua pertemuan semester aktif yang diajar dosen ini, termasuk sebagai dosen pengganti (Beranda dosen)",
             "content": {
               "application/json": {
                 "schema": {
