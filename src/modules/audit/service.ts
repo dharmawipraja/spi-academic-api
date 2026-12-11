@@ -129,9 +129,9 @@ export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<n
   return row.id
 }
 
-/** Many audit rows in one insert, as a bulk change writes them (2,000 rows stay well under Postgres's 65,535 parameters) */
+/** Many audit rows, a thousand per insert: a bulk change on a filter has no row cap, and one insert takes at most 65,535 parameters */
 export async function recordAudits(entries: AuditEntry[], tx: DbOrTx = db): Promise<void> {
-  if (entries.length) await tx.insert(auditLogs).values(entries)
+  for (let i = 0; i < entries.length; i += 1000) await tx.insert(auditLogs).values(entries.slice(i, i + 1000))
 }
 
 /** A download's or export's audit row: written once the file is built, so a failed build records nothing, and in a transaction as every audit row is */

@@ -8,6 +8,7 @@ import { and, eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
+import { employeeProfiles } from '../src/modules/employees/schema.ts'
 import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
@@ -761,10 +762,10 @@ test(`a Kurikulum save and deleting its jurusan at the same moment: one wins, ne
   const course = await makeCourse('MK01')
   for (let i = 0; i < N; i++) {
     const j = await (await call(app, 'POST', '/api/jurusan', { cookie, json: { code: `RC${'ABCDEFGHIJ'[i % 10]}${'ABCDEFGHIJ'[Math.floor(i / 10) % 10]}`, name: `Race ${i}` } })).json()
-    const [save, del] = await after(i, async () => Promise.all([
+    const [save, del] = await Promise.all([
       call(app, 'PUT', `/api/curriculum-packages/${j.id}/d1/1`, { cookie, json: { courseIds: [course.id] } }),
-      call(app, 'DELETE', `/api/jurusan/${j.id}`, { cookie }),
-    ]))
+      after(i, () => call(app, 'DELETE', `/api/jurusan/${j.id}`, { cookie })),
+    ])
     // Saved first: the jurusan is in use. Deleted first: the save finds no jurusan
     expect([save.status, del.status]).toEqual(save.status === 200 ? [200, 409] : [404, 204])
   }
@@ -784,13 +785,28 @@ test(`Buat kelas kuliah and a hand add of the same student to the same course in
     await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: other.id, semester: 1 }] } })
     const [otherClass] = await db.select({ id: classOfferings.id }).from(classOfferings).where(and(eq(classOfferings.cohortId, other.id), eq(classOfferings.courseId, course.id)))
     const s = await makeStudent({ cohortId: own.id, nim: `26FBS40${String(i).padStart(2, '0')}` })
-    const [run, add] = await after(i, async () => Promise.all([
+    const [run, add] = await Promise.all([
       call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: own.id, semester: 1 }] } }),
-      call(app, 'POST', `/api/class-offerings/${otherClass.id}/enrollments`, { cookie, json: { studentProfileId: s.profileId } }),
-    ]))
+      after(i, () => call(app, 'POST', `/api/class-offerings/${otherClass.id}/enrollments`, { cookie, json: { studentProfileId: s.profileId } })),
+    ])
     expect(run.status).toBe(200)
     expect(add.status).not.toBe(500)
     expect(await count(sql`select 1 from enrollments where student_profile_id = ${s.profileId} and course_id = ${course.id} and (left_reason is null or left_reason = 'status')`)).toBe(1)
   }
   expect(await broken()).toEqual([])
 }, TIMEOUT)
+
+test('a NIP another save commits while a new employee waits on it answers EMPLOYEE_NUMBER_TAKEN, not a 500', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const holder = await createUser({ roles: ['dosen'] })
+  let pending: Promise<Response> | undefined
+  await ownerDb.transaction(async (tx) => {
+    await tx.insert(employeeProfiles).values({ userId: holder.id, employeeNumber: '19870101' })
+    pending = call(app, 'POST', '/api/employees', { cookie: admin, json: { name: 'Pegawai Baru', email: 'baru@spi.test', employeeNumber: '19870101', roles: ['dosen'], sendEmail: false } })
+    // Past the pre-check, which can't see this row yet: commit only once the insert waits on the unique index
+    for (let i = 0; i < 100 && !(await count(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)); i++) await new Promise((done) => setTimeout(done, 50))
+    expect(await count(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)).toBe(1)
+  })
+  const res = await pending!
+  expect([res.status, (await res.json()).error?.code]).toEqual([409, 'EMPLOYEE_NUMBER_TAKEN'])
+})
