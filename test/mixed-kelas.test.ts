@@ -731,6 +731,19 @@ test('Nilai mata kuliah lists two programs\' rows of one course in one semester 
   expect(t.map((x) => x.courses.map((c) => [c.code, c.level, c.counts]))).toEqual([[['MK101', 'd1', false], ['MK101', 'd2', true]]])
 })
 
+// StudentCourseNilai.counts is the attempt Luluskan reads: within a semester the later program's row, whichever was made last
+test('Nilai mata kuliah counts the row Luluskan reads when the earlier program\'s row of a course in one semester is the newer one', async () => {
+  const { b, d1, cookie } = await twoKelas()
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  const score = (v: string) => ({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v })
+  // d1's row made after d2's and graded 90; d2's graded 0
+  await db.update(enrollments).set({ ...score('90'), createdAt: sql`now() + interval '1 minute'` }).where(eq(enrollments.studentProfileId, d1.profileId))
+  await db.update(enrollments).set(score('0')).where(eq(enrollments.studentProfileId, d2.id))
+  const t = (await (await call(app, 'GET', `/api/students/${d2.id}/course-nilai`, { cookie })).json()).terms as { courses: { level: string; final: number; counts: boolean }[] }[]
+  expect(t.flatMap((x) => x.courses.map((c) => [c.level, c.final, c.counts]))).toEqual([['d2', 0, true], ['d1', 90, false]])
+  expect(await courseGaps(db, d2.id)).toEqual([{ code: 'MK101', name: 'Mata Kuliah MK101', final: 0 }])
+})
+
 test('the student list leaves out who already sits in a class (notInOffering), a continued seat included, and counts the rest', async () => {
   const { kelas, d1, cookie, row, inB } = await twoKelas()
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()

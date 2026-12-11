@@ -38,7 +38,7 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
  * which takes no nilai (termStartedSql, D13; Lulus drops such rows). A newer row with no nilai at all doesn't replace a
  * passed one (R6 timing, 2026-12-02: joined before the dosen finished the earlier semester's nilai, it is no retake); one
  * with any nilai, a 0 too, does. So the row read is the newest with any nilai when one of the rows passed, else the newest.
- * Columns: root, code, name, final, and for the transkrip sks, semester and term_id.
+ * Columns: root, code, name, final, and for the transkrip sks, semester and term_id; enrollment_id, the row read (the nilai card's counts).
  */
 export const latestCourseNilai = (roots: SQL): SQL => sql`
   with recursive chain(root, id, depth) as (
@@ -47,7 +47,7 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
     select chain.root, p.previous_profile_id, chain.depth + 1 from chain join student_profiles p on p.id = chain.id where p.previous_profile_id is not null
   )
   select distinct on (chain.root, ${enrollments.courseId}) chain.root, c.code, c.name, ${finalScoreSql} as final,
-    coalesce(${classOfferings.sks}, c.sks) as sks, ${classOfferings.semester} as semester, ${terms.id} as term_id
+    coalesce(${classOfferings.sks}, c.sks) as sks, ${classOfferings.semester} as semester, ${terms.id} as term_id, ${enrollments.id} as enrollment_id
   from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
