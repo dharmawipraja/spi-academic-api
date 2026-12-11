@@ -16,6 +16,7 @@ export async function countedMagang(tx: DbOrTx, profileId: string) {
 }
 
 export const SCORE_MESSAGE = 'Nilai harus angka 0 sampai 100, paling banyak dua angka di belakang koma'
-// A comma is read as the decimal point, as staff type it in Excel ("54,5")
-export const ScoreCell = z.string().trim().transform((v) => Number(v.replace(',', '.')))
-  .refine((v) => Number.isFinite(v) && v >= 0 && v <= 100 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, SCORE_MESSAGE).optional()
+// Read like the web's score box: digits, then a comma or point and one or two decimals ("54,5", as staff type it in Excel).
+// Not Number() of the text, which reads 0x10 as 16 and 1e1 as 10.
+export const ScoreCell = z.string().trim().regex(/^\d+([.,]\d{1,2})?$/, SCORE_MESSAGE).transform((v) => Number(v.replace(',', '.')))
+  .refine((v) => v <= 100, SCORE_MESSAGE).optional()
