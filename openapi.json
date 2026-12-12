@@ -276,6 +276,125 @@
           "name"
         ]
       },
+      "KelasAbsensi": {
+        "type": "object",
+        "properties": {
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "offeringId": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "offeringId",
+                "code",
+                "name"
+              ]
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "studentProfileId": {
+                  "type": "string"
+                },
+                "nim": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "left": {
+                  "type": "boolean"
+                },
+                "cells": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "hadir": {
+                        "type": "integer"
+                      },
+                      "izin": {
+                        "type": "integer"
+                      },
+                      "sakit": {
+                        "type": "integer"
+                      },
+                      "alpa": {
+                        "type": "integer"
+                      },
+                      "empty": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "hadir",
+                      "izin",
+                      "sakit",
+                      "alpa",
+                      "empty"
+                    ]
+                  }
+                },
+                "total": {
+                  "type": "object",
+                  "properties": {
+                    "hadir": {
+                      "type": "integer"
+                    },
+                    "izin": {
+                      "type": "integer"
+                    },
+                    "sakit": {
+                      "type": "integer"
+                    },
+                    "alpa": {
+                      "type": "integer"
+                    },
+                    "empty": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "hadir",
+                    "izin",
+                    "sakit",
+                    "alpa",
+                    "empty"
+                  ]
+                }
+              },
+              "required": [
+                "studentProfileId",
+                "nim",
+                "name",
+                "left",
+                "cells",
+                "total"
+              ]
+            }
+          }
+        },
+        "required": [
+          "classes",
+          "rows"
+        ]
+      },
       "ImportSummary": {
         "type": "object",
         "properties": {
@@ -8601,6 +8720,175 @@
           },
           "409": {
             "description": "Kelas masih memiliki mahasiswa atau mata kuliah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cohorts/{id}/attendance-summary": {
+      "get": {
+        "tags": [
+          "cohorts"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "termId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rekap absensi kelas: tiap kelas kuliah semester itu yang tidak dibatalkan, dan tiap mahasiswanya dengan rekap absensi per kelas kuliah dan totalnya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KelasAbsensi"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kelas atau semester tidak ditemukan (COHORT_NOT_FOUND, TERM_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cohorts/{id}/attendance-summary/export": {
+      "get": {
+        "tags": [
+          "cohorts"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "termId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Excel rekap absensi kelas; dinamai rekap-absensi-<kelas>-<semester>.xlsx",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kelas atau semester tidak ditemukan (COHORT_NOT_FOUND, TERM_NOT_FOUND)",
             "content": {
               "application/json": {
                 "schema": {
