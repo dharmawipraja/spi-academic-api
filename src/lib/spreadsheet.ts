@@ -11,6 +11,9 @@ export type Column = { key: string; header: string; example: string; text?: bool
 export type SheetRow = { row: number; values: Record<string, string> }
 // Row 0 means the whole file, row 1 is the header row
 export type ImportError = { row: number; column?: string; message: string }
+// What a downloaded file is for (a kelas kuliah), kept in the workbook's own properties (Subject and Title), which Excel
+// keeps on save and staff never see in the sheet. A file without one (a CSV, or made by hand) simply has none.
+export type FileMark = { id: string; name: string }
 
 export const MAX_IMPORT_ROWS = 2000
 // Rows read at all, blank ones included, so a near-empty file cannot make the loop build a million rows
@@ -123,12 +126,13 @@ const NAME_LEFT = /<definedNames[\s>/]/
 
 const severalSheets = () => fileError('File punya lebih dari satu sheet yang berisi data. Sisakan satu sheet saja, atau beri nama "Data" pada sheet yang mau diimpor.')
 
-async function loadSheet(file: File): Promise<ExcelJS.Worksheet | undefined> {
+async function loadSheet(file: File, checkMark?: (mark: FileMark) => void): Promise<ExcelJS.Worksheet | undefined> {
   const wb = new ExcelJS.Workbook()
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const buf = await safeWorkbook(Buffer.from(await file.arrayBuffer()))
     await wb.xlsx.load(buf as unknown as ExcelJS.Buffer)
+    if (checkMark && wb.subject) checkMark({ id: wb.subject, name: wb.title ?? '' })
     // The template's own sheet is "Data". Otherwise only one sheet may hold rows: a workbook with a tab per kelas would
     // import its first tab and report success for the rest
     const data = wb.worksheets.find((s) => norm(s.name) === 'data')
@@ -150,13 +154,14 @@ async function loadSheet(file: File): Promise<ExcelJS.Worksheet | undefined> {
   return wb.csv.read(Readable.from([text]), { map: (v: string) => v, parserOptions: { delimiter: count(';') > count(',') ? ';' : ',' } })
 }
 
-export async function readSheet(file: File, columns: readonly Column[]): Promise<SheetRow[]> {
+/** `checkMark` sees the file's FileMark when it has one, before any row is read, and throws to refuse the file */
+export async function readSheet(file: File, columns: readonly Column[], checkMark?: (mark: FileMark) => void): Promise<SheetRow[]> {
   const name = file.name.toLowerCase()
   if (!name.endsWith('.xlsx') && !name.endsWith('.csv')) throw new AppError(415, 'FILE_TYPE_NOT_ALLOWED', 'Gunakan file .xlsx atau .csv')
 
   let ws: ExcelJS.Worksheet | undefined
   try {
-    ws = await loadSheet(file)
+    ws = await loadSheet(file, checkMark)
   } catch (err) {
     if (err instanceof AppError) throw err
     if ((err as Error).message === 'unzipped-too-big') throw fileError('File terlalu besar untuk diimpor')
@@ -259,8 +264,9 @@ function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[
   return ws
 }
 
-export async function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[]): Promise<Uint8Array<ArrayBuffer>> {
+export async function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[], mark?: FileMark): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook()
+  if (mark) Object.assign(wb, { subject: mark.id, title: mark.name })
   fillSheet(wb, 'Data', columns, rows)
   return toBytes(wb)
 }

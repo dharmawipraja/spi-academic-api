@@ -14,7 +14,7 @@ import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanc
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, dosenMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
 import { exportClass, exportOfferings } from './export.ts'
-import { NilaiSheet, NilaiSheetInput, getNilaiSheet, importNilaiSheet, nilaiImportColumns, nilaiTemplate, saveNilaiSheet } from './nilai.ts'
+import { NilaiSheet, NilaiSheetInput, getNilaiSheet, importNilaiSheet, nilaiFileFor, nilaiImportColumns, nilaiTemplate, saveNilaiSheet } from './nilai.ts'
 import { ImportSummary, uploadLimit } from '../../lib/import-routes.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { readSheet, xlsxResponse } from '../../lib/spreadsheet.ts'
@@ -307,7 +307,7 @@ export const offeringRoutes = createRouter()
   .openapi(importNilaiRoute, async (c) => {
     const { id } = c.req.valid('param')
     const user = c.get('user')
-    const rows = await readSheet(c.req.valid('form').file, await nilaiImportColumns(id, user))
+    const rows = await readSheet(c.req.valid('form').file, await nilaiImportColumns(id, user), nilaiFileFor(id))
     const outcome = await importNilaiSheet(id, rows, user, actorOf(c), c.req.valid('query').dryRun === '1').catch((err) => {
       const { code } = pgError(err)
       throw code === '23505' || code === '23503' || code === '40P01' ? new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.') : err

@@ -7,7 +7,7 @@ import { AppError } from '../../lib/errors.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import { witaDate, witaDayStart } from '../../lib/time.ts'
-import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
+import type { Column, FileMark, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import { LEVELS } from '../../types.ts'
 import type { Actor, SessionUser } from '../../types.ts'
 import { recordAudit, recordDownload } from '../audit/service.ts'
@@ -254,9 +254,15 @@ export async function nilaiTemplate(offeringId: string, viewer: SessionUser, act
     .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
   const rows = sheet.rows.map((r) => ({ nim: r.nim, name: r.name, ...Object.fromEntries(COMPONENTS.map((c) => [c, r.scores[c] ?? ''])) }))
   // NIMs, names and scores leave the app, as with the class export (audit 2026-12-09)
-  const file = await writeSheet(nilaiColumns(sheet.weights), rows)
+  // Marked with its kelas kuliah, so it can't be uploaded into another one by mistake (SAK-47)
+  const file = await writeSheet(nilaiColumns(sheet.weights), rows, { id: offeringId, name: `${k.code} ${k.kelas}` })
   await recordDownload({ actorId: actor.id, action: 'class_offering.nilai_template_downloaded', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
   return { file, filename: `nilai-${k.code}-${k.kelas}.xlsx`.replace(/[^\w.-]+/g, '-') }
+}
+
+/** Refuses a nilai file downloaded from another kelas kuliah; one without a mark (a CSV, or made by hand) goes on (SAK-47) */
+export const nilaiFileFor = (offeringId: string) => (mark: FileMark) => {
+  if (mark.id !== offeringId) throw new AppError(422, 'WRONG_KELAS_KULIAH', `File ini untuk ${mark.name}, bukan kelas kuliah ini. Unduh template dari kelas kuliah ini.`)
 }
 
 /**

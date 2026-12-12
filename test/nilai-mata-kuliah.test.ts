@@ -607,6 +607,24 @@ test('re-uploading the template untouched with a Lulus classmate goes through', 
   expect([res.status, await res.json(), await audits()]).toEqual([200, { imported: 0 }, 0])
 })
 
+// SAK-47: the template names its kelas kuliah, so a file for MK201 can't overwrite MK202's nilai
+test('a template from another kelas kuliah is refused and changes nothing', async () => {
+  const { o, staf, cohort, term, a, b, ea } = await twoStudents()
+  const other = await makeCourse('MK202')
+  const [o2] = await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: other.id, semester: 1 }).returning({ id: classOfferings.id })
+  const e2 = await enroll(o2.id, a.profileId)
+  await enroll(o2.id, b.profileId)
+  await db.update(enrollments).set({ scoreUjian: '70' }).where(eq(enrollments.id, ea))
+  const file = new File([await (await call(app, 'GET', TEMPLATE(o.id), { cookie: staf })).arrayBuffer()], 'nilai.xlsx')
+  for (const dry of [true, false]) {
+    const res = await upload(app, IMPORT(o2.id, dry), { cookie: staf, file })
+    expect(await refusal(res)).toEqual([422, 'WRONG_KELAS_KULIAH', 'File ini untuk MK201 FBS2-26A, bukan kelas kuliah ini. Unduh template dari kelas kuliah ini.'])
+  }
+  expect([(await scoresOf(e2)).scoreUjian, await audits()]).toEqual([null, 0])
+  // Its own kelas kuliah still takes it
+  expect((await upload(app, IMPORT(o.id), { cookie: staf, file })).status).toBe(200)
+})
+
 test('dry run writes nothing and returns the count', async () => {
   const { o, staf, ea } = await twoStudents()
   const res = await importSheet(staf, o.id, [['26FBS2001', '', 1, 2, 3, 4, 5]], true)
