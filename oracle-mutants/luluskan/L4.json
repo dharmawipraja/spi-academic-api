@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L4",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "k.semester <> all(t.taken || prior.covered)",
+ "replace": "k.semester <> all(t.taken)",
+ "intent": "a nilai sebelum sistem covers no semester",
+ "author": "claude (luluskan oracle)"
+}

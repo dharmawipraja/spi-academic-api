@@ -73,7 +73,8 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
       // A Training student's current place, and the day it began
       placeName: partners.name,
       placeSince: latestMagang.placeSince,
-      // The latest magang's end: Mulai magang can't start before it, nor at all after a Kembali
+      // The counted magang (latest_magang): its end, Mulai magang can't start before it, nor at all after a Kembali
+      magangId: latestMagang.magangId,
       magangEndedOn: latestMagang.endedOn,
       magangEndedAs: latestMagang.endedAs,
       laporanIn: sql<boolean>`${latestMagang.laporanDriveId} is not null`,
@@ -83,6 +84,7 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
       jurusanId: studentProfiles.jurusanId,
+      jurusanCode: jurusan.code,
       level: studentProfiles.level,
     })
     .from(studentProfiles)

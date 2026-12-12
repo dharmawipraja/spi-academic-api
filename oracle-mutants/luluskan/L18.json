@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L18",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`",
+ "replace": "`",
+ "intent": "a kurikulum semester with no mata kuliah needs a class",
+ "author": "claude (luluskan oracle)"
+}

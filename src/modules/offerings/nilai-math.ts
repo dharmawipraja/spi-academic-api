@@ -40,6 +40,9 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
  * with any nilai, a 0 too, does. So the row read is the newest with any nilai when one of the rows passed, else the newest.
  * Columns: root, code, name, final, and for the transkrip sks, semester and term_id; enrollment_id, the row read (the nilai card's counts).
  */
+/** A class row that counts: not left for a move (one left for a status still counts), in a semester already started (D13) */
+const countedRowSql = sql`(${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}`
+
 export const latestCourseNilai = (roots: SQL): SQL => sql`
   with recursive chain(root, id, depth) as (
     select r.id, r.id, 0 from (${roots}) r(id)
@@ -51,23 +54,30 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
-  where (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}
+  where ${countedRowSql}
   order by chain.root, ${enrollments.courseId}, ${noNilaiSql} and bool_or((${finalScoreSql}) > 0) over (partition by chain.root, ${enrollments.courseId}),
     ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
 
 /**
- * What keeps Luluskan from this entry (D9): every mata kuliah it or an earlier entry in its chain took, in a semester
- * already started, whose latest counted final is missing (null) or 0, by course code
+ * What keeps Luluskan from this entry (D9), per root of `roots` (as latestCourseNilai's): every mata kuliah it or an
+ * earlier entry in its chain took, in a semester already started, whose latest counted final is 0, or missing with no
+ * nilai sebelum sistem of the chain for it (a passed one covers an attempt not graded yet; a 0 still fails, decision
+ * 2026-12-12). Columns: latestCourseNilai's.
  */
+export const courseGapsSql = (roots: SQL): SQL => sql`
+  select g.* from (${latestCourseNilai(roots)}) g
+  where g.final <= 0 or (g.final is null and not exists (select 1 from (${priorGradesSql(roots)}) p where p.root = g.root and p.code = g.code))`
+
+/** The mata kuliah that keep Luluskan from this entry, by course code */
 export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code: string; name: string; final: number | null }[]> {
   const rows = await tx.execute<{ code: string; name: string; final: string | null }>(sql`
-    select code, name, final from (${latestCourseNilai(sql`select ${profileId}::uuid`)}) x where final is null or final <= 0 order by code`)
+    select code, name, final from (${courseGapsSql(sql`select ${profileId}::uuid`)}) x order by code`)
   return [...rows].map((r) => ({ code: r.code, name: r.name, final: r.final === null ? null : Number(r.final) }))
 }
 
-/** The same check per row of an outer query whose entry id is `profileId`: any mata kuliah counted for Luluskan with its final missing (null) or 0 */
-export const courseFinalMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final is null)`
-export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${latestCourseNilai(sql`select ${profileId}`)}) g where g.final <= 0)`
+/** The same check per row of an outer query whose entry id is `profileId`: a mata kuliah Luluskan stops at, missing or 0 */
+export const courseFinalMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${courseGapsSql(sql`select ${profileId}`)}) g where g.final is null)`
+export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${courseGapsSql(sql`select ${profileId}`)}) g where g.final <= 0)`
 
 // Nilai sebelum sistem (students/prior-grades.ts imports them), here beside latestCourseNilai that Luluskan reads with it
 /**
@@ -89,18 +99,24 @@ export const priorGradesSql = (profileIds: SQL): SQL => sql`
 
 /**
  * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
- * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters of its chain's
- * counted class rows (latestCourseNilai). A chain from before the system (its first entry came from a program elsewhere,
- * or its intake began before the first semester run here: Reguler in the Ganjil of its year, Non-reguler in the Genap;
- * or no semester has run yet) counts only from the lowest
- * semester among those rows, and not at all with none (owner ruling R2, revised 2026-12-02). A semester the chain's nilai
+ * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters its chain
+ * attended: any class row it didn't leave for a move (left_reason null or 'status'), in a semester already started, not
+ * only the attempt that counts for a mata kuliah's nilai (decision 2026-12-12). A chain from before the system (its first
+ * entry came from a program elsewhere, or its intake began before the first semester run here: Reguler in the Ganjil of
+ * its year, Non-reguler in the Genap; or no semester has run yet) counts only from the lowest semester it attended, and
+ * not at all with none (owner ruling R2, revised 2026-12-02). A semester the chain's nilai
  * sebelum sistem cover counts as done too, though they don't set where the count starts (owner, 2026-12-08). Run means started_at, set by
  * Mulai only: a term closed by a later Mulai without running is not one. The Excel import is no sign, as new intakes come
  * in by it too. One column, semester; usable inside an outer query against its entry column.
  */
 const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
   select k.semester from ${curriculumPackages} k join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
-  cross join lateral (select min(g.semester) as first, coalesce(array_agg(g.semester), '{}') as taken from (${latestCourseNilai(sql`select ${profileId}`)}) g) t
+  cross join lateral (with recursive chain(id) as (
+      select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)
+    select min(${classOfferings.semester}) as first, coalesce(array_agg(${classOfferings.semester}), '{}') as taken
+    from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
+    join ${terms} on ${terms.id} = ${classOfferings.termId}
+    where ${countedRowSql}) t
   cross join lateral (select coalesce(array_agg(p.semester), '{}') as covered from (${priorGradesSql(sql`select ${profileId}`)}) p) prior
   cross join lateral (with recursive up(id, prev) as (
       select r.id, r.previous_profile_id from ${studentProfiles} r where r.id = ${profileId}

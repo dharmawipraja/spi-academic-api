@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L9",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "(r.intake_wave = 'non_reguler')::int\n        <",
+ "replace": "(r.intake_wave = 'reguler')::int\n        <",
+ "intent": "Reguler starts in the Genap, Non-reguler in the Ganjil",
+ "author": "claude (luluskan oracle)"
+}

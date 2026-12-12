@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { DbOrTx } from './client.ts'
 import { ASPECTS, examAverageSql } from '../modules/magang/exam-sql.ts'
-import { latestCourseNilai } from '../modules/offerings/nilai-math.ts'
+import { courseGapsSql } from '../modules/offerings/nilai-math.ts'
 import { earlierEntries, takenBefore } from '../modules/students/classes.ts'
 import { LEVELS, hasTugasAkhir } from '../types.ts'
 
@@ -55,11 +55,12 @@ export const RULES: Rule[] = [
     where cp.status = 'lulus' and r.lulus_via <> 'unggah' and coalesce(${examAverageSql('ujian_laporan', sql`lm.magang_id`)}, 0) <= 0` },
   // ...and a passed final in every mata kuliah the entry or an earlier one in its chain took (spec 2026-11-29 D9, D14):
   // nilai are locked once Lulus, so none changes under it. A later entry's classes (D2 after D1 Lulus) never count, nor a
-  // semester not started yet (it takes no nilai; Lulus drops those rows).
+  // semester not started yet (it takes no nilai; Lulus drops those rows). A passed nilai sebelum sistem covers an attempt
+  // with no final; a 0 still fails (decision 2026-12-12).
   { name: 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0', broken: sql`
-    select root as student_profile_id, code from (${latestCourseNilai(sql`
+    select root as student_profile_id, code from (${courseGapsSql(sql`
       select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
-      where cp.status = 'lulus' and r.lulus_via <> 'unggah'`)}) x where final is null or final <= 0` },
+      where cp.status = 'lulus' and r.lulus_via <> 'unggah'`)}) x` },
   // ...and on a program with a tugas akhir (D3), a passed nilai tugas akhir (SPI 2026-12-01; three dosen 2026-12-05)
   { name: 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir', broken: sql`
     select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
@@ -217,8 +218,8 @@ export const RULES: Rule[] = [
       join curriculum_packages pk on pk.jurusan_id = p.jurusan_id and pk.level = p.level and pk.semester = o.semester
       join curriculum_package_courses pc on pc.package_id = pk.id and pc.course_id = o.course_id
       where o.cohort_id = m.cohort_id and t.is_active and t.closed_at is null and o.cancelled_at is null
-      -- nor one of a course the chain took in an earlier term: R6 skips a passed one, and a nilai changed to 0 or empty later
-      -- joins no one (a retake is a hand add, 2026-12-02)
+      -- nor one of a course the chain took in an earlier term or has a nilai sebelum sistem of: R6 skips a passed one, and a
+      -- nilai changed to 0 or empty later joins no one (a retake is a hand add, 2026-12-02)
       and not ${takenBefore(sql`m.student_profile_id`, sql`o.course_id`, sql`o.term_id`)})
     and not exists (select 1 from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
       where e.student_profile_id = m.student_profile_id and o.cohort_id = m.cohort_id and t.is_active)

@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L11",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "g.final is null and not exists (select 1 from (${priorGradesSql(roots)}) p where p.root = g.root and p.code = g.code))",
+ "replace": "g.final is null)",
+ "intent": "a nilai sebelum sistem covers no missing final",
+ "author": "claude (luluskan oracle)"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L12",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "p.root = g.root and p.code = g.code",
+ "replace": "p.root = g.root",
+ "intent": "a nilai sebelum sistem of any mata kuliah covers every missing final",
+ "author": "claude (luluskan oracle)"
+}

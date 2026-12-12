@@ -517,6 +517,45 @@ test('a D1 Lulus whose later D2 classes have no nilai yet, a Lulus the upload ma
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 
+// Decision 2026-12-12: a nilai sebelum sistem of the entry's own chain passes a mata kuliah whose counted class row has no
+// final; a final of 0 still fails, and another student's or another course's nilai sebelum sistem covers nothing
+test('the Lulus mata kuliah rule passes a missing final a nilai sebelum sistem covers, and reports a 0 and one covered by another course or student', async () => {
+  const rule = RULES.filter((r) => r.name === 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0')
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const [p1, p3, p9] = [(await makeCourse('MKP1')).id, (await makeCourse('MKP3')).id, (await makeCourse('MKP9')).id]
+  const lulus = async (nim: string, rows: [string, number | 'partial'][], priors: string[]) => {
+    const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1' })
+    await makeCandidate({ profileId: s.profileId, laporanOn: '2026-10-05' })
+    for (const [courseId, score] of rows) {
+      const { enrollmentId } = await tookCourse(s.profileId, { courseId, termId: term.id, score: score === 'partial' ? null : score })
+      if (score === 'partial') await ownerDb.execute(sql`update enrollments set score_kehadiran = 70 where id = ${enrollmentId}`)
+    }
+    for (const courseId of priors) await ownerDb.execute(sql`insert into prior_course_grades (student_profile_id, course_id, semester, sks, score) values (${s.profileId}, ${courseId}, 1, 2, 80)`)
+    return s.profileId
+  }
+  await lulus('24FBS1011', [[p1, 'partial']], [p1])
+  const otherCourse = await lulus('24FBS1012', [[p1, 'partial']], [p9])
+  const zero = await lulus('24FBS1013', [[p3, 0]], [p3])
+  const [result] = await checkData(ownerDb, rule)
+  expect([result.status, result.count]).toEqual(['broken', 2])
+  expect(result.sample.map((r) => `${r.student_profile_id} ${r.code}`).sort()).toEqual([`${otherCourse} MKP1`, `${zero} MKP3`].sort())
+})
+
+// ...and Buat kelas kuliah skips a course a nilai sebelum sistem passed (passedBefore), so the class rule asks no row of it
+test('the class rule passes a member whose every class this term is a course a nilai sebelum sistem passed', async () => {
+  const rule = RULES.filter((r) => r.name === 'an In house kelas member with no row in any of the kelas\'s classes this term')
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const k = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const mk1 = (await makeCourse('MK101')).id
+  await makePackage({ semester: 1, courseIds: [mk1] })
+  const s = await makeStudent({ cohortId: k.id, nim: '26FBS2001' })
+  await ownerDb.execute(sql`insert into prior_course_grades (student_profile_id, course_id, semester, sks, score) values (${s.profileId}, ${mk1}, 1, 2, 80)`)
+  const cookie = await cookieFor(app)
+  expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: k.id, semester: 1 }] } })).status).toBe(200)
+  expect(Number((await ownerDb.execute(sql`select count(*) from enrollments where student_profile_id = ${s.profileId}`))[0].count)).toBe(0)
+  expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
+})
+
 // R6: Buat kelas kuliah skips a course passed in an earlier term; a later change of that nilai to 0 or empty joins no one
 // (a retake is a hand add), so the class rule doesn't ask for a row of a course the chain took before, whatever the result
 test('the class rule passes a member skipped for a course taken in an earlier term, after its nilai drops to 0 or empty, and one whose classes were all passed', async () => {

@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L10",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "        < (select min(${terms.academicYear}",
+ "replace": "        <= (select min(${terms.academicYear}",
+ "intent": "an intake in the first semester run is from before the system",
+ "author": "claude (luluskan oracle)"
+}

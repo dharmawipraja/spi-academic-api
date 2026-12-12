@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L14",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "where g.final <= 0 or (",
+ "replace": "where g.final <= 0 and (",
+ "intent": "a final of 0 is named only when it is also missing",
+ "author": "claude (luluskan oracle)"
+}

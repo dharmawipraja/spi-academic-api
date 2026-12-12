@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L3",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "select min(${classOfferings.semester}) as first",
+ "replace": "select max(${classOfferings.semester}) as first",
+ "intent": "a chain from before the system counts from its last attended semester",
+ "author": "claude (luluskan oracle)"
+}

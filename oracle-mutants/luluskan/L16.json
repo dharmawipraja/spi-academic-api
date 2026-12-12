@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L16",
+ "source": "src/modules/magang/state.ts",
+ "find": "or ${kurikulumMissingSql(currentPeriods.studentProfileId)} or",
+ "replace": "or",
+ "intent": "a kurikulum semester missing doesn't hold the state",
+ "author": "claude (luluskan oracle)"
+}

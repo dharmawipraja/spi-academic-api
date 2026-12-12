@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L5",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "k.semester >= case when root.before then t.first else 1 end",
+ "replace": "k.semester > case when root.before then t.first else 1 end",
+ "intent": "the first semester is never checked",
+ "author": "claude (luluskan oracle)"
+}

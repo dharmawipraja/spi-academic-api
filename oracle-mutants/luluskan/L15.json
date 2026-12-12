@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L15",
+ "source": "src/modules/magang/state.ts",
+ "find": "${courseFinalFailedSql(currentPeriods.studentProfileId)} then 'gagal'",
+ "replace": "${courseFinalFailedSql(currentPeriods.studentProfileId)} then 'belum'",
+ "intent": "a 0 says belum, not gagal",
+ "author": "claude (luluskan oracle)"
+}

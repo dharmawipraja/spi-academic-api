@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L7",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "select r.came_from_level is not null\n      or",
+ "replace": "select false\n      or",
+ "intent": "a chain that came from a program elsewhere is not from before the system",
+ "author": "claude (luluskan oracle)"
+}

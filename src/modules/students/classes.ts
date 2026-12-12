@@ -9,7 +9,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { COMPONENTS, finalScoreOf, noNilaiOf, score } from '../offerings/nilai-math.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
-import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles } from './schema.ts'
+import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import type { Level } from '../../types.ts'
 import { LEVELS, nextKuliah } from '../../types.ts'
@@ -127,16 +127,23 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
 
 /**
  * The entry `profileId` or an earlier one of its chain passed the course before the term: its latest counted final in a
- * started term ranked before `termId` is above 0. Buat kelas kuliah and a kelas join leave such a course out; a retake is
- * a hand add (owner ruling R6, 2026-12-02). A row with no nilai at all is no attempt (latestCourseNilai). Same-term rows
- * are the seat rule's (earlierEntries).
+ * started term ranked before `termId` is above 0, or, while that row has no final (or there is none), a nilai sebelum sistem
+ * of the chain (the import takes none of 0) (decision 2026-12-12, as on the transkrip and for Luluskan; a final of 0 wins). Buat kelas kuliah and
+ * a kelas join leave such a course out; a retake is a hand add (owner ruling R6, 2026-12-02). A row with no nilai at all is
+ * no attempt (latestCourseNilai). Same-term rows are the seat rule's (earlierEntries).
  */
 export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`coalesce((select ${finalScoreOf('pe', 'po')} > 0
   ${rowsBefore(profileId, courseId, termId)} and not ${noNilaiOf('pe')}
-  order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), false)`
+  order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), ${priorOf(profileId, courseId)})`
 
-/** The chain has a row of the course in a started term before `termId`, whatever its nilai: R6 may have skipped it (invariants.ts). */
-export const takenBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`exists (select 1 ${rowsBefore(profileId, courseId, termId)})`
+/**
+ * The chain has a row of the course in a started term before `termId`, whatever its nilai, or a nilai sebelum sistem of it:
+ * R6 may have skipped it (invariants.ts).
+ */
+export const takenBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`(exists (select 1 ${rowsBefore(profileId, courseId, termId)}) or ${priorOf(profileId, courseId)})`
+
+const priorOf = (profileId: SQLWrapper | string, courseId: SQLWrapper) => sql`exists (select 1 from ${priorCourseGrades} pg
+  where (pg.student_profile_id = ${profileId} or pg.student_profile_id in ${earlierEntries(profileId)}) and pg.course_id = ${courseId})`
 
 const rowsBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`from ${enrollments} pe join ${classOfferings} po on po.id = pe.offering_id join ${terms} pt on pt.id = po.term_id
   where (pe.student_profile_id = ${profileId} or pe.student_profile_id in ${earlierEntries(profileId)}) and po.course_id = ${courseId}

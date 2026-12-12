@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L6",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)",
+ "replace": "select ${profileId}::uuid)",
+ "intent": "an earlier entry's classes attend nothing",
+ "author": "claude (luluskan oracle)"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L2",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "where ${countedRowSql}) t",
+ "replace": "where (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status')) t",
+ "intent": "a class in a semester not started attends it",
+ "author": "claude (luluskan oracle)"
+}

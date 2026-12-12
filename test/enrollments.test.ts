@@ -7,7 +7,7 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { heldRow } from '../src/modules/students/classes.ts'
-import { cohortMemberships, studentProfiles } from '../src/modules/students/schema.ts'
+import { cohortMemberships, priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, tookCourse } from './helpers.ts'
@@ -330,6 +330,30 @@ test('Buat kelas kuliah and a kelas join skip a course the student\'s programs p
   expect(await codes(d2.profileId)).toEqual([])
   // (The bare Lulus D1 made here has no wisuda record or laporan; only the class rules matter)
   expect(await broken()).not.toContain('an In house kelas member with no row in any of the kelas\'s classes this term')
+})
+
+// Decision 2026-12-12: a passed nilai sebelum sistem passes the course, as on the transkrip and for Luluskan, while the
+// latest class row has no final; a final of 0 still wins
+test('Buat kelas kuliah skips a course a nilai sebelum sistem passed, unless a later final of it is 0', async () => {
+  const { term, b, cookie, m1 } = await setup()
+  const [{ courseId: k1 }] = await db.select({ courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, m1))
+  const past = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
+  const prior = async (nim: string, row: number | 'partial' | null) => {
+    const s = await makeStudent({ cohortId: b.id, nim })
+    await db.insert(priorCourseGrades).values({ studentProfileId: s.profileId, courseId: k1, semester: 1, sks: 2, score: '80' })
+    if (row === 'partial') {
+      const { enrollmentId } = await tookCourse(s.profileId, { courseId: k1, termId: past.id, score: null })
+      await db.update(enrollments).set({ scoreKehadiran: '70' }).where(eq(enrollments.id, enrollmentId))
+    } else if (row !== null) await tookCourse(s.profileId, { courseId: k1, termId: past.id, score: row })
+    return s.profileId
+  }
+  const alone = await prior('25FBS2013', null)
+  const ungraded = await prior('25FBS2014', 'partial')
+  const zero = await prior('25FBS2015', 0)
+  await gen(cookie, term.id, b.id)
+  const codes = async (profileId: string) => (await db.select({ code: courses.code }).from(enrollments).innerJoin(courses, eq(courses.id, enrollments.courseId))
+    .where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.termId, term.id), heldRow))).map((r) => r.code).sort()
+  expect([await codes(alone), await codes(ungraded), await codes(zero)]).toEqual([['MK102'], ['MK102'], ['MK101', 'MK102']])
 })
 
 test('a hand add is refused for a course in no kurikulum of the student\'s programs, unless they already hold it', async () => {

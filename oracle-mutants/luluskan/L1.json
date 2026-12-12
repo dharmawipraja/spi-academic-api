@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L1",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "where ${countedRowSql}) t",
+ "replace": "where ${termStartedSql}) t",
+ "intent": "a class moved away attends its semester",
+ "author": "claude (luluskan oracle)"
+}

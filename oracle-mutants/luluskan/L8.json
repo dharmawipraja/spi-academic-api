@@ -1,0 +1,8 @@
+{
+ "id": "luluskan-L8",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "where ${terms.startedAt} is not null), true) as before",
+ "replace": "where ${terms.startedAt} is not null or ${terms.closedAt} is not null), true) as before",
+ "intent": "a term closed without running counts as the first run",
+ "author": "claude (luluskan oracle)"
+}

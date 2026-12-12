@@ -1,8 +1,8 @@
 {
  "id": "transkrip-A2",
  "source": "src/modules/offerings/nilai-math.ts",
- "find": "= 'status') and ${termStartedSql}\n",
- "replace": "= 'status') and true\n",
+ "find": "= 'status') and ${termStartedSql}`",
+ "replace": "= 'status') and true`",
  "intent": "a semester not started counts",
  "author": "claude (transkrip oracle)"
 }
