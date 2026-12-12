@@ -37,7 +37,7 @@ pnpm seed:demo --reset    # remove them again
 pnpm seed:kelas           # after seed:demo: courses, curriculum, this semester (made active) and its kelas kuliah with dosen and a clash-free weekly schedule
 ```
 
-It refuses to run with `NODE_ENV=production` or when the database already holds real students. Demo students share one random password that never gets printed, so to log in as one, reset their password from the Pengguna page.
+It refuses to run with `NODE_ENV=production` or when the database already holds real students. Demo students sign in with their NIM. Set `DEMO_STUDENT_PASSWORD` in `.env` and every demo student gets that password, already changed, so it stays the same across reseeds and doesn't expire. Without it they share one random temporary password that is never printed. Demo dosen always get the random one.
 
 ## Scripts
 

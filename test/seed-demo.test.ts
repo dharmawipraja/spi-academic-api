@@ -305,3 +305,28 @@ test('a Non-reguler intake starts the February after its tahun masuk, in its own
   expect(nr.every((r) => r.kelasWave === 'non_reguler' && r.since === `${r.year + 1}-02-01`)).toBe(true)
   expect(rows.filter((r) => r.wave === 'reguler').every((r) => r.kelasWave === 'reguler' && (r.since ?? '') <= '2026-11-05' && (r.since ?? '').startsWith(`${r.year}-09`) || r.year === 2026)).toBe(true)
 })
+
+// DEMO_STUDENT_PASSWORD in .env: every demo student keeps one known password across reseeds, already changed, so it
+// never expires after 7 days; demo dosen keep a temporary one. Without it, students get a temporary one too.
+test('a demo student password is kept across a reseed and signs a student in without asking to change it', { timeout: 30_000 }, async () => {
+  const { login } = await import('../src/modules/auth/service.ts')
+  const demoUsers = (role: 'mahasiswa' | 'dosen') => db
+    .select({ id: users.id, must: users.mustChangePassword, hash: users.passwordHash })
+    .from(users).innerJoin(userRoles, eq(userRoles.userId, users.id))
+    .where(and(like(users.email, `%@${DEMO_EMAIL_DOMAIN}`), eq(userRoles.role, role)))
+  const meta = { ip: null, userAgent: null }
+
+  await seedDemo(ownerDb, { now: NOW, studentPassword: 'Demo-Mahasiswa-1' })
+  await seedDemo(ownerDb, { now: NOW, studentPassword: 'Demo-Mahasiswa-1' })
+  const studentRows = await demoUsers('mahasiswa')
+  expect(studentRows.length).toBeGreaterThan(100)
+  expect(studentRows.every((u) => !u.must)).toBe(true)
+  expect(new Set(studentRows.map((u) => u.hash)).size).toBe(1)
+  expect((await demoUsers('dosen')).every((u) => u.must)).toBe(true)
+  const [{ nim }] = await db.select({ nim: students.nim }).from(students).innerJoin(users, eq(users.id, students.userId)).where(like(users.email, `%@${DEMO_EMAIL_DOMAIN}`)).limit(1)
+  const signedIn = await login({ identifier: nim, password: 'Demo-Mahasiswa-1' }, meta)
+  expect(signedIn.user.mustChangePassword).toBe(false)
+
+  await seedDemo(ownerDb, { now: NOW })
+  expect((await demoUsers('mahasiswa')).every((u) => u.must)).toBe(true)
+})

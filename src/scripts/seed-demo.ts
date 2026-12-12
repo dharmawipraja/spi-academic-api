@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, like, not, or } from 'drizzle-orm'
 import { connectOwner, db as appDb } from '../db/client.ts'
 import type { DbOrTx } from '../db/client.ts'
-import { newTemporaryPassword } from '../lib/passwords.ts'
+import { hashPassword, newTemporaryPassword } from '../lib/passwords.ts'
 import { auditLogs } from '../modules/audit/schema.ts'
 import { cohorts } from '../modules/cohorts/schema.ts'
 import { kelasCode } from '../modules/cohorts/service.ts'
@@ -162,9 +162,12 @@ function pickStatus(rng: () => number, level: Level, monthsIn: number): StudentS
 }
 const pastMagang = (level: Level, monthsIn: number) => monthsIn >= 6 * (SEMESTER_KINDS[level].lastIndexOf('magang') + 1)
 
-export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date } = {}): Promise<{ created: number }> {
+// studentPassword (DEMO_STUDENT_PASSWORD in .env): every demo student gets it as an already-changed password, so a demo
+// sign-in by NIM works across reseeds and never expires after 7 days. Demo dosen keep a temporary one.
+export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date; studentPassword?: string } = {}): Promise<{ created: number }> {
   if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
   const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
+  const studentHash = opts.studentPassword ? await hashPassword(opts.studentPassword) : null
   // Made after the transaction commits: the magang service opens its own, and can't see these students before then
   const magangLater: (() => Promise<void>)[] = []
   const began = async (profileId: string, input: { ojtPartnerId: string; supervisorId: string; since: string }) => {
@@ -260,7 +263,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const phone = `0812${String(Math.floor(kelasRng() * 1e8)).padStart(8, '0')}`
           const options = kelas.get(`${j.id} ${level} ${year} ${wave}`)!
           const cohortId = options[Math.floor(kelasRng() * options.length)]
-          const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, phone, roles: ['mahasiswa'], passwordHash }, { id: null, ip: null })
+          const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, phone, roles: ['mahasiswa'], passwordHash: studentHash ?? passwordHash }, { id: null, ip: null })
           const lulus = status === 'lulus'
           const endDate = addMonths(entry, PROGRAM_MONTHS[level])
           const draw = lulus ? gradRng() * 0.95 : 1
@@ -306,6 +309,11 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           created++
         }
       }
+    }
+    // insertAccount makes every account change its password at first sign-in; the known demo one is already changed
+    if (studentHash) {
+      await tx.update(users).set({ mustChangePassword: false })
+        .where(inArray(users.id, tx.select({ id: students.userId }).from(students).innerJoin(users, eq(users.id, students.userId)).where(demoEmail)))
     }
     return created
   })
@@ -359,7 +367,7 @@ if (import.meta.main) {
   const nodeEnv = process.env.NODE_ENV
   try {
     if (process.argv.includes('--reset')) console.log(`Dihapus ${(await resetDemo(db, { nodeEnv })).removed} mahasiswa contoh`)
-    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv })).created} mahasiswa contoh, ${LECTURERS.length} dosen contoh dan ${DEMO_PARTNERS.length} mitra contoh`)
+    else console.log(`Dibuat ${(await seedDemo(db, { nodeEnv, studentPassword: process.env.DEMO_STUDENT_PASSWORD || undefined })).created} mahasiswa contoh, ${LECTURERS.length} dosen contoh dan ${DEMO_PARTNERS.length} mitra contoh`)
   } catch (err) {
     console.error(err instanceof Error ? err.message : err)
     process.exitCode = 1
