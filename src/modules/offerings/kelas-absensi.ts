@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
@@ -8,11 +8,12 @@ import type { Actor } from '../../types.ts'
 import { recordDownload } from '../audit/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { cohortMemberships } from '../students/schema.ts'
+import { continuedAsSql } from '../students/classes.ts'
+import { studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { attendanceSummary } from './attendance.ts'
-import { classOfferings } from './schema.ts'
+import { classOfferings, enrollments } from './schema.ts'
 import { termNotFound } from './service.ts'
 
 // Rekap absensi of a kelas (SAK-13): each of its classes' own rekap side by side, so the numbers are that rekap's
@@ -23,7 +24,8 @@ export const KelasAbsensi = z.object({
   classes: z.array(z.object({ offeringId: z.string(), code: z.string(), name: z.string() })),
   rows: z.array(z.object({
     studentProfileId: z.string(), nim: z.string(), name: z.string(),
-    // No longer a member of the kelas: moved or left, listed for the meetings they were in
+    // No row still in any of the classes (as the class list counts them): moved, left or taken out, listed for the
+    // meetings they were in. A retake from another kelas and a seat kept for a later program are still in.
     left: z.boolean(),
     // One per class, in the order of classes; null where the student was never on that class
     cells: z.array(Counts.nullable()),
@@ -46,18 +48,30 @@ export async function kelasAbsensi(cohortId: string, termId: string): Promise<Ke
     .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
     .orderBy(asc(courses.code), asc(classOfferings.id))
   const summaries = await Promise.all(classes.map((c) => attendanceSummary(c.offeringId)))
-  const people = new Map<string, { nim: string; name: string }>()
-  for (const s of summaries) for (const r of s) people.set(r.studentProfileId, { nim: r.nim, name: r.name })
-  const members = new Set(people.size
-    ? (await db.select({ id: cohortMemberships.studentProfileId }).from(cohortMemberships)
-      .where(and(eq(cohortMemberships.cohortId, cohortId), isNull(cohortMemberships.endedAt), inArray(cohortMemberships.studentProfileId, [...people.keys()])))).map((m) => m.id)
-    : [])
-  const rows = [...people].sort(([, a], [, b]) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map(([id, p]) => {
+  const listed = [...new Set(summaries.flatMap((s) => s.map((r) => r.studentProfileId)))]
+  if (!listed.length) return { classes, rows: [] }
+  // One row per student: a student who continued to a later program can sit in one class on the earlier entry's row
+  // (their seat) and in another on the later entry's, so the rows group by student and show the newest entry
+  const profiles = await db.select({ id: studentProfiles.id, studentId: studentProfiles.studentId, createdAt: studentProfiles.createdAt })
+    .from(studentProfiles).where(inArray(studentProfiles.id, listed))
+  const studentOf = new Map(profiles.map((p) => [p.id, p.studentId]))
+  const newest = new Map<string, (typeof profiles)[number]>()
+  for (const p of profiles) if (!newest.has(p.studentId) || p.createdAt > newest.get(p.studentId)!.createdAt) newest.set(p.studentId, p)
+  // Still in a class: the rows the class list counts as its students (studentCount in offeringViews)
+  const stillIn = new Set((await db.select({ id: enrollments.studentProfileId }).from(enrollments)
+    .where(and(inArray(enrollments.offeringId, classes.map((c) => c.offeringId)), inArray(enrollments.studentProfileId, listed), or(isNull(enrollments.leftAt), isNotNull(continuedAsSql)))))
+    .map((r) => studentOf.get(r.id)))
+  const people = new Map<string, { studentProfileId: string; nim: string; name: string }>()
+  for (const s of summaries) for (const r of s) {
+    const studentId = studentOf.get(r.studentProfileId)!
+    if (r.studentProfileId === newest.get(studentId)!.id || !people.has(studentId)) people.set(studentId, { studentProfileId: newest.get(studentId)!.id, nim: r.nim, name: r.name })
+  }
+  const rows = [...people].sort(([, a], [, b]) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map(([studentId, p]) => {
     const cells = summaries.map((s) => {
-      const r = s.find((x) => x.studentProfileId === id)
-      return r ? { hadir: r.hadir, izin: r.izin, sakit: r.sakit, alpa: r.alpa, empty: r.empty } : null
+      const mine = s.filter((x) => studentOf.get(x.studentProfileId) === studentId)
+      return mine.length ? mine.reduce<Counts>(add, ZERO) : null
     })
-    return { studentProfileId: id, ...p, left: !members.has(id), cells, total: cells.reduce(add, ZERO) }
+    return { ...p, left: !stillIn.has(studentId), cells, total: cells.reduce(add, ZERO) }
   })
   return { classes, rows }
 }

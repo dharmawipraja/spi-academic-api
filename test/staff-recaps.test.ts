@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, readXlsx } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, readXlsx } from './helpers.ts'
 
 // Staff recaps: the Kelas kuliah list by nilai progress (SAK-14), and a kelas's absensi over its classes (SAK-13)
 
@@ -146,4 +146,32 @@ test('a kelas rekap absensi downloads as Excel, and the download is audited (SAK
   ])
   const audit = await db.select().from(auditLogs).where(eq(auditLogs.action, 'cohort.absensi_exported'))
   expect(audit).toMatchObject([{ entityType: 'cohort', entityId: a.id, after: { termId: term.id, count: 2 } }])
+})
+
+test('a kelas rekap absensi lists a student once over their programs, and only one with no row left in its classes as gone (SAK-13)', async () => {
+  const staf = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const a = await makeCohort({ code: 'FBS-26A', intakeYear: 2026 })
+  const b = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  const mk101 = await makeCourse('MK101')
+  const mk102 = await makeCourse('MK102')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk101.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk101.id, mk102.id] })
+  const d1 = await makeStudent({ cohortId: a.id, level: 'd1', nim: '26FBS1001', name: 'Ayu' })
+  const gen = () => call(app, 'POST', '/api/class-offerings/generate', { cookie: staf, json: { termId: term.id, cohorts: [{ cohortId: a.id, semester: 1 }] } })
+  expect((await gen()).status).toBe(200)
+  // Ayu continues to D2 in the same kelas mid-semester: her D1 row stays her seat in MK101, and D2 takes MK102
+  const cont = await call(app, 'POST', `/api/students/${d1.profileId}/continue`, { cookie: staf, json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, cohortId: a.id } })
+  expect(cont.status, await cont.clone().text()).toBe(201)
+  const d2 = await cont.json()
+  expect((await gen()).status).toBe(200)
+  // Budi of kelas B retakes MK101 in kelas A's class, added by hand
+  const budi = await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002', name: 'Budi' })
+  const [o101] = await db.select().from(classOfferings).where(and(eq(classOfferings.cohortId, a.id), eq(classOfferings.courseId, mk101.id)))
+  await db.insert(enrollments).values({ studentProfileId: budi.profileId, offeringId: o101.id, termId: term.id, courseId: mk101.id, source: 'manual' })
+
+  const body = await (await rekap(staf, a.id, term.id)).json()
+  expect(body.classes.map((c: { code: string }) => c.code)).toEqual(['MK101', 'MK102'])
+  const rows = body.rows.map((r: { studentProfileId: string; name: string; left: boolean; cells: unknown[] }) => [r.name, r.studentProfileId, r.left, r.cells.map((c) => c !== null)])
+  expect(rows).toEqual([['Ayu', d2.id, false, [true, true]], ['Budi', budi.profileId, false, [true, false]]])
 })
