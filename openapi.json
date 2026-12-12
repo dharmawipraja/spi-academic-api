@@ -4615,6 +4615,17 @@
             "items": {
               "type": "object",
               "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "d1",
+                    "d2",
+                    "d3"
+                  ]
+                },
                 "code": {
                   "type": "string"
                 },
@@ -4635,6 +4646,8 @@
                 }
               },
               "required": [
+                "id",
+                "level",
                 "code",
                 "name",
                 "semester",

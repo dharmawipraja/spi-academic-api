@@ -5,7 +5,7 @@ import { tugasAkhir } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { priorCourseGrades } from '../src/modules/students/schema.ts'
 import { gradeAll } from './graduation-helpers.ts'
-import { call, cookieFor, loginAs, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, tookCourse } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, tookCourse } from './helpers.ts'
 
 // Nilai saya (SAK-6): a student's own nilai, as the staff student page's Nilai section shows them; never the component scores
 
@@ -57,7 +57,7 @@ test('a student sees their own nilai per semester exactly as the staff student p
   // Nothing of a component score reaches the student
   expect(JSON.stringify(body)).not.toMatch(/score(Kehadiran|Tugas|Sikap|Praktik|Ujian)|kehadiran|aspect/i)
   // Imported past grades, as the staff card lists them, without their ids or lock
-  expect(body.prior).toEqual([{ code: 'P1', name: 'Mata Kuliah P1', semester: 1, sks: 2, score: 75, used: true }])
+  expect(body.prior).toEqual([{ id: expect.any(String), level: 'd2', code: 'P1', name: 'Mata Kuliah P1', semester: 1, sks: 2, score: 75, used: true }])
   // The nilai ujian laporan magang: the average once all three dosen are done
   expect(body.exams).toEqual([{ level: 'd2', ujianLaporan: { final: 80 }, tugasAkhir: null }])
 })
@@ -76,4 +76,29 @@ test('a student sees only their own nilai; a magang or tugas akhir not graded ye
 test('a student with no nilai yet gets empty lists (SAK-6)', async () => {
   const s = await makeStudent({ nim: '26FBS1009', jurusan: 'FBS', level: 'd2' })
   expect(await mine(s)).toEqual({ terms: [], prior: [], exams: [] })
+})
+
+test('a magang still running or ended berhenti, and a tugas akhir with only its dosen picked, aren\'t shown as nilai to come (SAK-6)', async () => {
+  const running = await makeStudent({ nim: '25FBS1011', jurusan: 'FBS', level: 'd2' })
+  await insertMagang(db, { profileId: running.profileId, supervisorId: (await makeDosen()).id, partnerId: (await makePartner('Hotel R')).id, startedOn: '2026-11-01' })
+  const stopped = await makeStudent({ nim: '25FBS1012', jurusan: 'FBS', level: 'd3' })
+  await insertMagang(db, { profileId: stopped.profileId, supervisorId: (await makeDosen()).id, partnerId: (await makePartner('Hotel S')).id, startedOn: '2026-01-05', endedOn: '2026-02-01', endedAs: 'berhenti' })
+  // Staf Akademik picked the tugas akhir's dosen before any document came in
+  await db.insert(tugasAkhir).values({ studentProfileId: stopped.profileId })
+  expect((await mine(running)).exams).toEqual([])
+  expect((await mine(stopped)).exams).toEqual([])
+})
+
+test('a past grade imported on both program entries shows twice, each with its program and whether the transkrip prints it (SAK-6)', async () => {
+  const staf = await cookieFor(app)
+  const kelas = await makeCohort({ level: 'd1', intakeYear: 2025 })
+  const d1 = await makeStudent({ nim: '25FBS1021', jurusan: 'FBS', level: 'd1', intakeYear: 2025, cohortId: kelas.id, statusSince: '2025-08-01' })
+  const res = await call(app, 'POST', `/api/students/${d1.profileId}/continue`, { cookie: staf, json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2027, angkatan: 27 } })
+  expect(res.status, await res.clone().text()).toBe(201)
+  const d2 = await res.json()
+  const mk = await makeCourse('MK01', 2)
+  for (const id of [d1.profileId, d2.id]) await db.insert(priorCourseGrades).values({ studentProfileId: id, courseId: mk.id, semester: 1, sks: 2, score: '75' })
+  const prior = (await mine(d1)).prior as { id: string; level: string; used: boolean }[]
+  expect(prior.map((p) => [p.level, p.used])).toEqual([['d2', true], ['d1', false]])
+  expect(new Set(prior.map((p) => p.id)).size).toBe(2)
 })
