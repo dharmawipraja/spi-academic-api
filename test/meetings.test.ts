@@ -343,6 +343,20 @@ test('Ubah pertemuan refuses a date outside the semester, bad times, an overlap,
   void m
 })
 
+test('Ubah pertemuan from an outdated form is refused and changes nothing (SAK-48)', async () => {
+  const { m, patch, sari, id, cookie } = await firstMeeting()
+  const opened = { date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [sari.id], cancelledReason: null }
+  // B sets a dosen pengganti while A's form is open
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  expect((await patch({ lecturerIds: [andi.id], before: opened })).status).toBe(200)
+  // A changes only the time: sending Bu Sari back would drop Pak Andi
+  expect(await code(await patch({ startsAt: '09:00', endsAt: '11:00', before: opened }))).toEqual([409, 'PERTEMUAN_BERUBAH'])
+  expect((await listOf(id, cookie)).find((x) => x.id === m.id)).toMatchObject({ startsAt: '08:00', lecturers: [{ name: 'Pak Andi' }] })
+  // From the meeting as it is now, in any dosen order; left out, no check
+  expect((await patch({ startsAt: '09:00', endsAt: '11:00', lecturerIds: [andi.id], before: { ...opened, lecturerIds: [andi.id] } })).status).toBe(200)
+  expect((await patch({ startsAt: '10:00', endsAt: '12:00', lecturerIds: [andi.id] })).status).toBe(200)
+})
+
 test('a meeting of a closed semester can\'t be changed', async () => {
   const { term, patch } = await firstMeeting()
   await ownerDb.execute(sql`update terms set closed_at = now(), is_active = false where id = ${term.id}`)

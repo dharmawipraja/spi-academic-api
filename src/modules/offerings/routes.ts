@@ -344,6 +344,12 @@ const MeetingInput = z.object({
   endsAt: z.string().regex(HHMM),
   roomId: z.uuid().nullable(),
   lecturerIds: z.array(z.uuid()).max(20),
+  // The meeting as the form opened it; when the meeting differs, 409 PERTEMUAN_BERUBAH and nothing is saved, so a dosen
+  // pengganti or a jadwal change saved meanwhile isn't undone (SAK-48). Left out: no check
+  before: z.object({
+    date: z.iso.date(), startsAt: z.string().max(8), endsAt: z.string().max(8), roomId: z.uuid().nullable(),
+    lecturerIds: z.array(z.uuid()).max(20), cancelledReason: z.string().max(200).nullable(),
+  }).optional(),
 })
   .refine((m) => m.endsAt > m.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] })
   .refine((m) => m.startsAt >= '06:00' && m.endsAt <= '22:00', { message: 'Jadwal harus di antara jam 06.00 dan 22.00', path: ['startsAt'] })
@@ -357,7 +363,7 @@ const changeMeetingRoute = createRoute({
   method: 'patch',
   path: '/{id}',
   request: { params: IdParam, body: { content: json(MeetingInput), required: true } },
-  responses: { ...done('Pertemuan diubah'), ...meetingErrors, 400: errors('Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan bukan ruang pertemuan ini (ROOM_INACTIVE), atau dosen tidak aktif (NOT_A_LECTURER)') },
+  responses: { ...done('Pertemuan diubah'), ...meetingErrors, 409: errors('Semester sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), atau pertemuan ini baru diubah orang lain sejak `before` dimuat (PERTEMUAN_BERUBAH)'), 400: errors('Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan dan bukan ruang pertemuan ini (ROOM_INACTIVE), atau dosen tidak aktif (NOT_A_LECTURER)') },
 })
 const cancelMeetingRoute = createRoute({
   ...meeting,

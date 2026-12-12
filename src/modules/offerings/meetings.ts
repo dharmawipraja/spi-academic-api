@@ -340,7 +340,8 @@ async function setLecturersOf(tx: DbOrTx, meetingId: string, userIds: string[]) 
   if (userIds.length) await tx.insert(meetingLecturers).values([...new Set(userIds)].map((userId) => ({ meetingId, userId })))
 }
 
-export type MeetingInput = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[] }
+type MeetingState = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; cancelledReason: string | null }
+export type MeetingInput = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; before?: MeetingState }
 
 export async function changeMeeting(id: string, input: MeetingInput, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
@@ -350,6 +351,12 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
     const sameAsBefore = before.date === input.date && before.startsAt === input.startsAt && before.endsAt === input.endsAt && before.roomId === input.roomId
       && sameSet(before.lecturerIds, [...new Set(input.lecturerIds)])
     if (sameAsBefore && !m.needsCheck) return viewOf(tx, m)
+    // The form opened an older meeting: someone saved it, or a jadwal or dosen change rebuilt it, in between (SAK-48)
+    const was = input.before
+    if (was && !(was.date === before.date && was.startsAt === before.startsAt && was.endsAt === before.endsAt && was.roomId === before.roomId
+      && was.cancelledReason === before.cancelledReason && sameSet(before.lecturerIds, [...new Set(was.lecturerIds)]))) {
+      throw new AppError(409, 'PERTEMUAN_BERUBAH', 'Pertemuan ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.')
+    }
     const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
     if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
     if (input.roomId) {
@@ -371,7 +378,7 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
       updatedAt: new Date(),
     }).where(eq(classMeetings.id, id))
     await setLecturersOf(tx, id, input.lecturerIds)
-    await recordAudit({ actorId: actor.id, action: 'class_meeting.changed', entityType: 'class_meeting', entityId: id, before, after: { ...input, lecturerIds: [...new Set(input.lecturerIds)].sort() }, ip: actor.ip }, tx)
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.changed', entityType: 'class_meeting', entityId: id, before, after: { date: input.date, startsAt: input.startsAt, endsAt: input.endsAt, roomId: input.roomId, lecturerIds: [...new Set(input.lecturerIds)].sort() }, ip: actor.ip }, tx)
     return viewOf(tx, m)
   })
 }

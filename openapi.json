@@ -2896,6 +2896,53 @@
               "format": "uuid"
             },
             "maxItems": 20
+          },
+          "before": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "startsAt": {
+                "type": "string",
+                "maxLength": 8
+              },
+              "endsAt": {
+                "type": "string",
+                "maxLength": 8
+              },
+              "roomId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "lecturerIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 20
+              },
+              "cancelledReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "date",
+              "startsAt",
+              "endsAt",
+              "roomId",
+              "lecturerIds",
+              "cancelledReason"
+            ]
           }
         },
         "required": [
@@ -15152,7 +15199,7 @@
             }
           },
           "409": {
-            "description": "Semester sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)",
+            "description": "Semester sudah lewat (TERM_CLOSED), mata kuliah dibatalkan (CLASS_CANCELLED), atau pertemuan ini baru diubah orang lain sejak `before` dimuat (PERTEMUAN_BERUBAH)",
             "content": {
               "application/json": {
                 "schema": {
