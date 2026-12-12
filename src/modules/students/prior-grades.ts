@@ -42,7 +42,14 @@ const PriorGradeRow = z.object({
 })
 
 export const PriorGrades = z.object({
-  items: z.array(z.object({ id: z.string(), code: z.string(), name: z.string(), nameIndonesian: z.string().nullable(), semester: z.number().int(), sks: z.number().int(), score: z.number() })),
+  items: z.array(z.object({
+    id: z.string(), code: z.string(), name: z.string(), nameIndonesian: z.string().nullable(), semester: z.number().int(), sks: z.number().int(), score: z.number(),
+    // Whether the transkrip of this entry prints it: not when a class row of the course has a final, or a nearer entry
+    // of the chain has its own row of the course (transkripOf)
+    used: z.boolean(),
+    // Its own entry, or a later one of the chain, is Lulus: Hapus is refused (NILAI_TERKUNCI)
+    locked: z.boolean(),
+  })),
 }).openapi('PriorGrades')
 export type PriorGrades = z.infer<typeof PriorGrades>
 
@@ -136,13 +143,17 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
   return { imported: planned.length }
 }
 
-/** The entry's nilai sebelum sistem and its earlier entries', as the transkrip counts them, by semester then code */
+/** The entry's nilai sebelum sistem and its earlier entries', by semester then code, each marked used (on the transkrip) and locked (by a Lulus) */
 export async function listPriorGrades(id: string, tx: DbOrTx = db): Promise<PriorGrades> {
   const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id))
   if (!entry) throw studentNotFound()
-  const rows = await tx.execute<{ id: string; code: string; name: string; name_indonesian: string | null; semester: number; sks: number; score: string }>(sql`
-    select * from (${priorGradesSql(sql`select ${id}::uuid`)}) g order by semester, code`)
-  return { items: [...rows].map((r) => ({ id: r.id, code: r.code, name: r.name, nameIndonesian: r.name_indonesian, semester: r.semester, sks: r.sks, score: Number(r.score) })) }
+  const ids = sql`select ${id}::uuid`
+  const rows = [...await tx.execute<{ id: string; student_profile_id: string; code: string; name: string; name_indonesian: string | null; semester: number; sks: number; score: string; used: boolean }>(sql`
+    select g.*, g.depth = min(g.depth) over (partition by g.course_id)
+      and not exists (select 1 from (${latestCourseNilai(ids)}) k where k.code = g.code and k.final is not null) as used
+    from (${priorGradesSql(ids)}) g order by semester, code, depth`)]
+  const locked = await lockedByLulus(tx, [...new Set(rows.map((r) => r.student_profile_id))])
+  return { items: rows.map((r) => ({ id: r.id, code: r.code, name: r.name, nameIndonesian: r.name_indonesian, semester: r.semester, sks: r.sks, score: Number(r.score), used: r.used, locked: locked.has(r.student_profile_id) })) }
 }
 
 /** Hapus one row of the entry `id`'s list (its own or an earlier entry's); refused while that entry is locked by Lulus */

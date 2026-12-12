@@ -6,6 +6,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
+import { transkripOf } from '../src/modules/students/transkrip.ts'
 import { call, cookieFor, readXlsx, graduateWithNilai, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, sheetFile, tookCourse, upload } from './helpers.ts'
 
 const app = createApp()
@@ -32,7 +33,7 @@ test('imports one row per course and updates on re-import', async () => {
   const res = await importRows([['24FBS3001', 'D3', 'mk01', 1, 82.5]])
   expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
   const first = await (await list(s.profileId)).json()
-  expect(first.items).toEqual([{ id: expect.any(String), code: 'MK01', name: 'Mata Kuliah MK01', nameIndonesian: null, semester: 1, sks: 4, score: 82.5 }])
+  expect(first.items).toEqual([{ id: expect.any(String), code: 'MK01', name: 'Mata Kuliah MK01', nameIndonesian: null, semester: 1, sks: 4, score: 82.5, used: true, locked: false }])
 
   expect((await importRows([['24FBS3001', 'D3', 'MK01', 2, '90']])).status).toBe(200)
   const again = await (await list(s.profileId)).json()
@@ -129,7 +130,8 @@ test('locked once Lulus', async () => {
 
   expect(await errorCode(await importRows([['24FBS1001', 'D1', 'MK01', 1, 90]]))).toEqual([409, 'NILAI_TERKUNCI'])
   expect(await errorCode(await remove(s.profileId, grade.id))).toEqual([409, 'NILAI_TERKUNCI'])
-  expect((await (await list(s.profileId)).json()).items).toEqual([grade])
+  // The page leaves Hapus off it now (SAK-51)
+  expect((await (await list(s.profileId)).json()).items).toEqual([{ ...grade, locked: true }])
 
   expect((await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { ids: [s.profileId] } })).status).toBe(200)
   const res = await remove(s.profileId, grade.id)
@@ -171,4 +173,30 @@ test('a nilai sebelum sistem on the newer entry keeps Urungkan lanjut program wa
   // D2's list holds D1's row too, as the transkrip counts it; D1's holds only its own
   expect((await (await list(d2.profileId)).json()).items.map((i: { code: string }) => i.code)).toEqual(['MK03', 'MK02'])
   expect((await (await list(d1.profileId)).json()).items.map((i: { code: string }) => i.code)).toEqual(['MK03'])
+})
+
+// The student page marks a row the transkrip doesn't use and leaves Hapus off a row a Lulus entry locks (SAK-51)
+test('each row says whether the transkrip uses it and whether a Lulus entry locks it', async () => {
+  const d1 = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-08-01', intakeYear: 2024 })
+  const d2 = await makeStudent({ nim: '24FBS1001', userId: d1.userId, jurusan: 'FBS', level: 'd2', statusSince: '2025-09-01', intakeYear: 2025 })
+  await db.update(studentProfiles).set({ previousProfileId: d1.profileId }).where(eq(studentProfiles.id, d2.profileId))
+  const [mk2, mk3, mk4, mk5] = [await makeCourse('MK02'), await makeCourse('MK03'), await makeCourse('MK04'), await makeCourse('MK05')]
+  const prior = (profileId: string, courseId: string, score: string) => ({ studentProfileId: profileId, courseId, semester: 1, sks: 2, score })
+  await db.insert(priorCourseGrades).values([
+    prior(d1.profileId, mk3.id, '70'), prior(d2.profileId, mk2.id, '80'), prior(d2.profileId, mk4.id, '85'),
+    // MK05 on both entries: the transkrip takes the nearer one, D2's
+    prior(d1.profileId, mk5.id, '60'), prior(d2.profileId, mk5.id, '75'),
+  ])
+  // MK04 imported while its class row had no final; the dosen grades it later, and the class row wins
+  await tookCourse(d2.profileId, { courseId: mk4.id, termId: (await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })).id, score: 70 })
+
+  const items = (await (await list(d2.profileId)).json()).items as { code: string; score: number; used: boolean; locked: boolean }[]
+  expect(items.map((i) => [i.code, i.score, i.used, i.locked]).sort()).toEqual([
+    ['MK02', 80, true, false], ['MK03', 70, true, true], ['MK04', 85, false, false], ['MK05', 60, false, true], ['MK05', 75, true, false],
+  ])
+  // The same rows the transkrip prints
+  const printed = (await transkripOf(db, d2.profileId)).rows.filter((r) => r.source === 'sebelum_sistem').map((r) => `${r.name} ${Number(r.angka)}`)
+  expect(printed.sort()).toEqual(items.filter((i) => i.used).map((i) => `Mata Kuliah ${i.code} ${i.score}`).sort())
+  // On the Lulus D1's own page every row is locked
+  expect(((await (await list(d1.profileId)).json()).items as { locked: boolean }[]).every((i) => i.locked)).toBe(true)
 })

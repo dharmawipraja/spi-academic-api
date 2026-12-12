@@ -6960,6 +6960,12 @@
                 },
                 "score": {
                   "type": "number"
+                },
+                "used": {
+                  "type": "boolean"
+                },
+                "locked": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -6969,7 +6975,9 @@
                 "nameIndonesian",
                 "semester",
                 "sks",
-                "score"
+                "score",
+                "used",
+                "locked"
               ]
             }
           }
