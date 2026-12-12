@@ -4,7 +4,7 @@ The backend for the SPI Bali campus system. It's a Hono app on Node 24 with Post
 
 Scope right now is the academic module: users and roles, employees, jurusan, courses, curriculum packages, semesters, cohorts (kelas), class offerings with weekly schedules, fixed KRS, the student database (Database Mahasiswa) and the audit log. Finance and PMB are on hold.
 
-Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything. It's the rulebook for both repos: allowed libraries, layout, conventions, security and testing rules.
+Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything. It's the rulebook for this repo: allowed libraries, layout, conventions, security and testing rules. `academic-web` has its own, and the rules both repos share are copied into both.
 
 ## Requirements
 

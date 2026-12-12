@@ -1,8 +1,12 @@
-# Architecture
+# Architecture: academic-api
 
-This file is the rulebook for anyone (person or agent) writing code for the SPI Bali campus system. It covers both repos: `academic-api` (this one) and `academic-web` (its sibling folder). What the system does is in the design spec; how it's built is here.
+This file is the rulebook for anyone (person or agent) writing code for `academic-api`, the API (Hono, Node, PostgreSQL) of the SPI Bali campus system. `academic-web` has its own. What the system does is in the design spec; how it's built is here.
+
+Both files use the same section numbers. A section that belongs to the other repo is a one-line pointer to it. Rules that hold for both repos are copied word for word into both files and marked *Shared*: change both copies in the same piece of work. `pnpm check` fails when the two copies differ (`check:rules`), and skips the comparison when the other repo isn't checked out next to this one, as on GitHub Actions.
 
 ## 1. How to use this file
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
 
 - Read it before starting any task. The task plan tells you what to build; this file tells you what to build it with.
 - If the code, the plan and this file disagree, stop and ask the owner. Don't pick one quietly.
@@ -10,6 +14,8 @@ This file is the rulebook for anyone (person or agent) writing code for the SPI 
 - "Not used" (section 10) lists choices that were considered and turned down. Don't bring them back without asking.
 
 ## 2. System picture
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
 
 ```
             Browser (staff, lecturers, students, applicants)
@@ -44,7 +50,6 @@ There is one API process and one database. There are no queues, no caches and no
 | Node.js | 24 LTS | The API runs `.ts` files directly (type stripping), with no build step. |
 | pnpm | 12 | Pinned with `packageManager` in each `package.json`. |
 | PostgreSQL | 18 | `postgres:18-alpine` image. From 18 the image keeps data in `/var/lib/postgresql/<major>/docker`, so the volume mounts at `/var/lib/postgresql`. A major upgrade needs a dump and restore (or `pg_upgrade`); changing the tag alone starts an empty database. |
-| Caddy | 2 | `caddy:2-alpine` image, the base of the web image (`academic-web/Dockerfile`). |
 | Docker Compose | v2 or later | Dev database, and the API's stack on Coolify (`compose.coolify.yml`). |
 | Coolify | 4 | Runs production on the VPS: builds a release (a tagged commit on GitHub's `main`) when GitHub Actions deploys it, HTTPS, database and volume backups. Hostinger installs it with the VPS. |
 
@@ -93,42 +98,19 @@ drizzle/     generated migrations
 
 ## 5. Web stack (`academic-web`)
 
-| Need | Library | How it's used |
-|---|---|---|
-| UI | `react` | Function components only. |
-| Build and dev server | `vite` | Dev proxy sends `/api` to `localhost:3000`, so cookies work the same as in production. |
-| Routing | `@tanstack/react-router` with `@tanstack/router-plugin` | File-based routes in `src/routes/`. Access checks run in `beforeLoad` through `resolveAccess`. |
-| Server state | `@tanstack/react-query` | All API data goes through queries and mutations. No other state library. |
-| API client | `openapi-fetch`, `openapi-typescript` | Types are generated from `../academic-api/openapi.json` with `pnpm gen:api`. Nothing is hand-typed. |
-| Components | shadcn/ui on Tailwind CSS v4 with Radix primitives (`shadcn init --base radix`), `lucide-react` icons, `sonner` toasts | Use a shadcn component before writing your own. Radix is the most widely documented base, so agents get it wrong less often. Base UI and React Aria aren't used, which means composition uses `asChild`, never `render`. |
-| Searchable pickers | `cmdk` through shadcn's Command | Tempat magang, pembimbing and student search. Keyboard navigation, filtering and listbox roles would take well over 20 lines by hand. |
-| Forms | `react-hook-form`, `@hookform/resolvers`, `zod` | Through shadcn's `Field` components, wired with react-hook-form's `Controller` (shadcn's current pattern; its old `form` component is gone). |
-| Tables | shadcn Table | Server-side pagination. |
-| Charts | shadcn charts (Recharts) | Only the Pimpinan dashboard. |
-| Dates | `Intl.DateTimeFormat` | Shown in `Asia/Makassar`. No date library until a task needs date arithmetic, and then `date-fns`. |
-| Error tracking, tracing, replay | `@sentry/react` | Only when `VITE_SENTRY_DSN` is set. See section 8.4. |
-| Tests | `vitest`; Playwright from Phase 4; `@tanstack/oracles` with `fast-check` | Unit tests for logic in `src/lib/`; one end-to-end test through the spine: generate classes, the lecturer enters nilai for a kelas kuliah, the student sees them. There is no publish step. Oracle files (`src/**/*.oracle.ts`, `pnpm test:oracles`, checked for gaps with `oracle-gaps`) state the jadwal helpers' laws and test them against generated weeks: the generator, shrinking and mutant check would be far more than 20 lines by hand. |
-
-### Layout
-
-```
-src/
-  routes/                file routes; paths in Indonesian (/manajemen/pengguna)
-  features/<area>/       pages, dialogs and hooks for one area (users, audit, krs, ...)
-  components/            shared layout pieces; components/ui/ is shadcn's
-  lib/                   api client, auth, portals, guards, formatting, roles
-```
-
-- Screens show API error messages as they come (`error.message`, already in Bahasa Indonesia) in a toast or under the form. A request that gets no answer at all (a dropped connection) becomes an `ApiError` with status 0 and a Bahasa Indonesia message in the API client (`networkError` in `academic-web/src/lib/api/client.ts`), so no screen shows the browser's English text.
-- Every student and lecturer screen must work at 360px wide. Check it in the browser before calling a task done.
+In `academic-web/ARCHITECTURE.md`.
 
 ## 6. Conventions
 
 ### Naming and language
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
 - Code identifiers are English and use the entity names from spec §6 (`ClassOffering`, `Bill`, `GraduationPeriod`). Domain terms with no clean English word stay as they are: `krs`, `khs`, `ips`, `ipk`, `jurusan`, `dispensasi`, `predikat`, `wisuda`.
 - UI text and API error messages are in Bahasa Indonesia. Code comments and commit messages are in English.
 
 ### Database
+
 - Drizzle runs with `casing: 'snake_case'`, so TypeScript fields are camelCase and columns are snake_case. Tables are plural (`users`, `class_offerings`).
 - Primary keys:
   - Entity tables (users, courses, bills and so on) use `uuid` with `defaultRandom()`.
@@ -165,11 +147,17 @@ src/
 - Anything that changes more than one row, or writes an audit row, runs in `db.transaction`. The one exception is the kasir sync (`modules/kasir/service.ts`): it writes one student per statement on purpose, so it never holds more than one row lock while graduation share-locks students. When a sync would blank the figures of more than 10 students, or more than 5% of those with figures, it keeps them all and logs an error instead (`keepMissing`): a kasir answer missing many students is more likely a kasir fault than real. A download's or export's audit row (`recordDownload`) is written after the file is built, so a failed build records nothing.
 
 ### Time
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
 - Containers, Postgres and tests all run in UTC. Nothing sets `TZ`, and code must never depend on the process or database timezone. The Vitest config sets `TZ=UTC` so a hidden dependency shows up as a failing test.
 - Anything that depends on the WITA calendar goes through `src/lib/time.ts` (API) or `src/lib/format.ts` (web), which always pass `Asia/Makassar` explicitly. That covers "today", "is it past the deadline", the year in a NIM or letter number, and grouping by day.
 - In SQL, convert explicitly (`created_at AT TIME ZONE 'Asia/Makassar'`) when grouping or comparing by WITA day.
 
 ### API
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
 - Paths are `/api/<plural-kebab-case>` (`/api/users`, `/api/class-offerings/{id}/grades`).
 - JSON fields are camelCase. Timestamps are ISO 8601 strings in UTC. Calendar dates (birth date, filter days) are `YYYY-MM-DD` and mean a WITA day.
 - Lists take `page` and `pageSize` (default 20, max 100) and return `{ items, page, pageSize, total }`.
@@ -191,25 +179,28 @@ src/
 - After changing any route, run `pnpm openapi:export` and commit `openapi.json`. A test fails if it's out of date. Then run `pnpm gen:api` in `academic-web`.
 
 ### Motion (web)
-Motion in academic-web only shows where something came from or where it went. Staff repeat the same actions all day, so anything that makes them wait costs more than it adds.
 
-- Use what's already there before writing anything new: shadcn's enter and exit on dialogs, sheets, menus, popovers, selects and tooltips (`tw-animate-css`), Sonner's toasts, the bulk bar coming up (`row-selection.tsx`), a course fading in where a move on the Kurikulum board put it (`curriculum-board.tsx`), a chevron turning when a section opens, and colour changes on hover and focus.
-- New motion takes 100 ms for things that follow the pointer (a menu, a hover) and 200 ms for a bar, panel or sheet coming in, with `ease-out`. Nothing takes longer than 300 ms. shadcn's components keep their own timing.
-- Only `opacity` and `transform` animate, never width, height, top or left. New code doesn't use `transition-all`.
-- Nothing moves on its own. The skeleton's pulse and the spinner on a loading toast are the only loops.
-- A loading list keeps its search and filters and shows skeleton rows where the table will be (`students-page.tsx`), so nothing jumps when the data arrives.
-- After a save, the new value shows where it was and a success toast confirms it (top right, 6 s; errors stay until closed, see `sonner.tsx`). The row stays where it is, with no flash or highlight.
-- An item that changes place shows where it went, as a course moved to another semester on the Kurikulum board does: the view jumps to it (a smooth scroll's length is the browser's, so it can't keep to 300 ms), it fades in (opacity, 200 ms, `ease-out`), and it takes focus once the menu that moved it has finished closing, since until then the menu hides the rest of the page from screen readers. A move that fails puts focus back on the item where it stayed, without the fade.
-- Route changes swap the page at once, with no transition. The View Transitions API isn't used: staff gain nothing from a crossfade between lists, and every route would need its own focus handling, since a view transition leaves focus where it was.
-- Every movement has a reduced form for people who turn on Reduce motion. `src/index.css` already keeps tw-animate's fade and drops its zoom, slide and blur, and stops the sidebar slide and the skeleton's pulse. New motion puts its reduced form next to it in the same rule: movement goes, colour and opacity changes stay, and the element still ends in its final state (shown, focus ring visible).
-- A new motion is checked by hand at 360px and with Reduce motion on (Chrome DevTools can emulate it).
+In `academic-web/ARCHITECTURE.md`.
 
 ### Git and docs
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
 - One branch per phase (`phase-1-foundation`), merged to `main` when the phase is done. Commit messages use `feat:`, `fix:`, `chore:`, `test:` and `docs:`.
 - `docs/superpowers/` is gitignored and never committed.
 - Any doc written for the owner (READMEs, this file) goes through the `humanizer:humanizer` skill before it's committed.
 
 ## 7. Security rules
+
+### 7.1 Both repos
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
+- Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings. The one exception is the page URL in a browser session replay (`academic-web/ARCHITECTURE.md` §8.4).
+- Secrets live in `.env` (dev) and in each Coolify resource's environment variables (production). None of them is ever committed. The database owner's URL goes only to the `backup` and `migrate` containers; the API container's environment never has it.
+- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it: run it before pushing, and GitHub Actions runs it again before every release.
+
+### 7.2 academic-api
 
 - Public routes (no login) are a fixed list. Adding one means adding it here:
   - `GET /api/health`
@@ -225,18 +216,16 @@ Motion in academic-web only shows where something came from or where it went. St
 - No feature keeps files on the server yet. `saveUpload` (10 MB limit, extension and file-signature check) and `GET /api/files/{id}` with `canReadFile` are ready for the ones that will (payment proofs, applicant documents, submissions, materials), and those files are never public. Today's documents, the laporan akhir, the tugas akhir and the partners' MoU, are checked by `pdfBytes` and go to Google Drive (§8), each kind in its own folder. Whoever a folder is shared with can open every file in it, so share it as Viewer, and only with people who may see all of them.
 - Import spreadsheets (.xlsx or .csv, 10 MB limit) are parsed in memory and never written to disk or kept. They're full of personal data, and only the imported rows matter. Before exceljs loads an .xlsx, `safeWorkbook` in `src/lib/spreadsheet.ts` counts the unzipped bytes and takes out the dropdown, merged-cell and column ranges from every sheet and the named ranges from the workbook, because exceljs builds an object for every cell such a range covers and a dropdown or a name on a whole column would freeze the API. It picks the sheet and workbook entries with the same tests exceljs uses, so no entry exceljs would load is left uncleaned; check those tests again when exceljs is upgraded. A formula's result goes through the same checks as a typed value, so a NIK looked up from a number cell is refused like one typed into it. With several sheets, the one named "Data" is read; without it, only one sheet may hold rows. A sheet with more rows than `MAX_SHEET_ROWS` is refused before exceljs builds it.
 - The kasir key (`KASIR_API_KEY`) goes only in the `X-Api-Key` header of requests to `KASIR_URL`. The URL must be HTTPS outside localhost, and the client refuses redirects so the key can't follow one to another host. The key is never logged or sent to Sentry.
-- Never log or send to Sentry: passwords, temporary passwords, session tokens, cookies, request bodies or query strings. The one exception is the page URL in a browser session replay (section 8.4).
 - A new employee's temporary password may be emailed only to that account's own address (Pegawai → Tambah, ticked by default), through SPI's Gmail. The email goes out after the account is saved, so a failed send never undoes the account: the admin still sees the password once and hands it over in person.
 - A student's temporary password may be emailed only to that student's own address, by Aktifkan akun login on the Mahasiswa list (Staf Akademik, at most 100 accounts a run). Nobody sees it on screen. The passwords are saved first and the emails go out after, one at a time; a failed send leaves that student waiting, and Kirim ulang gives them a new one.
 - A temporary password (a new account's or a reset's) works for 7 days from when it was set (`users.password_set_at`). After that, a login with the right password gets `TEMPORARY_PASSWORD_EXPIRED` and needs a new one (a student's through Kirim ulang, a pegawai's from Admin Sistem); an Admin Sistem's own is reset by running `pnpm seed:admin` again with its email (any other account's email is refused). Migration 0019 starts the 7 days of a temporary password still unused at that release. A wrong password still gets the usual answer, so a stranger learns nothing.
-- Secrets live in `.env` (dev) and in each Coolify resource's environment variables (production). None of them is ever committed. The database owner's URL goes only to the `backup` and `migrate` containers; the API container's environment never has it.
 - Raw SQL is only written through Drizzle's `sql` template tag, never built by joining strings.
-- Caddy sends a Content-Security-Policy (`academic-web/Caddyfile`). Only our own scripts run: no inline scripts and no `eval`. The browser only talks to our own origin (`connect-src 'self'`), even for Sentry, and no other site can frame the app. `worker-src 'self' blob:` lets Sentry's session replay compress its recording in a worker. Styles allow inline because sonner and Radix's scroll lock add `<style>` tags at runtime. Loading anything from another site (a script, font, image or API) means adding it to the policy and walking the app in a browser to check for violations.
-- Before each production deploy, `pnpm audit --prod` must show no high or critical issues, or each one needs a written reason. `pnpm check` runs it: run it before pushing, and GitHub Actions runs it again before every release.
 
 ## 8. Infrastructure and operations
 
 ### 8.1 Environments
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
 
 | Environment | What runs |
 |---|---|
@@ -269,13 +258,12 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `GMAIL_REFRESH_TOKEN` | api | unset | From `pnpm gmail:auth`, signed in as SPI's Gmail; unset means no email goes out and the admin hands passwords over in person |
 | `KASIR_URL` | api | unset | The `api_akademik.php` address on Kasir SPI. HTTPS, except `localhost` and `127.0.0.1` in dev. With both unset, nothing syncs and the payment card says the data isn't available. With only one set, the API won't start |
 | `KASIR_API_KEY` | api | unset | The key Kasir SPI expects in `X-Api-Key`: 64 lowercase hex characters (`openssl rand -hex 32`), the only kind it accepts. `pnpm kasir:fake` is the stand-in for dev and the practice copy |
-| `VITE_SENTRY_DSN` | web (build time) | unset | Turns Sentry on in the browser |
-| `API_UPSTREAM` | web (Caddy) | none | The API on Coolify's network: `academic-api:3000`, its compose service name, which stays the same across deploys |
 | `PROXY_SECRET` | api, web (Caddy) | unset | The same random value on both; only requests carrying it may set the client address. Unset in dev and tests, required in production |
 
 `src/env.ts` parses the API's variables with Zod at startup, and the process exits with a clear message if one is missing or invalid.
 
 ### 8.3 Logging
+
 - Pino writes JSON to stdout. Every line has `requestId`, and `userId` once a user is known.
 - One access line per request: method, path without the query string, status and duration in ms.
 - The `redact` option removes `req.headers.cookie`, `*.password`, `*.currentPassword`, `*.newPassword`, `*.temporaryPassword` and `*.token`. Request bodies are never logged.
@@ -285,6 +273,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 - The audit log (database) and the application log (stdout) are separate. Business events go in the audit log; technical events go in the application log.
 
 ### 8.4 Error tracking (Sentry)
+
 - API: `src/instrument.ts` is loaded before the app with `node --import ./src/instrument.ts`, in both the `dev` script and the Docker `CMD`. It calls `Sentry.init` when `SENTRY_DSN` is set, with:
   - a `tracesSampler` that traces every request except `/api/health`, which Docker and the uptime check call all day. Each trace is named by its route (`GET /api/students/:id`) and times the middleware and every database query; `src/db/client.ts` wraps postgres.js with `Sentry.instrumentPostgresJsSql`, and a query's span holds its SQL with placeholders, never the values;
   - a `dataCollection` setting that turns off user info, cookies, request bodies, query strings, stack-frame variables and database query data (Sentry v11 replaced `sendDefaultPii` with this);
@@ -293,17 +282,15 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
   - the Hono integration with `shouldHandleError: () => false`: it names the traces, and reporting errors stays with `handleError` (`lib/errors.ts`). Left at its default, it would send each 500 raw before `handleError` sends the cleaned copy;
   - the pino integration for the `warn`, `error` and `fatal` levels only, so those log lines reach Sentry Logs after the logger's serializers and `redact` (section 8.3). The info level, one access line per request, stays out.
 - `handleError` reports only unexpected errors (anything that isn't an `AppError`, which means the 500s). The user is set as `{ id }` only, and the tags are `requestId` and the route path.
-- Web: `@sentry/react` with the same `beforeSend` rules (`src/lib/sentry.ts`), in `src/main.tsx`. Route error boundaries report to Sentry.
-  - Tunnel: the browser sends its events to `/lapor` on our own origin (`tunnel` in `src/main.tsx`), and Caddy passes them on to Sentry. Ad blockers drop requests to `*.sentry.io`, so without it a staff member with a blocker would send nothing. Caddy sends them only to the project in the image's own DSN (`start.sh` reads it from `VITE_SENTRY_DSN`), and Sentry refuses an envelope whose key belongs to another project, so nobody can use `/lapor` to reach anyone else. Nothing about the visitor goes with them: Caddy drops the cookies, `Authorization`, the `Referer` (the page URL with its `?q=`) and every header that can carry their address (`X-Real-Ip`, `X-Forwarded-*`, `Forwarded` and the like), and the dev proxy keeps only the content headers and `User-Agent`. `pnpm dev` does the same through its proxy (`vite.config.ts`) when `VITE_SENTRY_DSN` is set.
-  - Tracing: a fifth of page loads and navigations (`tracesSampleRate: 0.2`) send their page loads, navigations and Web Vitals, named by route (`/_auth/manajemen/mahasiswa/$id`) through the TanStack Router integration. Each `/api` request carries `sentry-trace` and `baggage`, so the API's trace of it is part of the same trace. The API client looks `fetch` up per request (`src/lib/api/client.ts`); kept from import time, it would miss Sentry's wrapper and send no trace headers. `beforeSendSpan` strips query strings and fragments, headers, addresses and user attributes, and the `aria-label`, `title` and `alt` from the element selectors of Web Vitals.
-  - Session replay: only for a session that hits an error (`replaysSessionSampleRate: 0`, `replaysOnErrorSampleRate: 1`), the last minute before it. It loads as its own chunk after `Sentry.init` (`src/lib/sentry-replay.ts`). All text, inputs and media are masked, and so are the `title`, `placeholder`, `aria-label` and `data-value` attributes (cmdk puts option text there). `beforeAddRecordingEvent` strips query strings from replay's own events, and an event processor strips them from the replay's URL list and its headers as `beforeSend` does.
-  - The one exception to the query-string rule (2026-12-10): a replay's page snapshots keep the page URL, and the links that keep the list search (the Mahasiswa rows), whole, so a list search (`?q=`) typed before an error reaches Sentry with that replay. Sentry offers no hook for them, and the recorder makes `href` and `src` absolute before any masking. The owner accepted this exception, a typed NIM or name included (2026-12-11). Don't widen it.
-- Releases: each event carries the deployed commit, `APP_VERSION` on the API and the build's `SOURCE_COMMIT` on the web (injected by the Sentry Vite plugin). After a deploy, `deploy.yml` gives that release its commit and a production deploy through Sentry's API, so issues show suspect commits and the charts show when each release went live.
-- Web source maps: the production build uploads them with `@sentry/bundler-plugins` when `SENTRY_AUTH_TOKEN` is set, and writes none to `dist`, so the site never serves our source.
 - The nightly data check runs inside `Sentry.withMonitor('pemeriksaan-data', …)`, so a night with no run raises an issue too. Its schedule in `src/scripts/check-data.ts` must match the Coolify task's.
+
+**Both repos.** *Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
+- Releases: each event carries the deployed commit, `APP_VERSION` on the API and the build's `SOURCE_COMMIT` on the web (injected by the Sentry Vite plugin). After a deploy, `deploy.yml` gives that release its commit and a production deploy through Sentry's API, so issues show suspect commits and the charts show when each release went live.
 - Sentry's free tier is enough. If the quota fills up, fix the errors filling it before paying for more.
 
 ### 8.5 Uptime and backups
+
 - UptimeRobot (free tier) checks `https://<domain>/api/health` every 5 minutes and alerts the owner. The health route runs `select 1`, so it fails when the database is down.
 - Coolify backs up the database and the uploads volume every night at 02:00 WITA (`0 18 * * *`, because the server clock is UTC), keeps 14 days on the VPS, and copies them to S3-compatible storage off the server. It alerts the owner when a backup fails or a day passes without one.
 - Every API deploy also dumps the database before migrating (`compose.coolify.yml`'s `backup` service), kept 14 days on the VPS, for undoing a bad migration.
@@ -313,43 +300,61 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 - Backups don't include Coolify's environment variables. Keep a copy of them in a password manager, because a new server needs the domain, the Google and Gmail tokens and the Sentry DSNs.
 
 ### 8.6 Deploying
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
 - Phase 1 delivers a stack that's ready to deploy and has been checked locally. The first real deploy needs a VPS and a domain, which SPI provides (Phase 0 checklist), and it has to happen before go-live.
 - The VPS comes from Hostinger with Coolify installed. SSH takes keys only (root too, with a key, because Coolify manages the server as root over SSH). Hostinger's firewall, which sits outside the server so Docker can't publish past it, lets in only 22, 80 and 443 once Coolify's dashboard has its own domain. Setup steps are in `deploy/README.md`.
 - Releases and deploys are manual, and each repo has its own versions (`v1.4.0`). Auto Deploy is off on both Coolify resources, so a push to `main` deploys nothing. The repo's Release workflow, run by hand with patch, minor or major picked, runs the checks on main's latest commit, tags it with the next version and writes a GitHub Release. With **deploy** ticked it then runs the Deploy workflow, which sets the resource's commit to the tag's through Coolify's API, asks Coolify to deploy, and waits until the deploy ends. Coolify builds that commit (the API stack or the web image) and swaps it in; the run fails if Coolify built any other commit, or if the site doesn't answer within a minute (for the API, `/api/health` with the release's commit). Rolling back is a deploy of an older tag; for the API only the previous release is safe (the migration rules above). Neither touches the database.
 - GitHub Actions in each repo: `ci.yml` runs `pnpm check`, actionlint on the workflow files (with ShellCheck on their scripts) and a build of the production image on every push and pull request, and `release.yml` runs it again before tagging; the API's job gets a Postgres 18 service for the tests. `deploy.yml` deploys a tag that `release.yml` made, after a release or by hand. Coolify's own Deploy and Redeploy buttons rebuild the release Coolify is set to: they're for building it again after an environment change, a fixed failed deploy or a restore.
 - Coolify has no rolling updates for Docker Compose, so the API is down for a few seconds on every deploy, and stays down if its backup or migrate step fails. The web resource (Dockerfile) swaps containers only once the new one passes its health check.
+
+#### The API only
+
 - Seed the first admin from the API container's terminal in Coolify: `node src/scripts/seed-admin.ts --email ... --name ...`.
 
 ## 9. Testing rules
 
+### 9.1 Both repos
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
 - Work test-first, as the plans lay out: write the failing test, watch it fail, implement, then watch it pass.
+- No snapshot tests.
+- Usability sessions with staff run on a practice copy: `pnpm latihan:reset` and `pnpm latihan:api` (API), `pnpm dev:latihan` (web); the kit is `docs/usability/kit.md`.
+- A task is done when `pnpm test` and `pnpm typecheck` (API), or `pnpm test` and `pnpm build` (web), pass.
+
+### 9.2 academic-api
+
 - API tests hit the real `academic_test` database through `app.request()`. Don't mock the database or Drizzle. Each test starts with empty tables.
 - Every business rule in spec §9 has a test, and so does every permission boundary (wrong role, other person's record).
-- Web unit tests cover the logic in `src/lib/`. Screens are checked by hand against the steps in each task, at 360px for student and lecturer screens.
-- No snapshot tests.
 - An oracle file states the laws of one computation, each approved by the owner with its source, and checks the real code against an independent model over generated histories (`@tanstack/oracles`). The transkrip (`transkripOf`) has one, and so does Luluskan (`magang/luluskan.oracle.ts`: who it makes Lulus, what a skip names, what a Lulus writes, the gelombang it joins, and the student page's and Nilai filter's reads of the same checks), and so does opening a gelombang and moving its Pendaftaran tutup (`graduation/gelombang.oracle.ts`: who it takes in, what it reports, one gelombang open at a time, and a closed one keeps its Pendaftaran tutup), closing a gelombang and Koreksi kehadiran (`graduation/attendance.oracle.ts`: how each student ends, who becomes Alumni, what a correction may change and where it sends the student), and the No Sertifikat count (`settings/nomor.oracle.ts`: a number given once and kept, never two, Tarik kembali nomor, the count in Pengaturan). They run against `academic_test` like the other tests, each history in a transaction that is rolled back. A new or changed law needs the owner's approval. Check the transkrip for gaps with `pnpm exec oracle-gaps --package . --source src/modules/students/transkrip.ts,src/lib/letter-grade.ts,src/modules/magang/grades.ts --config vitest.oracle.config.ts --seed 1 --test-timeout 300000 --mutants oracle-mutants/transkrip`, and Luluskan with `pnpm exec oracle-gaps --package . --source src/modules/magang/laporan.ts,src/modules/offerings/nilai-math.ts,src/modules/magang/state.ts,src/modules/graduation/join.ts,src/modules/graduation/rounds.ts --config vitest.oracle.config.ts --seed 1 --test-timeout 300000 --mutants oracle-mutants/luluskan`, and the gelombang with `pnpm exec oracle-gaps --package . --source src/modules/graduation/rounds.ts --config vitest.oracle.config.ts --seed 1 --test-timeout 300000`, the attendance with `--source src/modules/graduation/attendance.ts`, and the No Sertifikat count with the same command and `--source src/modules/settings/service.ts`, never while `pnpm test` runs (that empties the tables). `oracle-mutants/` holds hand-written mutants of the SQL the transkrip and Luluskan read, which the gap check can't mutate itself.
 - `test/student-flow-walk.test.ts` fires random sequences of staff actions at the mahasiswa flow and checks its rules in the database after each one. It is seeded, so a failure names the seed and step that reproduce it. The suite runs a short walk. Before a release that touches the flow, run a long one: `WALK_SEEDS=24 WALK_STEPS=1000 pnpm vitest run test/student-flow-walk.test.ts`. A new rule on students or wisuda gets a line in `src/db/invariants.ts`, which the walk and the nightly data check on production (`src/scripts/check-data.ts`, deploy/README.md) share. Add `--silent=false` to see which answers and states the walk reached.
 - `test/races.test.ts` sends two requests at the same instant for the pairs that once broke a rule (magang starting while the pembimbing is switched off, Urungkan kembali against switching the replacement pembimbing off, Tandai sudah bayar against Catat kehadiran dan tutup, Koreksi kehadiran against Buka gelombang baru, a kelas move during Buat kelas kuliah for the old kelas, Buat kelas kuliah during Aktifkan semester, Kembali dari tempat magang against Unggah laporan akhir, Urungkan kembali against Unggah laporan akhir, Luluskan against Simpan nilai, Tutup semester against a kelas move, Tutup semester against a dosen's Simpan nilai mata kuliah (both go through now, in the 14 days), Tutup semester against a class change such as taking a student out, Luluskan against Simpan nilai mata kuliah, Luluskan against Mulai semester, Buat kelas kuliah and Pulihkan of a class, Unggah tugas akhir against Simpan nilai ujian laporan magang, two Admin Sistem taking each other's role or switching each other off, Urungkan of a Lulus against a gelombang change of its kelas, Ubah tanggal semester against a class change, Buat kelas kuliah with a new semester number against Pulihkan of one of the kelas's classes, a return to In house against Buat kelas kuliah of a new course for the kelas, a kelas move against Batalkan of a class of the new kelas, Hapus semester against Pulihkan of its cancelled class, Buat kelas kuliah for two kelas against Isi dosen otomatis). For a longer run: `RACE_N=30 pnpm vitest run test/races.test.ts`.
 - `test/transition-table.ts` and `test/permission-table.ts` hold what the flow and the roles must do, written from the designs and the owner's decisions; `transitions.test.ts` and `permissions.test.ts` run them. A new action or status gets rows there (the tugas akhir upload, undo and nilai have theirs), and a new route a row in the permissions table (the test fails without one). `node test/render-rule-tables.ts` rewrites the copy Staf Akademik signs off (`docs/usability/aturan-alur-mahasiswa.md`).
-- Usability sessions with staff run on a practice copy: `pnpm latihan:reset` and `pnpm latihan:api` (API), `pnpm dev:latihan` (web); the kit is `docs/usability/kit.md`.
-- A task is done when `pnpm test` and `pnpm typecheck` (API), or `pnpm test` and `pnpm build` (web), pass.
 
 ## 10. Not used, and why
+
+### 10.1 Both repos
+
+*Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*
+
+| Turned down | Reason |
+|---|---|
+| Prometheus and Grafana | Two extra services on a small VPS for a few hundred users. Uptime checks, Sentry and logs answer the questions that come up. If metrics are ever needed, add `@hono/prometheus` with Grafana Cloud's free tier. |
+| Redis, queues, background workers | Nothing in the spec needs them at this scale. |
+| axios | `openapi-fetch` (web) and `fetch` (API) cover it. |
+| Moment, Day.js, Luxon | `Intl` for display, and `date-fns` only if date arithmetic shows up. |
+| Microservices or a separate auth service | One API process is enough and simpler to run. |
+
+### 10.2 academic-api
 
 | Turned down | Reason |
 |---|---|
 | Better Auth (and other auth libraries) | Our needs are narrow and specific: NIM or email login, a forced password change, admin-only resets, a per-account login limit, every auth event audited in the same transaction, and one OpenAPI contract. A library would add a second API style and error format for features we don't use. |
-| Prometheus and Grafana | Two extra services on a small VPS for a few hundred users. Uptime checks, Sentry and logs answer the questions that come up. If metrics are ever needed, add `@hono/prometheus` with Grafana Cloud's free tier. |
-| Redis, queues, background workers | Nothing in the spec needs them at this scale. |
 | Express or Express middleware | We use Hono and its built-in middleware. |
-| axios | `openapi-fetch` (web) and `fetch` (API) cover it. |
-| Redux, Zustand or other global state | Server state lives in TanStack Query. The little UI state there is lives in components. |
-| TanStack Table | Not until a screen needs client-side sorting or column features. |
-| Moment, Day.js, Luxon | `Intl` for display, and `date-fns` only if date arithmetic shows up. |
-| Motion (Framer Motion), GSAP or other animation libraries | CSS and `tw-animate-css` cover the dialogs, menus, toasts and bulk bar. Staff screens need little motion (section 6, Motion), and a library would add to every page's download for that little. |
 | Puppeteer, Playwright or Chromium for PDFs | Too heavy for the VPS. pdfmake covers it. |
 | React-PDF on the server | Needs JSX on the API, which Node's type stripping can't run. |
 | SheetJS (`xlsx` from npm) | The npm release is stale, and newer versions ship outside npm under different terms. |
 | An ORM other than Drizzle, or raw `pg` | The codebase keeps one way of talking to the database. |
-| Microservices or a separate auth service | One API process is enough and simpler to run. |
 | A column on `status_periods` naming the step that began each period, for Urungkan | Only the magang Urungkan (Mulai, Kembali, Berhenti) would read it. Pindah adds a place and a laporan for a student already back adds only the file, so neither begins a period. `wisuda_records.lulus_via` already names the step behind a Lulus, and Urungkan lanjut program has to find the kelas the entry left, which no period records. It would also need a backfill worked out by the same reasoning it replaces. Weighed in the 2026-11-19 architecture review. |
