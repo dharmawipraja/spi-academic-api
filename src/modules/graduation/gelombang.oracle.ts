@@ -263,12 +263,13 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     await db.transaction(async (tx) => {
       const { actor, nims, closedId } = await write(tx, plan, key)
       const who = (nim: unknown) => nims[String(nim)] ?? `stray ${String(nim)}`
-      // Who is in the open gelombang, and the audit rows the step wrote (read after the step, newest last)
+      // Who is in the open gelombang, and the audit rows the step wrote (read after the step, newest last: by id, since
+      // createdAt is the transaction's start for every row)
       const look = async (roundId: string, audits: number) => {
         const inside = (await tx.select({ nim: students.nim }).from(wisudaEntries).innerJoin(graduationRounds, and(eq(graduationRounds.id, wisudaEntries.roundId), isNull(graduationRounds.closedAt)))
           .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaEntries.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId))).map((r) => who(r.nim)).sort()
         const rows = await tx.select({ after: auditLogs.after }).from(auditLogs)
-          .where(and(eq(auditLogs.entityType, 'graduation_round'), eq(auditLogs.entityId, roundId), sql`${auditLogs.action} in ('graduation.round_created', 'graduation.round_updated')`)).orderBy(auditLogs.createdAt)
+          .where(and(eq(auditLogs.entityType, 'graduation_round'), eq(auditLogs.entityId, roundId), sql`${auditLogs.action} in ('graduation.round_created', 'graduation.round_updated')`)).orderBy(auditLogs.id)
         const fresh = rows.slice(audits).map((r) => {
           const after = r.after as { joined?: unknown; joinedNims?: unknown } | null
           return { joined: after?.joined, nims: (Array.isArray(after?.joinedNims) ? after.joinedNims : []).map(who).sort() }
