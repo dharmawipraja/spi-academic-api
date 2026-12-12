@@ -8,7 +8,7 @@ import { and, eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { employeeProfiles } from '../src/modules/employees/schema.ts'
+import { employeeCourses, employeeProfiles } from '../src/modules/employees/schema.ts'
 import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, sheetFile, tookCourse, upload as uploadFile } from './helpers.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
@@ -891,3 +891,42 @@ test(`two Aktifkan akun login on different programs of one student send one emai
     expect(fakeMail.sent.filter((m) => m.to === email).length).toBe(1)
   }
 }, TIMEOUT)
+
+// Admin Sistem's Atur peran locks the user row, then replaces its roles. A dosen save that waits on that lock must look at
+// the roles again afterwards: checked in the same statement, it kept the snapshot from before the wait (SAK-58)
+const whileLosingDosenRole = async (userId: string, run: () => Promise<Response>) => {
+  let pending: Promise<Response> | undefined
+  let settled = false
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select id from users where id = ${userId} for update`)
+    await tx.execute(sql`delete from user_roles where user_id = ${userId} and role = 'dosen'`)
+    pending = run().finally(() => { settled = true })
+    await new Promise((done) => setTimeout(done, 300))
+    expect(settled).toBe(false)
+  })
+  return pending!
+}
+
+test('a class\'s dosen saved while that person loses the dosen role is refused (SAK-58)', async () => {
+  const term = await makeTerm({ academicYear: 2042, kind: 'ganjil', isActive: true })
+  const { offeringId } = await dosenClass(97, term)
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const res = await whileLosingDosenRole(andi.id, async () => call(app, 'PUT', `/api/class-offerings/${offeringId}/lecturers`, { cookie: await cookieFor(app), json: { userIds: [andi.id] } }))
+  expect([res.status, (await res.json()).error?.code]).toEqual([400, 'NOT_A_LECTURER'])
+  expect((await db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, offeringId))).map((r) => r.userId)).not.toContain(andi.id)
+  await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+})
+
+test('Isi dosen otomatis while the listed dosen loses the dosen role leaves the class without them (SAK-58)', async () => {
+  const term = await makeTerm({ academicYear: 2043, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026, label: 'T96' })
+  const course = await makeCourse('TS96')
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: course.id, semester: 1 }).returning({ id: classOfferings.id })
+  const budi = await makeDosen({ name: 'Pak Budi' })
+  await db.insert(employeeCourses).values({ userId: budi.id, courseId: course.id })
+  const cookie = await cookieFor(app)
+  const res = await whileLosingDosenRole(budi.id, () => call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: term.id } }))
+  expect(res.status).toBe(200)
+  expect(await db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, o.id))).toEqual([])
+  await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+})

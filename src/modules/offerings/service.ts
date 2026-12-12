@@ -410,10 +410,11 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
       .where(inArray(employeeCourses.courseId, [...new Set(empty.map((o) => o.courseId))]))
     const onList = new Set(listed.map((r) => `${r.userId}:${r.courseId}`))
     const wanted = [...new Set([...earlier.filter((r) => latest.get(r.courseId)?.offeringId === r.offeringId).map((r) => r.userId), ...listed.map((r) => r.userId)])]
+    // Locked, then checked in a second statement, so a dosen role Atur peran removed while this waited is seen (SAK-58)
+    if (wanted.length) await tx.select({ id: users.id }).from(users).where(inArray(users.id, wanted)).orderBy(asc(users.id)).for('share')
     const active = new Set(wanted.length
       ? (await tx.select({ id: users.id }).from(users)
-        .where(and(inArray(users.id, wanted), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
-        .for('share', { of: users })).map((u) => u.id)
+        .where(and(inArray(users.id, wanted), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))).map((u) => u.id)
       : [])
     const rows: { offeringId: string; userId: string }[] = []
     const filled: { offeringId: string; userIds: string[] }[] = []

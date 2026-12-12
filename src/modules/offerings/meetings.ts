@@ -40,12 +40,15 @@ export const listedOn = (r: { source: string; createdAt: Date; leftAt: Date | nu
   (r.source === 'generated' && termStartsOn ? termStartsOn : witaDate(r.createdAt)) <= date
   && (!r.leftAt || witaDate(r.leftAt) > date || !!r.continuedSpans?.some(([from, to]) => from <= date && (to === null || date < to)))
 
-/** Every id is an active dosen; share-locked so switching one off waits for this write (and then sees it). */
+/**
+ * Every id is an active dosen; share-locked so switching one off waits for this write (and then sees it). Locked first and
+ * checked in a second statement, as assertLecturer: a lock that waited on Atur peran then reads the roles it left (SAK-58)
+ */
 export async function assertActiveLecturers(tx: DbOrTx, userIds: string[]): Promise<void> {
   if (!userIds.length) return
+  await tx.select({ id: users.id }).from(users).where(inArray(users.id, userIds)).orderBy(asc(users.id)).for('share')
   const ok = await tx.select({ id: users.id }).from(users)
     .where(and(inArray(users.id, userIds), eq(users.isActive, true), exists(tx.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))))
-    .for('share', { of: users })
   if (ok.length !== new Set(userIds).size) throw new AppError(400, 'NOT_A_LECTURER', 'Ada dosen pengampu yang dipilih yang bukan dosen aktif. Muat ulang daftar dosen, lalu pilih lagi.')
 }
 
