@@ -295,6 +295,20 @@ test('Tugas akhir list: a D3 waits in Laporan diterima until its nilai ujian lap
   expect(await lists()).toEqual([[], [s.profileId]])
 })
 
+test('list rows carry the tugas akhir once its document is in, with its nilai, whatever the ujian laporan (SAK-37)', async () => {
+  const d3 = await backWithLaporan({ nim: '24FBS1001' })
+  const d1 = await backWithLaporan({ nim: '24FBS1002', level: 'd1' })
+  const rows = async () => Object.fromEntries(((await (await call(app, 'GET', '/api/students?magang=tugas_akhir&magang=menunggu_lunas', { cookie: await cookieFor(app) })).json()) as { items: { id: string; magang: { tugasAkhir: unknown } }[] }).items.map((i) => [i.id, i.magang.tugasAkhir]))
+  expect(await rows()).toEqual({ [d3.profileId]: null, [d1.profileId]: null })
+  expect((await send(d3.profileId)).status).toBe(200)
+  expect((await rows())[d3.profileId]).toEqual({ average: null, done: 0 })
+  expect((await gradeExam(app, d3.profileId, 'tugas_akhir', 0)).status).toBe(200)
+  expect((await rows())[d3.profileId]).toEqual({ average: 0, done: 3 })
+  // Re-grading the ujian laporan magang (one aspect emptied) doesn't hide the tugas akhir
+  expect((await magangNilai(d3.profileId, { role: 'pembimbing', scores: pbs(null) })).status).toBe(200)
+  expect((await rows())[d3.profileId]).toEqual({ average: 0, done: 3 })
+})
+
 test('Tugas akhir list: a D3 entry on the magang carried from its D2 entry is in it, not in Belum magang', async () => {
   const d2 = await backWithLaporan({ nim: '24FBS1001', level: 'd2' })
   const res = await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))

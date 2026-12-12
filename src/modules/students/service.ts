@@ -36,7 +36,7 @@ import { lulusUndoName } from '../graduation/join.ts'
 import { ExamNilai, examAverageSql, examDoneSql } from '../magang/exam-sql.ts'
 import { deleteEmptyGraders, examNilaiOf, hasGradeParts } from '../magang/grades.ts'
 import { insertMagang } from '../magang/service.ts'
-import { MagangState, magangStateSql } from '../magang/state.ts'
+import { MagangState, magangStateSql, tugasAkhirAverageSql, tugasAkhirDoneSql, tugasAkhirInSql } from '../magang/state.ts'
 import { addStep, currentPeriod, firstPeriod, fixPeriod, periodsOf, periodDate, removeLatestPeriod } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
 import { statusRefusalOf } from './bulk.ts'
@@ -148,6 +148,9 @@ export const StudentSummary = z.object({
     // The nilai ujian laporan magang of the latest magang: the average of its three dosen once all are done (magang/
     // grades.ts), and how many are done (0 to 3). Every grader's parts: GET /api/students/{id}/nilai.
     ujianLaporan: z.object({ average: z.number().nullable(), done: z.number().int() }),
+    // A D3's tugas akhir once its document is in, with its nilai as ujianLaporan; null for a level without one, or before
+    // the document (SAK-37)
+    tugasAkhir: z.object({ average: z.number().nullable(), done: z.number().int() }).nullable(),
   }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
@@ -333,6 +336,9 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       laporan: { driveId: latestMagang.laporanDriveId, name: latestMagang.laporanName, receivedOn: latestMagang.laporanReceivedOn },
       ujianLaporanAverage: examAverageSql('ujian_laporan', latestMagang.magangId),
       ujianLaporanDone: examDoneSql('ujian_laporan', latestMagang.magangId),
+      tugasAkhirIn: tugasAkhirInSql,
+      tugasAkhirAverage: tugasAkhirAverageSql,
+      tugasAkhirDone: tugasAkhirDoneSql,
       graduation: {
         word: wisudaStatus.word,
         roundName: graduationRounds.name,
@@ -363,12 +369,13 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: studentDocumentUrl(r.id, 'laporan'), receivedOn: l.receivedOn } : null,
     ujianLaporan: { average: ujianLaporanAverage === null ? null : Number(ujianLaporanAverage), done: ujianLaporanDone },
+    tugasAkhir: tugasAkhirIn ? { average: tugasAkhirAverage === null ? null : Number(tugasAkhirAverage), done: tugasAkhirDone } : null,
   },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }

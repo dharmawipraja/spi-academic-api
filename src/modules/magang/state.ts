@@ -4,7 +4,7 @@ import type { SQL } from 'drizzle-orm'
 import { LEVELS, hasTugasAkhir } from '../../types.ts'
 import { courseFinalFailedSql, courseFinalMissingSql, kurikulumMissingSql } from '../offerings/nilai-math.ts'
 import { currentPeriods, studentProfiles } from '../students/schema.ts'
-import { examAverageSql } from './exam-sql.ts'
+import { examAverageSql, examDoneSql } from './exam-sql.ts'
 import { latestMagang, tugasAkhir } from './schema.ts'
 
 // The Magang page's lists, worked out from the latest magang and the current period: Belum magang (In house with no
@@ -31,7 +31,10 @@ const hasTugasAkhirSql = sql`${studentProfiles.level} in (${sql.raw(LEVELS.filte
 const tugasAkhirDocumentSql = sql`exists (select 1 from tugas_akhir t where t.student_profile_id = ${studentProfiles.id} and t.drive_id is not null)`
 // The averages Luluskan reads: the counted magang's ujian laporan, and the entry's tugas akhir (null with no row)
 const ujianLaporanAverageSql = examAverageSql('ujian_laporan', latestMagang.magangId)
-const tugasAkhirAverageSql = sql`(select ${examAverageSql('tugas_akhir', tugasAkhir.id)} from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${studentProfiles.id})`
+export const tugasAkhirAverageSql = sql<string | null>`(select ${examAverageSql('tugas_akhir', tugasAkhir.id)} from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${studentProfiles.id})`
+// A D3's tugas akhir document is in, and how many of its three dosen gave their nilai: the list rows' magang.tugasAkhir (SAK-37)
+export const tugasAkhirInSql = sql<boolean>`(${hasTugasAkhirSql} and ${tugasAkhirDocumentSql})`
+export const tugasAkhirDoneSql = sql<number>`coalesce((select ${examDoneSql('tugas_akhir', tugasAkhir.id)} from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${studentProfiles.id}), 0)`
 export const nilaiStateSql: SQL<string | null> = sql<string | null>`case when ${currentPeriods.status} = 'in_house' and ${latestMagang.endedAs} = 'kembali' then
   case when ${ujianLaporanAverageSql} <= 0 or (${hasTugasAkhirSql} and ${tugasAkhirAverageSql} <= 0) or ${courseFinalFailedSql(currentPeriods.studentProfileId)} then 'gagal'
     when ${ujianLaporanAverageSql} is null or (${hasTugasAkhirSql} and ${tugasAkhirAverageSql} is null)

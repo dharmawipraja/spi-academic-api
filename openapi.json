@@ -5936,6 +5936,27 @@
                   "average",
                   "done"
                 ]
+              },
+              "tugasAkhir": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "average": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "done": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "average",
+                  "done"
+                ]
               }
             },
             "required": [
@@ -5945,7 +5966,8 @@
               "endedAs",
               "placeSince",
               "laporan",
-              "ujianLaporan"
+              "ujianLaporan",
+              "tugasAkhir"
             ]
           },
           "isActive": {
