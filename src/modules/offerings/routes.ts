@@ -10,6 +10,7 @@ import {
 } from './service.ts'
 import { ClassPlan, GenerateClassesResult, generateClasses, planClasses } from './generation.ts'
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
+import { MyAbsensi, myAbsensi } from './my-absensi.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, dosenMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
@@ -244,6 +245,14 @@ const krsRoute = createRoute({
   responses: { 200: { content: json(MyKrs), description: 'KRS semester aktif milik mahasiswa' }, ...authErrors },
 })
 
+const absensiRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'get',
+  path: '/absensi',
+  request: { query: z.object({ termId: z.uuid().optional().openapi({ description: 'Semesternya; tanpa ini semester aktif, atau semester terbaru mahasiswa' }) }) },
+  responses: { 200: { content: json(MyAbsensi), description: 'Absensi mahasiswa ini per mata kuliah di satu semester, seperti Rekap absensi dosennya' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
 const teachingRoute = createRoute({
   tags: ['me'], security, middleware: allow('dosen'),
   method: 'get',
@@ -323,6 +332,7 @@ export const offeringRoutes = createRouter()
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
 
 export const meRoutes = createRouter()
+  .openapi(absensiRoute, async (c) => c.json(await myAbsensi(c.get('user').id, c.req.valid('query').termId), 200))
   .openapi(myMeetingsRoute, async (c) => c.json({ items: await dosenMeetings(db, c.get('user').id, true) }, 200))
   .openapi(teachingMeetingsRoute, async (c) => c.json({ items: await dosenMeetings(db, c.get('user').id) }, 200))
   .openapi(krsRoute, async (c) => c.json(await myKrs(c.get('user').id), 200))

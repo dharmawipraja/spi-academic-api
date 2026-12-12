@@ -4113,6 +4113,178 @@
         },
         "additionalProperties": false
       },
+      "MyAbsensi": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "offeringId": {
+                  "type": "string"
+                },
+                "course": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "name"
+                  ]
+                },
+                "lecturers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "hadir": {
+                      "type": "integer"
+                    },
+                    "izin": {
+                      "type": "integer"
+                    },
+                    "sakit": {
+                      "type": "integer"
+                    },
+                    "alpa": {
+                      "type": "integer"
+                    },
+                    "empty": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "hadir",
+                    "izin",
+                    "sakit",
+                    "alpa",
+                    "empty"
+                  ]
+                },
+                "meetings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "number": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "date": {
+                        "type": "string",
+                        "format": "date",
+                        "example": "2026-08-01"
+                      },
+                      "startsAt": {
+                        "type": "string"
+                      },
+                      "endsAt": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "hadir",
+                          "izin",
+                          "sakit",
+                          "alpa",
+                          null
+                        ]
+                      },
+                      "cancelled": {
+                        "type": "boolean"
+                      },
+                      "materi": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "number",
+                      "date",
+                      "startsAt",
+                      "endsAt",
+                      "status",
+                      "cancelled",
+                      "materi"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "offeringId",
+                "course",
+                "lecturers",
+                "counts",
+                "meetings"
+              ]
+            }
+          }
+        },
+        "required": [
+          "term",
+          "terms",
+          "items"
+        ]
+      },
       "MyKrs": {
         "type": "object",
         "properties": {
@@ -17487,6 +17659,73 @@
           },
           "422": {
             "description": "File tidak valid; tidak ada baris yang diimpor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/absensi": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Semesternya; tanpa ini semester aktif, atau semester terbaru mahasiswa"
+            },
+            "required": false,
+            "description": "Semesternya; tanpa ini semester aktif, atau semester terbaru mahasiswa",
+            "name": "termId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Absensi mahasiswa ini per mata kuliah di satu semester, seperti Rekap absensi dosennya",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAbsensi"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
