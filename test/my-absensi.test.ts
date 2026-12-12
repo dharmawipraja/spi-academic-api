@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
 
 // Absensi saya (SAK-7): a student's own absensi per mata kuliah, as the dosen's Rekap absensi counts it
@@ -138,8 +139,8 @@ test('the semester switch lists only semesters with the student\'s classes; anot
   const back = await mine(ayu, old.id)
   expect(back.term).toEqual({ id: old.id, name: 'Genap 2025/2026' })
   expect(back.items.map((i: MyItem) => i.course.code)).toEqual(['MK101'])
-  // A semester she had no class in has nothing of hers
-  expect((await mine(ayu, empty.id)).items).toEqual([])
+  // A semester she had no class in shows the usual one instead, so she isn't left on an empty page
+  expect((await mine(ayu, empty.id)).term.id).toBe(term.id)
   for (const cookie of [staf, await cookieFor(app, 'dosen'), await cookieFor(app, 'pimpinan')])
     expect((await call(app, 'GET', '/api/me/absensi', { cookie })).status).toBe(403)
   expect((await call(app, 'GET', '/api/me/absensi')).status).toBe(401)
@@ -177,4 +178,47 @@ test('a student who continued to D2 in the same kelas sees each class once, its 
   expect(items[0].counts.hadir).toBe(1)
   expect(items[0].meetings.find((x) => x.date === '2026-11-16')!.status).toBe('hadir')
   expect(new Set(items[0].meetings.map((x) => x.id)).size).toBe(items[0].meetings.length)
+})
+
+test('the semester switch leaves out a semester where the student would see nothing, and an unknown semester shows the usual one (SAK-7)', async () => {
+  const { term, ayu, budi, a } = await setup()
+  // A later semester whose only class was cancelled (Batalkan keeps the row, marked cancelled)
+  const later = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  const mk = await makeCourse('MK401', 2)
+  const [o] = await db.insert(classOfferings).values({ termId: later.id, cohortId: a.id, courseId: mk.id, semester: 2, cancelledAt: new Date() }).returning()
+  await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: o.id, termId: later.id, courseId: mk.id, source: 'generated', leftAt: new Date(), leftReason: 'cancelled' })
+  // An earlier semester Budi left (Cuti) on its first day, before any meeting
+  const old = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
+  const [t] = await db.select({ startsOn: terms.startsOn }).from(terms).where(eq(terms.id, old.id))
+  const [p] = await db.insert(classOfferings).values({ termId: old.id, cohortId: a.id, courseId: mk.id, semester: 2 }).returning()
+  expect((await call(app, 'PUT', `/api/class-offerings/${p.id}/slots`, { cookie: await cookieFor(app), json: { slots: [monday] } })).status).not.toBe(500)
+  await db.insert(enrollments).values({ studentProfileId: budi.profileId, offeringId: p.id, termId: old.id, courseId: mk.id, source: 'generated', leftAt: new Date(`${t.startsOn}T07:00:00+08:00`), leftReason: 'status' })
+  expect((await mine(ayu)).terms.map((x: { id: string }) => x.id)).toEqual([term.id])
+  expect((await mine(budi)).terms.map((x: { id: string }) => x.id)).toEqual([term.id])
+  // A semester that isn't hers (an old or copied link) shows the usual one, with the switch
+  const other = await mine(ayu, later.id)
+  expect(other.term.id).toBe(term.id)
+  expect(other.items.map((i: MyItem) => i.course.code)).toEqual(['MK201', 'MK202'])
+})
+
+test('a student in two classes of one mata kuliah (moved kelas mid-semester) sees which kelas each is, the one they are in first (SAK-7)', async () => {
+  const staf = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const a = await makeCohort({ intakeYear: 2026, label: 'A', code: 'FBS26A' })
+  const b = await makeCohort({ intakeYear: 2026, label: 'B', code: 'FBS26B' })
+  const mk = await makeCourse('MK201', 2)
+  const moved = new Date('2026-10-20T09:00:00+08:00')
+  const dewi = await makeStudent({ cohortId: a.id, nim: '26FBS2009', name: 'Dewi' })
+  const ids: string[] = []
+  for (const k of [a, b]) {
+    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: k.id, courseId: mk.id, semester: 1 }).returning()
+    expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [monday] } })).status).toBe(200)
+    ids.push(o.id)
+  }
+  await db.insert(enrollments).values({ studentProfileId: dewi.profileId, offeringId: ids[0], termId: term.id, courseId: mk.id, source: 'generated', leftAt: moved, leftReason: 'moved' })
+  await db.insert(enrollments).values({ studentProfileId: dewi.profileId, offeringId: ids[1], termId: term.id, courseId: mk.id, source: 'kelas', createdAt: moved })
+  for (let n = 0; n < 3; n++) {
+    const items = (await mine(dewi)).items as (MyItem & { kelas: string })[]
+    expect(items.map((i) => [i.offeringId, i.kelas])).toEqual([[ids[1], 'FBS26B'], [ids[0], 'FBS26A']])
+  }
 })

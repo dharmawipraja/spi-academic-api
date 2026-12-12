@@ -4175,6 +4175,9 @@
                     "name"
                   ]
                 },
+                "kelas": {
+                  "type": "string"
+                },
                 "lecturers": {
                   "type": "array",
                   "items": {
@@ -4272,6 +4275,7 @@
               "required": [
                 "offeringId",
                 "course",
+                "kelas",
                 "lecturers",
                 "counts",
                 "meetings"
