@@ -90,6 +90,7 @@ const resetRoute = createRoute({
     400: errors('Tidak dapat mereset akun sendiri'),
     ...authErrors,
     404: errors('Pengguna tidak ditemukan'),
+    409: errors('Akun mahasiswa: kata sandinya hanya dikirim ke email lewat Aktifkan akun login'),
     422: errors('Data tidak valid'),
   },
 })

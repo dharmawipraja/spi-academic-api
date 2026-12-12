@@ -193,7 +193,7 @@ test('a NIK imports as typed, all 16 digits', async () => {
   expect(rows.map((r) => r.nik)).toEqual(['5171014501079876', null])
 })
 
-test('imported students cannot log in until an admin resets their password', async () => {
+test('imported students cannot log in until Aktifkan akun login emails them a password; Admin Sistem cannot hand one out (SAK-22)', async () => {
   await run([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', '', '', '', '', '']])
   const login = (password: string) => call(app, 'POST', '/api/auth/login', { json: { identifier: '26FBS1001', password } })
   const res = await login('anything-at-all')
@@ -203,8 +203,9 @@ test('imported students cannot log in until an admin resets their password', asy
   // The account itself is active and waits for a first password change; only the unknown password keeps them out
   expect(await db.select({ active: users.isActive, mustChange: users.mustChangePassword }).from(users).where(eq(users.id, row.userId))).toEqual([{ active: true, mustChange: true }])
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
-  const { temporaryPassword } = await (await call(app, 'POST', `/api/users/${row.userId}/reset-password`, { cookie: admin })).json()
-  expect((await login(temporaryPassword)).status).toBe(200)
+  const reset = await call(app, 'POST', `/api/users/${row.userId}/reset-password`, { cookie: admin })
+  expect(reset.status).toBe(409)
+  expect((await reset.json()).error.code).toBe('STUDENT_PASSWORD_BY_EMAIL')
 })
 
 test('Tempat magang and Dosen pembimbing import, the partner and the dosen matched by name', async () => {

@@ -7,7 +7,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { newTemporaryPassword } from '../../lib/passwords.ts'
-import { ROLES } from '../../types.ts'
+import { EMPLOYEE_ROLES, ROLES } from '../../types.ts'
 import type { Actor, Role } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
@@ -243,6 +243,14 @@ export async function resetUserPassword(id: string, actor: Actor): Promise<{ tem
   if (actor.id === id) throw new AppError(400, 'CANNOT_RESET_SELF', 'Anda tidak dapat mereset kata sandi akun sendiri. Gunakan menu Ganti Kata Sandi.')
   const { temporaryPassword, passwordHash } = await newTemporaryPassword()
   await db.transaction(async (tx) => {
+    // Locked first, so a role added or removed at the same moment can't slip past the check below
+    const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update')
+    if (!user) throw notFound()
+    // A student's temporary password only reaches their own email (Aktifkan akun login, Kirim ulang), never a screen
+    // (ARCHITECTURE section 7, SAK-22). A student who is also a pegawai keeps the reset.
+    const roles = (await tx.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role)
+    if (roles.includes('mahasiswa') && !roles.some((r) => (EMPLOYEE_ROLES as readonly string[]).includes(r)))
+      throw new AppError(409, 'STUDENT_PASSWORD_BY_EMAIL', 'Kata sandi mahasiswa hanya dikirim ke email mahasiswa sendiri. Buka Mahasiswa, centang mahasiswanya, lalu Aktifkan akun login dengan Kirim ulang.')
     const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
     if (!row) throw notFound()
     await revokeUserSessions(id, {}, tx)

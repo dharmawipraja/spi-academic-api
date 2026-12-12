@@ -162,6 +162,29 @@ test('an admin cannot reset their own password and keeps their session', async (
   expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(200)
 })
 
+// SAK-22: a student's temporary password only goes to their own email (Aktifkan akun login, Kirim ulang), never on screen
+test('Admin Sistem cannot reset a student-only account, and is pointed to Kirim ulang', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const student = await createUser({ roles: ['mahasiswa'] })
+  const before = (await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, student.id)))[0]
+  const res = await call(app, 'POST', `/api/users/${student.id}/reset-password`, { cookie: admin })
+  expect(res.status).toBe(409)
+  const body = await res.json()
+  expect(body.error.code).toBe('STUDENT_PASSWORD_BY_EMAIL')
+  expect(body.error.message).toContain('Kirim ulang')
+  expect(JSON.stringify(body)).not.toContain('temporaryPassword')
+  expect((await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, student.id)))[0]).toEqual(before)
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'user.password_reset'))).toHaveLength(0)
+})
+
+test('a student who is also a pegawai can still be reset', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const both = await createUser({ roles: ['mahasiswa', 'dosen'] })
+  const res = await call(app, 'POST', `/api/users/${both.id}/reset-password`, { cookie: admin })
+  expect(res.status).toBe(200)
+  expect((await res.json()).temporaryPassword).toEqual(expect.any(String))
+})
+
 test('the database rejects an email that is not lowercase and trimmed', async () => {
   await expect(db.insert(users).values({ name: 'X', email: 'A@SPI.test', passwordHash: 'h' })).rejects.toThrow()
 })

@@ -23066,6 +23066,16 @@
               }
             }
           },
+          "409": {
+            "description": "Akun mahasiswa: kata sandinya hanya dikirim ke email lewat Aktifkan akun login",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Data tidak valid",
             "content": {
