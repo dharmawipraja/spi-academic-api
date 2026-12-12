@@ -61,11 +61,29 @@ export async function examNilaiOf(tx: DbOrTx, target: ExamTarget): Promise<ExamN
   return { weights, graders, average: num(agg.average), done: agg.done }
 }
 
+/**
+ * Why this entry's nilai ujian laporan magang can't change, or null (NILAI_TERKUNCI): the entry is Lulus or Naik program,
+ * or its counted magang was carried from an earlier entry that is Lulus, which graduated on these nilai. `lock` holds that
+ * earlier entry while a save goes on.
+ */
+async function ujianLaporanLock(tx: DbOrTx, profileId: string, m: { studentProfileId: string } | undefined | null, lock = false): Promise<string | null> {
+  const { status } = await currentPeriod(tx, profileId)
+  if (status === 'lulus') return 'Sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.'
+  if (status === 'naik_program') return 'Sudah Naik program. Isi nilai di data programnya yang baru.'
+  if (m && m.studentProfileId !== profileId) {
+    const q = tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, m.studentProfileId))
+    const [owner] = lock ? await q.for('no key update') : await q
+    if ((await currentPeriod(tx, m.studentProfileId)).status === 'lulus') return `Nilai ujian laporan magang ini milik program ${owner.level.toUpperCase()} yang sudah Lulus, jadi tidak diubah lagi.`
+  }
+  return null
+}
+
 export async function studentNilaiOf(tx: DbOrTx, profileId: string): Promise<StudentNilai> {
   const m = await countedMagang(tx, profileId)
   const [ta] = await tx.select({ id: tugasAkhir.id }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
   return {
     ujianLaporan: m ? await examNilaiOf(tx, { exam: 'ujian_laporan', magangId: m.id }) : null,
+    ujianLaporanLocked: await ujianLaporanLock(tx, profileId, m),
     tugasAkhir: ta ? await examNilaiOf(tx, { exam: 'tugas_akhir', tugasAkhirId: ta.id }) : null,
   }
 }
@@ -154,17 +172,9 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor): Pr
   let pembimbingId: string | null = null
   let ta: typeof tugasAkhir.$inferSelect | undefined
   if (isUjian) {
-    const { status } = await currentPeriod(tx, id)
-    if (status === 'lulus') throw conflict('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.')
-    if (status === 'naik_program') throw conflict('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
     const m = await countedMagang(tx, id)
-    // A magang carried from the earlier entry (latest_magang) is that entry's too: once it is Lulus, it graduated on these nilai
-    if (m && m.studentProfileId !== id) {
-      const [owner] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, m.studentProfileId)).for('no key update')
-      if ((await currentPeriod(tx, m.studentProfileId)).status === 'lulus') {
-        throw conflict('NILAI_TERKUNCI', `Nilai ujian laporan magang ini milik program ${owner.level.toUpperCase()} yang sudah Lulus, jadi tidak diubah lagi.`)
-      }
-    }
+    const locked = await ujianLaporanLock(tx, id, m, true)
+    if (locked) throw conflict('NILAI_TERKUNCI', locked)
     if (!m || m.endedAs !== 'kembali') {
       throw conflict('MAGANG_BELUM_KEMBALI', m && !m.endedAs
         ? 'Masih magang. Catat Kembali dari tempat magang dulu, lalu isi nilainya.'

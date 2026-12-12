@@ -58,7 +58,8 @@ export const ExamNilai = z.object({
 export type ExamNilai = z.infer<typeof ExamNilai>
 
 // z.union, not .nullable(): a nullable registered schema loses its null in the OpenAPI output
-export const StudentNilai = z.object({ ujianLaporan: z.union([ExamNilai, z.null()]), tugasAkhir: z.union([ExamNilai, z.null()]) }).openapi('StudentNilai')
+// ujianLaporanLocked: why the nilai ujian laporan magang can't change on this entry (NILAI_TERKUNCI), or null
+export const StudentNilai = z.object({ ujianLaporan: z.union([ExamNilai, z.null()]), ujianLaporanLocked: z.string().nullable(), tugasAkhir: z.union([ExamNilai, z.null()]) }).openapi('StudentNilai')
 export type StudentNilai = z.infer<typeof StudentNilai>
 
 const TARGET: Record<Exam, { table: string; fk: string }> = { ujian_laporan: { table: 'magang', fk: 'magang_id' }, tugas_akhir: { table: 'tugas_akhir', fk: 'tugas_akhir_id' } }

@@ -127,6 +127,7 @@ test('tugas akhir graders: staff pick the pembimbing and the penguji on a D3, ev
   const res = await nilai(s.profileId, { role: 'pembimbing', scores: pbs(70) })
   const expected = {
     ujianLaporan: expect.objectContaining({ done: 3, average: 75 }),
+    ujianLaporanLocked: null,
     tugasAkhir: {
       weights: W, average: 78, done: 3,
       graders: [

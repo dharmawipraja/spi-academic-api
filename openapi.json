@@ -2920,6 +2920,12 @@
               }
             ]
           },
+          "ujianLaporanLocked": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tugasAkhir": {
             "anyOf": [
               {
@@ -2933,6 +2939,7 @@
         },
         "required": [
           "ujianLaporan",
+          "ujianLaporanLocked",
           "tugasAkhir"
         ]
       },

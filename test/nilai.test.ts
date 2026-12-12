@@ -57,6 +57,7 @@ test('staff pick penguji 1 and 2 before the laporan is in, then the parts once i
         { role: 'penguji_2', dosen: { id: p2.id, name: 'Pak Made' }, scores: pg(null), result: null },
       ],
     },
+    ujianLaporanLocked: null,
     tugasAkhir: null,
   })
   // A pick fills no part and freezes no weights
@@ -600,7 +601,9 @@ test('a D3 entry grades the magang carried from its D2 entry, and both entries r
   expect([log.entityId, log.after]).toEqual([d3, { exam: 'ujian_laporan', role: 'penguji_1', magangId: m.id, dosenId: p1.id, ...pg(80) }])
   const onD3 = await studentNilaiOf(db, d3)
   expect(onD3.ujianLaporan).toMatchObject({ done: 2, average: null, graders: [{ result: 70 }, { dosen: { id: p1.id }, result: 80 }, { dosen: null, result: null }] })
-  expect(await studentNilaiOf(db, d2)).toEqual(onD3)
+  expect((await studentNilaiOf(db, d2)).ujianLaporan).toEqual(onD3.ujianLaporan)
+  // The D3 grades a magang carried from a D2 that went on (Naik program); the D2 itself is locked
+  expect([onD3.ujianLaporanLocked, (await studentNilaiOf(db, d2)).ujianLaporanLocked]).toEqual([null, 'Sudah Naik program. Isi nilai di data programnya yang baru.'])
 })
 
 test('the D2 entry after Naik program is locked', async () => {
@@ -623,4 +626,8 @@ test('a magang carried from a Lulus D2 stays locked on its D3: staff and the D2-
   const dosen = await call(app, 'PATCH', '/api/me/nilai', { cookie: await loginAs(app, pembimbing), json: { studentProfileId: d3, exam: 'ujian_laporan', scores: pb(60) } })
   expect([dosen.status, (await dosen.json()).error]).toEqual([409, locked])
   expect(await gradesOf(m.id)).toEqual(was)
+  // Nobody is offered the edit (SAK-36): the dosen's nilai list leaves the exam out, and staff read why it is locked
+  const listed = await call(app, 'GET', '/api/me/nilai-students', { cookie: await loginAs(app, pembimbing) })
+  expect((await listed.json()).items).toEqual([])
+  expect((await studentNilaiOf(db, d3)).ujianLaporanLocked).toBe(locked.message)
 })

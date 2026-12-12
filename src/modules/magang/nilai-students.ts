@@ -66,7 +66,9 @@ const gradedBy = (dosenId: string) => {
     .innerJoin(magang, eq(magang.id, latestMagang.magangId))
     // The pembimbing's own row has no dosen_id (it follows the magang's supervisor), every other row names its dosen
     .leftJoin(examGrades, and(eq(examGrades.magangId, magang.id), or(eq(examGrades.dosenId, dosenId), and(eq(examGrades.role, 'pembimbing'), eq(magang.supervisorId, dosenId)))))
-    .where(and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(eq(magang.supervisorId, dosenId), and(isNotNull(examGrades.id), isNotNull(magang.laporanDriveId)))))
+    .where(and(eq(currentPeriods.status, 'in_house'), eq(magang.endedAs, 'kembali'), or(eq(magang.supervisorId, dosenId), and(isNotNull(examGrades.id), isNotNull(magang.laporanDriveId))),
+      // Not a magang carried from an earlier entry that is Lulus: it graduated on these nilai (NILAI_TERKUNCI, SAK-36)
+      sql`not exists (select 1 from current_periods owner where owner.student_profile_id = ${magang.studentProfileId} and owner.student_profile_id <> ${studentProfiles.id} and owner.status = 'lulus')`))
   const ta = db
     .select({
       profileId: sql<string>`${studentProfiles.id}`.as('profile_id'), exam: sql<string>`'tugas_akhir'`.as('exam'), role: sql<string>`${examGrades.role}::text`.as('role'),
