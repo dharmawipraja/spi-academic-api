@@ -267,6 +267,25 @@ test('a dosen saves only their own row: the pembimbing theirs, a penguji theirs;
   expect((await call(app, 'PATCH', '/api/me/nilai', { cookie: await cookieFor(app), json: { studentProfileId: s.profileId, exam: 'ujian_laporan', scores: pg(10) } })).status).toBe(403)
 })
 
+// SAK-35: a new dosen clears the role's aspects, so the swap carries what the dialog showed, and a save made since is kept
+test('swapping a penguji whose nilai were saved after the dialog opened is refused; with none saved it goes through', async () => {
+  const s = await withLaporan('24FBS1001')
+  const [pakA, pakB] = [await makeDosen({ name: 'Pak A' }), await makeDosen({ name: 'Pak B' })]
+  expect((await save(s.profileId, { role: 'penguji_1', dosenId: pakA.id })).status).toBe(200)
+  // The dialog opened here, Pak A's boxes empty; then Pak A saved his five aspects on the dosen portal
+  const shown = pg(null)
+  expect((await call(app, 'PATCH', '/api/me/nilai', { cookie: await loginAs(app, pakA), json: { studentProfileId: s.profileId, exam: 'ujian_laporan', scores: pg(85) } })).status).toBe(200)
+  const swap = await save(s.profileId, { role: 'penguji_1', dosenId: pakB.id, before: shown })
+  expect([swap.status, (await swap.json()).error.code]).toEqual([409, 'NILAI_BERUBAH'])
+  const m = await magangOf(s.profileId)
+  expect((await gradesOf(m.id)).map((g) => [g.role, g.dosenId, lastPart(g)])).toEqual([['penguji_1', pakA.id, '85.00']])
+  // Another student whose penguji saved nothing: the swap goes through with the same empty `before`
+  const t = await withLaporan('24FBS1002')
+  expect((await save(t.profileId, { role: 'penguji_1', dosenId: pakA.id })).status).toBe(200)
+  expect((await save(t.profileId, { role: 'penguji_1', dosenId: pakB.id, before: shown })).status).toBe(200)
+  expect((await gradesOf((await magangOf(t.profileId)).id)).map((g) => g.dosenId)).toEqual([pakB.id])
+})
+
 test('a save sending `before` is refused when the aspect changed since (NILAI_BERUBAH), for staff and the dosen alike', async () => {
   const pembimbing = await makeDosen({ name: 'Pak Budi' })
   const s = await withLaporan('24FBS1001', pembimbing.id)
