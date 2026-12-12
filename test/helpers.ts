@@ -68,10 +68,12 @@ export async function cookieFor(app: OpenAPIHono<AppEnv>, role: Role = 'staf_aka
 }
 
 // The first row is the header
-export async function sheetFile(rows: ExcelJS.CellValue[][], name = 'data.xlsx'): Promise<File> {
+/** `percent`: cells as [row, column], counted from 1 with the header as row 1, formatted as Excel's 0%, as when 85% is typed */
+export async function sheetFile(rows: ExcelJS.CellValue[][], name = 'data.xlsx', percent: [number, number][] = []): Promise<File> {
   const wb = new ExcelJS.Workbook()
   const ws = wb.addWorksheet('Data')
   rows.forEach((r) => ws.addRow(r))
+  for (const [r, c] of percent) ws.getCell(r, c).numFmt = '0%'
   return new File([await wb.xlsx.writeBuffer()], name)
 }
 

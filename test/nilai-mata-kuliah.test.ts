@@ -625,6 +625,17 @@ test('a template from another kelas kuliah is refused and changes nothing', asyn
   expect((await upload(app, IMPORT(o.id), { cookie: staf, file })).status).toBe(200)
 })
 
+// SAK-24: 85% typed in Excel is stored as 0.85; reading it as 0.85 would save a near-zero nilai
+test('a score cell formatted as percent is refused; plain and text numbers still go in', async () => {
+  const { o, staf, ea } = await twoStudents()
+  const file = await sheetFile([HEAD7, ['26FBS2001', '', 0.85, 80, '70', null, null]], 'nilai.xlsx', [[2, 3]])
+  const res = await upload(app, IMPORT(o.id), { cookie: staf, file })
+  expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [{ row: 2, column: 'Kehadiran (20%)', message: 'Sel ini berformat persen, jadi Excel menyimpan 85% sebagai 0,85. Ketik angkanya tanpa tanda %.' }]])
+  expect([(await scoresOf(ea)).scoreKehadiran, await audits()]).toEqual([null, 0])
+  expect((await importSheet(staf, o.id, [['26FBS2001', '', 85, 80, '70', null, null]])).status).toBe(200)
+  expect([(await scoresOf(ea)).scoreKehadiran, (await scoresOf(ea)).scoreSikap]).toEqual(['85.00', '70.00'])
+})
+
 test('dry run writes nothing and returns the count', async () => {
   const { o, staf, ea } = await twoStudents()
   const res = await importSheet(staf, o.id, [['26FBS2001', '', 1, 2, 3, 4, 5]], true)

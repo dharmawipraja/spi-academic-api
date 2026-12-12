@@ -524,6 +524,13 @@ test('the nilai template downloads with its columns, and only Staf Akademik impo
   expect((await upload(app, '/api/magang/nilai/import', { cookie: await cookieFor(app, 'dosen'), file: await sheetFile([HEAD]) })).status).toBe(403)
 })
 
+// SAK-24: a percent cell (85% is 0.85 in the file) is refused, not saved as 0.85
+test('a nilai cell formatted as percent is refused', async () => {
+  await withLaporan('24FBS1001')
+  const res = await importNilai(await sheetFile([HEAD, ['24FBS1001', 'D1', UL, 'Pembimbing', null, 0.85, 80, 80, null, null, null, null, null]], 'nilai.xlsx', [[2, 6]]))
+  expect([res.status, (await res.json()).error.details.errors]).toEqual([422, [{ row: 2, column: 'Kesesuaian format', message: 'Sel ini berformat persen, jadi Excel menyimpan 85% sebagai 0,85. Ketik angkanya tanpa tanda %.' }]])
+})
+
 test('a penguji row with a pembimbing aspect is refused on that cell', async () => {
   await withLaporan('24FBS1001')
   const res = await importNilai(await sheetFile([HEAD, ['24FBS1001', 'D1', UL, 'Penguji 1', null, '80', null, null, null, null, null, null, null]]))

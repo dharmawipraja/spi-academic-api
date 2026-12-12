@@ -216,6 +216,8 @@ function cellText(cell: ExcelJS.Cell, column: Column): string | { error: string 
     // A failed formula (#N/A) arrives as an object and would be stored as "[object Object]"
     if (v !== null && typeof v === 'object' && !(v instanceof Date)) return { error: 'Sel berisi rumus yang hasilnya galat. Ketik nilainya langsung.' }
   }
+  // 85% typed in Excel is stored as 0.85 with a percent format, and exceljs gives the bare 0.85: refused, not read as 0.85 (SAK-24)
+  if (typeof v === 'number' && cell.numFmt?.includes('%')) return { error: 'Sel ini berformat persen, jadi Excel menyimpan 85% sebagai 0,85. Ketik angkanya tanpa tanda %.' }
   // A real date cell: exceljs gives it at UTC midnight
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10)
   // Excel keeps 15 digits of a number, so a 16-digit NIK typed into a number cell, or looked up from one, has already

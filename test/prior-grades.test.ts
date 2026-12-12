@@ -63,6 +63,14 @@ test('refuses a semester with no kuliah (owner, 2026-12-08)', async () => {
   ])
 })
 
+// SAK-24: a percent cell (85% is 0.85 in the file) is refused, not saved as 0.85
+test('refuses a nilai formatted as percent', async () => {
+  await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  await makeCourse('MK01')
+  const res = await upload(app, '/api/students/prior-grades/import', { cookie: await cookieFor(app), file: await sheetFile([HEADER, ['24FBS3001', 'D3', 'MK01', 1, 0.85]], 'nilai.xlsx', [[2, 5]]) })
+  expect(await importErrors(res)).toEqual([{ row: 2, column: 'Nilai', message: 'Sel ini berformat persen, jadi Excel menyimpan 85% sebagai 0,85. Ketik angkanya tanpa tanda %.' }])
+})
+
 test('refuses a nilai of 0, which no Lulus program can have', async () => {
   await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
   await makeCourse('MK01')
