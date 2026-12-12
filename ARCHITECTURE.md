@@ -190,6 +190,19 @@ src/
 - Every import route takes `?dryRun=1`: all checks run, nothing is written, and the answer is the number of rows that would go in. An import can't be undone, so the web import dialog always checks first and sends the same bytes again when staff confirm.
 - After changing any route, run `pnpm openapi:export` and commit `openapi.json`. A test fails if it's out of date. Then run `pnpm gen:api` in `academic-web`.
 
+### Motion (web)
+Motion in academic-web only shows where something came from or where it went. Staff repeat the same actions all day, so anything that makes them wait costs more than it adds.
+
+- Use what's already there before writing anything new: shadcn's enter and exit on dialogs, sheets, menus, popovers, selects and tooltips (`tw-animate-css`), Sonner's toasts, the bulk bar coming up (`row-selection.tsx`), a chevron turning when a section opens, and colour changes on hover and focus.
+- New motion takes 100 ms for things that follow the pointer (a menu, a hover) and 200 ms for a bar, panel or sheet coming in, with `ease-out`. Nothing takes longer than 300 ms. shadcn's components keep their own timing.
+- Only `opacity` and `transform` animate, never width, height, top or left. New code doesn't use `transition-all`.
+- Nothing moves on its own. The skeleton's pulse and the spinner on a loading toast are the only loops.
+- A loading list keeps its search and filters and shows skeleton rows where the table will be (`students-page.tsx`), so nothing jumps when the data arrives.
+- After a save, the new value shows where it was and a success toast confirms it (top right, 6 s; errors stay until closed, see `sonner.tsx`). The row stays where it is, with no flash or highlight.
+- Route changes swap the page at once, with no transition. The View Transitions API isn't used: staff gain nothing from a crossfade between lists, and every route would need its own focus handling, since a view transition leaves focus where it was.
+- Every movement has a reduced form for people who turn on Reduce motion. `src/index.css` already keeps tw-animate's fade and drops its zoom, slide and blur, and stops the sidebar slide and the skeleton's pulse. New motion puts its reduced form next to it in the same rule: movement goes, colour and opacity changes stay, and the element still ends in its final state (shown, focus ring visible).
+- A new motion is checked by hand at 360px and with Reduce motion on (Chrome DevTools can emulate it).
+
 ### Git and docs
 - One branch per phase (`phase-1-foundation`), merged to `main` when the phase is done. Commit messages use `feat:`, `fix:`, `chore:`, `test:` and `docs:`.
 - `docs/superpowers/` is gitignored and never committed.
@@ -332,6 +345,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | Redux, Zustand or other global state | Server state lives in TanStack Query. The little UI state there is lives in components. |
 | TanStack Table | Not until a screen needs client-side sorting or column features. |
 | Moment, Day.js, Luxon | `Intl` for display, and `date-fns` only if date arithmetic shows up. |
+| Motion (Framer Motion), GSAP or other animation libraries | CSS and `tw-animate-css` cover the dialogs, menus, toasts and bulk bar. Staff screens need little motion (section 6, Motion), and a library would add to every page's download for that little. |
 | Puppeteer, Playwright or Chromium for PDFs | Too heavy for the VPS. pdfmake covers it. |
 | React-PDF on the server | Needs JSX on the API, which Node's type stripping can't run. |
 | SheetJS (`xlsx` from npm) | The npm release is stale, and newer versions ship outside npm under different terms. |
