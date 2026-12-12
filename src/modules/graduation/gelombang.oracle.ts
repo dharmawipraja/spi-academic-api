@@ -25,6 +25,11 @@ The laws:
    later pulls in waiting students whose laporan came in by the new date"; the earlier move by decision). A move to the
    same day changes nothing and writes no audit row.
 3. For every opening and every change of the day, `joined` and the audit row's NIMs name exactly the students who joined.
+4. For every Buka gelombang while a gelombang is open, it is refused with ROUND_STILL_OPEN, and nothing changes: no new
+   gelombang, nobody joins, no audit row (spec §6.3: one gelombang open at a time; rounds.ts stillOpen).
+5. For every change of a closed gelombang's Pendaftaran tutup to another day, it is refused with ROUND_CLOSED, and nothing
+   changes: its day, its students, no audit row. Its own day again is no change (rounds.ts updateRoundIn: "A closed round
+   keeps its students and its Pendaftaran tutup").
 
 How the oracle knows. Each history is up to five students of one jurusan, D2 or D3, Lulus or In house, each with a
 laporan day, a D3's tugas akhir day or none, and what happened to them in one closed gelombang (nothing, Tidak hadir,
@@ -32,9 +37,12 @@ Tidak ikut, Hadir) or Batal wisuda; then a gelombang opens until a day, and up t
 one short list around the final days, so a final day often falls on a Pendaftaran tutup. The driver writes the
 students in a transaction after clearing the wisuda tables there (the suite may leave a gelombang behind), opens and
 moves through the production calls, reads after each step who is in the open gelombang, what the call answered and the
-audit row, and rolls back. The model reads the plan alone.
+audit row, and rolls back. Then it may open a second gelombang, and may move the closed one's day (to one of the list,
+or its own); for those it reads the answer and whether the gelombangs, who is in each, or the audit rows changed.
+The model reads the plan alone.
 
-Limits. One jurusan, one closed gelombang, no ceremony; the gelombang's other fields are not changed. A Lulus with no
+Limits. One jurusan, one closed gelombang, no ceremony; the gelombang's other fields are not changed (a closed
+gelombang's name and ceremony stay correctable, and its payment instructions refused, as the suite tests). A Lulus with no
 final document (stopped with LAPORAN_TIDAK_ADA) is outside: every Lulus here has its laporan.
 */
 import { randomUUID } from 'node:crypto'
@@ -44,6 +52,7 @@ import type { Observation, Verdict } from '@tanstack/oracles'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
+import { AppError } from '../../lib/errors.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { users } from '../auth/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -75,20 +84,26 @@ const history = fc.record({
   students: fc.array(student, { minLength: 1, maxLength: 5 }),
   open: day,
   moves: fc.array(day, { maxLength: 3 }),
+  // Then: a second Buka gelombang, and a move of the closed gelombang's day (0 its own day, else DAYS[i - 1])
+  again: fc.boolean(),
+  closedMove: fc.option(fc.integer({ min: 0, max: DAYS.length }), { nil: null }),
 })
 type StudentH = { d3: boolean; lulus: boolean; laporan: number; ta: number; past: number }
-type History = { students: StudentH[]; open: number; moves: number[] }
+type History = { students: StudentH[]; open: number; moves: number[]; again: boolean; closedMove: number | null }
 
 // ---- Plan -----------------------------------------------------------------------------------------------------------
 
 type Student = { d3: boolean; lulus: boolean; laporanOn: string; taOn: string | null; past: Past }
-type Plan = { students: Student[]; open: string; moves: string[] }
+type Plan = { students: Student[]; open: string; moves: string[]; again: boolean; closedMove: string | null }
+// The closed gelombang's Pendaftaran tutup
+const CLOSED_ON = '2025-12-31'
 
 function resolve(h: History): Plan {
   return {
     // Only a Lulus has a wisuda record, so only a Lulus has a past in wisuda; only a D3 has a tugas akhir
     students: h.students.map((s) => ({ d3: s.d3, lulus: s.lulus, laporanOn: DAYS[s.laporan], taOn: s.d3 && s.ta ? DAYS[s.ta - 1] : null, past: s.lulus ? PASTS[s.past] : 'none' })),
     open: DAYS[h.open], moves: h.moves.map((m) => DAYS[m]),
+    again: h.again, closedMove: h.closedMove === null ? null : h.closedMove === 0 ? CLOSED_ON : DAYS[h.closedMove - 1],
   }
 }
 
@@ -102,8 +117,11 @@ const waits = (s: Student) => s.lulus && s.past !== 'hadir' && s.past !== 'batal
 
 // One step's observation: who is in the open gelombang after it, what the call said joined, the audit row's count and NIMs
 type Step = { inside: string[]; joined: number; audit: { joined: number; nims: string[] } | null }
+// A step that must change nothing: what it answered (an error code, or how many joined) and what changed after it
+type Refusal = { do: 'open again' | 'move the closed'; answer: string; changed: string[] }
+type Expected = { steps: Step[]; refusals: Refusal[] }
 
-function expected(plan: Plan): Step[] {
+function expected(plan: Plan): Expected {
   const inside = new Set<string>()
   // Laws 1 and 2: each step takes in the waiting students not yet inside whose final day is on or before the day
   const take = (on: string) => {
@@ -122,7 +140,11 @@ function expected(plan: Plan): Step[] {
     steps.push(step(on === current ? null : take(on)))
     current = on
   }
-  return steps
+  // Laws 4 and 5: refused, or the closed gelombang's own day, which is no change; either way nothing changes
+  const refusals: Refusal[] = []
+  if (plan.again) refusals.push({ do: 'open again', answer: 'ROUND_STILL_OPEN', changed: [] })
+  if (plan.closedMove !== null) refusals.push({ do: 'move the closed', answer: plan.closedMove === CLOSED_ON ? 'joined 0' : 'ROUND_CLOSED', changed: [] })
+  return { steps, refusals }
 }
 
 // ---- States ---------------------------------------------------------------------------------------------------------
@@ -131,12 +153,13 @@ const STATES = [
   'joins on its Pendaftaran tutup', 'joins before its Pendaftaran tutup', 'waits: the final day after', 'a D3 waits though its laporan is on time',
   'a D3 with no tugas akhir joins by its laporan', 'Tidak hadir before joins', 'Tidak ikut before joins', 'Hadir never joins', 'Batal never joins',
   'not Lulus never joins', 'nobody joins on opening', 'several join at once', 'a later day takes in', 'an earlier day keeps everyone',
-  'a move to the same day',
+  'a move to the same day', 'opening while one is open', 'the closed gelombang moved to another day', 'the closed gelombang given its own day',
+  'the closed gelombang moved while someone waits',
 ] as const
 
 function states(plan: Plan): string[] {
   const out = new Set<string>()
-  const e = expected(plan)
+  const { steps: e } = expected(plan)
   const opened = e[0].audit!.nims
   if (!opened.length) out.add('nobody joins on opening')
   if (opened.length > 1) out.add('several join at once')
@@ -160,6 +183,13 @@ function states(plan: Plan): string[] {
     else if (on < current && e[k].inside.length) out.add('an earlier day keeps everyone')
     current = on
   }
+  if (plan.again) out.add('opening while one is open')
+  if (plan.closedMove === CLOSED_ON) out.add('the closed gelombang given its own day')
+  else if (plan.closedMove !== null) {
+    out.add('the closed gelombang moved to another day')
+    // One still waiting whose final day the new day reaches: the move would take them in if it were allowed
+    if (plan.students.some((s, i) => waits(s) && !e.at(-1)!.inside.includes(label(i)) && finalOn(s) <= plan.closedMove!)) out.add('the closed gelombang moved while someone waits')
+  }
   return [...out]
 }
 
@@ -175,13 +205,19 @@ const constructed: { name: string; enters: string[]; build: () => History }[] = 
   { name: 'open, later, earlier', enters: ['joins on its Pendaftaran tutup', 'joins before its Pendaftaran tutup', 'waits: the final day after', 'a D3 waits though its laporan is on time',
     'a D3 with no tugas akhir joins by its laporan', 'several join at once', 'a later day takes in', 'an earlier day keeps everyone'],
   build: () => ({ students: [st(), st({ laporan: D('2026-03-03') }), st({ d3: true, laporan: D('2026-03-01'), ta: TA('2026-07-01') }), st({ d3: true, laporan: D('2026-03-01') })],
-    open: D('2026-03-02'), moves: [D('2026-07-01'), D('2026-02-01')] }) },
+    open: D('2026-03-02'), moves: [D('2026-07-01'), D('2026-02-01')], again: false, closedMove: null }) },
   // After an earlier gelombang: Tidak hadir, Tidak ikut, Hadir; Batal wisuda; not Lulus
   { name: 'after an earlier gelombang', enters: ['Tidak hadir before joins', 'Tidak ikut before joins', 'Hadir never joins', 'Batal never joins', 'not Lulus never joins'],
-    build: () => ({ students: [st({ past: 1 }), st({ past: 2 }), st({ past: 3 }), st({ past: 4 }), st({ lulus: false })], open: D('2026-07-01'), moves: [] }) },
+    build: () => ({ students: [st({ past: 1 }), st({ past: 2 }), st({ past: 3 }), st({ past: 4 }), st({ lulus: false })], open: D('2026-07-01'), moves: [], again: false, closedMove: null }) },
   // Nobody's day reached; a move to the same day
   { name: 'nobody yet', enters: ['nobody joins on opening', 'waits: the final day after', 'a move to the same day'],
-    build: () => ({ students: [st({ laporan: D('2026-07-01') })], open: D('2026-02-01'), moves: [D('2026-02-01')] }) },
+    build: () => ({ students: [st({ laporan: D('2026-07-01') })], open: D('2026-02-01'), moves: [D('2026-02-01')], again: false, closedMove: null }) },
+  // A Tidak hadir still waiting; a second gelombang opened; the closed one moved to a day that reaches them
+  { name: 'open again, move the closed', enters: ['opening while one is open', 'the closed gelombang moved to another day', 'the closed gelombang moved while someone waits'],
+    build: () => ({ students: [st({ past: 1, laporan: D('2026-07-01') }), st()], open: D('2026-03-02'), moves: [], again: true, closedMove: D('2026-07-01') + 1 }) },
+  // The closed gelombang given its own day again
+  { name: 'the closed keeps its day', enters: ['the closed gelombang given its own day'],
+    build: () => ({ students: [st({ past: 1, laporan: D('2026-07-01') })], open: D('2026-02-01'), moves: [], again: false, closedMove: 0 }) },
 ]
 
 // ---- Driver ---------------------------------------------------------------------------------------------------------
@@ -218,14 +254,14 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
       await tx.insert(wisudaEntries).values({ roundId: closedId, studentProfileId: id, joinedAt: now, outcome: s.past, tidakIkutReason: s.past === 'tidak_ikut' ? 'Oracle' : null })
     }
   }
-  return { actor, nims }
+  return { actor, nims, closedId }
 }
 
 async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) => void): Promise<void> {
   const key = letters(5)
   try {
     await db.transaction(async (tx) => {
-      const { actor, nims } = await write(tx, plan, key)
+      const { actor, nims, closedId } = await write(tx, plan, key)
       const who = (nim: unknown) => nims[String(nim)] ?? `stray ${String(nim)}`
       // Who is in the open gelombang, and the audit rows the step wrote (read after the step, newest last)
       const look = async (roundId: string, audits: number) => {
@@ -244,7 +280,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         try {
           return { ok: await tx.transaction(f) }
         } catch (error) {
-          return { error: String(error) }
+          return { error: error instanceof AppError ? error.code : String(error) }
         }
       }
       const opened = await run((s) => createRoundIn(s, { name: `Gelombang ${key}`, registrationClosesOn: plan.open, paymentInstructions: 'Oracle' }, { id: actor, ip: null }))
@@ -264,6 +300,27 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         seenSteps.push('error' in moved ? { error: moved.error } : { inside: seen.inside, joined: moved.ok?.joined ?? null, audit: seen.fresh.length === 0 ? null : seen.fresh.length === 1 ? seen.fresh[0] : seen.fresh })
       }
       observe('steps', seenSteps)
+      // The gelombangs (which, its day, open or closed), who is in each, and how many audit rows the gelombangs have
+      const name = (id: string) => (id === closedId ? 'lalu' : id === roundId ? 'baru' : 'another')
+      const snapshot = async () => ({
+        gelombang: (await tx.select({ id: graduationRounds.id, on: graduationRounds.registrationClosesOn, closedAt: graduationRounds.closedAt }).from(graduationRounds))
+          .map((r) => `${name(r.id)} ${r.on} ${r.closedAt ? 'closed' : 'open'}`).sort(),
+        students: (await tx.select({ round: wisudaEntries.roundId, nim: students.nim }).from(wisudaEntries)
+          .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaEntries.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)))
+          .map((r) => `${name(r.round)} ${who(r.nim)}`).sort(),
+        audit: (await tx.select({ n: sql<number>`count(*)::int` }).from(auditLogs).where(eq(auditLogs.entityType, 'graduation_round')))[0].n,
+      })
+      const refusals: Refusal[] = []
+      const nothingElse = async (what: Refusal['do'], f: (s: DbOrTx) => Promise<{ joined: number | string[] }>) => {
+        const before = await snapshot()
+        const r = await run(f)
+        const after = await snapshot()
+        const answer = 'error' in r ? String(r.error) : `joined ${Array.isArray(r.ok?.joined) ? r.ok.joined.length : r.ok?.joined}`
+        refusals.push({ do: what, answer, changed: (['gelombang', 'students', 'audit'] as const).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])) })
+      }
+      if (plan.again) await nothingElse('open again', (s) => createRoundIn(s, { name: `Gelombang ${key} lagi`, registrationClosesOn: plan.open, paymentInstructions: 'Oracle' }, { id: actor, ip: null }))
+      if (plan.closedMove !== null) await nothingElse('move the closed', (s) => updateRoundIn(s, closedId, { registrationClosesOn: plan.closedMove! }, { id: actor, ip: null }))
+      observe('refusals', refusals)
       throw ROLLBACK
     })
   } catch (error) {
@@ -284,8 +341,11 @@ const LIMITS = 'Up to five students of one jurusan, one closed gelombang, no cer
 const OPENING = 'opening'
 const MOVING = 'moving Pendaftaran tutup'
 const REPORTED = 'what it reports'
+const STILL_OPEN = 'one open at a time'
+const CLOSED = 'a closed gelombang keeps its day'
+const refusalsOf = (trace: ReadonlyArray<Observation>, what: Refusal['do']) => ((value(trace, 'refusals') ?? []) as Refusal[]).filter((r) => r.do === what)
 
-oracleProperty<History, Step[], Plan>({
+oracleProperty<History, Expected, Plan>({
   id: 'gelombang.opening',
   owns: ['src/modules/graduation/rounds.ts#createRoundIn', 'src/modules/graduation/rounds.ts#updateRoundIn'],
   law: {
@@ -294,14 +354,14 @@ oracleProperty<History, Step[], Plan>({
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
-  check: (_p, trace, e): Verdict => differs('opened', OPENING, steps(trace)[0]?.error ?? steps(trace)[0]?.inside, e[0].inside, 'other students in the gelombang it opened') ?? pass,
+  check: (_p, trace, e): Verdict => differs('opened', OPENING, steps(trace)[0]?.error ?? steps(trace)[0]?.inside, e.steps[0].inside, 'other students in the gelombang it opened') ?? pass,
   calibrations: [{
     name: 'a D3 joins by its laporan day', law: OPENING, history: { constructed: 'open, later, earlier' },
     corrupt: (trace) => replace(trace, 'steps', (s: Seen[]) => [{ ...s[0], inside: ['S0', 'S2', 'S3'] }, ...s.slice(1)]),
   }],
 })
 
-oracleProperty<History, Step[], Plan>({
+oracleProperty<History, Expected, Plan>({
   id: 'gelombang.moving',
   owns: ['src/modules/graduation/rounds.ts#createRoundIn', 'src/modules/graduation/rounds.ts#updateRoundIn'],
   law: {
@@ -310,14 +370,14 @@ oracleProperty<History, Step[], Plan>({
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
-  check: (_p, trace, e): Verdict => differs('moved', MOVING, steps(trace).slice(1).map((s) => s.error ?? s.inside), e.slice(1).map((s) => s.inside), 'other students in the gelombang after a move') ?? pass,
+  check: (_p, trace, e): Verdict => differs('moved', MOVING, steps(trace).slice(1).map((s) => s.error ?? s.inside), e.steps.slice(1).map((s) => s.inside), 'other students in the gelombang after a move') ?? pass,
   calibrations: [{
     name: 'an earlier day sends one back to waiting', law: MOVING, history: { constructed: 'open, later, earlier' },
     corrupt: (trace) => replace(trace, 'steps', (s: Seen[]) => [s[0], s[1], { ...s[2], inside: ['S0', 'S3'] }]),
   }],
 })
 
-oracleProperty<History, Step[], Plan>({
+oracleProperty<History, Expected, Plan>({
   id: 'gelombang.reported',
   owns: ['src/modules/graduation/rounds.ts#createRoundIn', 'src/modules/graduation/rounds.ts#updateRoundIn'],
   law: {
@@ -326,9 +386,41 @@ oracleProperty<History, Step[], Plan>({
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
-  check: (_p, trace, e): Verdict => differs('reported', REPORTED, steps(trace).map((s) => s.error ?? { joined: s.joined, audit: s.audit }), e.map((s) => ({ joined: s.joined, audit: s.audit })), 'another count or other NIMs reported') ?? pass,
+  check: (_p, trace, e): Verdict => differs('reported', REPORTED, steps(trace).map((s) => s.error ?? { joined: s.joined, audit: s.audit }), e.steps.map((s) => ({ joined: s.joined, audit: s.audit })), 'another count or other NIMs reported') ?? pass,
   calibrations: [{
     name: 'the count misses one', law: REPORTED, history: { constructed: 'open, later, earlier' },
     corrupt: (trace) => replace(trace, 'steps', (s: Seen[]) => [{ ...s[0], joined: 1 }, ...s.slice(1)]),
+  }],
+})
+
+oracleProperty<History, Expected, Plan>({
+  id: 'gelombang.stillOpen',
+  owns: ['src/modules/graduation/rounds.ts#createRoundIn'],
+  law: {
+    statement: 'For every Buka gelombang while a gelombang is open, it is refused with ROUND_STILL_OPEN, and nothing changes: no new gelombang, nobody joins, no audit row.',
+    authority: `${DECIDED} (law 4 as proposed); spec 2026-11-18 §6.3 (one gelombang open at a time); rounds.ts stillOpen; test/graduation-rounds.test.ts.`,
+    limits: LIMITS,
+  },
+  histories, resolve, model: expected, reached: states, driver,
+  check: (plan, trace, e): Verdict => differs('opened again', STILL_OPEN, refusalsOf(trace, 'open again'), e.refusals.filter((r) => r.do === 'open again'), 'a second gelombang opened, or something changed') ?? pass,
+  calibrations: [{
+    name: 'a second gelombang opened', law: STILL_OPEN, history: { constructed: 'open again, move the closed' },
+    corrupt: (trace) => replace(trace, 'refusals', (r: Refusal[]) => r.map((x) => (x.do === 'open again' ? { ...x, answer: 'joined 0', changed: ['gelombang', 'audit'] } : x))),
+  }],
+})
+
+oracleProperty<History, Expected, Plan>({
+  id: 'gelombang.closed',
+  owns: ['src/modules/graduation/rounds.ts#updateRoundIn'],
+  law: {
+    statement: 'For every change of a closed gelombang\'s Pendaftaran tutup to another day, it is refused with ROUND_CLOSED, and nothing changes: its day, its students, no audit row; its own day again is no change.',
+    authority: `${DECIDED} (law 5 as proposed); rounds.ts updateRoundIn ("A closed round keeps its students and its Pendaftaran tutup"); test/graduation-rounds.test.ts.`,
+    limits: LIMITS,
+  },
+  histories, resolve, model: expected, reached: states, driver,
+  check: (plan, trace, e): Verdict => differs('closed moved', CLOSED, refusalsOf(trace, 'move the closed'), e.refusals.filter((r) => r.do === 'move the closed'), 'a closed gelombang\'s day moved, or someone joined it') ?? pass,
+  calibrations: [{
+    name: 'the closed gelombang takes one in', law: CLOSED, history: { constructed: 'open again, move the closed' },
+    corrupt: (trace) => replace(trace, 'refusals', (r: Refusal[]) => r.map((x) => (x.do === 'move the closed' ? { ...x, answer: 'joined 1', changed: ['gelombang', 'students', 'audit'] } : x))),
   }],
 })
