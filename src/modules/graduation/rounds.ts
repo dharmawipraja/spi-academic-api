@@ -160,14 +160,17 @@ export async function listRounds(now = new Date()): Promise<z.infer<typeof Round
 export async function createRound(input: RoundInput, actor: Actor): Promise<RoundSummary> {
   assertCeremonyAfterRegistration(input)
   try {
-    return await db.transaction((tx) => createRoundIn(tx, input, actor))
+    return await db.transaction(async (tx) => (await summaryOf((await createRoundIn(tx, input, actor)).id, tx))!)
   } catch (err) {
     throw await mapPgError(err, input.name)
   }
 }
 
-/** Buka gelombang inside the caller's transaction: the lock, the round, the waiting students it takes in, the audit row */
-export async function createRoundIn(tx: DbOrTx, input: RoundInput, actor: Actor): Promise<RoundSummary> {
+/**
+ * Buka gelombang inside the caller's transaction: the lock, the round, the waiting students it takes in and the audit row.
+ * Returns the round's id and the NIMs taken in.
+ */
+export async function createRoundIn(tx: DbOrTx, input: RoundInput, actor: Actor): Promise<{ id: string; joined: string[] }> {
   await lockRounds(tx)
   const open = await currentRound(tx)
   if (open) throw stillOpen(open.name)
@@ -177,7 +180,7 @@ export async function createRoundIn(tx: DbOrTx, input: RoundInput, actor: Actor)
     .returning({ id: graduationRounds.id })
   const joined = await takeWaiting(tx, round.id, new Date(), input.registrationClosesOn)
   await recordAudit({ actorId: actor.id, action: 'graduation.round_created', entityType: 'graduation_round', entityId: round.id, after: { ...input, joined: joined.length, ...(joined.length && { joinedNims: joined }) }, ip: actor.ip }, tx)
-  return (await summaryOf(round.id, tx))!
+  return { id: round.id, joined }
 }
 
 // How many waiting students a later Pendaftaran tutup took in, so staff are told who changed round
@@ -186,14 +189,17 @@ export type RoundUpdated = z.infer<typeof RoundUpdated>
 
 export async function updateRound(id: string, patch: Partial<RoundInput>, actor: Actor, now = new Date()): Promise<RoundUpdated> {
   try {
-    return await db.transaction((tx) => updateRoundIn(tx, id, patch, actor, now))
+    return await db.transaction(async (tx) => {
+      const { joined } = await updateRoundIn(tx, id, patch, actor, now)
+      return { ...(await summaryOf(id, tx, now))!, joined }
+    })
   } catch (err) {
     throw await mapPgError(err, patch.name)
   }
 }
 
-/** Ubah gelombang inside the caller's transaction: a later Pendaftaran tutup takes in the waiting students it reaches */
-export async function updateRoundIn(tx: DbOrTx, id: string, patch: Partial<RoundInput>, actor: Actor, now = new Date()): Promise<RoundUpdated> {
+/** Ubah gelombang inside the caller's transaction: a later Pendaftaran tutup takes in the waiting students it reaches, counted in `joined` */
+export async function updateRoundIn(tx: DbOrTx, id: string, patch: Partial<RoundInput>, actor: Actor, now = new Date()): Promise<{ joined: number }> {
   await lockRounds(tx)
   const [round] = await tx.select().from(graduationRounds).where(eq(graduationRounds.id, id)).for('update')
   if (!round) throw notFound()
@@ -222,7 +228,7 @@ export async function updateRoundIn(tx: DbOrTx, id: string, patch: Partial<Round
     const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('registrationClosesOn') ? { joined, ...(joined && { joinedNims }) } : {}) }
     await recordAudit({ actorId: actor.id, action: 'graduation.round_updated', entityType: 'graduation_round', entityId: id, before, after, ip: actor.ip }, tx)
   }
-  return { ...(await summaryOf(id, tx, now))!, joined }
+  return { joined }
 }
 
 export const RoundDeleted = z.object({ returned: z.number().int(), tidakIkutDropped: z.number().int() }).openapi('RoundDeleted')

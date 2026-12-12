@@ -4,9 +4,9 @@ its Pendaftaran tutup moves (`updateRoundIn`), with the count and the NIMs it re
 src/modules/graduation/rounds.ts and the waiting students' read they share (`takeWaiting`).
 
 ```ts
-await createRoundIn(tx, { registrationClosesOn: '2026-03-02', … }, actor) // → takes in each waiting Lulus whose final document came in by 2026-03-02
-await updateRoundIn(tx, id, { registrationClosesOn: '2026-07-01' }, actor) // → takes in the waiting ones the later day reaches; nobody leaves
-// → `joined` and the audit row's joinedNims name exactly the students taken in
+await createRoundIn(tx, { registrationClosesOn: '2026-03-02', … }, actor) // → { id, joined }: each waiting Lulus whose final document came in by 2026-03-02
+await updateRoundIn(tx, id, { registrationClosesOn: '2026-07-01' }, actor) // → { joined }: the waiting ones the later day reaches; nobody leaves
+// → the answer's joined and the audit row's joinedNims name exactly the students taken in
 ```
 
 Why does a D3 whose laporan came in on 1 March still wait when a gelombang opens until 2 March? Its final document is the
@@ -248,18 +248,20 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         }
       }
       const opened = await run((s) => createRoundIn(s, { name: `Gelombang ${key}`, registrationClosesOn: plan.open, paymentInstructions: 'Oracle' }, { id: actor, ip: null }))
-      if ('error' in opened) {
-        observe('steps', [{ error: opened.error }])
+      // A refusal, or an answer that names no gelombang, is what this history observes: the rest can't run without one
+      const roundId = 'ok' in opened && typeof opened.ok?.id === 'string' ? opened.ok.id : null
+      if (roundId === null) {
+        observe('steps', [{ error: 'error' in opened ? opened.error : `no gelombang in the answer: ${JSON.stringify(opened.ok)}` }])
         throw ROLLBACK
       }
-      const roundId = opened.ok.id
       let seen = await look(roundId, 0)
-      const seenSteps: unknown[] = [{ inside: seen.inside, joined: seen.fresh[0]?.joined ?? null, audit: seen.fresh.length === 1 ? seen.fresh[0] : seen.fresh }]
+      const answered = 'ok' in opened && Array.isArray(opened.ok?.joined) ? opened.ok.joined.length : null
+      const seenSteps: unknown[] = [{ inside: seen.inside, joined: answered, audit: seen.fresh.length === 1 ? seen.fresh[0] : seen.fresh }]
       for (const on of plan.moves) {
         const moved = await run((s) => updateRoundIn(s, roundId, { registrationClosesOn: on }, { id: actor, ip: null }))
         const before = seen.count
         seen = await look(roundId, before)
-        seenSteps.push('error' in moved ? { error: moved.error } : { inside: seen.inside, joined: moved.ok.joined, audit: seen.fresh.length === 0 ? null : seen.fresh.length === 1 ? seen.fresh[0] : seen.fresh })
+        seenSteps.push('error' in moved ? { error: moved.error } : { inside: seen.inside, joined: moved.ok?.joined ?? null, audit: seen.fresh.length === 0 ? null : seen.fresh.length === 1 ? seen.fresh[0] : seen.fresh })
       }
       observe('steps', seenSteps)
       throw ROLLBACK
