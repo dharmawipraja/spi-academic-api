@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { cohortMemberships, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
+import { cohortMemberships, priorCourseGrades, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { Level } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
@@ -666,6 +666,21 @@ test('program can be corrected while its classes are untouched (owner, 2026-12-0
     const res = await patch(cookie, held.profileId, { level: 'd2' })
     expect([res.status, (await res.json()).error.code]).toEqual([409, 'PROGRAM_HAS_CLASSES'])
   }
+})
+
+// SAK-23: nilai sebelum sistem were imported for this program and jurusan; the import would refuse them for another
+test('program and jurusan stay while nilai sebelum sistem exist, and change once they are deleted', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  const [g] = await db.insert(priorCourseGrades).values({ studentProfileId: s.profileId, courseId: (await makeCourse('MK501')).id, semester: 5, sks: 3, score: '80' }).returning()
+  const MSG = 'Program dan jurusan tidak bisa diubah selama mahasiswa ini punya nilai sebelum sistem. Hapus dulu nilai sebelum sistemnya, lalu ubah program atau jurusannya.'
+  for (const change of [{ level: 'd1' }, { jurusanId: await jurusanId('HK') }]) {
+    const res = await patch(cookie, s.profileId, change)
+    expect([res.status, (await res.json()).error]).toEqual([409, { code: 'PROGRAM_HAS_PRIOR_GRADES', message: MSG }])
+  }
+  expect((await db.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0].level).toBe('d3')
+  await db.delete(priorCourseGrades).where(eq(priorCourseGrades.id, g.id))
+  expect((await patch(cookie, s.profileId, { level: 'd1' })).status).toBe(200)
 })
 
 test('a program fix keeps a class staff took the student out of, so the new kurikulum doesn\'t put them back (audit 2026-12-09)', async () => {

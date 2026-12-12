@@ -10,7 +10,7 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { terms } from '../src/modules/terms/schema.ts'
 import { employeeProfiles } from '../src/modules/employees/schema.ts'
 import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, tookCourse } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, sheetFile, tookCourse, upload as uploadFile } from './helpers.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { gradeAll, makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
@@ -733,6 +733,26 @@ test(`a transkrip download beside Urungkan lulus never numbers an entry that end
       where p.id = ${s.profileId} and cp.status <> 'lulus' and p.certificate_number is not null`)).toBe(0)
   }
 }, TIMEOUT)
+
+// SAK-23: an Impor nilai sebelum sistem reads each row's program before its transaction. A program fix committing in between
+// leaves the rows checked against the old program, so the import, once it holds the entries, sees the change and refuses.
+// The fix in flight is played by a transaction holding the entry row.
+test('an Impor nilai sebelum sistem refuses when the program changed while it waited', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '24FBS8101', jurusan: 'FBS', level: 'd3' })
+  await makeCourse('MK501')
+  const file = await sheetFile([['NIM', 'Program', 'Kode mata kuliah', 'Semester', 'Nilai'], ['24FBS8101', 'D3', 'MK501', 5, 80]])
+  let imp: Promise<Response> | undefined
+  await ownerDb.transaction(async (tx) => {
+    await tx.execute(sql`select 1 from student_profiles where id = ${s.profileId} for no key update`)
+    imp = uploadFile(app, '/api/students/prior-grades/import', { cookie, file })
+    await new Promise((done) => setTimeout(done, 300))
+    await tx.execute(sql`update student_profiles set level = 'd1' where id = ${s.profileId}`)
+  })
+  const res = await imp!
+  expect([res.status, (await res.json()).error?.code]).toEqual([409, 'IMPORT_CONFLICT'])
+  expect(await count(sql`select 1 from prior_course_grades where student_profile_id = ${s.profileId}`)).toBe(0)
+})
 
 // A program fix deletes the untouched class rows once it finds no absensi. An absensi save holds its class row for update
 // and writes its marks later; the fix waits for it and then refuses, never leaving a mark in a class the student left

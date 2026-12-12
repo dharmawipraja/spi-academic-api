@@ -196,6 +196,7 @@ const heldBy = (what: string, name?: string) => `${what} ini sudah dipakai ${nam
 const nimTaken = (name?: string) => new AppError(409, 'NIM_TAKEN', heldBy('NIM', name))
 const nikTaken = (name?: string) => new AppError(409, 'NIK_TAKEN', heldBy('NIK', name))
 const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah kelas kuliah mahasiswa ini punya nilai, absensi, kelas yang ditambahkan sendiri atau semester yang sudah ditutup. Untuk program berikutnya, gunakan Lanjut program.')
+const programHasPriorGrades = () => new AppError(409, 'PROGRAM_HAS_PRIOR_GRADES', 'Program dan jurusan tidak bisa diubah selama mahasiswa ini punya nilai sebelum sistem. Hapus dulu nilai sebelum sistemnya, lalu ubah program atau jurusannya.')
 const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
@@ -869,6 +870,8 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         await lockEntryClasses(tx, id)
         await tx.select({ id: enrollments.id }).from(enrollments).where(eq(enrollments.studentProfileId, id)).for('update')
         if (await classesInUse(tx, id)) throw programHasClasses()
+        // Nilai sebelum sistem were checked against this program and jurusan's kurikulum when imported (SAK-23)
+        if ((await tx.select({ id: priorCourseGrades.id }).from(priorCourseGrades).where(eq(priorCourseGrades.studentProfileId, id)).limit(1)).length) throw programHasPriorGrades()
         // Only the newest entry can change program (the earlier ones are Lulus or Naik program, locked above; the check is for races)
         if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notNewestProgram()
         // The untouched rows go; the kelas's classes of the new kurikulum come with moveClasses below. A class staff took the

@@ -50,9 +50,10 @@ const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa 
 const locked = (nim: string, level: Level) =>
   new AppError(409, 'NILAI_TERKUNCI', `${nim} sudah Lulus, jadi nilai ${level.toUpperCase()}-nya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.`)
 
-// The entries locked like applyGrade's: after the rounds lock, so a Luluskan beside it waits or has finished
+// The entries locked like applyGrade's: after the rounds lock, so a Luluskan beside it waits or has finished. Each with its
+// program as it is now: the rows were checked against the one read before the transaction
 const lockEntries = (tx: DbOrTx, ids: string[]) =>
-  tx.select({ id: studentProfiles.id }).from(studentProfiles).where(inArray(studentProfiles.id, ids)).orderBy(asc(studentProfiles.id)).for('no key update')
+  tx.select({ id: studentProfiles.id, level: studentProfiles.level }).from(studentProfiles).where(inArray(studentProfiles.id, ids)).orderBy(asc(studentProfiles.id)).for('no key update')
 
 /**
  * Impor nilai sebelum sistem: every row checked, then all go in or none, one audit row each. Refused per row: an unknown
@@ -93,7 +94,9 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
   try {
     await db.transaction(async (tx) => {
       await lockRounds(tx)
-      await lockEntries(tx, ids)
+      // A program fix committed since the rows were checked: they may not fit the program now (SAK-23)
+      const levelNow = new Map((await lockEntries(tx, ids)).map((e) => [e.id, e.level]))
+      if (planned.some((p) => levelNow.get(p.entry.id) !== p.entry.level)) throw new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.')
       const lulus = await lockedByLulus(tx, ids)
       const first = planned.find((p) => lulus.has(p.entry.id))
       if (first) throw locked(first.entry.nim, first.entry.level)
