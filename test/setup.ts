@@ -13,6 +13,13 @@ import { fakeKasir, fakeKasirClient } from './fake-kasir.ts'
 vi.mock('../src/lib/google-drive.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/google-drive.ts')>()), getDrive: () => { if (fakeDrive.notSetUp) throw new Error('Google Drive belum diatur'); return fakeDriveClient } }))
 // ...nor a real Gmail
 vi.mock('../src/lib/gmail.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/gmail.ts')>()), getMailer: () => (fakeMail.configured ? fakeMailer : null) }))
+// Passwords hash with argon2's cheapest settings (SAK-21). The real ones cost about 9 ms a hash, and every cookieFor,
+// makeStudent and makeDosen hashes one and most then log in: close to half a test's time, and much more on a busy machine,
+// where tests passed 5 seconds. verify reads the settings from the hash, so every login still checks the password.
+vi.mock('@node-rs/argon2', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@node-rs/argon2')>()
+  return { ...real, hash: (password: string | Uint8Array, options?: import('@node-rs/argon2').Options) => real.hash(password, { ...options, memoryCost: 64, timeCost: 1, parallelism: 1 }) }
+})
 // ...nor the real kasir; getKasir answers null unless a test sets fakeKasir.configured
 vi.mock('../src/lib/kasir.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/kasir.ts')>()), getKasir: () => (fakeKasir.configured ? fakeKasirClient : null) }))
 
