@@ -57,19 +57,20 @@ export async function getSettings(tx: DbOrTx = db): Promise<Settings> {
 
 // Saving confirms Pengaturan (transkrip downloads wait for it). The settings row lock keeps a certificate number from
 // being given out between the check and the save.
-export async function updateSettings(input: SettingsInput, actor: Actor): Promise<Settings> {
-  return db.transaction(async (tx) => {
-    const [current] = await tx.select().from(appSettings).for('update')
-    const [used] = await tx.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(gte(studentProfiles.certificateNumber, input.nextCertificateNumber)).limit(1)
-    if (used) throw numberUsed()
-    const [row] = await tx.update(appSettings).set({ ...input, confirmedAt: new Date(), updatedAt: new Date() }).returning()
-    const changed = KEYS.filter((k) => current[k] !== input[k])
-    await recordAudit({
-      actorId: actor.id, action: 'settings.updated', entityType: 'settings',
-      before: Object.fromEntries(changed.map((k) => [k, current[k]])), after: Object.fromEntries(changed.map((k) => [k, input[k]])), ip: actor.ip,
-    }, tx)
-    return view(tx, row)
-  })
+export const updateSettings = (input: SettingsInput, actor: Actor): Promise<Settings> => db.transaction((tx) => updateSettingsIn(tx, input, actor))
+
+/** Simpan Pengaturan inside the caller's transaction */
+export async function updateSettingsIn(tx: DbOrTx, input: SettingsInput, actor: Actor): Promise<Settings> {
+  const [current] = await tx.select().from(appSettings).for('update')
+  const [used] = await tx.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(gte(studentProfiles.certificateNumber, input.nextCertificateNumber)).limit(1)
+  if (used) throw numberUsed()
+  const [row] = await tx.update(appSettings).set({ ...input, confirmedAt: new Date(), updatedAt: new Date() }).returning()
+  const changed = KEYS.filter((k) => current[k] !== input[k])
+  await recordAudit({
+    actorId: actor.id, action: 'settings.updated', entityType: 'settings',
+    before: Object.fromEntries(changed.map((k) => [k, current[k]])), after: Object.fromEntries(changed.map((k) => [k, input[k]])), ip: actor.ip,
+  }, tx)
+  return view(tx, row)
 }
 
 /**
@@ -79,24 +80,25 @@ export async function updateSettings(input: SettingsInput, actor: Actor): Promis
  */
 export const TakeBackInput = z.object({ number: z.int().min(1) }).openapi('TakeBackInput')
 
-export async function takeBackCertificate(expected: number, actor: Actor): Promise<Settings> {
-  return db.transaction(async (tx) => {
-    const [settings] = await tx.select().from(appSettings).for('update')
-    const last = await lastCertificate(tx)
-    if (!last) throw new AppError(409, 'TIDAK_ADA_NOMOR', 'Belum ada nomor sertifikat yang diberikan.')
-    // The number the page showed: a transkrip downloaded since then gave a higher one, which isn't the one meant
-    if (last.number !== expected) throw new AppError(409, 'NOMOR_TERAKHIR_BERUBAH', `Nomor terakhir sekarang ${last.number}, bukan ${expected}: ada transkrip yang baru diunduh. Periksa lagi sebelum menarik kembali.`)
-    // Locked like a download's entry, so a download of this entry finishes first or sees the number gone
-    await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, last.studentId)).for('no key update')
-    await tx.update(studentProfiles).set({ certificateNumber: null, certificateLabel: null, updatedAt: new Date() }).where(eq(studentProfiles.id, last.studentId))
-    const [row] = await tx.update(appSettings).set({ nextCertificateNumber: last.number, updatedAt: new Date() }).returning()
-    await recordAudit({
-      actorId: actor.id, action: 'student.certificate_taken_back', entityType: 'student', entityId: last.studentId,
-      before: { certificateNumber: last.number, certificateLabel: last.label, nextCertificateNumber: settings.nextCertificateNumber },
-      after: { certificateNumber: null, certificateLabel: null, nextCertificateNumber: last.number }, ip: actor.ip,
-    }, tx)
-    return view(tx, row)
-  })
+export const takeBackCertificate = (expected: number, actor: Actor): Promise<Settings> => db.transaction((tx) => takeBackCertificateIn(tx, expected, actor))
+
+/** Tarik kembali nomor inside the caller's transaction */
+export async function takeBackCertificateIn(tx: DbOrTx, expected: number, actor: Actor): Promise<Settings> {
+  const [settings] = await tx.select().from(appSettings).for('update')
+  const last = await lastCertificate(tx)
+  if (!last) throw new AppError(409, 'TIDAK_ADA_NOMOR', 'Belum ada nomor sertifikat yang diberikan.')
+  // The number the page showed: a transkrip downloaded since then gave a higher one, which isn't the one meant
+  if (last.number !== expected) throw new AppError(409, 'NOMOR_TERAKHIR_BERUBAH', `Nomor terakhir sekarang ${last.number}, bukan ${expected}: ada transkrip yang baru diunduh. Periksa lagi sebelum menarik kembali.`)
+  // Locked like a download's entry, so a download of this entry finishes first or sees the number gone
+  await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, last.studentId)).for('no key update')
+  await tx.update(studentProfiles).set({ certificateNumber: null, certificateLabel: null, updatedAt: new Date() }).where(eq(studentProfiles.id, last.studentId))
+  const [row] = await tx.update(appSettings).set({ nextCertificateNumber: last.number, updatedAt: new Date() }).returning()
+  await recordAudit({
+    actorId: actor.id, action: 'student.certificate_taken_back', entityType: 'student', entityId: last.studentId,
+    before: { certificateNumber: last.number, certificateLabel: last.label, nextCertificateNumber: settings.nextCertificateNumber },
+    after: { certificateNumber: null, certificateLabel: null, nextCertificateNumber: last.number }, ip: actor.ip,
+  }, tx)
+  return view(tx, row)
 }
 
 /** Locks the settings row, then the entry, in the order every No Sertifikat writer takes them */
