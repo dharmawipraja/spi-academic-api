@@ -121,14 +121,17 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
   const toCreate: ExpectedMeeting[] = []
   const toRemove: string[] = []
   const pairs = pairMeetings(expected, existing)
+  // Today's meeting is still to come until it starts (or its absensi is filled early): a morning change reaches the
+  // afternoon class, moving it, removing it (SAK-25) or creating it (SAK-46), but one that has begun keeps the dosen who
+  // teaches it, who fills its absensi later
+  const heldOf = new Map<string, boolean>()
+  for (const { m } of pairs) if (m) heldOf.set(m.id, m.date < today || (m.date === today && (hhmm(m.startsAt) <= time || (await hasAttendance(tx, m.id)))))
   // Past weeks are created for a row the jadwal gained (a jadwal set late, or Siapkan semester's one block per save), not
-  // for a row it moved: a move leaves the old day's past meetings unpaired, and those weeks already happened
-  const movedAway = pairs.some((p) => p.m && !p.e && p.m.originalDate <= today)
+  // for a row it moved: a move leaves the old day's held meetings unpaired, and those weeks already happened
+  const movedAway = pairs.some((p) => p.m && !p.e && heldOf.get(p.m.id))
   for (const { e, m } of pairs) {
     if (m && e) {
-      // Today's meeting is still to come until it starts (or its absensi is filled early): a morning change reaches the
-      // afternoon class, but one that has begun keeps the dosen who teaches it, who fills its absensi later
-      const held = m.date < today || (m.date === today && (hhmm(m.startsAt) <= time || (await hasAttendance(tx, m.id))))
+      const held = heldOf.get(m.id)!
       if (held || own(m)) {
         if (m.needsCheck) {
           await tx.update(classMeetings).set({ needsCheck: false, updatedAt: new Date() }).where(eq(classMeetings.id, m.id))
@@ -159,8 +162,8 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
           await tx.update(classMeetings).set({ needsCheck: true, updatedAt: new Date() }).where(eq(classMeetings.id, m.id))
           result.flagged++
         }
-      } else if (m.date > today) toRemove.push(m.id)
-    } else if (e && (e.originalDate > today || !movedAway)) toCreate.push(e)
+      } else if (!heldOf.get(m.id)) toRemove.push(m.id)
+    } else if (e && (e.originalDate > today || (e.originalDate === today && e.startsAt > time) || !movedAway)) toCreate.push(e)
   }
   if (toRemove.length) {
     await tx.delete(classMeetings).where(inArray(classMeetings.id, toRemove))

@@ -135,6 +135,37 @@ test('a dosen or jadwal change before today\'s meeting starts reaches it; once i
   expect(await change(andi.id, '18:00', '20:00', '2027-10-18', '07:00')).toEqual([[sari.id], '08:00:00'])
 })
 
+// SAK-25 and SAK-46: a meeting today is still to come until it starts or its absensi is filled, so a morning move of the
+// weekly row takes the old day's afternoon meeting away and gives the new day's afternoon its meeting. Monday 11 Oct.
+test.each([
+  ['09:00, before it starts: it goes', '09:00', false, [false, true, true]],
+  ['14:00, it has started: it stays', '14:00', false, [true, true, true]],
+  ['07:00 with its absensi filled: it stays', '07:00', true, [true, true, true]],
+])('moving Senin 13:00 to Selasa at %s', async (_, time, absensi, want) => {
+  const { id, actor } = await scheduled([{ ...SENIN, startsAt: '13:00', endsAt: '15:00' }])
+  if (absensi) {
+    const s = await makeStudent({ nim: '27FBS2001', jurusan: 'FBS', level: 'd2' })
+    await db.insert(meetingAttendance).values({ meetingId: at(await meetings(id), '2027-10-11').id, studentProfileId: s.profileId, status: 'hadir' })
+  }
+  await db.update(offeringSlots).set({ day: 2 }).where(eq(offeringSlots.offeringId, id))
+  await syncMeetings(db, id, actor, '2027-10-11', time)
+  const rows = await meetings(id)
+  // Today's Senin, the new Selasa tomorrow, last week's Senin
+  expect([!!at(rows, '2027-10-11'), !!at(rows, '2027-10-12'), !!at(rows, '2027-10-04')]).toEqual(want)
+})
+
+test.each([
+  ['08:00, before 13:00: today gets it', '08:00', '13:00:00'],
+  ['13:00, the time has come: it doesn\'t', '13:00', null],
+])('moving Selasa 08:00 onto Senin 13:00 at %s', async (_, time, want) => {
+  const { id, actor } = await scheduled([{ day: 2, startsAt: '08:00', endsAt: '10:00', roomId: null }])
+  await db.update(offeringSlots).set({ day: 1, startsAt: '13:00', endsAt: '15:00' }).where(eq(offeringSlots.offeringId, id))
+  await syncMeetings(db, id, actor, '2027-10-11', time)
+  const rows = await meetings(id)
+  // Today, last week's Selasa (held, kept), last week's Senin (passed, not made), next Senin
+  expect([at(rows, '2027-10-11')?.startsAt ?? null, !!at(rows, '2027-10-05'), !!at(rows, '2027-10-04'), !!at(rows, '2027-10-18')]).toEqual([want, true, false, true])
+})
+
 test('changing the mata kuliah dosen updates future unedited meetings only', async () => {
   const { id, sari, actor } = await scheduled()
   const andi = await makeDosen({ name: 'Pak Andi' })
