@@ -71,10 +71,24 @@ const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
   asc(studentProfiles.id),
 ]
 
+// The Magang page's tabs are the magang facet, and a tab keeps only the filters that fit it when clicked (the web's
+// searchForList): Dosen pembimbing and lama6 are about a running magang, so they stay on Sedang magang alone; Nilai is
+// about a student back from magang, so it stays on Menunggu laporan and Laporan diterima. Each tab counts what it lists
+// (SAK-38).
+const NILAI_TABS: readonly MagangState[] = ['menunggu_laporan', 'menunggu_lunas']
+function magangTabWhere(f: StudentFilter): SQL {
+  const { supervisor, lama6, nilai, ...rest } = f
+  const on = (g: StudentFilter) => studentWhere(g, 'magang') ?? sql`true`
+  return sql`case when ${magangStateSql} = 'sedang' then ${on({ ...rest, supervisor, lama6 })}
+    when ${magangStateSql} in (${sql.join(NILAI_TABS.map((t) => sql`${t}`), sql`, `)}) then ${on({ ...rest, nilai })}
+    else ${on(rest)} end`
+}
+
 // One grouped query over every student: the group set is what exists, the count is what matches the other filters
-async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typeof sql<string>>): Promise<Map<string, number>> {
+// `where` replaces the usual match when a facet's values don't all keep the same filters (magangTabWhere)
+async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typeof sql<string>>, where: SQL | undefined = studentWhere(f, key)): Promise<Map<string, number>> {
   const q = db
-    .select({ value: expr, count: sql<number>`count(*) filter (where ${studentWhere(f, key) ?? sql`true`})`.mapWith(Number) })
+    .select({ value: expr, count: sql<number>`count(*) filter (where ${where ?? sql`true`})`.mapWith(Number) })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
@@ -126,7 +140,7 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
     facetCounts(f, 'origin', originOf),
     facetCounts(f, 'login', loginStateOf),
     // Its null group (no list) is left out by withZeros, as wisuda's is
-    facetCounts(f, 'magang', magangStateSql as SQL<string>),
+    facetCounts(f, 'magang', magangStateSql as SQL<string>, magangTabWhere(f)),
     facetCounts(f, 'nilai', nilaiStateSql as SQL<string>),
     // Tempat magang: the latest magang's current place, as the filter reads it
     namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids))),

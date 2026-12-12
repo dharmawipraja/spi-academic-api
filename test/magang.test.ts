@@ -1271,6 +1271,23 @@ test('the supervisor filter ignores ended magang', async () => {
   expect((await (await post('/api/magang/return', { target: { filter: { supervisor: [dosen.id] } }, on: '2026-10-21' }, cookie)).json()).changedIds).toEqual([running.profileId])
 })
 
+test('each Magang tab counts what it lists when clicked: Dosen pembimbing and lama6 only on Sedang magang, Nilai only after Kembali (SAK-38)', async () => {
+  const { hotel, dosen } = await setup()
+  const placed = { ...fbs, status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: dosen.id }
+  await makeStudent({ nim: '26FBS1001', ...placed })
+  const returned = await makeStudent({ nim: '26FBS1002', ...placed })
+  await back([returned.profileId], '2026-10-20')
+  await makeStudent({ nim: '26FBS1003', ...fbs })
+  const cookie = await cookieFor(app)
+  const tabs = async (query: string) => Object.fromEntries(((await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()).facets.magang as { value: string; count: number }[]).map((f) => [f.value, f.count]))
+  const all = { belum: 1, sedang: 1, menunggu_laporan: 1, tugas_akhir: 0, menunggu_lunas: 0 }
+  // On Sedang magang with a Dosen pembimbing or lama6: the other tabs drop those filters when clicked, so their counts do too
+  expect(await tabs(`magang=sedang&supervisor=${dosen.id}`)).toEqual(all)
+  expect(await tabs('magang=sedang&lama6=true')).toEqual({ ...all, sedang: 0 })
+  // Nilai stays on Menunggu laporan and Laporan diterima, and only there
+  expect(await tabs('magang=menunggu_laporan&nilai=lulus')).toEqual({ ...all, menunggu_laporan: 0 })
+})
+
 test('the partner, kelas, angkatan and lama6 filters narrow the list', async () => {
   const { hotel: a, dosen } = await setup()
   const b = await makePartner('Hotel B')
