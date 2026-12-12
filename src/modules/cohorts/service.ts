@@ -138,8 +138,8 @@ export async function updateCohort(id: string, patch: { label?: string; currentS
       const [current] = await tx.select().from(cohorts).where(eq(cohorts.id, id)).for('update')
       if (!current) throw notFound()
       // Up to the longest program among its students; an empty kelas, to the longest of all. Asked only of a new
-      // semester, so a kelas whose students changed since can still be renamed
-      if (patch.currentSemester !== undefined) {
+      // semester, so a kelas whose students changed since can still be renamed with its semester as it is (SAK-27)
+      if (patch.currentSemester !== undefined && patch.currentSemester !== current.currentSemester) {
         const programs = (await load(id, tx))!.programs
         const last = programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LAST_SEMESTER
         if (patch.currentSemester > last) throw outOfRange()

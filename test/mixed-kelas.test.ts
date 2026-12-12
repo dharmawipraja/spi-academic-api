@@ -582,6 +582,12 @@ test('a kelas\'s semester stops at the longest program among its students', asyn
   // With no students yet any program may join, so up to D3's last
   const empty = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
   expect((await call(app, 'PATCH', `/api/cohorts/${empty.id}`, { cookie, json: { currentSemester: 6 } })).status).toBe(200)
+  // Students who joined later don't stop a rename that sends the same semester, as the Ubah kelas form does (SAK-27)
+  await makeStudent({ cohortId: empty.id, level: 'd1', nim: '26FBS1002' })
+  const renamed = await call(app, 'PATCH', `/api/cohorts/${empty.id}`, { cookie, json: { label: 'FBS-26B baru', currentSemester: 6 } })
+  expect(renamed.status).toBe(200)
+  const moved = await call(app, 'PATCH', `/api/cohorts/${empty.id}`, { cookie, json: { currentSemester: 5 } })
+  expect([moved.status, (await moved.json()).error.code]).toEqual([400, 'SEMESTER_OUT_OF_RANGE'])
 })
 
 test('Riwayat kelas lists every kelas of the student\'s programs, newest first, with what ended each', async () => {
