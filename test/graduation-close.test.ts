@@ -97,3 +97,30 @@ test('closing reads kasir first', async () => {
   // Biaya kuliah belum lunas in the stored copy, lunas in kasir: Terdaftar, so Hadir
   expect(await (await close(round.id, [c.id])).json()).toMatchObject({ diwisuda: 1 })
 })
+
+test('closing from an outdated page is refused when who is Terdaftar changed since it loaded (SAK-43)', async () => {
+  const round = await makeRound(OPEN)
+  const ayu = await candidate({ roundId: round.id, name: 'Ayu', feePaid: true })
+  const citra = await candidate({ roundId: round.id, name: 'Citra' })
+  const dewi = await candidate({ roundId: round.id, name: 'Dewi', feePaid: true })
+  // The page showed Ayu and Dewi as Terdaftar and Citra as Belum bayar. Since then Citra's fee was ticked and Dewi's
+  // kasir now shows a sisa.
+  await db.update(wisudaRecords).set({ feePaidAt: new Date() }).where(eq(wisudaRecords.id, citra.id))
+  await db.update(students).set({ paidAmount: 19_250_000 }).where(eq(students.nim, dewi.nim))
+  const cookie = await cookieFor(app)
+  const stale = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie, json: { hadir: [ayu.id], terdaftar: [ayu.id, dewi.id] } })
+  expect(stale.status).toBe(409)
+  const err = (await stale.json()).error
+  expect(err.code).toBe('KEHADIRAN_BERUBAH')
+  expect(err.message).toContain(`Citra (${citra.nim})`)
+  expect(err.message).toContain(`Dewi (${dewi.nim})`)
+  // Nothing was recorded
+  expect((await db.select().from(graduationRounds).where(eq(graduationRounds.id, round.id)))[0].closedAt).toBeNull()
+  expect(await entryOf(citra.studentProfileId, round.id)).toMatchObject({ outcome: null })
+
+  // From the page as it is now, in any order, it closes: Citra is Tidak hadir, Dewi waits as belum lunas
+  const fresh = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie, json: { hadir: [ayu.id], terdaftar: [citra.id, ayu.id] } })
+  expect(fresh.status).toBe(200)
+  expect(await entryOf(citra.studentProfileId, round.id)).toMatchObject({ outcome: 'tidak_hadir' })
+  expect(await entryOf(dewi.studentProfileId, round.id)).toMatchObject({ outcome: 'tidak_ikut' })
+})

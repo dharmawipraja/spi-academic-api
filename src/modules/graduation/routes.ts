@@ -93,7 +93,7 @@ const closeRoundRoute = createRoute({
     ...authErrors,
     400: errors('Ada mahasiswa yang tidak bisa ditandai hadir (HADIR_NOT_ALLOWED; details.ids)'),
     404: errors('Gelombang tidak ditemukan'),
-    409: errors('Gelombang sudah ditutup, atau upacaranya belum berlangsung (CEREMONY_NOT_PASSED)'),
+    409: errors('Gelombang sudah ditutup, upacaranya belum berlangsung (CEREMONY_NOT_PASSED), atau mahasiswa Terdaftar-nya berbeda dari `terdaftar` yang dikirim (KEHADIRAN_BERUBAH)'),
     422: errors('Data tidak valid'),
   },
 })

@@ -2398,6 +2398,14 @@
               "format": "uuid"
             },
             "maxItems": 2000
+          },
+          "terdaftar": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 2000
           }
         },
         "required": [
@@ -13536,7 +13544,7 @@
             }
           },
           "409": {
-            "description": "Gelombang sudah ditutup, atau upacaranya belum berlangsung (CEREMONY_NOT_PASSED)",
+            "description": "Gelombang sudah ditutup, upacaranya belum berlangsung (CEREMONY_NOT_PASSED), atau mahasiswa Terdaftar-nya berbeda dari `terdaftar` yang dikirim (KEHADIRAN_BERUBAH)",
             "content": {
               "application/json": {
                 "schema": {

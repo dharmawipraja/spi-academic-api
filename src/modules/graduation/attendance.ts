@@ -62,7 +62,12 @@ export type AttendanceSheet = z.infer<typeof AttendanceSheet>
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length
 // The wisuda record ids staff marked Hadir
-export const CloseBody = z.object({ hadir: z.array(z.uuid()).max(2000).refine(unique, 'Mahasiswa yang sama ditandai hadir dua kali.') }).strict().openapi('RoundCloseBody')
+// terdaftar: the students the page showed as Terdaftar (who it let staff tick). When the gelombang's Terdaftar students
+// differ, in any order, the page is out of date and closing is refused (KEHADIRAN_BERUBAH, SAK-43). Left out: no check.
+export const CloseBody = z.object({
+  hadir: z.array(z.uuid()).max(2000).refine(unique, 'Mahasiswa yang sama ditandai hadir dua kali.'),
+  terdaftar: z.array(z.uuid()).max(2000).optional(),
+}).strict().openapi('RoundCloseBody')
 
 // menunggu: everyone who waits for the next gelombang (Tidak hadir and Tidak ikut). alumni and alumniBatal as on the sheet.
 export const CloseResult = z.object({
@@ -194,6 +199,14 @@ export async function closeRoundIn(tx: DbOrTx, id: string, body: z.infer<typeof 
     throw new AppError(400, 'HADIR_NOT_ALLOWED', named.length
       ? `Hanya mahasiswa Terdaftar yang bisa ditandai hadir, bukan ${named.join(', ')}. Tanda hadir mereka sudah dihapus dari daftar; periksa daftarnya, lalu simpan lagi.`
       : 'Ada mahasiswa yang sudah tidak ada di gelombang ini. Tanda hadir mereka sudah dihapus dari daftar; periksa daftarnya, lalu simpan lagi.', { ids: wrong })
+  }
+  if (body.terdaftar) {
+    const shown = new Set(body.terdaftar)
+    const changed = rows.filter((r) => terdaftar.has(r.id) !== shown.has(r.id))
+    if (changed.length || [...shown].some((s) => !rows.some((r) => r.id === s))) {
+      const named = changed.map((r) => `${r.name} (${r.nim}) ${terdaftar.has(r.id) ? 'sekarang Terdaftar' : 'tidak lagi Terdaftar'}`)
+      throw new AppError(409, 'KEHADIRAN_BERUBAH', `Data kehadiran berubah sejak halaman ini dimuat${named.length ? `: ${named.join(', ')}` : ''}. Periksa daftar terbarunya, lalu simpan lagi. Belum ada yang dicatat.`)
+    }
   }
   const hadir = new Set(body.hadir)
   const ended = rows.map((r) => ({ r, end: endingOf(r, hadir) }))
