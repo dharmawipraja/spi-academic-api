@@ -450,6 +450,36 @@
           },
           "existingClasses": {
             "type": "integer"
+          },
+          "bySemester": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "semester": {
+                  "type": "integer"
+                },
+                "emptyPrograms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "d1",
+                      "d2",
+                      "d3"
+                    ]
+                  }
+                },
+                "packageCourses": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "semester",
+                "emptyPrograms",
+                "packageCourses"
+              ]
+            }
           }
         },
         "required": [
@@ -466,7 +496,8 @@
           "jurusanId",
           "missingCourses",
           "packageCourses",
-          "existingClasses"
+          "existingClasses",
+          "bySemester"
         ]
       },
       "GenerateClassesResult": {

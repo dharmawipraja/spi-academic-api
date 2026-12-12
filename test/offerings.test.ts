@@ -36,6 +36,10 @@ test('the plan proposes the current semester before a cohort has any classes', a
   expect((await res.json()).items).toEqual([{
     cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, programs: ['d2'], emptyPrograms: [], cutiPrograms: [], activeStudents: 1, trainingStudents: 0,
     currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
+    bySemester: [
+      { semester: 1, emptyPrograms: [], packageCourses: 2 }, { semester: 2, emptyPrograms: ['d2'], packageCourses: 0 },
+      { semester: 3, emptyPrograms: [], packageCourses: 0 }, { semester: 4, emptyPrograms: [], packageCourses: 0 },
+    ],
   }])
 })
 

@@ -47,6 +47,9 @@ export const ClassPlanRow = z.object({
   // Classes the kelas already has this term, cancelled ones included (a run never makes those again). Fewer than
   // packageCourses on a generated kelas means the paket gained a course since
   existingClasses: z.number().int(),
+  // emptyPrograms and packageCourses for each semester up to maxSemester, so a semester staff pick other than the
+  // proposed one shows its own kurikulum state (SAK-41)
+  bySemester: z.array(z.object({ semester: z.number().int(), emptyPrograms: z.array(z.enum(LEVELS)), packageCourses: z.number().int() })),
 }).openapi('ClassPlanRow')
 
 export const ClassPlan = z.object({ term: Term, items: z.array(ClassPlanRow) }).openapi('ClassPlan')
@@ -121,12 +124,14 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
       const own = programs.get(r.id) ?? []
       const last = before.get(r.id)
       const proposedSemester = stored ?? (last ? nextKuliah(last, termRank(term), own, students.get(r.id) ?? 0) : r.currentSemester)
-      const pkg = [...new Set(own.flatMap((l) => pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester)) ?? []))]
+      const coursesIn = (n: number) => [...new Set(own.flatMap((l) => pkgCourseIds.get(pkgKey(r.jurusanId, l, n)) ?? []))]
+      const emptyIn = (n: number) => own.filter((l) => semesterKind(l, n) === 'kuliah' && !pkgCourseIds.get(pkgKey(r.jurusanId, l, n))?.length)
+      const pkg = coursesIn(proposedSemester)
       return {
         cohort: { id: r.id, name: r.label },
         programs: own,
         cutiPrograms: (onCuti.get(r.id) ?? []).filter((l) => !own.includes(l)),
-        emptyPrograms: own.filter((l) => semesterKind(l, proposedSemester) === 'kuliah' && !pkgCourseIds.get(pkgKey(r.jurusanId, l, proposedSemester))?.length),
+        emptyPrograms: emptyIn(proposedSemester),
         activeStudents: students.get(r.id) ?? 0,
         trainingStudents: training.get(r.id) ?? 0,
         // As the Kelas page reads it: this term's classes once made, else the latest earlier ones, else the starting semester
@@ -138,6 +143,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         missingCourses: pkg.filter((c) => !hereCourses.get(r.id)?.has(c)).length,
         packageCourses: pkg.length,
         existingClasses: made.get(r.id) ?? 0,
+        bySemester: Array.from({ length: lastSemester(own) }, (_, i) => ({ semester: i + 1, emptyPrograms: emptyIn(i + 1), packageCourses: coursesIn(i + 1).length })),
       }
     }),
   }

@@ -108,6 +108,24 @@ test('the plan names a program whose kurikulum is empty, though another program\
   expect(await planOf(cookie, term.id)).toMatchObject({ emptyPrograms: [], packageCourses: 2 })
 })
 
+test('the plan says, for each semester staff can pick, which programs\' kurikulum is empty (SAK-41)', async () => {
+  const { term, cookie } = await mixed()
+  await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  await makePackage({ level: 'd3', semester: 1, courseIds: [(await makeCourse('MK102')).id] })
+  await makePackage({ level: 'd3', semester: 5, courseIds: [(await makeCourse('MK501')).id, (await makeCourse('MK502')).id] })
+  const row = await planOf(cookie, term.id)
+  expect(row.maxSemester).toBe(6)
+  // A magang or tugas akhir semester, or one past a program's last, is never an empty kurikulum
+  expect(row.bySemester).toEqual([
+    { semester: 1, emptyPrograms: [], packageCourses: 2 },
+    { semester: 2, emptyPrograms: ['d3'], packageCourses: 0 },
+    { semester: 3, emptyPrograms: [], packageCourses: 0 },
+    { semester: 4, emptyPrograms: [], packageCourses: 0 },
+    { semester: 5, emptyPrograms: [], packageCourses: 2 },
+    { semester: 6, emptyPrograms: [], packageCourses: 0 },
+  ])
+})
+
 test('the plan does not call a magang semester\'s kurikulum empty', async () => {  // SPI, 2026-12-01
   const kelas = await makeCohort({ code: 'FBS-26A', intakeYear: 2026, currentSemester: 2 })
   const term = await makeTerm({ academicYear: 2026, kind: 'genap', isActive: true })
