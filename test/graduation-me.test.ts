@@ -32,6 +32,7 @@ test('a student sees their word, what is left of biaya kuliah, the deadline and 
     // The wisuda record here is written straight to the database, with no laporan on a magang
     laporanReceivedOn: null,
     sisa: 4_500_000,
+    lunas: false,
     word: 'belum_bayar',
     reason: null,
     waitingBecause: null,
@@ -41,6 +42,21 @@ test('a student sees their word, what is left of biaya kuliah, the deadline and 
   })
   // The laporan stays with staff: no Drive id or link reaches the student
   expect(JSON.stringify(await mine(s.cookie))).not.toMatch(/drive|laporan\.pdf/i)
+})
+
+// SAK-42: a Belum bayar card shows biaya kuliah as done only when it is lunas, as the staff screens do. sisa alone can't
+// say so: it is null both when nothing is left and when kasir has no Total bayar yet
+test('a Belum bayar student sees whether biaya kuliah is lunas', async () => {
+  const round = await makeRound(OPEN)
+  const paid = await student()
+  await makeCandidate({ profileId: paid.profileId, roundId: round.id })
+  expect(await mine(paid.cookie)).toMatchObject({ word: 'belum_bayar', sisa: null, lunas: true })
+  const owes = await student({ owes: 750_000 })
+  await makeCandidate({ profileId: owes.profileId, roundId: round.id })
+  expect(await mine(owes.cookie)).toMatchObject({ word: 'belum_bayar', sisa: 750_000, lunas: false })
+  const unknown = await makeStudent({ nim: '24FBS4001', jurusan: 'FBS', level: 'd1', totalFee: null, email: 'mhs4001@mail.test' })
+  await makeCandidate({ profileId: unknown.profileId, roundId: round.id })
+  expect(await mine(await loginAs(app, { email: unknown.email, password: unknown.password }))).toMatchObject({ word: 'belum_bayar', sisa: null, lunas: false })
 })
 
 test('the date and location appear once staff fill them in', async () => {
@@ -75,7 +91,7 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   body.set('studentProfileId', s.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
-  const waiting = { status: 'in_house', lulusOn: null, laporanReceivedOn: today(), sisa: 500_000, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
+  const waiting = { status: 'in_house', lulusOn: null, laporanReceivedOn: today(), sisa: 500_000, lunas: false, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
   expect(await mine(s.cookie)).toEqual(waiting)
   // Cuti after the laporan came in: the laporan is still theirs to see, and the card can say it is Cuti that holds Luluskan
   // back; only before any laporan is there nothing
@@ -110,5 +126,6 @@ test('a Lulus D2 waiting for wisuda keeps its card while D3 is under way (audit 
   const staf = await cookieFor(app)
   // D3 carries the D2 laporan (latest_magang carried) but has no tugas akhir yet
   expect((await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: staf, json: await lanjutBody({ level: 'd3' }) })).status).toBe(201)
-  expect(await mine(cookie)).toMatchObject({ status: 'lulus', word: 'belum_bayar', round: { name: ROUND.name, paymentInstructions: OPEN.paymentInstructions } })
+  // A later program counts as lunas, as on the staff screens
+  expect(await mine(cookie)).toMatchObject({ status: 'lulus', word: 'belum_bayar', lunas: true, round: { name: ROUND.name, paymentInstructions: OPEN.paymentInstructions } })
 })

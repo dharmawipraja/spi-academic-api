@@ -10,7 +10,8 @@ import { graduationRounds, wisudaRecords } from './schema.ts'
 import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.ts'
 
 // lulusOn: the day the Lulus period began. laporanReceivedOn: the WITA day the laporan came in. sisa: what is left of
-// biaya kuliah while it isn't lunas (null when kasir has no Total bayar). word: null before Lulus, while the laporan waits
+// biaya kuliah while it isn't lunas (null when kasir has no Total bayar). lunas: biaya kuliah is lunas, as the staff screens
+// judge it (tuitionLunas), so the card never marks it done when it isn't (SAK-42). word: null before Lulus, while the laporan waits
 // for lunas. reason: the Tidak ikut reason (null for Batal wisuda: staff's reason isn't shown to the student). round: the open gelombang the student is in,
 // or for Sudah diwisuda the closed one they were diwisuda in; null for a waiting or Batal student, whose last gelombang's
 // Pendaftaran tutup and payment are over. lastRoundName: the latest closed gelombang they were in, for a waiting
@@ -21,6 +22,7 @@ export const MyGraduation = z.object({
   lulusOn: IsoDay.nullable(),
   laporanReceivedOn: IsoDay.nullable(),
   sisa: z.number().int().nullable(),
+  lunas: z.boolean(),
   word: WisudaWord.nullable(),
   reason: z.string().nullable(),
   waitingBecause: WaitingBecause.nullable(),
@@ -81,6 +83,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
     lulusOn: row.status === 'lulus' ? row.since : null,
     laporanReceivedOn: row.laporanReceivedOn,
     sisa: tuitionLunas(row) ? null : row.outstandingBalance,
+    lunas: tuitionLunas(row),
     word: row.word,
     // The Batal reason is staff's note; the student's sentence carries none
     reason: row.word === 'batal' ? null : row.tidakIkutReason,

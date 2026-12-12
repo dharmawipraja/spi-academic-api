@@ -4052,6 +4052,9 @@
               "null"
             ]
           },
+          "lunas": {
+            "type": "boolean"
+          },
           "word": {
             "allOf": [
               {
@@ -4134,6 +4137,7 @@
           "lulusOn",
           "laporanReceivedOn",
           "sisa",
+          "lunas",
           "word",
           "reason",
           "waitingBecause",
