@@ -13,8 +13,7 @@ import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { WISUDA_WORDS, WISUDA_WORD_LABELS, rupiah, tuitionLunas, wisudaStatus } from '../graduation/words.ts'
-import { examAverageSql, examDoneSql } from '../magang/exam-sql.ts'
-import { latestMagang, tugasAkhir } from '../magang/schema.ts'
+import { latestMagang } from '../magang/schema.ts'
 import { MAGANG_STATES, NILAI_STATES, magangStateSql, nilaiStateSql } from '../magang/state.ts'
 import type { MagangState } from '../magang/state.ts'
 import { partners } from '../partners/schema.ts'
@@ -291,11 +290,6 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
   const audit: AuditEntry = { actorId: actor.id, action: 'student.exported', entityType: 'student', after: { count: rows.length, filter }, ip: actor.ip }
   const list = q.magang?.length === 1 ? q.magang[0] : undefined
   if (list) {
-    // The tugas akhir nilai, for the lists that show it. shortcut: reads every tugas_akhir row (D3 only, a few hundred), filter by the listed ids if it grows
-    const ta = list === 'tugas_akhir' || list === 'menunggu_lunas'
-      ? new Map((await db.select({ id: tugasAkhir.studentProfileId, average: examAverageSql('tugas_akhir', tugasAkhir.id), done: examDoneSql('tugas_akhir', tugasAkhir.id) }).from(tugasAkhir))
-        .map((t) => [t.id, { average: t.average === null ? null : Number(t.average), done: t.done }]))
-      : new Map()
     const file = await writeSheet([...MAGANG_BASE, ...MAGANG_EXPORT[list]], rows.map((s) => ({
       nim: s.nim,
       name: s.name,
@@ -311,7 +305,8 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
       magangEnd: s.magang.endedAs === 'kembali' ? s.magang.endedOn ?? '' : '',
       laporan: s.magang.laporan?.receivedOn ?? '',
       ujianLaporanNilai: ujianLaporanText(s),
-      tugasAkhirNilai: hasTugasAkhir(s.level) ? nilaiText(ta.get(s.id) ?? { average: null, done: 0 }) : '',
+      // The row's own tugas akhir nilai, as the list shows it (SAK-37); none given before the document is in
+      tugasAkhirNilai: hasTugasAkhir(s.level) ? nilaiText(s.magang.tugasAkhir ?? { average: null, done: 0 }) : '',
       tuition: tuitionLunas(s) ? 'Lunas' : s.totalFee === null || s.outstandingBalance === null ? 'Total bayar belum diisi' : `sisa ${rupiah(s.outstandingBalance)}`,
     })))
     await recordDownload(audit)
