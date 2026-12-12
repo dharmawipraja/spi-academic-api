@@ -446,6 +446,9 @@ test('each undo refusal names its one cause', async () => {
   const numbered = await lulus('24FBS105')
   await ownerDb.update(studentProfiles).set({ certificateNumber: 7, certificateLabel: '0007/SPI-24/TD1/X/2026' }).where(eq(studentProfiles.id, numbered[0].profileId))
   await ownerDb.update(studentProfiles).set({ certificateNumber: 8 }).where(eq(studentProfiles.id, numbered[1].profileId))
+  // SAK-54: the student page reads this, so it stops offering an Urungkan the API refuses
+  const given = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()).certificateGiven
+  expect([await given(numbered[0].profileId), await given(numbered[1].profileId), await given(paid[0].profileId)]).toEqual([true, true, false])
 
   const cases: [Awaited<ReturnType<typeof lulus>>, string, string][] = [
     [attended, 'UNDO_ATTENDED', 'Sudah tercatat di Gelombang 1 · 2026, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.'],

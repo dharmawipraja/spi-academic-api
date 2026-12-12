@@ -5994,6 +5994,9 @@
           "hasLaterProgram": {
             "type": "boolean"
           },
+          "certificateGiven": {
+            "type": "boolean"
+          },
           "loginState": {
             "type": "string",
             "enum": [
@@ -6133,6 +6136,7 @@
           "isActive",
           "origin",
           "hasLaterProgram",
+          "certificateGiven",
           "loginState",
           "alumni",
           "graduation"

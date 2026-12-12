@@ -159,6 +159,9 @@ export const StudentSummary = z.object({
   }),
   // The student went on to a later program from this entry
   hasLaterProgram: z.boolean(),
+  // A transkrip download gave this entry its No Sertifikat for good, so Urungkan lulus is refused until Tarik kembali nomor
+  // takes it back (UNDO_NOMOR_SERTIFIKAT); the page offers no undo then (SAK-54)
+  certificateGiven: z.boolean(),
   // Akun login (filter.ts loginStateOf); one account, so every program of the student shows the same
   loginState: z.enum(LOGIN_STATES),
   // Status alumni, set by hand; null until a Lulus student has one
@@ -318,6 +321,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       cameFromLevel: studentProfiles.cameFromLevel,
       previous: { id: previousProfile.id, level: previousProfile.level, status: previousStatus },
       hasLaterProgram: hasLaterEntry,
+      certificateGiven: sql<boolean>`${studentProfiles.certificateNumber} is not null`,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
