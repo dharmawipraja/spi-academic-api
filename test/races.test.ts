@@ -930,3 +930,22 @@ test('Isi dosen otomatis while the listed dosen loses the dosen role leaves the 
   expect(await db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, o.id))).toEqual([])
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
+
+test(`a class's dosen saved and Atur peran taking that dosen role at the same moment: exactly one wins (x${N}, SAK-58)`, async () => {
+  const term = await makeTerm({ academicYear: 2044, kind: 'ganjil', isActive: true })
+  const staff = await cookieFor(app)
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  for (let i = 0; i < N; i++) {
+    const { offeringId } = await dosenClass(200 + i, term)
+    const x = await makeDosen({ name: `Dosen R${i}` })
+    const pair = await Promise.all([
+      call(app, 'PUT', `/api/class-offerings/${offeringId}/lecturers`, { cookie: staff, json: { userIds: [x.id] } }),
+      call(app, 'PUT', `/api/users/${x.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }),
+    ])
+    for (const r of pair) expect(r.status, await r.clone().text()).toBeLessThan(500)
+    // The class gets the dosen and Atur peran answers STILL_TEACHING, or the role goes and the save answers NOT_A_LECTURER
+    expect(pair.map((r) => r.status).filter((c) => c === 200), await pair[1].clone().text()).toHaveLength(1)
+  }
+  expect(await broken()).not.toContain('a class of a term that is not over taught by someone who is not an active dosen')
+  await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
+}, TIMEOUT)
