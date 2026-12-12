@@ -824,6 +824,8 @@ test('a newer row of a course with no nilai at all doesn\'t replace a passed one
   expect(await rows([80, 'one'])).toEqual([[null], [1]])
   expect(await rows([80, 0, null])).toEqual([[0], [1]])
   expect(await rows([0, null])).toEqual([[null], [1]])
+  // Neither row has a final (the older one only some components): the newest counts (SAK-26)
+  expect(await rows(['one', null])).toEqual([[null], [1]])
 })
 
 test('unknown profile id is 404', async () => {

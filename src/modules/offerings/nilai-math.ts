@@ -37,7 +37,8 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
  * genap after ganjil), with its final nilai. A later entry's classes never count (D9, D10), nor a semester not started yet,
  * which takes no nilai (termStartedSql, D13; Lulus drops such rows). A newer row with no nilai at all doesn't replace a
  * passed one (R6 timing, 2026-12-02: joined before the dosen finished the earlier semester's nilai, it is no retake); one
- * with any nilai, a 0 too, does. So the row read is the newest with any nilai when one of the rows passed, else the newest.
+ * with any nilai, a 0 too, does. So the row read is the newest with any nilai when one of the rows passed, else the newest
+ * (with no final on any row, bool_or is null: coalesced to false, or the newest row sorts last, SAK-26).
  * Columns: root, code, name, final, and for the transkrip sks, semester and term_id; enrollment_id, the row read (the nilai card's counts).
  */
 /** A class row that counts: not left for a move (one left for a status still counts), in a semester already started (D13) */
@@ -55,7 +56,7 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
   where ${countedRowSql}
-  order by chain.root, ${enrollments.courseId}, ${noNilaiSql} and bool_or((${finalScoreSql}) > 0) over (partition by chain.root, ${enrollments.courseId}),
+  order by chain.root, ${enrollments.courseId}, ${noNilaiSql} and coalesce(bool_or((${finalScoreSql}) > 0) over (partition by chain.root, ${enrollments.courseId}), false),
     ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
 
 /**
