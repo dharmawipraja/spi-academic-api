@@ -1,0 +1,2 @@
+ALTER TABLE "students" ADD COLUMN "address" text;--> statement-breakpoint
+ALTER TABLE "students" ADD CONSTRAINT "students_address_format" CHECK ("students"."address" = btrim("students"."address") and length("students"."address") between 1 and 500);

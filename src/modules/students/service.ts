@@ -8,7 +8,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { driveDocument } from '../../lib/pdf-download.ts'
-import { AngkatanCell, BirthDate, BirthPlace, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
+import { Address, AngkatanCell, BirthDate, BirthPlace, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -90,6 +90,7 @@ export const StudentSummary = z.object({
   // Null for a student made before both became required
   birthPlace: z.string().nullable(),
   birthDate: IsoDay.nullable(),
+  address: z.string().nullable(),
   intakeYear: z.number().int(),
   intakeWave: z.enum(INTAKE_WAVES),
   angkatan: z.number().int(),
@@ -293,6 +294,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       gender: students.gender,
       birthPlace: students.birthPlace,
       birthDate: students.birthDate,
+      address: students.address,
       intakeYear: studentProfiles.intakeYear,
       intakeWave: studentProfiles.intakeWave,
       angkatan: studentProfiles.angkatan,
@@ -414,6 +416,7 @@ type StudentFields = {
   // Null only for a student made before both became required; every save of Data diri fills them
   birthPlace: string | null
   birthDate: string | null
+  address: string | null
   intakeYear: number
   intakeWave: IntakeWave
   angkatan: number
@@ -457,7 +460,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
   const [student] = await tx
     .insert(students)
-    .values({ userId, nim: s.nim, nik: s.nik, gender: s.gender, birthPlace: s.birthPlace, birthDate: s.birthDate, totalFee: s.totalFee, paidAmount: s.paidAmount, balanceUpdatedAt: s.paidAmount === null ? null : new Date() })
+    .values({ userId, nim: s.nim, nik: s.nik, gender: s.gender, birthPlace: s.birthPlace, birthDate: s.birthDate, address: s.address, totalFee: s.totalFee, paidAmount: s.paidAmount, balanceUpdatedAt: s.paidAmount === null ? null : new Date() })
     .returning({ id: students.id })
   const [profile] = await tx
     .insert(studentProfiles)
@@ -490,6 +493,7 @@ export type StudentInput = {
   gender: Gender
   birthPlace: string
   birthDate: string
+  address?: string | null
   intakeYear: number
   intakeWave?: IntakeWave
   angkatan: number
@@ -523,6 +527,7 @@ export async function createStudent(rest: StudentInput, actor: Actor): Promise<S
     ...rest,
     nim: rest.nim.trim().toUpperCase(),
     nik: rest.nik ?? null,
+    address: rest.address ?? null,
     // Left out, it is the kelas's own gelombang, so a caller that only picks the kelas can't mismatch it
     intakeWave: rest.intakeWave ?? (rest.cohortId ? (await db.select({ w: cohorts.intakeWave }).from(cohorts).where(eq(cohorts.id, rest.cohortId)))[0]?.w : undefined) ?? 'reguler',
     cameFromLevel: rest.cameFromLevel ?? null,
@@ -737,7 +742,7 @@ export const notInHouseMessage = (status: StudentStatus) => status === 'training
 
 const USER_KEYS = ['name', 'email', 'phone'] as const
 // What belongs to the student, whichever of their programs is edited
-const STUDENT_KEYS = ['nim', 'nik', 'gender', 'birthPlace', 'birthDate'] as const
+const STUDENT_KEYS = ['nim', 'nik', 'gender', 'birthPlace', 'birthDate', 'address'] as const
 // Kept on the status periods
 const PERIOD_KEYS = ['status', 'statusSince', 'statusReason'] as const
 
@@ -806,6 +811,7 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
         gender: student.gender,
         birthPlace: student.birthPlace,
         birthDate: student.birthDate,
+        address: student.address,
         intakeYear: profile.intakeYear,
         intakeWave: profile.intakeWave,
         angkatan: profile.angkatan,
@@ -975,6 +981,7 @@ export const STUDENT_COLUMNS: readonly Column[] = [
   { key: 'statusSince', header: 'Sejak', example: '', text: true, note: 'Boleh kosong. Tanggal status itu mulai berlaku, ditulis TTTT-BB-HH, contoh 2026-08-01; tidak boleh melewati hari ini.' },
   { key: 'email', header: 'Email', example: '', note: 'Boleh kosong' },
   { key: 'phone', header: 'No HP', example: '081234567890', text: true, note: 'Wajib' },
+  { key: 'address', header: 'Alamat', example: '', note: 'Boleh kosong. Alamat lengkap, paling panjang 500 karakter.', optional: true },
   { key: 'label', header: 'Kelas', example: '', note: 'Boleh kosong. Kode kelas seperti di halaman Kelas, contoh FBS-26A; kelasnya harus sudah ada dan cocok dengan Jurusan, Tahun masuk dan Gelombang masuk. Satu kelas boleh berisi mahasiswa D1, D2 dan D3.' },
   { key: 'ojtPartner', header: 'Tempat magang', example: '', note: 'Untuk status Magang, atau In house yang sudah kembali. Nama Mitra persis seperti di halaman Mitra.' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '', note: 'Bersama Tempat magang. Nama dosen aktif persis seperti di halaman Pegawai.' },
@@ -989,6 +996,7 @@ const RowSchema = z.object({
   gender: GenderCell,
   birthPlace: BirthPlace,
   birthDate: BirthDate,
+  address: Address.optional(),
   intakeYear: YearCell,
   intakeWave: WaveCell,
   angkatan: AngkatanCell,
@@ -1155,7 +1163,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
       continue
     }
     // A blank Sejak stays empty: the first period of an imported entry may have no day until Staf Akademik know it (spec §4)
-    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, email: data.email ?? null,
+    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, address: data.address ?? null, email: data.email ?? null,
       // Training keeps them on its ongoing magang, an In house row back from it on one that ended as Kembali; Cuti and
       // Keluar rows have none (refused above)
       placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? data.statusSince ?? null } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? null, endedOn: data.magangEnd } : null })

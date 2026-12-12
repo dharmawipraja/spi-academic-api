@@ -25,6 +25,8 @@ export const BirthDate = z.iso
   .refine((d) => d >= '1950-01-01', { error: 'Tanggal lahir paling awal 1 Januari 1950.', when: (p) => !p.issues.length })
   .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal lahir tidak boleh melewati hari ini.', when: (p) => !p.issues.length })
 export const BirthPlace = z.string().trim().min(1).max(100)
+// Alamat, optional for now (SAK-63): one free-text field for the whole address; blank is none
+export const Address = z.string().trim().max(500, 'Alamat paling panjang 500 karakter').transform((v) => v || null)
 
 // The jurusan's name in Indonesian (the Bidang Studi on the transkrip); null clears it
 export const NameIndonesian = z.string().trim().min(1).max(120).nullable().optional()

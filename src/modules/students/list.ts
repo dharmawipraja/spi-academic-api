@@ -224,6 +224,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'email', header: 'Email', example: '' },
   { key: 'phone', header: 'No HP', example: '', text: true },
   { key: 'login', header: 'Akun login', example: '' },
+  { key: 'address', header: 'Alamat', example: '' },
   { key: 'cohort', header: 'Kelas', example: '' },
   // The latest magang: its current place, dosen, Mulai, Kembali (not a Berhenti day, M-25) and the day its laporan came in
   { key: 'ojtPartner', header: 'Tempat magang', example: '' },
@@ -328,6 +329,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
     updated: s.balanceUpdatedAt ? witaDate(new Date(s.balanceUpdatedAt)) : '',
     email: s.email ?? '',
     phone: s.phone ?? '',
+    address: s.address ?? '',
     login: LOGIN_STATE_LABELS[s.loginState],
     cohort: s.cohort?.name ?? '',
     ojtPartner: s.ojtPartner?.name ?? '',

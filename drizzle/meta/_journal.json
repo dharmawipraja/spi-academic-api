@@ -190,6 +190,13 @@
       "when": 1796660903423,
       "tag": "0026_ancient_adam_destine",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797074049238,
+      "tag": "0027_daily_punisher",
+      "breakpoints": true
     }
   ]
 }

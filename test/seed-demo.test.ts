@@ -77,6 +77,8 @@ test('the demo set is the same every run and covers every option', { timeout: 30
   // SPI's NIM: number from 1001, angkatan, the month its intake began, intake year; and birth data for every student
   expect(rows.filter((r) => !r.p.previousProfileId).every((r) => r.s.nim === `${r.s.nim.slice(0, 4)}.${String(r.p.intakeYear).slice(2)}.${r.p.intakeWave === 'reguler' ? '09' : '02'}.${r.p.intakeYear}` && Number(r.s.nim.slice(0, 4)) >= 1001)).toBe(true)
   expect(rows.every((r) => r.s.birthPlace && r.s.birthDate && r.s.birthDate < `${r.p.intakeYear - 16}`)).toBe(true)
+  // Alamat is optional, so the demo shows both: some students have one, some don't
+  expect(rows.some((r) => r.s.address) && rows.some((r) => !r.s.address)).toBe(true)
   // One D3 student, still studying, has one nilai sebelum sistem
   const prior = await db.select({ level: studentProfiles.level, status: currentPeriods.status }).from(priorCourseGrades)
     .innerJoin(studentProfiles, eq(studentProfiles.id, priorCourseGrades.studentProfileId)).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))

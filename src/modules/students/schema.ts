@@ -47,6 +47,8 @@ export const students = pgTable('students', {
   // previous release must keep saving students after a rollback. The date is checked up to today in Zod.
   birthPlace: text(),
   birthDate: date({ mode: 'string' }),
+  // Alamat, optional for now (SAK-63)
+  address: text(),
   // Total bayar and Sudah dibayar, copied from Kasir SPI by the kasir sync: one account per student, whatever programs they enter.
   // The total differs by angkatan and discount. A null paid_amount means the student is not in kasir; a null total_fee with a
   // paid amount means kasir has no total for them yet (kasir's 0 is stored as null). Either is belum diisi.
@@ -64,6 +66,7 @@ export const students = pgTable('students', {
   check('students_nim_format', sql`${t.nim} ~ '^[A-Z0-9][A-Z0-9./-]{2,19}$'`),
   check('students_nik_format', sql`${t.nik} ~ '^[0-9]{16}$'`),
   check('students_birth_place_format', sql`${t.birthPlace} = btrim(${t.birthPlace}) and length(${t.birthPlace}) between 1 and 100`),
+  check('students_address_format', sql`${t.address} = btrim(${t.address}) and length(${t.address}) between 1 and 500`),
   check('students_birth_date_range', sql`${t.birthDate} >= date '1950-01-01'`),
   check('students_paid_min', sql`${t.paidAmount} >= 0`),
   // Kasir takes a minus; one stored here would read as lunas (sisa below 0)

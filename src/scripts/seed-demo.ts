@@ -57,6 +57,8 @@ export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
 ]
 // Made-up ships for Onboard alumni
 export const DEMO_SHIPS = ['MV Samudra Indah', 'MS Bali Princess', 'MV Pacific Voyager', 'MS Nusantara Star', 'MV Aurora Seas']
+// Made-up streets for the Alamat (SAK-63)
+const STREETS = ['Jl. Gatot Subroto', 'Jl. Teuku Umar', 'Jl. Hayam Wuruk', 'Jl. Diponegoro', 'Jl. Sudirman', 'Jl. Kenanga', 'Jl. Pulau Bali', 'Jl. Raya Kuta']
 const BIRTH_PLACES = ['Denpasar', 'Singaraja', 'Tabanan', 'Gianyar', 'Klungkung', 'Negara', 'Mataram', 'Surabaya', 'Banyuwangi', 'Jakarta']
 const LAST = ['Suartika', 'Wirawan', 'Pratama', 'Saputra', 'Mahendra', 'Kusuma', 'Santoso', 'Wijaya', 'Lestari', 'Permana', 'Darmawan', 'Sari', 'Hidayat', 'Adnyana', 'Puspita', 'Nugraha', 'Anggraini', 'Susanto', 'Ariani', 'Purnama']
 
@@ -208,6 +210,8 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
     const today = witaDate(new Date(now))
     // Birth place and date, from one more
     const birthRng = mulberry32(20261206)
+    // Its own stream, so the earlier streams draw as before; about a third have no Alamat, as it is optional
+    const addressRng = mulberry32(20261212)
     // Mulai magang and its days, from yet another sequence
     const dateRng = mulberry32(20261118)
 
@@ -263,7 +267,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date 
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           // Made-up birth data (mandatory), from its own sequence: 17 to 24 years before the intake
           const birthDate = `${year - 17 - Math.floor(birthRng() * 8)}-${String(1 + Math.floor(birthRng() * 12)).padStart(2, '0')}-${String(1 + Math.floor(birthRng() * 28)).padStart(2, '0')}`
-          const [student] = await tx.insert(students).values({ userId, nim, gender, birthPlace: BIRTH_PLACES[Math.floor(birthRng() * BIRTH_PLACES.length)], birthDate, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
+          const [student] = await tx.insert(students).values({ userId, nim, gender, birthPlace: BIRTH_PLACES[Math.floor(birthRng() * BIRTH_PLACES.length)], birthDate, address: addressRng() < 0.35 ? null : `${STREETS[Math.floor(addressRng() * STREETS.length)]} No. ${1 + Math.floor(addressRng() * 120)}, ${BIRTH_PLACES[Math.floor(addressRng() * 5)]}`, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
           // Training and Lulus students start In house: their magang is made below, by the service
           const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, intakeWave: wave, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
           const first = status === 'training' || lulus ? 'in_house' : status

@@ -5593,6 +5593,12 @@
             "format": "date",
             "example": "2026-08-01"
           },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "intakeYear": {
             "type": "integer"
           },
@@ -6100,6 +6106,7 @@
           "gender",
           "birthPlace",
           "birthDate",
+          "address",
           "intakeYear",
           "intakeWave",
           "angkatan",
@@ -18961,6 +18968,13 @@
                     "type": "string",
                     "format": "date"
                   },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500
+                  },
                   "intakeYear": {
                     "type": "integer",
                     "minimum": 2000,
@@ -20316,6 +20330,13 @@
                   "birthDate": {
                     "type": "string",
                     "format": "date"
+                  },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500
                   },
                   "intakeYear": {
                     "type": "integer",

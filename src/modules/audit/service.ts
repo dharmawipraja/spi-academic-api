@@ -162,11 +162,11 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  * who owes today (payment, the wisuda word). Payment amounts are never shown to Admin Sistem, whichever row carries them:
  * no current write puts one in a student row, and the keys stay hidden so a future writer can't expose them. Whether biaya kuliah was lunas at a step is shown on the rows
  * of that step (the upload's outcome, a Lulus, Koreksi's Tidak ikut to Hadir): every Lulus means it was, and the order of
- * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone, the birth place and date and the
+ * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone, the birth place and date, the address and the
  * laporan and tugas akhir files are hidden too.
  */
 const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'address', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
   // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's); tidakIkutAuto marks a payment-caused Tidak ikut
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
