@@ -9049,9 +9049,23 @@
             "schema": {
               "type": "string",
               "enum": [
+                "1"
+              ],
+              "description": "1: hanya kelas kuliah yang nilainya belum lengkap (yang diperingatkan Tutup semester)"
+            },
+            "required": false,
+            "description": "1: hanya kelas kuliah yang nilainya belum lengkap (yang diperingatkan Tutup semester)",
+            "name": "incomplete",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
                 "course",
                 "kelas",
-                "studentCount"
+                "studentCount",
+                "nilai"
               ]
             },
             "required": false,
@@ -9148,9 +9162,23 @@
             "schema": {
               "type": "string",
               "enum": [
+                "1"
+              ],
+              "description": "1: hanya kelas kuliah yang nilainya belum lengkap (yang diperingatkan Tutup semester)"
+            },
+            "required": false,
+            "description": "1: hanya kelas kuliah yang nilainya belum lengkap (yang diperingatkan Tutup semester)",
+            "name": "incomplete",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
                 "course",
                 "kelas",
-                "studentCount"
+                "studentCount",
+                "nilai"
               ]
             },
             "required": false,

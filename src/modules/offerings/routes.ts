@@ -54,12 +54,17 @@ const generateRoute = createRoute({
   responses: { 200: { content: json(GenerateClassesResult), description: 'Hasil pembuatan mata kuliah' }, ...authErrors, 404: errors('Semester atau kelas tidak ditemukan'), 409: errors('Belum ada semester yang berjalan (NO_ACTIVE_TERM), atau semesternya sudah lewat (TERM_CLOSED)'), 422: errors('Data tidak valid') },
 })
 
+// 1: only classes still missing a nilai, as Tutup semester lists them (SAK-14)
+const Incomplete = z.enum(['1']).optional().openapi({ description: '1: hanya kelas kuliah yang nilainya belum lengkap (yang diperingatkan Tutup semester)' })
+
+const withIncomplete = <T extends { incomplete?: '1' }>(q: T) => ({ ...q, incomplete: q.incomplete === '1' })
+
 const listRoute = createRoute({
   ...common,
   middleware: READERS,
   method: 'get',
   path: '/',
-  request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional(), ...sortQuery(OFFERING_SORTS) }) },
+  request: { query: PaginationQuery.extend({ termId: z.uuid(), cohortId: z.uuid().optional(), incomplete: Incomplete, ...sortQuery(OFFERING_SORTS) }) },
   responses: { 200: { content: json(pageSchema(ClassOffering).openapi('ClassOfferingPage')), description: 'Daftar mata kuliah' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
@@ -68,7 +73,7 @@ const exportListRoute = createRoute({
   ...common,
   method: 'get',
   path: '/export',
-  request: { query: z.object({ termId: z.uuid(), cohortId: z.uuid().optional(), ...sortQuery(OFFERING_SORTS) }) },
+  request: { query: z.object({ termId: z.uuid(), cohortId: z.uuid().optional(), incomplete: Incomplete, ...sortQuery(OFFERING_SORTS) }) },
   responses: { 200: { content: xlsxContent, description: 'Excel daftar kelas kuliah semester ini (semua halaman), sesuai filter kelas dan urutan; dinamai kelas-kuliah-<semester>.xlsx' }, ...authErrors, 404: errors('Semester tidak ditemukan (TERM_NOT_FOUND)'), 422: errors('Data tidak valid') },
 })
 
@@ -275,9 +280,9 @@ const lecturerListRoute = createRoute({
 export const offeringRoutes = createRouter()
   .openapi(planRoute, async (c) => c.json(await planClasses(c.req.valid('query').termId), 200))
   .openapi(generateRoute, async (c) => c.json(await generateClasses(c.req.valid('json'), actorOf(c)), 200))
-  .openapi(listRoute, async (c) => c.json(await listOfferings(c.req.valid('query')), 200))
+  .openapi(listRoute, async (c) => c.json(await listOfferings(withIncomplete(c.req.valid('query'))), 200))
   .openapi(exportListRoute, async (c) => {
-    const { file, filename } = await exportOfferings(c.req.valid('query'))
+    const { file, filename } = await exportOfferings(withIncomplete(c.req.valid('query')))
     return xlsxResponse(c, file, filename) as never
   })
   .openapi(exportClassRoute, async (c) => {

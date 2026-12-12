@@ -170,15 +170,22 @@ export async function offeringViews(tx: Db, where: ReturnType<typeof and>, page?
 
 const loadOffering = async (tx: Db, id: string) => (await offeringViews(tx, eq(classOfferings.id, id)))[0]
 
-export const OFFERING_SORTS = ['course', 'kelas', 'studentCount'] as const
+export const OFFERING_SORTS = ['course', 'kelas', 'studentCount', 'nilai'] as const
+// Nilai progress as nilaiComplete and nilaiTotal count it, and as closePreview warns: held rows with and without a final
+const heldRows = sql`from ${enrollments} where ${enrollments.offeringId} = ${classOfferings.id} and (${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status')`
+const missingNilai = sql`(select count(*) ${heldRows} and ${finalScoreSql} is null)`
 const SORT_COLUMNS = {
   course: [courses.code, courses.name], kelas: cohorts.label,
   // As offeringViews counts studentCount: rows still in the class
   studentCount: sql`(select count(*) from ${enrollments} where ${enrollments.offeringId} = ${classOfferings.id} and (${enrollments.leftAt} is null or ${continuedAsSql} is not null))`,
+  // The share with a final (a class with no rows has nothing missing), then the most missing first (SAK-14)
+  nilai: [sql`coalesce((select count(${finalScoreSql}) ${heldRows})::numeric / nullif((select count(*) ${heldRows}), 0), 1)`, sql`-${missingNilai}`],
 }
 
-export type OfferingFilter = { termId: string; cohortId?: string; sort?: (typeof OFFERING_SORTS)[number]; dir?: 'asc' | 'desc' }
-const offeringWhere = (q: OfferingFilter) => and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined)
+// incomplete: only the classes Tutup semester warns about (closePreview): not cancelled, a held row without a final
+export type OfferingFilter = { termId: string; cohortId?: string; incomplete?: boolean; sort?: (typeof OFFERING_SORTS)[number]; dir?: 'asc' | 'desc' }
+const offeringWhere = (q: OfferingFilter) => and(eq(classOfferings.termId, q.termId), q.cohortId ? eq(classOfferings.cohortId, q.cohortId) : undefined,
+  q.incomplete ? and(isNull(classOfferings.cancelledAt), sql`${missingNilai} > 0`) : undefined)
 
 export async function listOfferings(q: OfferingFilter & { page: number; pageSize: number }) {
   const where = offeringWhere(q)
