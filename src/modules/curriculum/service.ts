@@ -99,7 +99,7 @@ async function removedInUse(tx: DbOrTx, input: { jurusanId: string; level: Level
 
 const PACKAGE_KEY = [curriculumPackages.jurusanId, curriculumPackages.level, curriculumPackages.semester]
 
-export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[] }, actor: Actor): Promise<CurriculumPackage> {
+export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[]; before?: string[] }, actor: Actor): Promise<CurriculumPackage> {
   if (input.semester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
   const refused = input.courseIds.length ? noKuliah(input.level, input.semester) : null
   if (refused) throw new AppError(400, 'SEMESTER_TANPA_KULIAH', refused)
@@ -114,6 +114,14 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     const key = { jurusanId: input.jurusanId, level: input.level, semester: input.semester }
     // An upsert locks the row, and makes it again if a save emptying it deleted it while this one waited
     const [pkg] = await tx.insert(curriculumPackages).values(key).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning({ id: curriculumPackages.id })
+    // Read under the row lock the upsert took, so a save that waited sees the one before it
+    if (input.before) {
+      const now = (await tx.select({ id: curriculumPackageCourses.courseId }).from(curriculumPackageCourses).where(eq(curriculumPackageCourses.packageId, pkg.id))).map((r) => r.id)
+      const sorted = (l: string[]) => [...l].sort().join('\n')
+      if (sorted(now) !== sorted(input.before)) {
+        throw new AppError(409, 'KURIKULUM_BERUBAH', `Kurikulum semester ${input.semester} ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.`)
+      }
+    }
     const before = await codesOf(tx, pkg.id)
     const inUse = await removedInUse(tx, input, pkg.id)
     if (inUse) throw new AppError(409, 'KURIKULUM_DIPAKAI', `${inUse.code} masih punya kelas kuliah semester ${input.semester} di semester yang belum ditutup (kelas ${inUse.kelas}). Keluarkan dari kurikulum setelah Tutup semester.`)

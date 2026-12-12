@@ -11441,6 +11441,14 @@
                       "type": "string",
                       "format": "uuid"
                     }
+                  },
+                  "before": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 200
                   }
                 },
                 "required": [
@@ -11502,7 +11510,7 @@
             }
           },
           "409": {
-            "description": "Mata kuliah yang dikeluarkan masih punya kelas kuliah di semester yang belum ditutup (KURIKULUM_DIPAKAI)",
+            "description": "Mata kuliah yang dikeluarkan masih punya kelas kuliah di semester yang belum ditutup (KURIKULUM_DIPAKAI), atau kurikulum semester ini baru diubah orang lain sejak daftar `before` dimuat (KURIKULUM_BERUBAH)",
             "content": {
               "application/json": {
                 "schema": {

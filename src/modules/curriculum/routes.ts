@@ -37,14 +37,22 @@ const saveRoute = createRoute({
   path: '/{jurusanId}/{level}/{semester}',
   request: {
     params: z.object({ jurusanId: z.uuid(), level: z.enum(LEVELS), semester: z.coerce.number().int().min(1) }),
-    body: { content: json(z.object({ courseIds: z.array(z.uuid()).refine((ids) => new Set(ids).size === ids.length, 'Mata kuliah tidak boleh ganda') })), required: true },
+    body: {
+      content: json(z.object({
+        courseIds: z.array(z.uuid()).refine((ids) => new Set(ids).size === ids.length, 'Mata kuliah tidak boleh ganda'),
+        // The mata kuliah the board showed for this semester; when the semester's differ (in any order), 409
+        // KURIKULUM_BERUBAH and nothing is saved (SAK-40). Left out: no check
+        before: z.array(z.uuid()).max(200).optional(),
+      })),
+      required: true,
+    },
   },
   responses: {
     200: { content: json(CurriculumPackage), description: 'Kurikulum disimpan' },
     ...authErrors,
     400: errors('Semester melebihi jumlah semester program'),
     404: errors('Jurusan atau mata kuliah tidak ditemukan'),
-    409: errors('Mata kuliah yang dikeluarkan masih punya kelas kuliah di semester yang belum ditutup (KURIKULUM_DIPAKAI)'),
+    409: errors('Mata kuliah yang dikeluarkan masih punya kelas kuliah di semester yang belum ditutup (KURIKULUM_DIPAKAI), atau kurikulum semester ini baru diubah orang lain sejak daftar `before` dimuat (KURIKULUM_BERUBAH)'),
     422: errors('Data tidak valid'),
   },
 })

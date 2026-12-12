@@ -23,6 +23,35 @@ test('a package is one per jurusan, level and semester, and saving replaces its 
   expect(row).toMatchObject({ before: { courses: ['MK01', 'MK02'] }, after: { courses: ['MK02'] } })
 })
 
+test('a save from an outdated board is refused and changes nothing (SAK-40)', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const x = await makeCourse('MK0X')
+  const y = await makeCourse('MK0Y')
+  const put = (courseIds: string[], before?: string[]) => call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds, before } })
+  // B adds X to the empty semester, as B's board showed it
+  expect((await put([x.id], [])).status).toBe(200)
+  // A's board still shows it empty: adding Y would drop X
+  const stale = await put([y.id], [])
+  expect(stale.status).toBe(409)
+  expect((await stale.json()).error.code).toBe('KURIKULUM_BERUBAH')
+  const now = await (await put([x.id], [x.id])).json()
+  expect(now.courses.map((c: { code: string }) => c.code)).toEqual(['MK0X'])
+  // In any order, and left out (an import, an older page): no check
+  expect((await put([y.id, x.id], [x.id])).status).toBe(200)
+  expect((await put([x.id], [x.id, y.id].reverse())).status).toBe(200)
+  expect((await put([y.id])).status).toBe(200)
+})
+
+test('two boards saving the same empty semester at once: one is refused (SAK-40)', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const [x, y] = [await makeCourse('MK0X'), await makeCourse('MK0Y')]
+  const put = (id: string) => call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [id], before: [] } })
+  const res = await Promise.all([put(x.id), put(y.id)])
+  expect(res.map((r) => r.status).sort()).toEqual([200, 409])
+})
+
 test('the semester must fit the level, and a course in a package cannot be deleted', async () => {
   const cookie = await cookieFor(app)
   const fbs = await jurusanId('FBS')
