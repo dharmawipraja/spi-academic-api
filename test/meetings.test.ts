@@ -364,11 +364,15 @@ test('Kembalikan ke jadwal takes the weekly jadwal again, unless its weekday is 
   await patch({ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' })
   await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
   const res = await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie })
-  expect(await res.json()).toMatchObject({ date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', edited: false, cancelledReason: null, changes: [] })
+  expect(await res.json()).toMatchObject({ date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', edited: false, cancelledReason: null, changes: [], paired: true })
   await patch({ startsAt: '13:00', endsAt: '15:00' })
   // The weekday leaves the weekly jadwal: the edited meeting is flagged, and can't go back to a jadwal that isn't there
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })).status).toBe(200)
   expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([409, 'MEETING_NO_ROW'])
+  // Kept as an extra, it says it has no jadwal row, so the form doesn't offer Kembalikan ke jadwal (SAK-49)
+  const kept = await patch({ startsAt: '13:00', endsAt: '15:00' })
+  expect(await kept.json()).toMatchObject({ needsCheck: false, edited: true, paired: false })
+  expect((await listOf(id, cookie)).find((x) => x.id === m.id)).toMatchObject({ paired: false })
 })
 
 test('Batal dibatalkan and Kembalikan ke jadwal refuse to put a meeting on top of another of the same class', async () => {

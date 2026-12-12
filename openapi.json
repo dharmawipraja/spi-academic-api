@@ -960,6 +960,9 @@
           "needsCheck": {
             "type": "boolean"
           },
+          "paired": {
+            "type": "boolean"
+          },
           "makeUpReason": {
             "type": [
               "string",
@@ -1011,6 +1014,7 @@
           "edited",
           "cancelledReason",
           "needsCheck",
+          "paired",
           "makeUpReason",
           "changes",
           "attendance"

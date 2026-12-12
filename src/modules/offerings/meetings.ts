@@ -198,6 +198,8 @@ export const Meeting = z.object({
   edited: z.boolean(),
   cancelledReason: z.string().nullable(),
   needsCheck: z.boolean(),
+  // A weekly jadwal row pairs with it, so Kembalikan ke jadwal can work; false for one kept as an extra (SAK-49)
+  paired: z.boolean(),
   // A make-up of a cancelled date: why that date was cancelled
   makeUpReason: z.string().nullable(),
   changes: z.array(z.enum(MEETING_CHANGES)),
@@ -235,7 +237,9 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
   for (const o of offerings) {
     const mine = rows.filter((r) => r.m.offeringId === o.id)
     const expected = o.startsOn && o.endsOn ? expectedMeetings(slots.filter((s) => s.offeringId === o.id), o.startsOn, o.endsOn) : []
-    const row = new Map(pairMeetings(expected, mine.map((r) => r.m)).filter((p) => p.m && p.e).map((p) => [p.m!.id, p.e!]))
+    // Paired in id order within a time, as syncMeetings and resetMeeting pair, so paired says what Kembalikan ke jadwal finds
+    const byId = mine.map((r) => r.m).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    const row = new Map(pairMeetings(expected, byId).filter((p) => p.m && p.e).map((p) => [p.m!.id, p.e!]))
     const usual = dosen.filter((d) => d.offeringId === o.id).map((d) => d.userId)
     let n = 0
     out.set(o.id, mine.map(({ m, room }) => {
@@ -252,7 +256,7 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
         id: m.id, offeringId: m.offeringId, number: m.cancelledReason === null ? ++n : null,
         originalDate: m.originalDate, originalStartsAt: hhmm(m.originalStartsAt), date: m.date, startsAt: hhmm(m.startsAt), endsAt: hhmm(m.endsAt),
         room: m.roomId && room ? { id: m.roomId, name: room } : null, lecturers,
-        edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck, makeUpReason: m.makeUpReason,
+        edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck, paired: !!e, makeUpReason: m.makeUpReason,
         changes: MEETING_CHANGES.filter((c) => differs[c]),
         attendance: m.date > today || m.cancelledReason !== null ? null : (() => {
           const done = marked.get(m.id) ?? new Set<string>()
