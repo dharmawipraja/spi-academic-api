@@ -4538,6 +4538,174 @@
           "feePaidOn"
         ]
       },
+      "MyNilai": {
+        "type": "object",
+        "properties": {
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "termId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "semester": {
+                  "type": "integer"
+                },
+                "courses": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "enrollmentId": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "sks": {
+                        "type": "integer"
+                      },
+                      "level": {
+                        "type": "string",
+                        "enum": [
+                          "d1",
+                          "d2",
+                          "d3"
+                        ]
+                      },
+                      "final": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "counts": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "enrollmentId",
+                      "code",
+                      "name",
+                      "sks",
+                      "level",
+                      "final",
+                      "counts"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "termId",
+                "name",
+                "semester",
+                "courses"
+              ]
+            }
+          },
+          "prior": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "semester": {
+                  "type": "integer"
+                },
+                "sks": {
+                  "type": "integer"
+                },
+                "score": {
+                  "type": "number"
+                },
+                "used": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "code",
+                "name",
+                "semester",
+                "sks",
+                "score",
+                "used"
+              ]
+            }
+          },
+          "exams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "d1",
+                    "d2",
+                    "d3"
+                  ]
+                },
+                "ujianLaporan": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "final": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "final"
+                  ]
+                },
+                "tugasAkhir": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "final": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "final"
+                  ]
+                }
+              },
+              "required": [
+                "level",
+                "ujianLaporan",
+                "tugasAkhir"
+              ]
+            }
+          }
+        },
+        "required": [
+          "terms",
+          "prior",
+          "exams"
+        ]
+      },
       "SupervisedStudents": {
         "type": "object",
         "properties": {
@@ -17956,6 +18124,50 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MyGraduation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/nilai-saya": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nilai mahasiswa ini, seperti bagian Nilai di halaman mahasiswanya: nilai akhir tiap mata kuliah per semester (null sampai lengkap), nilai sebelum sistem, dan rata-rata ujian laporan magang serta tugas akhir setelah ketiga dosen lengkap; tanpa nilai komponen atau aspek",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyNilai"
                 }
               }
             }

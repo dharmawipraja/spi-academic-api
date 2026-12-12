@@ -1,4 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
+import { MyNilai, myNilai } from './my-nilai.ts'
 import { db } from '../../db/client.ts'
 import { createRouter } from '../../lib/errors.ts'
 import { Address, Angkatan, BirthDate, BirthPlace, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
@@ -130,6 +131,13 @@ const alumniStatusRoute = createRoute({
     409: errors('Status alumni tidak bisa dihapus setelah gelombang wisuda mahasiswa ditutup (ALUMNI_LOCKED); details.nims berisi NIM-nya dan tidak ada yang diubah'),
     422: errors('Data tidak valid'),
   },
+})
+
+const myNilaiRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'get',
+  path: '/nilai-saya',
+  responses: { 200: { content: json(MyNilai), description: 'Nilai mahasiswa ini, seperti bagian Nilai di halaman mahasiswanya: nilai akhir tiap mata kuliah per semester (null sampai lengkap), nilai sebelum sistem, dan rata-rata ujian laporan magang serta tugas akhir setelah ketiga dosen lengkap; tanpa nilai komponen atau aspek' }, ...authErrors },
 })
 
 const supervisedRoute = createRoute({
@@ -427,4 +435,5 @@ export const studentRoutes = createRouter()
   .openapi(tugasAkhirRoute, async (c) => pdfDownload(c, await studentDocumentOf(c.req.valid('param').id, 'tugas-akhir')))
 
 export const studentMeRoutes = createRouter()
+  .openapi(myNilaiRoute, async (c) => c.json(await myNilai(c.get('user').id), 200))
   .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))
