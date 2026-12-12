@@ -68,6 +68,7 @@ import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
+import { lockRounds } from '../graduation/rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../graduation/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
@@ -520,6 +521,9 @@ const PENGUJI = ['Pendahuluan', 'Teori', 'Pembahasan', 'Presentasi', 'Materi'] a
 const COMPONENTS = ['Kehadiran', 'Tugas', 'Sikap', 'Praktik', 'Ujian'] as const
 
 async function write(tx: DbOrTx, plan: Plan, key: string) {
+  // The rounds lock before any gelombang row, the order every wisuda write takes: the gelombang oracle's copies clear
+  // those rows under it, so taking it later could deadlock with them
+  await lockRounds(tx)
   // The first term run decides who is from before the system: an earlier one left by the suite stops counting as run here
   await tx.update(terms).set({ startedAt: null }).where(sql`${terms.startedAt} is not null and ${terms.academicYear} < ${FIRST_YEAR + 3}`)
   const termIds: string[] = []
