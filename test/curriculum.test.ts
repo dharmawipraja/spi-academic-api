@@ -4,7 +4,8 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { curriculumPackages } from '../src/modules/curriculum/schema.ts'
-import { call, cookieFor, jurusanId, makeCourse, ownerDb, sheetFile, upload } from './helpers.ts'
+import { classOfferings } from '../src/modules/offerings/schema.ts'
+import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
@@ -171,4 +172,30 @@ test('the package list filters by jurusan and program, orders by jurusan, progra
   expect(await keys('level=d3')).toEqual(['FBS d3 1'])
   expect(await list('pageSize=2&page=2')).toMatchObject({ total: 4, items: [{ level: 'd3' }, { jurusan: { code: 'HK' } }] })
   expect((await call(app, 'GET', '/api/curriculum-packages?level=d4', { cookie })).status).toBe(422)
+})
+
+// SAK-39: who sits in a class is read from the kurikulum as it is now, so taking a mata kuliah out of a semester while its
+// class runs would drop it for a student who comes back from Cuti or joins the kelas. The board promises changes only reach
+// classes made after, so the removal waits for Tutup semester.
+test('a mata kuliah with a class in a semester not yet closed stays in its kurikulum semester', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const [a, c] = [await makeCourse('MK01'), await makeCourse('MK03')]
+  await makePackage({ jurusan: 'FBS', level: 'd2', semester: 1, courseIds: [a.id, c.id] })
+  const put = (level: string, courseIds: string[]) => call(app, 'PUT', `/api/curriculum-packages/${fbs}/${level}/1`, { cookie, json: { courseIds } })
+  // A D1 kelas with a D2 student in it: the D2 kurikulum decides whether they sit in MK03
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  await makeStudent({ nim: '26FBS4001', cohortId: kelas.id, level: 'd2' })
+  const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: c.id, semester: 1 }).returning()
+  const res = await put('d2', [a.id])
+  expect([res.status, (await res.json()).error]).toEqual([409, { code: 'KURIKULUM_DIPAKAI',
+    message: 'MK03 masih punya kelas kuliah semester 1 di semester yang belum ditutup (kelas FBS1-26A). Keluarkan dari kurikulum setelah Tutup semester.' }])
+  // Adding stays open, and a package with no such student can drop it
+  expect((await put('d2', [a.id, c.id, (await makeCourse('MK04')).id])).status).toBe(200)
+  await makePackage({ jurusan: 'FBS', level: 'd3', semester: 1, courseIds: [c.id] })
+  expect((await put('d3', [])).status).toBe(200)
+  // Once the class is cancelled, or its semester closed, it can go
+  await db.update(classOfferings).set({ cancelledAt: new Date() }).where(eq(classOfferings.id, o.id))
+  expect((await put('d2', [a.id])).status).toBe(200)
 })

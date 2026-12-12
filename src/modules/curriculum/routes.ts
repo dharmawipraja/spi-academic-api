@@ -44,6 +44,7 @@ const saveRoute = createRoute({
     ...authErrors,
     400: errors('Semester melebihi jumlah semester program'),
     404: errors('Jurusan atau mata kuliah tidak ditemukan'),
+    409: errors('Mata kuliah yang dikeluarkan masih punya kelas kuliah di semester yang belum ditutup (KURIKULUM_DIPAKAI)'),
     422: errors('Data tidak valid'),
   },
 })

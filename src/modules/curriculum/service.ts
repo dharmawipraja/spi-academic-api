@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -78,6 +78,25 @@ const codesOf = async (tx: DbOrTx, packageId: string) =>
     .where(eq(curriculumPackageCourses.packageId, packageId))
     .orderBy(asc(courses.code))).map((r) => r.code)
 
+/**
+ * A mata kuliah taken out of the package that still has a class in a semester not yet closed, in a kelas of the package's
+ * jurusan whose program, or one of whose students' program, is the package's: who sits in that class is read from the
+ * kurikulum as it is now (inOwnKurikulum), so it would leave a student who comes back from Cuti or joins the kelas out of it.
+ * The board promises a change only reaches classes made after (SAK-39).
+ */
+async function removedInUse(tx: DbOrTx, input: { jurusanId: string; level: Level; semester: number; courseIds: string[] }, packageId: string) {
+  const kept = input.courseIds.length ? sql`and pc.course_id not in (${sql.join(input.courseIds.map((id) => sql`${id}`), sql`, `)})` : sql``
+  const [row] = await tx.execute<{ code: string; kelas: string }>(sql`select c.code, k.label as kelas
+    from ${curriculumPackageCourses} pc join ${courses} c on c.id = pc.course_id
+    join class_offerings o on o.course_id = pc.course_id and o.semester = ${input.semester} and o.cancelled_at is null
+    join terms t on t.id = o.term_id and t.closed_at is null
+    join cohorts k on k.id = o.cohort_id and k.jurusan_id = ${input.jurusanId}
+    where pc.package_id = ${packageId} ${kept}
+      and (k.level = ${input.level} or exists (select 1 from cohort_memberships m join student_profiles sp on sp.id = m.student_profile_id where m.cohort_id = k.id and m.ended_at is null and sp.jurusan_id = ${input.jurusanId} and sp.level = ${input.level}))
+    order by c.code, k.label limit 1`)
+  return row
+}
+
 const PACKAGE_KEY = [curriculumPackages.jurusanId, curriculumPackages.level, curriculumPackages.semester]
 
 export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[] }, actor: Actor): Promise<CurriculumPackage> {
@@ -96,6 +115,8 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     // An upsert locks the row, and makes it again if a save emptying it deleted it while this one waited
     const [pkg] = await tx.insert(curriculumPackages).values(key).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning({ id: curriculumPackages.id })
     const before = await codesOf(tx, pkg.id)
+    const inUse = await removedInUse(tx, input, pkg.id)
+    if (inUse) throw new AppError(409, 'KURIKULUM_DIPAKAI', `${inUse.code} masih punya kelas kuliah semester ${input.semester} di semester yang belum ditutup (kelas ${inUse.kelas}). Keluarkan dari kurikulum setelah Tutup semester.`)
     await tx.delete(curriculumPackageCourses).where(eq(curriculumPackageCourses.packageId, pkg.id))
     if (input.courseIds.length) await tx.insert(curriculumPackageCourses).values(input.courseIds.map((courseId) => ({ packageId: pkg.id, courseId })))
     const after = await codesOf(tx, pkg.id)
