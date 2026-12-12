@@ -29,7 +29,7 @@ import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.t
 import { classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
-import { KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
+import { KASIR_SKIPS, KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSkipped, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
 import { insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum, tugasAkhir } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
@@ -129,6 +129,9 @@ export const StudentSummary = z.object({
   cancelContinueBlocked: z.boolean().optional(),
   // When the kasir sync last finished a run (null until the first one since the API started)
   kasirSyncedAt: IsoInstant.nullable(),
+  // On one student's own answers: why the last kasir sync left this student's figures as they were (ambiguous: kasir
+  // lists the NIM twice; negative: a minus amount; kept: kasir left many out at once), null when it copied them (SAK-52)
+  kasirSkipped: z.enum(KASIR_SKIPS).nullable().optional(),
   email: z.string().nullable(),
   phone: z.string().nullable(),
   cohort: z.object({ id: z.string(), name: z.string() }).nullable(),
@@ -413,7 +416,7 @@ async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undef
   return { ...view(row), version: String(newest ?? 0), missingClasses: await missingOwnClasses(tx, id), courseGaps: await courseGaps(tx, id),
     kurikulumGaps: await missingKurikulumSemesters(tx, id),
     tugasAkhir: hasTugasAkhir(row.level) ? await tugasAkhirOf(tx, id) : null, ...(row.status === 'lulus' && { leftCohort: left ?? null }),
-    cancelContinueBlocked: row.previous?.id ? await continueUsed(tx, id) : false }
+    cancelContinueBlocked: row.previous?.id ? await continueUsed(tx, id) : false, kasirSkipped: kasirSkipped(row.nim) }
 }
 
 // Audit rows about any program entry of the student that `profileId` belongs to

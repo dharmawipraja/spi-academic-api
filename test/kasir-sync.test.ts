@@ -201,3 +201,33 @@ test('the student summary carries kasirSyncedAt', async () => {
   expect(body.kasirSyncedAt).toBe(kasirSyncedAt()!.toISOString())
   expect(new Date(body.kasirSyncedAt).getTime()).toBeGreaterThanOrEqual(before)
 })
+
+// The payment card shows "salinan terakhir" instead of the sync time for a student the last run left alone (SAK-52)
+test('a student the last sync skipped says why; the next good run clears it', async () => {
+  const negative = await withFigures('26FBS1001', 1000, 500)
+  const twice = await withFigures('26FBS1002', 1000, 500)
+  const fine = await withFigures('26FBS1003', 1000, 500)
+  const cookie = await cookieFor(app)
+  const skipped = async (profileId: string) => (await (await call(app, 'GET', `/api/students/${profileId}`, { cookie })).json()).kasirSkipped
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, -500_000), account('26FBS1002', 2000, 100), account('26fbs1002', 3000, 200), account('26FBS1003', 2000, 700)]
+  expect(await syncKasir()).toBe(true)
+  expect([await skipped(negative.profileId), await skipped(twice.profileId), await skipped(fine.profileId)]).toEqual(['negative', 'ambiguous', null])
+  fakeKasir.accounts = [account('26FBS1001', 2000, 500_000), account('26FBS1002', 2000, 100), account('26FBS1003', 2000, 700)]
+  expect(await syncKasir()).toBe(true)
+  expect([await skipped(negative.profileId), await skipped(twice.profileId), await skipped(fine.profileId)]).toEqual([null, null, null])
+})
+
+test('students a short answer left out are marked kept', async () => {
+  const kept = []
+  for (let i = 0; i < 12; i++) kept.push(await withFigures(`26FBS20${String(i).padStart(2, '0')}`, 1000, 500))
+  const listed = await withFigures('26FBS1001', 1000, 500)
+  fakeKasir.configured = true
+  fakeKasir.accounts = [account('26FBS1001', 2000, 700)]
+  vi.spyOn(logger, 'error').mockImplementation(() => {})
+  expect(await syncKasir()).toBe(true)
+  vi.restoreAllMocks()
+  const cookie = await cookieFor(app)
+  const skipped = async (profileId: string) => (await (await call(app, 'GET', `/api/students/${profileId}`, { cookie })).json()).kasirSkipped
+  expect([await skipped(kept[0].profileId), await skipped(listed.profileId)]).toEqual(['kept', null])
+})

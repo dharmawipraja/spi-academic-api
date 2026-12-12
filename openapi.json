@@ -5867,6 +5867,18 @@
             "format": "date-time",
             "example": "2026-08-01T01:30:00.000Z"
           },
+          "kasirSkipped": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ambiguous",
+              "negative",
+              "kept",
+              null
+            ]
+          },
           "email": {
             "type": [
               "string",

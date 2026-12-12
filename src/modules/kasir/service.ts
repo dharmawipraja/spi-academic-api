@@ -51,12 +51,20 @@ let running: Promise<boolean> | undefined
 /** End of the last successful sync run, kept in memory */
 export const kasirSyncedAt = (): Date | null => syncedAt
 
+/** Why the last run left a student's figures as they were: kasir lists the NIM twice, has a minus, or left many out at once */
+export type KasirSkip = 'ambiguous' | 'negative' | 'kept'
+export const KASIR_SKIPS = ['ambiguous', 'negative', 'kept'] as const satisfies readonly KasirSkip[]
+// By NIM, from the last successful run, in memory beside syncedAt: their card shows the last good copy, not that run's time (SAK-52)
+let skipped = new Map<string, KasirSkip>()
+export const kasirSkipped = (nim: string): KasirSkip | null => skipped.get(nim) ?? null
+
 async function run(): Promise<boolean> {
   const read = await readKasir()
   if (!read) return false
   const { accounts, ambiguous } = read
   let changed = 0
   let unusable = 0
+  const skippedNow = new Map<string, KasirSkip>()
   const rows = await db.select({ id: students.id, nim: students.nim, totalFee: students.totalFee, paidAmount: students.paidAmount }).from(students).orderBy(students.nim)
   // A short answer (a cut-off query, one batch) would blank every student it leaves out, and they would read as not lunas.
   // Many at once is far more likely a broken kasir than many accounts closed, so those keep their last figures this run.
@@ -66,12 +74,19 @@ async function run(): Promise<boolean> {
   if (keepMissing) logger.error({ blanked, withFigures: withFigures.length }, 'kasir left out many students who have figures; their figures are kept')
   for (const s of rows) {
     // Kasir can't say which of two accounts is right, so the last good figures stay
-    if (ambiguous.has(s.nim)) continue
+    if (ambiguous.has(s.nim)) {
+      skippedNow.set(s.nim, 'ambiguous')
+      continue
+    }
     const account = accounts.get(s.nim)
-    if (!account && keepMissing) continue
+    if (!account && keepMissing) {
+      skippedNow.set(s.nim, 'kept')
+      continue
+    }
     // A minus in kasir is a typo or a withdrawal past what was paid: the last good figures stay until kasir is corrected
     if (account && !isUsableAccount(account)) {
       unusable++
+      skippedNow.set(s.nim, 'negative')
       continue
     }
     const next = kasirFigures(account)
@@ -87,6 +102,7 @@ async function run(): Promise<boolean> {
   }
   if (unusable) logger.warn({ count: unusable }, 'kasir has a negative amount for some students, skipped')
   syncedAt = new Date()
+  skipped = skippedNow
   logger.info({ changed }, 'kasir sync')
   return true
 }
