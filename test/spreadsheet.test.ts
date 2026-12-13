@@ -53,7 +53,8 @@ test('the stored-row cap counts every sheet, not one at a time (audit 2026-12-09
   // Each sheet under the cap, together over it: exceljs would build all of them
   for (const name of ['A', 'B']) wb.addWorksheet(name).addRows(Array.from({ length: 6_000 }, () => ['', '', ' ']))
   const file = new File([await wb.xlsx.writeBuffer()], 'many.xlsx')
-  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'Maksimal 2000 baris per impor' }] } })
+  // Its own words (SAK-108): Data holds one row, so the limit of the import itself would not explain it
+  await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File ini berisi terlalu banyak baris di semua sheet. Hapus sheet lain selain Data, lalu unggah ulang.' }] } })
 })
 
 test('an xlsx with one cell on its last row reads only the stored rows', async () => {

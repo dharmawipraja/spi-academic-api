@@ -36,6 +36,8 @@ export function importFailed(errors: ImportError[], columns: readonly Column[] =
 
 const fileError = (message: string, row = 0) => importFailed([{ row, message }])
 const tooManyRows = () => fileError(`Maksimal ${MAX_IMPORT_ROWS} baris per impor`)
+// The stored-row cap counts every sheet: with more than one, the other sheets are what to cut (SAK-108)
+const tooManyRowsInSheets = () => fileError('File ini berisi terlalu banyak baris di semua sheet. Hapus sheet lain selain Data, lalu unggah ulang.')
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // A small .xlsx is a zip that can inflate to gigabytes. Count the real inflated bytes with the same zip reader exceljs
@@ -72,6 +74,7 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     })
   }
   let rows = 0
+  const sheets = Object.keys(zip.files).filter((p) => WORKSHEET_ENTRY.test(p)).length
   for (const [path, entry] of Object.entries(zip.files)) {
     if (entry.dir) continue
     const cut = WORKSHEET_ENTRY.test(path) ? { blocks: RANGE_BLOCKS, left: RANGE_LEFT } : WORKBOOK_ENTRY.test(path) ? { blocks: NAME_BLOCKS, left: NAME_LEFT } : null
@@ -80,7 +83,7 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     const xml = cutBlocks(await entry.async('string'), blocks)
     // exceljs builds every cell of every stored row of every sheet before the row cap in readSheet runs, so a big export
     // would fill the memory first: count the stored rows here, on the text, across all sheets (audit 2026-12-08, 2026-12-09)
-    if (WORKSHEET_ENTRY.test(path) && (rows += xml.match(/<row[\s>]/g)?.length ?? 0) > MAX_SHEET_ROWS + 1) throw tooManyRows()
+    if (WORKSHEET_ENTRY.test(path) && (rows += xml.match(/<row[\s>]/g)?.length ?? 0) > MAX_SHEET_ROWS + 1) throw sheets > 1 ? tooManyRowsInSheets() : tooManyRows()
     // A block the pattern could not cut out whole (never closed, say) is not something Excel saved
     if (left.test(xml)) throw new Error('range-block-left')
     zip.file(path, xml)
