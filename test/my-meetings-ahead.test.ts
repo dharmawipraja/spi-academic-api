@@ -80,9 +80,11 @@ test('a student sees today\'s meetings, cancelled ones with their reason, then t
   ])
   expect(monday.items[0]).toMatchObject({ course: { code: 'MK201', name: 'Mata Kuliah MK201' }, kelas: 'FBS26A', room: 'Lab Kitchen', lecturers: ['Bu Sari'], endsAt: '10:00' })
   expect(monday.items[2].originalDate).toBe('2026-11-30')
-  // Thursday: nothing today; 30 Nov has only a cancelled meeting, so the next class day is 7 Dec
+  // Thursday: nothing today; 30 Nov has only a cancelled meeting, so the next class day is 7 Dec, and 30 Nov shows before it
+  // (SAK-77)
   at('2026-11-26T06:00:00+08:00')
   expect(brief(await ahead(ayu))).toEqual([
+    ['2026-11-30', '10:00', 'MK202', 'Libur', []],
     ['2026-12-07', '08:00', 'MK201', null, []],
     ['2026-12-07', '10:00', 'MK202', null, []],
   ])
@@ -97,7 +99,7 @@ test('a student sees only the classes they are still in; staff and dosen can\'t 
   expect((await call(app, 'GET', '/api/me/meetings-ahead')).status).toBe(401)
   // A student with no classes
   const lone = await makeStudent({ nim: '26FBS2009', jurusan: 'FBS', level: 'd2' })
-  expect(await ahead(lone)).toEqual({ today: '2026-11-23', items: [] })
+  expect(await ahead(lone)).toEqual({ today: '2026-11-23', items: [], movedAway: [] })
 })
 
 test('only the active semester\'s classes count, until it is closed: a prepared next semester is not the next class day (SAK-8)', async () => {
@@ -110,7 +112,7 @@ test('only the active semester\'s classes count, until it is closed: a prepared 
   expect((await call(app, 'PUT', `/api/class-offerings/${mk401.id}/slots`, { cookie: await cookieFor(app), json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
   await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: mk401.id, termId: genap.id, courseId: mk401.courseId, source: 'generated' })
   expect((await db.select().from(classMeetings).where(eq(classMeetings.offeringId, mk401.id))).length).toBeGreaterThan(0)
-  expect(await ahead(ayu)).toEqual({ today: '2026-01-27', items: [] })
+  expect(await ahead(ayu)).toEqual({ today: '2026-01-27', items: [], movedAway: [] })
   // A ganjil meeting moved to Thursday 29 Jan comes, until Tutup semester
   const [last] = await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
     .where(and(eq(classOfferings.termId, term.id), eq(classOfferings.cohortId, a.id), eq(classMeetings.date, '2026-01-26'), isNull(classMeetings.cancelledReason)))
@@ -118,4 +120,35 @@ test('only the active semester\'s classes count, until it is closed: a prepared 
   expect((await ahead(ayu)).items.map((m) => m.date)).toEqual(['2026-01-29'])
   await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, term.id))
   expect((await ahead(ayu)).items).toEqual([])
+})
+
+// SAK-77 (owner, 2026-12-13): every day up to and including the next class day, whether or not today has a class; a meeting
+// moved off one of those days shows on it as moved, as Jadwal still names that day
+type Moved = { date: string; originalDate: string; originalStartsAt: string; course: { code: string } }
+const movedBrief = (a: Ahead & { movedAway?: Moved[] }) => a.movedAway?.map((m) => [m.originalDate, m.originalStartsAt, m.course.code, m.date])
+
+test('a meeting moved off today, or off a day up to the next class day, shows there as moved; a day of only cancelled meetings shows too (SAK-77)', async () => {
+  const { ayu } = await setup()
+  // On Monday morning staff move today's MK201 to Thursday 26 Nov
+  const [today201] = await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+    .where(and(eq(classMeetings.date, '2026-11-23'), eq(classMeetings.startsAt, '08:00')))
+  await db.update(classMeetings).set({ date: '2026-11-26', edited: true }).where(eq(classMeetings.id, today201.class_meetings.id))
+  const monday = await ahead(ayu)
+  // Today has only the cancelled MK202; the next class day is Wednesday's MK201 (moved from 30 Nov)
+  expect(brief(monday)).toEqual([
+    ['2026-11-23', '10:00', 'MK202', 'Dosen sakit', []],
+    ['2026-11-25', '08:00', 'MK201', null, ['tanggal']],
+  ])
+  expect(movedBrief(monday)).toEqual([['2026-11-23', '08:00', 'MK201', '2026-11-26']])
+  // Thursday has a class (the moved MK201), and the next class day, 7 Dec, still shows, with 30 Nov's cancelled MK202 before it;
+  // 30 Nov's MK201 moved to 25 Nov shows on 30 Nov
+  at('2026-11-26T06:00:00+08:00')
+  const thursday = await ahead(ayu)
+  expect(brief(thursday)).toEqual([
+    ['2026-11-26', '08:00', 'MK201', null, ['tanggal']],
+    ['2026-11-30', '10:00', 'MK202', 'Libur', []],
+    ['2026-12-07', '08:00', 'MK201', null, []],
+    ['2026-12-07', '10:00', 'MK202', null, []],
+  ])
+  expect(movedBrief(thursday)).toEqual([['2026-11-30', '08:00', 'MK201', '2026-11-25']])
 })

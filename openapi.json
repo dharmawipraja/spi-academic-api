@@ -4230,6 +4230,9 @@
                   "format": "date",
                   "example": "2026-08-01"
                 },
+                "originalStartsAt": {
+                  "type": "string"
+                },
                 "makeUpReason": {
                   "type": [
                     "string",
@@ -4249,6 +4252,106 @@
                 "cancelledReason",
                 "changes",
                 "originalDate",
+                "originalStartsAt",
+                "makeUpReason"
+              ]
+            }
+          },
+          "movedAway": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "startsAt": {
+                  "type": "string"
+                },
+                "endsAt": {
+                  "type": "string"
+                },
+                "course": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "name"
+                  ]
+                },
+                "kelas": {
+                  "type": "string"
+                },
+                "room": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lecturers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cancelledReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "tanggal",
+                      "jam",
+                      "ruang",
+                      "dosen"
+                    ]
+                  }
+                },
+                "originalDate": {
+                  "type": "string",
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "originalStartsAt": {
+                  "type": "string"
+                },
+                "makeUpReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "date",
+                "startsAt",
+                "endsAt",
+                "course",
+                "kelas",
+                "room",
+                "lecturers",
+                "cancelledReason",
+                "changes",
+                "originalDate",
+                "originalStartsAt",
                 "makeUpReason"
               ]
             }
@@ -4256,7 +4359,8 @@
         },
         "required": [
           "today",
-          "items"
+          "items",
+          "movedAway"
         ]
       },
       "MyAbsensi": {
