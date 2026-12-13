@@ -222,3 +222,16 @@ test('a student in two classes of one mata kuliah (moved kelas mid-semester) see
     expect(items.map((i) => [i.offeringId, i.kelas])).toEqual([[ids[1], 'FBS26B'], [ids[0], 'FBS26A']])
   }
 })
+
+// SAK-79: Absensi saya agrees with the Rekap absensi: a meeting later today isn't listed yet, nor one dated after Tutup
+test('Absensi saya leaves out a meeting later today and those dated after the day of Tutup, as the rekap does', async () => {
+  const { staf, term, mk201, ayu } = await setup()
+  const meeting = (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, mk201.id), eq(classMeetings.date, '2026-11-23'))))[0]
+  await db.update(classMeetings).set({ date: '2026-11-21', startsAt: '13:00', endsAt: '15:00' }).where(eq(classMeetings.id, meeting.id))
+  const dates = async () => ((await mine(ayu)).items as MyItem[]).find((i) => i.course.code === 'MK201')!.meetings.map((m) => m.date)
+  expect((await dates())[0]).toBe('2026-11-16')
+  await db.update(terms).set({ closedAt: new Date('2026-11-10T09:00:00+08:00') }).where(eq(terms.id, term.id))
+  expect((await dates())[0]).toBe('2026-11-09')
+  const i201 = ((await mine(ayu)).items as MyItem[]).find((i) => i.course.code === 'MK201')!
+  expect(i201.counts).toEqual(await rekapOf(staf, mk201.id, ayu.profileId))
+})

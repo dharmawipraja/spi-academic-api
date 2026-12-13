@@ -12,7 +12,7 @@ import { continuedSpansSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { termStarted, terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
-import { WeekMeeting, classCancelled, listedOn, meetingWithOffering } from './meetings.ts'
+import { WeekMeeting, classCancelled, listedOn, meetingHappened, meetingWithOffering } from './meetings.ts'
 import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers } from './schema.ts'
 import type { AttendanceStatus } from './schema.ts'
 import { READ_ONLY_REASON } from './service.ts'
@@ -171,11 +171,9 @@ export type AttendanceSummaryRow = z.infer<typeof AttendanceSummaryRow>
 
 /** Rekap absensi: each student's statuses over the mata kuliah's held, not cancelled meetings so far. */
 export async function attendanceSummary(offeringId: string): Promise<AttendanceSummaryRow[]> {
-  const [o] = await db.select({ termStartsOn: terms.startsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
+  const [o] = await db.select({ termStartsOn: terms.startsOn, closedAt: terms.closedAt }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
   if (!o) throw new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
-  const today = witaDate(new Date())
-  const held = (await db.select({ id: classMeetings.id, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(eq(classMeetings.offeringId, offeringId)))
-    .filter((m) => m.date <= today && m.cancelledReason === null)
+  const meetings = await db.select({ id: classMeetings.id, date: classMeetings.date, startsAt: classMeetings.startsAt, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(eq(classMeetings.offeringId, offeringId))
   const rows = await db.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
     .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .where(eq(enrollments.offeringId, offeringId)).orderBy(asc(users.name), asc(students.nim))
@@ -183,6 +181,8 @@ export async function attendanceSummary(offeringId: string): Promise<AttendanceS
     .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId))
     .innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .where(eq(classMeetings.offeringId, offeringId))
+  const withAbsensi = new Set(marks.map((k) => k.meetingId))
+  const held = meetings.filter((m) => m.cancelledReason === null && meetingHappened(m, withAbsensi.has(m.id), o.closedAt))
   const heldIds = new Set(held.map((m) => m.id))
   // A student with absensi but no class row any more (a later term's rows are deleted) still has a line
   const gone = [...new Map(marks.filter((k) => !rows.some((r) => r.studentProfileId === k.studentProfileId)).map((k) => [k.studentProfileId, k])).values()]

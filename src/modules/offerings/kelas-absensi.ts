@@ -24,7 +24,7 @@ export const KelasAbsensi = z.object({
   classes: z.array(z.object({ offeringId: z.string(), code: z.string(), name: z.string() })),
   rows: z.array(z.object({
     studentProfileId: z.string(), nim: z.string(), name: z.string(),
-    // No row still in any of the classes (as the class list counts them): moved, left or taken out, listed for the
+    // No row still in any of the classes (as the class list counts them, berhenti ikut): moved, taken out, or on Cuti or magang, listed for the
     // meetings they were in. A retake from another kelas and a seat kept for a later program are still in.
     left: z.boolean(),
     // One per class, in the order of classes; null where the student was never on that class
@@ -92,7 +92,7 @@ export async function exportKelasAbsensi(cohortId: string, termId: string, actor
     { key: 'empty', header: 'Belum diisi', example: '' },
   ]
   const data = rows.map((r) => ({
-    nim: r.nim, name: r.name, note: r.left ? 'Tidak lagi di kelas' : '',
+    nim: r.nim, name: r.name, note: r.left ? 'Berhenti ikut' : '',
     ...Object.fromEntries(r.cells.flatMap((c, i) => STATUSES.map(([s]) => [`c${i}_${s}`, c ? c[s] : '']))),
     ...Object.fromEntries(STATUSES.map(([s]) => [`total_${s}`, r.total[s]])),
     empty: r.total.empty,

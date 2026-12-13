@@ -142,7 +142,7 @@ test('a kelas rekap absensi downloads as Excel, and the download is audited (SAK
   expect(rows[0]).toEqual(['NIM', 'Nama', 'Keterangan', 'MK201 Hadir', 'MK201 Izin', 'MK201 Sakit', 'MK201 Alpa', 'MK202 Hadir', 'MK202 Izin', 'MK202 Sakit', 'MK202 Alpa', 'Total Hadir', 'Total Izin', 'Total Sakit', 'Total Alpa', 'Belum diisi'])
   expect(rows.slice(1)).toEqual([
     ['26FBS2001', 'Ayu', '', '1', '0', '1', '0', '0', '1', '0', '1', '1', '1', '1', '1', '28'],
-    ['26FBS2002', 'Budi', 'Tidak lagi di kelas', '1', '0', '0', '1', '0', '0', '0', '0', '1', '0', '0', '1', '22'],
+    ['26FBS2002', 'Budi', 'Berhenti ikut', '1', '0', '0', '1', '0', '0', '0', '0', '1', '0', '0', '1', '22'],
   ])
   const audit = await db.select().from(auditLogs).where(eq(auditLogs.action, 'cohort.absensi_exported'))
   expect(audit).toMatchObject([{ entityType: 'cohort', entityId: a.id, after: { termId: term.id, count: 2 } }])

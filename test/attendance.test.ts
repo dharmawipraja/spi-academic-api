@@ -301,3 +301,20 @@ test('a save without materi leaves the Materi someone else wrote', async () => {
   const res = await save(staf, m.id, { statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
   expect((await res.json()).meeting.materi).toBe('Mise en place')
 })
+
+// SAK-79: a meeting counts in the recap once it has started (WITA) or has absensi, and never when dated after the Tutup day
+test('the recap counts a meeting from its start, or its absensi, and none dated after the day of Tutup', async () => {
+  const { staf, o, ayu, term, meetingOn } = await filled()
+  const empty = async () => ((await (await call(app, 'GET', `/api/class-offerings/${o.id}/attendance-summary`, { cookie: staf })).json()).items as { studentProfileId: string; empty: number }[])
+    .find((r) => r.studentProfileId === ayu.profileId)!.empty
+  expect(await empty()).toBe(15)
+  // Moved to today (Saturday 2026-11-21, 12:00 WITA): not yet at 13:00, counted from 11:00
+  const moved = await meetingOn('2026-11-23')
+  await ownerDb.update(classMeetings).set({ date: '2026-11-21', startsAt: '13:00', endsAt: '15:00' }).where(eq(classMeetings.id, moved.id))
+  expect(await empty()).toBe(15)
+  await ownerDb.update(classMeetings).set({ startsAt: '11:00', endsAt: '13:00' }).where(eq(classMeetings.id, moved.id))
+  expect(await empty()).toBe(16)
+  // Tutup on 2026-11-10: the meetings of 16 and 21 Nov can't be filled any more, so they don't count
+  await ownerDb.execute(sql`update terms set closed_at = '2026-11-10T09:00:00+08:00' where id = ${term.id}`)
+  expect(await empty()).toBe(14)
+})

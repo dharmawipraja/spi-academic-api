@@ -2,7 +2,6 @@ import { z } from '@hono/zod-openapi'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { IsoDay } from '../../lib/openapi.ts'
-import { witaDate } from '../../lib/time.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
@@ -11,7 +10,7 @@ import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { AttendanceStatusSchema, attendanceSummary } from './attendance.ts'
-import { listedOn, meetingViews } from './meetings.ts'
+import { listedOn, meetingHappened, meetingViews } from './meetings.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers } from './schema.ts'
 
 // Absensi saya (SAK-7): a student's own absensi per mata kuliah. A record only: nothing is calculated from it.
@@ -33,7 +32,7 @@ export const MyAbsensi = z.object({
     lecturers: z.array(z.string()),
     // As the dosen's Rekap absensi counts the student; empty: held meetings with no status for them yet
     counts: Counts,
-    // Up to today, newest first: those the student was on, or has a status on
+    // Those that have happened (meetingHappened), newest first: those the student was on, or has a status on
     meetings: z.array(z.object({
       id: z.string(),
       // Pertemuan ke-N, as on the dosen's list; null when cancelled
@@ -53,7 +52,7 @@ const add = (t: Counts, c: Counts): Counts => ({ hadir: t.hadir + c.hadir, izin:
 /**
  * The signed-in student's absensi for one semester: termId when it is one of theirs, else the active one, else their newest
  * started one, else their newest. Scoped by userId only. A class shows when they are still in it (as the KRS counts) or
- * were on a meeting up to today or have a status in it; a semester is offered when one of its classes shows.
+ * were on a meeting that has happened or have a status in it; a semester is offered when one of its classes shows.
  */
 export async function myAbsensi(userId: string, termId?: string): Promise<MyAbsensi> {
   // Every program entry of the student (D1 then D2 are two), so a class sat in on either counts
@@ -78,11 +77,10 @@ export async function myAbsensi(userId: string, termId?: string): Promise<MyAbse
       .where(inArray(classOfferings.id, offeringIds)),
   ])
   const statusOf = new Map(marks.map((m) => [m.meetingId, m.status]))
-  const today = witaDate(new Date())
-  // Each class the student can see, with the meetings they were on up to today, newest first
+  // Each class the student can see, with the meetings they were on that have happened (meetingHappened), newest first
   const visible = info.flatMap((o) => {
     const own = rows.filter((r) => r.offeringId === o.id)
-    const meetings = (views.get(o.id) ?? []).filter((m) => m.date <= today && (statusOf.has(m.id) || own.some((r) => listedOn(r, m.date, o.term.startsOn)))).reverse()
+    const meetings = (views.get(o.id) ?? []).filter((m) => meetingHappened(m, statusOf.has(m.id) || !!m.attendance?.filled, o.term.closedAt) && (statusOf.has(m.id) || own.some((r) => listedOn(r, m.date, o.term.startsOn)))).reverse()
     const stillIn = own.some((r) => r.stillIn)
     // Taken out before any meeting, and not in it now: not theirs to see
     return meetings.length || stillIn ? [{ ...o, meetings, stillIn }] : []

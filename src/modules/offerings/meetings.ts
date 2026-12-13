@@ -448,6 +448,16 @@ export const stillToCome = (now: Date) => {
   return or(gt(classMeetings.date, today), and(eq(classMeetings.date, today), gt(classMeetings.startsAt, witaTime(now))))
 }
 
+/**
+ * Whether a meeting counts in the absensi recaps: once it has started (WITA) or has absensi, as Beranda dosen waits for its
+ * start; never one dated after the day of Tutup, which nobody can fill any more (SAK-79). Cancelled ones are the caller's.
+ */
+export function meetingHappened(m: { date: string; startsAt: string }, hasAbsensi: boolean, closedAt: Date | null, now = new Date()): boolean {
+  if (closedAt && m.date > witaDate(closedAt)) return false
+  const today = witaDate(now)
+  return hasAbsensi || m.date < today || (m.date === today && hhmm(m.startsAt) <= witaTime(now))
+}
+
 /** Dosen taken off this mata kuliah's meetings to come because they were switched off or lost the role (Pulihkan). */
 export async function dropInactiveMeetingLecturers(tx: DbOrTx, offeringId: string, now = new Date()): Promise<string[]> {
   const rows = await tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name, isActive: users.isActive })

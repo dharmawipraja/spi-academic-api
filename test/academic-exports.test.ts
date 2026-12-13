@@ -75,7 +75,7 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   // Belum diisi (column 8) is the rekap's own count of held meetings left empty, tested in attendance.test.ts
   const [ayuRow, budiRow] = rows.slice(1)
   expect([...ayuRow.slice(0, 7), ...ayuRow.slice(8)]).toEqual(['26FBS1001', 'Ayu', '', '1', '0', '0', '0', '80', '80', '80', '80', '80', '80'])
-  expect([...budiRow.slice(0, 7), ...budiRow.slice(8)]).toEqual(['26FBS1002', 'Budi', 'Tidak lagi di kelas', '0', '0', '0', '1', '', '70', '', '', '', ''])
+  expect([...budiRow.slice(0, 7), ...budiRow.slice(8)]).toEqual(['26FBS1002', 'Budi', 'Berhenti ikut', '0', '0', '0', '1', '', '70', '', '', '', ''])
   expect(Number(ayuRow[7])).toBeGreaterThan(0)
 
   const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.exported'))

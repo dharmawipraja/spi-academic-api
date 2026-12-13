@@ -61,7 +61,8 @@ const ABSENSI_COLUMNS: Column[] = [
   { key: 'alpa', header: 'Alpa', example: '' },
   { key: 'empty', header: 'Belum diisi', example: '' },
 ]
-const LEFT = 'Tidak lagi di kelas'
+// The class list's word for a student who stopped (SAK-79): moved, removed, or on Cuti or magang
+const LEFT = 'Berhenti ikut'
 
 /**
  * One kelas kuliah: each student's rekap absensi and nilai on one row. A student with absensi who is no longer on the nilai
