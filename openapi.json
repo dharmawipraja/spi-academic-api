@@ -1798,6 +1798,9 @@
               ]
             }
           },
+          "dosenOnly": {
+            "type": "boolean"
+          },
           "isActive": {
             "type": "boolean"
           },
@@ -1832,6 +1835,7 @@
           "employeeNumber",
           "position",
           "roles",
+          "dosenOnly",
           "isActive",
           "courses"
         ]

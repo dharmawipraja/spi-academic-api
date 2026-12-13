@@ -330,3 +330,13 @@ test('correcting a pegawai email ends a temporary password not yet used, from Pe
   expect((await call(app, 'PATCH', `/api/employees/${chose.id}`, { cookie, json: { email: 'pilih2@spi.test' } })).status).toBe(200)
   expect((await login('pilih2@spi.test', 'milik-sendiri-1')).status).toBe(200)
 })
+
+// SAK-85: the panel knows from the summary whether Staf Akademik may switch the account, counting every role it holds
+test('the employee summary says whether the account is dosen only, counting a mahasiswa role it also holds (SAK-85)', async () => {
+  const staf = await cookieFor(app, 'staf_akademik')
+  const both = await createUser({ roles: ['dosen', 'mahasiswa'] })
+  const only = await createUser({ roles: ['dosen'] })
+  const items = (await (await call(app, 'GET', '/api/employees', { cookie: staf })).json()).items as { userId: string; dosenOnly: boolean }[]
+  const of = async (id: string) => items.find((e) => e.userId === id)?.dosenOnly
+  expect([await of(both.id), await of(only.id)]).toEqual([false, true])
+})

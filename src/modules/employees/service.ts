@@ -29,6 +29,8 @@ export const EmployeeSummary = z.object({
   employeeNumber: z.string().nullable(),
   position: z.string().nullable(),
   roles: z.array(z.enum(EMPLOYEE_ROLES)),
+  // Dosen is the account's only role, any role counted (a mahasiswa one too): only then may Staf Akademik switch it (SAK-85)
+  dosenOnly: z.boolean(),
   isActive: z.boolean(),
   // The mata kuliah a dosen teaches, by code
   courses: z.array(z.object({ id: z.string(), code: z.string(), name: z.string() })),
@@ -95,6 +97,7 @@ export async function summaries(where: ReturnType<typeof and>, tx: DbOrTx, page?
   return rows.map((r) => ({
     ...r,
     roles: inRolesOrder(roleRows.filter((x) => x.userId === r.userId).map((x) => x.role)),
+    dosenOnly: roleRows.filter((x) => x.userId === r.userId).every((x) => x.role === 'dosen'),
     courses: courseRows.filter((x) => x.userId === r.userId).map(({ id, code, name }) => ({ id, code, name })),
   }))
 }
