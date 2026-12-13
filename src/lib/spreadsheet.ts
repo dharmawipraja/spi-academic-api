@@ -13,7 +13,8 @@ export type SheetRow = { row: number; values: Record<string, string> }
 export type ImportError = { row: number; column?: string; message: string }
 // What a downloaded file is for (a kelas kuliah), kept in the workbook's own properties (Subject and Title), which Excel
 // keeps on save and staff never see in the sheet. A file without one (a CSV, or made by hand) simply has none.
-export type FileMark = { id: string; name: string }
+// data: free text the writer keeps in the file (the document's description), such as what a pre-filled template held
+export type FileMark = { id: string; name: string; data?: string }
 
 export const MAX_IMPORT_ROWS = 2000
 // Rows read at all, blank ones included, so a near-empty file cannot make the loop build a million rows
@@ -132,7 +133,7 @@ async function loadSheet(file: File, checkMark?: (mark: FileMark) => void): Prom
   if (name.endsWith('.xlsx')) {
     const buf = await safeWorkbook(Buffer.from(await file.arrayBuffer()))
     await wb.xlsx.load(buf as unknown as ExcelJS.Buffer)
-    if (checkMark && wb.subject) checkMark({ id: wb.subject, name: wb.title ?? '' })
+    if (checkMark && wb.subject) checkMark({ id: wb.subject, name: wb.title ?? '', data: wb.description || undefined })
     // The template's own sheet is "Data". Otherwise only one sheet may hold rows: a workbook with a tab per kelas would
     // import its first tab and report success for the rest
     const data = wb.worksheets.find((s) => norm(s.name) === 'data')
@@ -268,7 +269,7 @@ function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[
 
 export async function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[], mark?: FileMark): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook()
-  if (mark) Object.assign(wb, { subject: mark.id, title: mark.name })
+  if (mark) Object.assign(wb, { subject: mark.id, title: mark.name, ...(mark.data !== undefined && { description: mark.data }) })
   fillSheet(wb, 'Data', columns, rows)
   return toBytes(wb)
 }

@@ -625,6 +625,41 @@ test('a template from another kelas kuliah is refused and changes nothing', asyn
   expect((await upload(app, IMPORT(o.id), { cookie: staf, file })).status).toBe(200)
 })
 
+// SAK-93: the template keeps the nilai it was made with, so an old file can't put back a nilai changed since. A cell still
+// holding its downloaded value is left alone; one the dosen changed over a nilai changed since is refused, naming the row
+async function editTemplate(cookie: string, id: string, edit: (ws: ExcelJS.Worksheet) => void): Promise<File> {
+  const { default: Excel } = await import('exceljs')
+  const wb = new Excel.Workbook()
+  await wb.xlsx.load(await (await call(app, 'GET', TEMPLATE(id), { cookie })).arrayBuffer() as ExcelJS.Buffer)
+  edit(wb.getWorksheet('Data')!)
+  return new File([await wb.xlsx.writeBuffer() as ArrayBuffer], 'nilai.xlsx')
+}
+
+test('an old template leaves a nilai changed since its download as it is', async () => {
+  const { o, staf, ea, eb } = await twoStudents()
+  await save(staf, o.id, [{ enrollmentId: ea, scores: { tugas: 70 } }])
+  // Ujian filled for Ayu (row 2) in the file; Tugas still 70 as downloaded
+  const file = await editTemplate(staf, o.id, (ws) => { ws.getCell(2, 7).value = 85 })
+  await save(staf, o.id, [{ enrollmentId: ea, scores: { tugas: 80 }, before: { tugas: 70 } }])
+  const res = await upload(app, IMPORT(o.id), { cookie: staf, file })
+  expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
+  expect(await scoresOf(ea)).toMatchObject({ scoreTugas: '80.00', scoreUjian: '85.00' })
+  expect((await scoresOf(eb)).scoreUjian).toBeNull()
+})
+
+test('an old template that changes a nilai changed since its download is refused, naming the row', async () => {
+  const { o, staf, ea } = await twoStudents()
+  await save(staf, o.id, [{ enrollmentId: ea, scores: { tugas: 70 } }])
+  const file = await editTemplate(staf, o.id, (ws) => { ws.getCell(2, 4).value = 60 })
+  await save(staf, o.id, [{ enrollmentId: ea, scores: { tugas: 80 }, before: { tugas: 70 } }])
+  for (const dry of [true, false]) {
+    const res = await upload(app, IMPORT(o.id, dry), { cookie: staf, file })
+    expect(res.status).toBe(422)
+    expect((await res.json()).error.details.errors).toEqual([{ row: 2, message: 'Nilai tugas Ayu baru diubah orang lain (sekarang 80). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.' }])
+  }
+  expect((await scoresOf(ea)).scoreTugas).toBe('80.00')
+})
+
 // SAK-24: 85% typed in Excel is stored as 0.85; reading it as 0.85 would save a near-zero nilai
 test('a score cell formatted as percent is refused; plain and text numbers still go in', async () => {
   const { o, staf, ea } = await twoStudents()

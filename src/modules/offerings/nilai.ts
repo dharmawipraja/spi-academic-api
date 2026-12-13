@@ -255,8 +255,10 @@ export async function nilaiTemplate(offeringId: string, viewer: SessionUser, act
     .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
   const rows = sheet.rows.map((r) => ({ nim: r.nim, name: r.name, ...Object.fromEntries(COMPONENTS.map((c) => [c, r.scores[c] ?? ''])) }))
   // NIMs, names and scores leave the app, as with the class export (audit 2026-12-09)
-  // Marked with its kelas kuliah, so it can't be uploaded into another one by mistake (SAK-47)
-  const file = await writeSheet(nilaiColumns(sheet.weights), rows, { id: offeringId, name: `${k.code} ${k.kelas}` })
+  // Marked with its kelas kuliah, so it can't be uploaded into another one by mistake (SAK-47), and with the nilai it was
+  // made from, so an upload can tell a cell the dosen changed from one changed since by someone else (SAK-93)
+  const downloaded = Object.fromEntries(sheet.rows.map((r) => [r.nim.toUpperCase(), Object.fromEntries(COMPONENTS.filter((c) => sheet.weights[c] > 0).map((c) => [c, r.scores[c] ?? null]))]))
+  const file = await writeSheet(nilaiColumns(sheet.weights), rows, { id: offeringId, name: `${k.code} ${k.kelas}`, data: JSON.stringify({ nilai: downloaded }) })
   await recordDownload({ actorId: actor.id, action: 'class_offering.nilai_template_downloaded', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
   return { file, filename: `nilai-${k.code}-${k.kelas}.xlsx`.replace(/[^\w.-]+/g, '-') }
 }
@@ -266,11 +268,28 @@ export const nilaiFileFor = (offeringId: string) => (mark: FileMark) => {
   if (mark.id !== offeringId) throw new AppError(422, 'WRONG_KELAS_KULIAH', `File ini untuk ${mark.name}, bukan kelas kuliah ini. Unduh template dari kelas kuliah ini.`)
 }
 
+export type Downloaded = Map<string, Partial<Record<Component, number | null>>>
+const DownloadedMark = z.object({ nilai: z.record(z.string(), z.record(z.string(), z.number().nullable())) })
+/**
+ * The nilai a template was made with, by NIM, from its mark (SAK-93); null for a file without them (a CSV, one made by
+ * hand, or a template downloaded before they were kept), whose cells all count as typed
+ */
+export function downloadedNilai(mark: FileMark | undefined): Downloaded | null {
+  if (!mark?.data) return null
+  let parsed: unknown
+  try { parsed = JSON.parse(mark.data) } catch { return null }
+  const r = DownloadedMark.safeParse(parsed)
+  if (!r.success) return null
+  return new Map(Object.entries(r.data.nilai).map(([nim, v]) => [nim.toUpperCase(), Object.fromEntries(COMPONENTS.filter((c) => c in v).map((c) => [c, v[c]]))]))
+}
+
 /**
  * Impor nilai of one kelas kuliah: every row checked, then all go in as one Simpan nilai (one audit row) or none. An empty
- * cell leaves the score, a row of empty cells is skipped; a dry run does everything and rolls back.
+ * cell leaves the score, a row of empty cells is skipped; a dry run does everything and rolls back. With the nilai the
+ * template was made with (`downloaded`), a cell still holding its downloaded value is left as it is, and a changed one is
+ * saved only if nobody changed that nilai since the download (NILAI_BERUBAH, naming the row), as on the sheet (SAK-93).
  */
-export async function importNilaiSheet(offeringId: string, rows: SheetRow[], viewer: SessionUser, actor: Actor, dryRun = false): Promise<ImportOutcome> {
+export async function importNilaiSheet(offeringId: string, rows: SheetRow[], viewer: SessionUser, actor: Actor, dryRun = false, downloaded: Downloaded | null = null): Promise<ImportOutcome> {
   const sheet = await getNilaiSheet(offeringId, viewer)
   const columns = nilaiColumns(sheet.weights)
   const weighted = COMPONENTS.filter((c) => sheet.weights[c] > 0)
@@ -280,17 +299,19 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
   const byNim = new Map(sheet.rows.map((r) => [r.nim.toUpperCase(), r]))
   const extra: ImportError[] = []
   const seen = new Set<string>()
-  const planned: { row: number; enrollmentId: string; scores: Partial<Record<Component, number>> }[] = []
+  const planned: { row: number; enrollmentId: string; scores: Partial<Record<Component, number>>; before?: Partial<Record<Component, number | null>> }[] = []
   for (const { row, data } of valid) {
     const nim = data.nim.toUpperCase()
     const got = data as Record<string, unknown>
-    const scores = Object.fromEntries(weighted.filter((c) => got[c] !== undefined).map((c) => [c, got[c]])) as Partial<Record<Component, number>>
+    const was = downloaded?.get(nim)
+    // A cell still as downloaded wasn't typed: it leaves the nilai as it is now
+    const scores = Object.fromEntries(weighted.filter((c) => got[c] !== undefined && !(was && c in was && was[c] === got[c])).map((c) => [c, got[c]])) as Partial<Record<Component, number>>
     if (seen.has(nim)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} muncul lebih dari sekali` })
     seen.add(nim)
     const on = byNim.get(nim)
     if (!on) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} tidak ada di kelas kuliah ini` })
     // Empty cells mean unchanged, so a row with no scores is skipped (a pre-filled template of a partly graded class)
-    else if (Object.keys(scores).length) planned.push({ row, enrollmentId: on.enrollmentId, scores })
+    else if (Object.keys(scores).length) planned.push({ row, enrollmentId: on.enrollmentId, scores, ...(was && { before: Object.fromEntries(Object.keys(scores).filter((c) => c in was).map((c) => [c, was[c as Component]])) }) })
   }
   if (errors.length || extra.length) throw importFailed([...errors, ...extra], columns)
 
@@ -301,10 +322,10 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
       await lockRounds(tx)
       await classRowsShared(tx)
       try {
-        changed = (await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores })) }, viewer, actor)).changed
+        changed = (await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores, before: p.before })) }, viewer, actor)).changed
       } catch (err) {
-        // A Lulus student names the row; the other refusals concern the whole file and keep their own status
-        const id = err instanceof AppError && err.code === 'NILAI_TERKUNCI' ? (err.details as { enrollmentId: string }).enrollmentId : undefined
+        // A Lulus student or a nilai changed since the download names the row; the other refusals concern the whole file
+        const id = err instanceof AppError && (err.code === 'NILAI_TERKUNCI' || err.code === 'NILAI_BERUBAH') ? (err.details as { enrollmentId: string }).enrollmentId : undefined
         const at = planned.find((p) => p.enrollmentId === id)
         if (at) throw importFailed([{ row: at.row, message: (err as AppError).message }], columns)
         throw err
