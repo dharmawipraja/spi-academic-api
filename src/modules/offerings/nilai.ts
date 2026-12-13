@@ -334,7 +334,9 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
         // A Lulus student or a nilai changed since the download names the row; the other refusals concern the whole file
         const id = err instanceof AppError && (err.code === 'NILAI_TERKUNCI' || err.code === 'NILAI_BERUBAH') ? (err.details as { enrollmentId: string }).enrollmentId : undefined
         const at = planned.find((p) => p.enrollmentId === id)
-        if (at) throw importFailed([{ row: at.row, message: (err as AppError).message }], columns)
+        // The same file would be refused again: an import is put right with a fresh template, not a second save
+        const text = (err as AppError).code === 'NILAI_BERUBAH' ? (err as AppError).message.replace('Periksa nilainya, lalu simpan lagi.', 'Unduh template lagi, isi ulang, lalu unggah.') : (err as AppError).message
+        if (at) throw importFailed([{ row: at.row, message: text }], columns)
         throw err
       }
       if (dryRun) throw rollback

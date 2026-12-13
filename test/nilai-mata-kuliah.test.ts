@@ -655,8 +655,33 @@ test('an old template that changes a nilai changed since its download is refused
   for (const dry of [true, false]) {
     const res = await upload(app, IMPORT(o.id, dry), { cookie: staf, file })
     expect(res.status).toBe(422)
-    expect((await res.json()).error.details.errors).toEqual([{ row: 2, message: 'Nilai tugas Ayu baru diubah orang lain (sekarang 80). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.' }])
+    expect((await res.json()).error.details.errors).toEqual([{ row: 2, message: 'Nilai tugas Ayu baru diubah orang lain (sekarang 80). Unduh template lagi, isi ulang, lalu unggah. Tidak ada yang disimpan.' }])
   }
+  expect((await scoresOf(ea)).scoreTugas).toBe('80.00')
+})
+
+test('the same old template uploaded twice: an earlier upload of the same file is no change by someone else', async () => {
+  const { o, staf, ea } = await twoStudents()
+  const tugas = await editTemplate(staf, o.id, (ws) => { ws.getCell(2, 4).value = 75 })
+  expect(await (await upload(app, IMPORT(o.id), { cookie: staf, file: tugas })).json()).toEqual({ imported: 1 })
+  // The same file, Ujian filled now too: Tugas 75 is the stored nilai, so it is no change and the Ujian goes in
+  const { default: Excel } = await import('exceljs')
+  const wb = new Excel.Workbook()
+  await wb.xlsx.load(await tugas.arrayBuffer() as ExcelJS.Buffer)
+  wb.getWorksheet('Data')!.getCell(2, 7).value = 85
+  const both = new File([await wb.xlsx.writeBuffer() as ArrayBuffer], 'nilai.xlsx')
+  const res = await upload(app, IMPORT(o.id), { cookie: staf, file: both })
+  expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
+  expect(await scoresOf(ea)).toMatchObject({ scoreTugas: '75.00', scoreUjian: '85.00' })
+})
+
+test('a cell empty at download that someone filled since is refused when the file fills it differently', async () => {
+  const { o, staf, ea } = await twoStudents()
+  const file = await editTemplate(staf, o.id, (ws) => { ws.getCell(2, 4).value = 60 })
+  await save(staf, o.id, [{ enrollmentId: ea, scores: { tugas: 80 } }])
+  const res = await upload(app, IMPORT(o.id), { cookie: staf, file })
+  expect(res.status).toBe(422)
+  expect((await res.json()).error.details.errors).toEqual([{ row: 2, message: expect.stringContaining('baru diubah orang lain (sekarang 80)') }])
   expect((await scoresOf(ea)).scoreTugas).toBe('80.00')
 })
 
