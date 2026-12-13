@@ -41,7 +41,7 @@ Do these the day the VPS is ready, in this order.
 3. Set up the firewall in hPanel → VPS → Security → Firewall. Allow in only TCP 22, 80 and 443, plus 8000, 6001 and 6002 for now. Use Hostinger's firewall rather than `ufw`: Docker publishes container ports past `ufw`, and Hostinger's firewall sits outside the server, where Docker can't reach it.
 4. Give Coolify its own domain. Point an A record such as `coolify.<domain>` at the VPS. In Coolify → Settings → General, set the URL to `https://coolify.<domain>`. When the dashboard and its terminal work there, remove 8000, 6001 and 6002 from the firewall.
 5. In Coolify → Notifications, set up email or Telegram, and turn on alerts for failed deployments, failed backups and stopped containers.
-6. For backups off the server, add an S3-compatible bucket in Coolify → Storages, for example Cloudflare R2 or Backblaze B2. Keep the bucket private. The backups hold personal data and password hashes. Which provider to use, and whether to encrypt backups at rest, is the owner's call. Until it's set up, backups exist only on the VPS, and that's an open risk.
+6. For backups off the server, add an S3-compatible bucket in Coolify → Storages. Production uses a private Backblaze B2 bucket, `spi-academic-backups`, with Backblaze-managed encryption at rest (SSE-B2) turned on. Keep any bucket private, because the backups hold personal data and password hashes.
 
 Ubuntu installs security updates on its own (`systemctl status unattended-upgrades` shows it's on). Coolify updates itself unless you turn that off in Settings.
 
@@ -57,7 +57,7 @@ Under **Backups**, add a schedule:
 
 - Frequency `0 18 * * *`. Coolify reads it in the server's timezone, and with the default (UTC) that's 02:00 WITA.
 - Turn on S3 with the storage from step 1.6.
-- Keep 14 days, and set the alert for a missing backup to 1 day.
+- Keep 7 days, both on the server and in S3, and set the alert for a missing backup to 1 day.
 
 ### 4. The API
 
@@ -79,7 +79,7 @@ New resource → your GitHub App → `spi-academic-api`, branch `main`, build pa
   | `KASIR_URL`, `KASIR_API_KEY` | see [Kasir SPI](#kasir-spi-payment-figures) |
 
   The rest have working defaults. `APP_VERSION` comes from the deployed commit.
-- Under **Persistent Storage**, open the `uploads` volume and add a backup schedule like the database's (`0 18 * * *`, S3, 14 days).
+- Under **Persistent Storage**, open the `uploads` volume and add a backup schedule like the database's (`0 18 * * *`, S3, 7 days).
 - Under Advanced, set **Images to keep** to 5 and turn off **Auto Deploy**.
 
 Deploy. The log should show the backup, then `Migrations applied`, then a healthy `academic-api`.
@@ -308,11 +308,11 @@ This is the only deploy that has no older release to stay compatible with: there
 
 | What | When | Where | Kept |
 |---|---|---|---|
-| Database | daily, 02:00 WITA | VPS and S3 | 14 days |
-| `uploads` volume (files saved through `saveUpload`; no feature does yet, so it stays empty) | daily, 02:00 WITA | VPS and S3 | 14 days |
+| Database | daily, 02:00 WITA | VPS and Backblaze B2 | 7 days |
+| `uploads` volume (files saved through `saveUpload`; no feature does yet, so it stays empty) | daily, 02:00 WITA | VPS and Backblaze B2 | 7 days |
 | Pre-deploy dump | every API deploy, before migrating | VPS only, in the `predeploy-backups` volume | 14 days |
 
-Coolify alerts on a failed backup, and on a day with no database backup.
+Coolify alerts on Telegram when a backup fails, and when a day passes without a database or uploads backup.
 
 Two things aren't in any backup:
 
@@ -322,7 +322,7 @@ Two things aren't in any backup:
 ## Monitoring
 
 - UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
-- Coolify notifications: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
+- Coolify notifications, sent to Telegram: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
 - Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` and the source map upload's variables on the web resource (setup step 5). Each event carries the deployed commit as its release. The API also sends its warning and error log lines (Logs) and a trace of every request except the health check (Traces), which shows the slow routes and their database queries.
 - The nightly data check (below): a scheduled task that reports broken flow rules to Sentry and fails in Coolify. Sentry Crons also opens an issue when a night's run doesn't check in.
 - Logs: each resource's Logs tab in Coolify. For the API, that tab only goes back to the last deploy. The API also writes its log to daily files in the stack's `logs` volume, and those survive deploys. `info.<date>.<n>.log` has every line, and `error.<date>.<n>.log` has only the errors. Dates are UTC days. A file also rolls over at 20 MB, and the newest 14 of each kind are kept. To read them, open Coolify → Servers → Terminal:
@@ -391,7 +391,7 @@ The restored database still points at the laporan akhir in Drive. One replaced a
 
 1. **Nightly backup:** the database resource's Import Backup → Storage, `spi-academic-backups`, file path `/data/coolify/backups/databases/spi-team-0/postgresql-database-<uuid>/pg-dump-academic_prod-<epoch>-<id>.dmp` (the live resource's Backups page has it; Check File confirms it's in S3). The 2026-12-09 18:00 UTC backup, 151 KB, downloaded in under a second and restored without errors. Every table matched the live database, except the 2 audit rows and 1 session created after the backup. Coolify asks for your account password before it restores.
 2. **Pre-deploy dump:** the 2026-12-08 dump, 136 KB, restored in 2 seconds without errors, into a new database in the temporary container (`docker exec <container> createdb …`, then the dump piped to `pg_restore --no-owner --no-acl --single-transaction`). It holds 21 migrations, so it lacks the tables later ones add; the redeploy in step 4 above adds them.
-3. **Uploads:** Coolify's archive is a `.tar.gz` with the volume's contents at its root, so the command above is right as written. The 2026-12-09 archive extracted cleanly; the volume was still empty, so there were no files to check. Not checked: whether these archives also reach S3.
+3. **Uploads:** Coolify's archive is a `.tar.gz` with the volume's contents at its root, so the command above is right as written. The 2026-12-09 archive extracted cleanly; the volume was still empty, so there were no files to check. Coolify's execution list shows every nightly archive stored both on the server and in `spi-academic-backups`.
 4. Deleting the temporary resource: untick **Run Docker Cleanup**, which would also remove the older images kept for rollbacks.
 
 The test didn't restore into production or redeploy the API on a restored database.
