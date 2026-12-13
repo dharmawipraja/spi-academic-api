@@ -128,7 +128,7 @@ export async function applyLoginActivation(body: LoginActivationBody, actor: Act
       if (account.resent) await revokeUserSessions(account.userId, {}, tx)
       set.push({ account, temporaryPassword, passwordHash })
     }
-    await recordAudits(send.map((a) => ({ actorId: actor.id, action: a.resent ? 'student.login_resent' as const : 'student.login_activated' as const, entityType: 'user', entityId: a.userId, ip: actor.ip })), tx)
+    await recordAudits(send.map((a) => ({ actorId: actor.id, action: a.resent ? 'student.login_resent' as const : 'student.login_activated' as const, entityType: 'user', entityId: a.userId, after: { email: a.email }, ip: actor.ip })), tx)
     return { set, skipped }
   })
   const sentIds: string[] = []

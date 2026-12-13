@@ -13,6 +13,8 @@ import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
+import { noticeOldAddress } from './account-email.ts'
+import type { OldAddressNotice } from './account-email.ts'
 import { magang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
@@ -187,8 +189,10 @@ export async function updateUser(
 ): Promise<UserSummary> {
   if (patch.isActive === false && actor.id === id) throw new AppError(400, 'CANNOT_DEACTIVATE_SELF', 'Anda tidak dapat menonaktifkan akun sendiri')
   const email = patch.email === undefined ? undefined : normalizeEmail(patch.email)
+  // Told to the old address once the change committed (SAK-71)
+  let notice: OldAddressNotice | null = null
   try {
-    return await db.transaction(async (tx) => {
+    const updated = await db.transaction(async (tx) => {
       if (patch.isActive === false) await lockAdmins(tx)
       const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
       if (!current) throw notFound()
@@ -205,10 +209,15 @@ export async function updateUser(
       const after = Object.fromEntries(keys.map((k) => [k, changes[k]]))
       const [row] = await tx.update(users).set({ ...after, updatedAt: new Date() }).where(eq(users.id, id)).returning()
       if (patch.isActive === false) await revokeUserSessions(id, {}, tx)
-      if (email !== undefined && email !== current.email && (await endTemporaryPassword(tx, id))) Object.assign(after, { temporaryPasswordEnded: true })
+      if (email !== undefined && email !== current.email) {
+        if (await endTemporaryPassword(tx, id)) Object.assign(after, { temporaryPasswordEnded: true })
+        notice = await oldAddressNotice(tx, id, current.email)
+      }
       await recordAudit({ actorId: actor.id, action: 'user.updated', entityType: 'user', entityId: id, before, after, ip: actor.ip }, tx)
       return (await summaries([row], tx))[0]
     })
+    if (notice) void noticeOldAddress(notice)
+    return updated
   } catch (err) {
     throw mapUniqueViolation(err)
   }
@@ -270,4 +279,15 @@ export async function endTemporaryPassword(tx: DbOrTx, userId: string): Promise<
     .where(and(eq(users.id, userId), eq(users.mustChangePassword, true), ne(users.passwordHash, UNUSABLE_PASSWORD_HASH))).returning({ id: users.id })
   if (ended.length) await revokeUserSessions(userId, {}, tx)
   return ended.length > 0
+}
+
+/**
+ * The notice for the old address when an account whose password its owner chose gets a new email (SAK-71): a new
+ * password sent there would take the account over. Null for an account with no password of its own, whose temporary
+ * one endTemporaryPassword ends instead. Called after the email is saved, inside its transaction; sent after the commit.
+ */
+export async function oldAddressNotice(tx: DbOrTx, userId: string, oldEmail: string | null): Promise<OldAddressNotice | null> {
+  if (!oldEmail) return null
+  const [u] = await tx.select({ name: users.name, hash: users.passwordHash, mustChange: users.mustChangePassword }).from(users).where(eq(users.id, userId))
+  return u && u.hash !== UNUSABLE_PASSWORD_HASH && !u.mustChange ? { userId, name: u.name, oldEmail, changedAt: new Date() } : null
 }

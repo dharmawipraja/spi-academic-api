@@ -272,3 +272,44 @@ test('correcting the email of an account waiting on its temporary password ends 
   expect((await call(app, 'PATCH', `/api/students/${aktif.profileId}`, { cookie: await cookieFor(app), json: { email: 'baru-31fbs1008@mail.test' } })).status).toBe(200)
   expect((await login('31FBS1008', 'milik-sendiri-1')).status).toBe(200)
 })
+
+// SAK-71 (owner, 2026-12-13): each emailed password's row records the address it went to, and a changed email on an
+// account with a password its owner chose is told to the old address, so a takeover by a changed email can't go unseen
+test('the audit row of each emailed password records the address it went to', async () => {
+  const s = await fresh('31FBS1009')
+  await send([s.profileId])
+  await send([s.profileId], true)
+  const rows = await db.select().from(auditLogs).where(eq(auditLogs.entityId, s.userId))
+  expect(rows.filter((r) => r.action.startsWith('student.login_')).map((r) => [r.action, r.after])).toEqual([
+    ['student.login_activated', { email: '31fbs1009@mail.test' }],
+    ['student.login_resent', { email: '31fbs1009@mail.test' }],
+  ])
+})
+
+test('a changed email on an account with a chosen password is told to the old address, from every edit path', async () => {
+  const admin = await cookieFor(app, 'admin_sistem')
+  const chose = async (userId: string) => db.update(users).set({ mustChangePassword: false, passwordHash: await hashPassword('milik-sendiri-1') }).where(eq(users.id, userId))
+  const a = await fresh('31FBS1010', 'lama-a@mail.test')
+  const b = await fresh('31FBS1011', 'lama-b@mail.test')
+  const dosen = await fresh('31FBS1012', 'lama-c@mail.test')
+  await db.insert(userRoles).values({ userId: dosen.userId, role: 'dosen' })
+  for (const s of [a, b, dosen]) await chose(s.userId)
+  // A temporary password still waiting is ended instead (SAK-72), and nobody chose anything to take over
+  const waiting = await fresh('31FBS1013', 'lama-d@mail.test')
+  await send([waiting.profileId])
+  fakeMail.reset()
+  expect((await call(app, 'PATCH', `/api/students/${a.profileId}`, { cookie: await cookieFor(app), json: { email: 'baru-a@mail.test' } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/users/${b.userId}`, { cookie: admin, json: { email: 'baru-b@mail.test' } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/employees/${dosen.userId}`, { cookie: admin, json: { email: 'baru-c@mail.test' } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/students/${waiting.profileId}`, { cookie: await cookieFor(app), json: { email: 'baru-d@mail.test' } })).status).toBe(200)
+  expect(fakeMail.sent.map((m) => m.to).sort()).toEqual(['lama-a@mail.test', 'lama-b@mail.test', 'lama-c@mail.test'])
+  const mail = fakeMail.sent.find((m) => m.to === 'lama-a@mail.test')!
+  expect(mail.subject).toBe('Email akun SPI Portal Anda diganti')
+  expect(mail.text).toContain('Bila Anda tidak memintanya')
+  // The new address stays out of the old inbox
+  expect(mail.text + mail.html).not.toContain('baru-a@mail.test')
+  // A failed notice never undoes the save
+  fakeMail.fail = true
+  const again = await call(app, 'PATCH', `/api/students/${a.profileId}`, { cookie: await cookieFor(app), json: { email: 'baru-a2@mail.test' } })
+  expect(again.status).toBe(200)
+})

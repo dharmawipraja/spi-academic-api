@@ -30,7 +30,9 @@ import { classOfferings, enrollments, meetingAttendance } from '../offerings/sch
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { KASIR_SKIPS, KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSkipped, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
-import { endTemporaryPassword, insertAccount } from '../users/service.ts'
+import { endTemporaryPassword, insertAccount, oldAddressNotice } from '../users/service.ts'
+import { noticeOldAddress } from '../users/account-email.ts'
+import type { OldAddressNotice } from '../users/account-email.ts'
 import { latestMagang, magang, magangEndEnum, tugasAkhir } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
 import { ExamNilai, examAverageSql, examDoneSql } from '../magang/exam-sql.ts'
@@ -835,8 +837,10 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
     if (paidAmount !== null && figures.paidAmount === null) throw nimLocked(kasir)
   }
   if (kasir) assertNimMovable(was.paidAmount)
+  // Told to the old address once the change committed (SAK-71)
+  let notice: OldAddressNotice | null = null
   try {
-    return await db.transaction(async (tx) => {
+    const updated = await db.transaction(async (tx) => {
       // No key update: the row's id never changes here, and a plain update lock would also block the key lock that
       // Buat kelas kuliah's enrolment insert takes on it, a deadlock against the kelas locks below
       const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
@@ -1001,12 +1005,15 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
       const passwordEnded = keys.includes('email') && (await endTemporaryPassword(tx, user.id))
+      if (keys.includes('email')) notice = await oldAddressNotice(tx, user.id, current.email ?? null)
 
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }), ...(passwordEnded && { temporaryPasswordEnded: true }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })
+    if (notice) void noticeOldAddress(notice)
+    return updated
   } catch (err) {
     throw mapPgError(err)
   }

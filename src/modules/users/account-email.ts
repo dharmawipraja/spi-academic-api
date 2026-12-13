@@ -2,6 +2,7 @@ import { env } from '../../env.ts'
 import { getMailer } from '../../lib/gmail.ts'
 import type { Mail } from '../../lib/gmail.ts'
 import { logger } from '../../lib/logger.ts'
+import { formatWaktu } from '../../lib/time.ts'
 
 export const EMAIL_STATUSES = ['sent', 'failed', 'not_configured', 'not_requested'] as const
 export type EmailStatus = (typeof EMAIL_STATUSES)[number]
@@ -108,4 +109,45 @@ export function studentPasswordEmail(a: Account & { nim: string | null }): Omit<
     notYou: 'Bila Anda bukan mahasiswa SPI Bali, abaikan email ini dan balas untuk memberi tahu kami.',
     from: 'Bagian Akademik SPI Bali',
   })
+}
+
+/**
+ * To the old address when staff change the email of an account whose password its owner chose (SAK-71, owner
+ * 2026-12-13): a password sent to the new address would take the account over, so its owner hears of it. The new
+ * address stays out of it.
+ */
+export function emailChangedEmail(a: { name: string; changedAt: Date }): Omit<Mail, 'to'> {
+  const subject = 'Email akun SPI Portal Anda diganti'
+  const lines = [
+    `Email akun SPI Portal Anda diganti oleh petugas SPI Bali pada ${formatWaktu(a.changedAt)} WITA. Alamat ini tidak lagi dipakai untuk akun Anda.`,
+    'Bila Anda yang memintanya, abaikan email ini.',
+    'Bila Anda tidak memintanya, segera hubungi Bagian Akademik SPI Bali atau balas email ini.',
+  ]
+  const text = [`Halo ${a.name},`, '', ...lines.flatMap((l) => [l, '']), 'Salam,', 'SPI Bali'].join('\n')
+  const p = 'margin:0 0 16px;font-size:15px;line-height:1.5;color:#1f2937'
+  const html = `<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${subject}</title></head>
+<body style="margin:0;padding:24px 16px;background:#f3f4f6;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif">
+<div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:8px;padding:28px 24px">
+<p style="margin:0 0 20px;font-size:13px;font-weight:600;letter-spacing:.04em;color:#173a6b">SPI PORTAL</p>
+<p style="${p}">Halo ${escapeHtml(a.name)},</p>
+${lines.map((l) => `<p style="${p}">${escapeHtml(l)}</p>`).join('\n')}
+<p style="margin:0;font-size:15px;line-height:1.5;color:#1f2937">Salam,<br>SPI Bali</p>
+</div>
+</body></html>`
+  return { subject, text, html }
+}
+
+export type OldAddressNotice = { userId: string; name: string; oldEmail: string; changedAt: Date }
+
+/** Sends the notice after the change committed. Never throws: the change stands either way, and a failure is logged */
+export async function noticeOldAddress(n: OldAddressNotice): Promise<void> {
+  const mailer = getMailer()
+  if (!mailer) return
+  try {
+    await mailer.send({ to: n.oldEmail, ...emailChangedEmail(n) })
+    logger.info({ userId: n.userId }, 'email change told to the old address')
+  } catch (err) {
+    logger.warn({ userId: n.userId, err }, 'email change notice not sent')
+  }
 }

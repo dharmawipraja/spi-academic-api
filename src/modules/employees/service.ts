@@ -13,11 +13,11 @@ import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
 import type { Actor, EmployeeRole, Role } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { emailTemporaryPassword } from '../users/account-email.ts'
-import type { EmailStatus } from '../users/account-email.ts'
+import { emailTemporaryPassword, noticeOldAddress } from '../users/account-email.ts'
+import type { EmailStatus, OldAddressNotice } from '../users/account-email.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { endTemporaryPassword, insertAccount, updateUser } from '../users/service.ts'
+import { endTemporaryPassword, insertAccount, oldAddressNotice, updateUser } from '../users/service.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses, employeeProfiles } from './schema.ts'
 
@@ -144,8 +144,10 @@ export async function updateEmployee(
   actor: Actor,
 ): Promise<EmployeeSummary> {
   const wanted = { name: patch.name, email: patch.email && normalizeEmail(patch.email), phone: patch.phone, employeeNumber: patch.employeeNumber || (patch.employeeNumber === undefined ? undefined : null), position: patch.position || (patch.position === undefined ? undefined : null) }
+  // Told to the old address once the change committed (SAK-71)
+  let notice: OldAddressNotice | null = null
   try {
-    return await db.transaction(async (tx) => {
+    const updated = await db.transaction(async (tx) => {
       const [user] = await tx.select().from(users).where(and(eq(users.id, userId), hasEmployeeRole(users.id))).for('update')
       if (!user) throw notFound()
       const [profile] = await tx.select().from(employeeProfiles).where(eq(employeeProfiles.userId, userId))
@@ -169,10 +171,15 @@ export async function updateEmployee(
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = Object.fromEntries(keys.map((k) => [k, wanted[k]]))
       // A temporary password not yet used went to the old address (SAK-72)
-      if (keys.includes('email') && (await endTemporaryPassword(tx, userId))) Object.assign(after, { temporaryPasswordEnded: true })
+      if (keys.includes('email')) {
+        if (await endTemporaryPassword(tx, userId)) Object.assign(after, { temporaryPasswordEnded: true })
+        notice = await oldAddressNotice(tx, userId, current.email)
+      }
       await recordAudit({ actorId: actor.id, action: 'employee.updated', entityType: 'employee', entityId: userId, before, after, ip: actor.ip }, tx)
       return (await load(userId, tx))!
     })
+    if (notice) void noticeOldAddress(notice)
+    return updated
   } catch (err) {
     throw mapPgError(err)
   }
