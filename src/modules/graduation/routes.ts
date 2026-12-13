@@ -6,7 +6,10 @@ import { xlsxResponse } from '../../lib/spreadsheet.ts'
 import { allow, requireAuth } from '../auth/middleware.ts'
 import { ActionResult, CandidateAction, UndoBody, applyAction, undoActions } from './actions.ts'
 import { AttendanceFixBody, AttendanceSheet, CloseBody, CloseResult, attendanceSheet, closeRound, fixAttendance } from './attendance.ts'
-import { Candidate, ExportWord, exportCandidates, exportWaiting, listBatal, listCandidates, listWaiting } from './candidates.ts'
+import { CANDIDATE_SORTS, Candidate, ExportWord, exportCandidates, exportWaiting, listBatal, listCandidates, listWaiting } from './candidates.ts'
+
+// The Wisuda page's search box and sort, so a download matches the screen (SAK-101)
+const ListOrderQuery = z.object({ search: z.string().max(200).optional(), sort: z.enum(CANDIDATE_SORTS).optional(), dir: z.enum(['asc', 'desc']).optional() })
 import { MyGraduation, myGraduation } from './me.ts'
 import { RoundDeleted, RoundInput, RoundList, RoundSummary, RoundUpdated, createRound, deleteRound, listRounds, updateRound } from './rounds.ts'
 
@@ -117,7 +120,7 @@ const exportRoute = createRoute({
   ...common,
   method: 'get',
   path: '/{id}/export',
-  request: { params: IdParam, query: z.object({ word: ExportWord.optional(), search: z.string().max(200).optional() }) },
+  request: { params: IdParam, query: ListOrderQuery.extend({ word: ExportWord.optional() }) },
   responses: { 200: { content: xlsxContent, description: 'Excel daftar mahasiswa di gelombang ini, sesuai filter status dan pencarian (NIM atau nama). Gelombang yang sudah ditutup difilter menurut hasilnya: sudah_diwisuda (Hadir), tidak_hadir atau tidak_ikut, dinamai wisuda-<gelombang>[-<status>].xlsx' }, ...authErrors, 404: errors('Gelombang tidak ditemukan') },
 })
 
@@ -125,7 +128,8 @@ const waitingExportRoute = createRoute({
   ...common,
   method: 'get',
   path: '/waiting/export',
-  responses: { 200: { content: xlsxContent, description: 'Excel mahasiswa yang menunggu gelombang wisuda berikutnya, dengan alasannya' }, ...authErrors },
+  request: { query: ListOrderQuery },
+  responses: { 200: { content: xlsxContent, description: 'Excel mahasiswa yang menunggu gelombang wisuda berikutnya, dengan alasannya, sesuai pencarian (NIM atau nama) dan urutan di layar' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 const waitingRoute = createRoute({
@@ -181,7 +185,7 @@ export const graduationMeRoutes = createRouter().openapi(myGraduationRoute, asyn
 
 export const graduationCandidateRoutes = createRouter()
   .openapi(waitingRoute, async (c) => c.json(await listWaiting(), 200))
-  .openapi(waitingExportRoute, async (c) => xlsxResponse(c, await exportWaiting(actorOf(c)), 'wisuda-menunggu.xlsx') as never)
+  .openapi(waitingExportRoute, async (c) => xlsxResponse(c, await exportWaiting(c.req.valid('query'), actorOf(c)), 'wisuda-menunggu.xlsx') as never)
   .openapi(batalRoute, async (c) => c.json(await listBatal(), 200))
   .openapi(actionRoute, async (c) => c.json(await applyAction(c.req.valid('json'), actorOf(c)), 200))
   .openapi(undoRoute, async (c) => c.json(await undoActions(c.req.valid('json'), actorOf(c)), 200))

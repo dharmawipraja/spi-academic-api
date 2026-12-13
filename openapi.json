@@ -13914,9 +13914,45 @@
             "cookieAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nim",
+                "name",
+                "status"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false,
+            "name": "dir",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Excel mahasiswa yang menunggu gelombang wisuda berikutnya, dengan alasannya",
+            "description": "Excel mahasiswa yang menunggu gelombang wisuda berikutnya, dengan alasannya, sesuai pencarian (NIM atau nama) dan urutan di layar",
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
@@ -13938,6 +13974,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -14888,19 +14934,44 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/ExportWord"
-            },
-            "required": false,
-            "name": "word",
-            "in": "query"
-          },
-          {
-            "schema": {
               "type": "string",
               "maxLength": 200
             },
             "required": false,
             "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nim",
+                "name",
+                "status"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false,
+            "name": "dir",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ExportWord"
+            },
+            "required": false,
+            "name": "word",
             "in": "query"
           }
         ],

@@ -23,6 +23,19 @@ export const WisudaOutcome = z.enum(wisudaOutcomeEnum.enumValues).openapi('Wisud
 // The export's status filter. An open gelombang filters by each student's word; a closed one by what each ended as, so
 // today's word (waiting, Sudah diwisuda...) never stands in for the outcome: Sudah diwisuda is Hadir.
 export const ExportWord = z.enum([...WISUDA_WORDS, 'tidak_hadir']).openapi('ExportWord')
+// The Wisuda page's sort (web visibleCandidates), so a download keeps the order on screen (SAK-101)
+export const CANDIDATE_SORTS = ['nim', 'name', 'status'] as const
+export type ListOrder = { search?: string; sort?: (typeof CANDIDATE_SORTS)[number]; dir?: 'asc' | 'desc' }
+function onScreen<C extends { nim: string; name: string; word: WisudaWord }>(rows: C[], o: ListOrder): C[] {
+  const q = o.search?.trim().toLowerCase()
+  const key = (c: C) => (o.sort === 'name' ? c.name.toLowerCase() : o.sort === 'status' ? WISUDA_WORDS.indexOf(c.word) : c.nim)
+  const sign = o.dir === 'desc' ? -1 : 1
+  return rows.filter((c) => !q || c.name.toLowerCase().includes(q) || c.nim.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const [x, y] = [key(a), key(b)]
+      return (x < y ? -1 : x > y ? 1 : 0) * sign
+    })
+}
 export type ExportWord = z.infer<typeof ExportWord>
 
 // A student on the Wisuda page's lists: the word and what's missing (wisuda_status), with what the page shows beside it.
@@ -157,12 +170,10 @@ const slug = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]
  * The gelombang's list as filtered on the page (word chip and search box), for staff to message students themselves,
  * named for the gelombang and the filter (spec §6.5). A closed gelombang lists what each student ended it as.
  */
-export async function exportCandidates(roundId: string, filter: { word?: ExportWord; search?: string }, actor: Actor): Promise<{ bytes: Uint8Array; filename: string }> {
+export async function exportCandidates(roundId: string, { sort, dir, ...filter }: { word?: ExportWord } & ListOrder, actor: Actor): Promise<{ bytes: Uint8Array; filename: string }> {
   const round = await roundOf(roundId)
-  const term = filter.search?.trim().toLowerCase()
-  const rows = (await candidatesOf(round))
-    .filter((c) => !filter.word || (round.closedAt ? (c.outcome === 'hadir' ? 'sudah_diwisuda' : c.outcome) : c.word) === filter.word)
-    .filter((c) => !term || c.name.toLowerCase().includes(term) || c.nim.toLowerCase().includes(term))
+  const rows = onScreen((await candidatesOf(round))
+    .filter((c) => !filter.word || (round.closedAt ? (c.outcome === 'hadir' ? 'sudah_diwisuda' : c.outcome) : c.word) === filter.word), { ...filter, sort, dir })
   const bytes = round.closedAt
     ? await writeSheet(CLOSED_COLUMNS, rows.map((c) => ({ ...person(c), outcome: c.outcome ? OUTCOME_LABELS[c.outcome] : '', reason: c.tidakIkutReason ?? '' })))
     : await writeSheet(OPEN_COLUMNS, rows.map((c) => ({
@@ -188,8 +199,8 @@ function waitingText(c: Candidate): string {
 }
 
 /** Menunggu gelombang wisuda berikutnya as an Excel file (G-24), with why each waits and whether the fee is already ticked */
-export async function exportWaiting(actor: Actor): Promise<Uint8Array> {
-  const rows = await listWaiting()
+export async function exportWaiting(order: ListOrder, actor: Actor): Promise<Uint8Array> {
+  const rows = onScreen(await listWaiting(), order)
   const bytes = await writeSheet(WAITING_COLUMNS, rows.map((c) => ({ ...person(c), because: waitingText(c), fee: c.feePaidAt ? 'Sudah' : 'Belum' })))
   await recordDownload({ actorId: actor.id, action: 'graduation.exported', entityType: 'graduation_round', after: { count: rows.length, list: 'menunggu' }, ip: actor.ip })
   return bytes

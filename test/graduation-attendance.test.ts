@@ -472,6 +472,20 @@ test('the Excel download is named for the gelombang and filter, with biaya kulia
   ])
 })
 
+// SAK-101: both Wisuda downloads follow the sort on screen, and the Menunggu one the search box too
+test('the Wisuda downloads follow the sort and search on screen', async () => {
+  const round = await makeRound({ name: 'Gelombang 1 · 2027', registrationClosesOn: '2099-03-31', ceremonyAt: FUTURE })
+  await student(round.id, { name: 'Komang' })
+  await student(round.id, { name: 'Ayu', feePaid: true, owes: 4_500_000 })
+  const names = async (path: string) => (await readXlsx(await call(app, 'GET', path, { cookie: await cookieFor(app) }))).slice(1).map((r) => r[1])
+  expect(await names(`/api/graduation-rounds/${round.id}/export?sort=name`)).toEqual(['Ayu', 'Komang'])
+  expect(await names(`/api/graduation-rounds/${round.id}/export?sort=name&dir=desc`)).toEqual(['Komang', 'Ayu'])
+  await db.update(graduationRounds).set(PASSED_DATES).where(eq(graduationRounds.id, round.id))
+  expect((await close(round.id, [])).status).toBe(200)
+  expect(await names('/api/graduation-candidates/waiting/export?sort=name')).toEqual(['Ayu', 'Komang'])
+  expect(await names('/api/graduation-candidates/waiting/export?search=ayu')).toEqual(['Ayu'])
+})
+
 test('closing marks the reasons it writes itself, so a staff reason with the same words is never corrected to Hadir', async () => {
   const round = await makeRound({ ...PASSED, name: 'Gelombang 1' })
   const auto = await student(round.id, { name: 'Ayu', feePaid: true, owes: 4_500_000 })
