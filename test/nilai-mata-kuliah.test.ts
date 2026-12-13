@@ -820,9 +820,18 @@ test('the dosen\'s list holds the running semester\'s classes and those of a clo
   const [now] = await db.insert(classOfferings).values({ termId: next.id, cohortId: kelas.id, courseId: (await makeCourse('MK301')).id, semester: 2 }).returning()
   await db.insert(offeringLecturers).values({ offeringId: now.id, userId: d.id })
   const mine = async () => (await (await call(app, 'GET', '/api/me/teaching', { cookie: d.cookie })).json()) as { term: { id: string } | null; items: { id: string; term: { id: string; name: string } }[] }
+  // Its meetings are on the Beranda dosen until Tutup, and off it after: their absensi can't be saved any more (SAK-73)
+  expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
+  const meetings = async () => ((await (await call(app, 'GET', '/api/me/teaching-meetings', { cookie: d.cookie })).json()) as { items: unknown[] }).items.length
+  expect(await meetings()).toBeGreaterThan(0)
   // Closed but still the active one: listed once
   expect((await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie: staf })).status).toBe(200)
   expect((await mine()).items.map((i) => i.id)).toEqual([o.id])
+  expect(await meetings()).toBe(0)
+  // Still the active one, past its nilai days: no longer the dosen's to finish (SAK-73)
+  await closedDaysAgo(term.id, NILAI_GRACE_DAYS + 1)
+  expect((await mine()).items).toEqual([])
+  await closedDaysAgo(term.id, 0)
   expect((await call(app, 'POST', `/api/terms/${next.id}/activate`, { cookie: staf })).status).toBe(200)
   const both = await mine()
   expect([both.term?.id, both.items.map((i) => [i.id, i.term.name])]).toEqual([next.id, [[now.id, 'Genap 2027/2028'], [o.id, 'Ganjil 2027/2028']]])

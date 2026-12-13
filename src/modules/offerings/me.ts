@@ -57,6 +57,7 @@ export async function myTeaching(userId: string): Promise<MyTeaching> {
   const term = await activeTerm()
   const teaches = db.select().from(offeringLecturers).where(and(eq(offeringLecturers.offeringId, classOfferings.id), eq(offeringLecturers.userId, userId)))
   const inGrace = and(isNotNull(terms.startedAt), gte(terms.closedAt, nilaiGraceFrom()))
-  const items = await offeringViews(db, and(or(eq(terms.isActive, true), inGrace), isNull(classOfferings.cancelledAt), exists(teaches)), undefined, [desc(terms.isActive), desc(terms.academicYear), desc(terms.kind)])
+  // A Tutup'd active semester only in its nilai days too: past them the dosen can't write its nilai (SAK-73)
+  const items = await offeringViews(db, and(or(and(eq(terms.isActive, true), isNull(terms.closedAt)), inGrace), isNull(classOfferings.cancelledAt), exists(teaches)), undefined, [desc(terms.isActive), desc(terms.academicYear), desc(terms.kind)])
   return { term, items }
 }
