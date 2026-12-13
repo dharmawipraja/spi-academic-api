@@ -1317,6 +1317,8 @@ test('the student view says when a carried laporan is locked to the earlier entr
   expect(await lock(before.profileId)).toBeNull()
   expect(await lock(naik)).toBe('lanjut')
   expect((await (await undoUpload(naik)).json()).error.code).toBe('LANGKAH_BERUBAH')
+  // Ganti laporan stays offered there, and the API takes it
+  expect(await (await send(naik)).json()).toEqual({ outcome: 'ganti_file' })
   // A Lulus D2's laporan: neither Ganti laporan nor Urungkan through the D3 (LAPORAN_TERKUNCI)
   const d2 = await makeStudent({ nim: '24FBS1003', jurusan: 'FBS', level: 'd2', statusSince: '2026-08-01' })
   expect((await (await post('/api/magang/start', { target: { ids: [d2.profileId] }, ...(await placement()), since: '2026-09-01' })).json()).changed).toBe(1)
@@ -1324,6 +1326,9 @@ test('the student view says when a carried laporan is locked to the earlier entr
   expect((await send(d2.profileId)).status).toBe(200)
   await graduateWithNilai(app, d2.profileId)
   const d3 = ((await (await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))).json()) as { id: string }).id
+  expect(await lock(d3)).toBe('lulus')
+  // The Lulus D2 replaces its own file after the D3 exists: still locked for the D3
+  expect(await (await send(d2.profileId)).json()).toEqual({ outcome: 'ganti_file' })
   expect(await lock(d3)).toBe('lulus')
 })
 

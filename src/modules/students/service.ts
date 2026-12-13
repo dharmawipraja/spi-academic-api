@@ -353,6 +353,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ujianLaporanAverage: examAverageSql('ujian_laporan', latestMagang.magangId),
       ujianLaporanDone: examDoneSql('ujian_laporan', latestMagang.magangId),
       tugasAkhirIn: tugasAkhirInSql,
+      magangCarried: latestMagang.carried,
       laporanBeforeEntry: sql<boolean>`coalesce(${latestMagang.carried} and exists (select 1 from magang m where m.id = ${latestMagang.magangId} and m.laporan_received_at < ${studentProfiles.createdAt}), false)`,
       tugasAkhirAverage: tugasAkhirAverageSql,
       tugasAkhirDone: tugasAkhirDoneSql,
@@ -386,14 +387,15 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, laporanBeforeEntry, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, magangCarried, laporanBeforeEntry, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: studentDocumentUrl(r.id, 'laporan'), receivedOn: l.receivedOn } : null,
     ujianLaporan: { average: ujianLaporanAverage === null ? null : Number(ujianLaporanAverage), done: ujianLaporanDone },
     tugasAkhir: tugasAkhirIn ? { average: tugasAkhirAverage === null ? null : Number(tugasAkhirAverage), done: tugasAkhirDone } : null,
-    laporanLock: !laporanBeforeEntry || !l?.driveId ? null : previous?.status === 'lulus' ? 'lulus' : 'lanjut',
+    // lulus as the API refuses it (assertCarriedOpen): carried and the earlier entry Lulus, whenever the file came in
+    laporanLock: !l?.driveId ? null : magangCarried && previous?.status === 'lulus' ? 'lulus' : laporanBeforeEntry ? 'lanjut' : null,
   },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
