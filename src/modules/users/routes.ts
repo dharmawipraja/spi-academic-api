@@ -4,7 +4,7 @@ import { Email, Name } from '../../lib/fields.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { actorOf } from '../../lib/request.ts'
-import { ROLES } from '../../types.ts'
+import { EMPLOYEE_ROLES, ROLES } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
 import { USER_SORTS, UserSummary, createUserAccount, listUsers, resetUserPassword, setUserRoles, updateUser } from './service.ts'
 
@@ -35,7 +35,8 @@ const createUserRoute = createRoute({
   method: 'post',
   path: '/',
   request: {
-    body: { content: json(z.object({ name: Name, email: Email, roles: Roles })), required: true },
+    // Pegawai roles only: a student account is made on the Mahasiswa page, with its student data (SAK-86)
+    body: { content: json(z.object({ name: Name, email: Email, roles: z.array(z.enum(EMPLOYEE_ROLES)).min(1) })), required: true },
   },
   responses: {
     201: { content: json(z.object({ user: UserSummary, temporaryPassword: z.string() })), description: 'Pengguna dibuat; kata sandi sementara hanya tampil sekali' },
@@ -75,7 +76,7 @@ const rolesRoute = createRoute({
     400: errors('Tidak dapat mencabut peran Admin Sistem dari akun sendiri'),
     ...authErrors,
     404: errors('Pengguna tidak ditemukan'),
-    422: errors('Data tidak valid'),
+    422: errors('Data tidak valid, atau peran Mahasiswa atau Calon Mahasiswa yang baru (STUDENT_ROLE_ELSEWHERE): diberikan lewat halaman Mahasiswa'),
   },
 })
 

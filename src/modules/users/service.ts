@@ -229,6 +229,9 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
     const [current] = await tx.select().from(users).where(eq(users.id, id)).for('update')
     if (!current) throw notFound()
     const before = inRolesOrder((await tx.select().from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role))
+    // A student role comes with student data, made on the Mahasiswa page; here it is only kept where it is (SAK-86)
+    const added = next.filter((r) => !before.includes(r) && !(EMPLOYEE_ROLES as readonly Role[]).includes(r))
+    if (added.length) throw new AppError(422, 'STUDENT_ROLE_ELSEWHERE', 'Peran Mahasiswa dan Calon Mahasiswa diberikan lewat halaman Mahasiswa, bersama data mahasiswanya.')
     if (before.includes('admin_sistem') && !next.includes('admin_sistem')) await assertNotLastAdmin(tx, id)
     if (before.includes('dosen') && !next.includes('dosen')) {
       await assertNotSupervising(tx, id)

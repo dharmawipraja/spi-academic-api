@@ -219,3 +219,19 @@ test('a dosen who still supervises students in magang cannot be deactivated or l
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
   expect(a.profileId).toBeTruthy()
 })
+
+// SAK-86: students are made on the Mahasiswa page; Pengguna gives only pegawai roles, and Atur Peran keeps a student role
+// only on an account that already has it
+test('Tambah Pengguna takes only pegawai roles; Atur Peran adds no student role but keeps one already there (SAK-86)', async () => {
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  for (const role of ['mahasiswa', 'calon_mahasiswa']) {
+    const res = await call(app, 'POST', '/api/users', { cookie: admin, json: { name: 'Ayu', email: `${role}@spi.test`, roles: [role] } })
+    expect(res.status, role).toBe(422)
+  }
+  const pegawai = await createUser({ roles: ['dosen'] })
+  const added = await call(app, 'PUT', `/api/users/${pegawai.id}/roles`, { cookie: admin, json: { roles: ['dosen', 'mahasiswa'] } })
+  expect([added.status, (await added.json()).error?.code]).toEqual([422, 'STUDENT_ROLE_ELSEWHERE'])
+  const student = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  const kept = await call(app, 'PUT', `/api/users/${student.userId}/roles`, { cookie: admin, json: { roles: ['mahasiswa', 'dosen'] } })
+  expect([kept.status, (await kept.json()).roles]).toEqual([200, ['dosen', 'mahasiswa']])
+})
