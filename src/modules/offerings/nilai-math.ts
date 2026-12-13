@@ -129,6 +129,25 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
   where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken || prior.covered)
   and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`
 
+/**
+ * The transkrip's mata kuliah never taken here (SAK-70, owner 2026-12-13): each course of the entry's own jurusan + level
+ * kurikulum in a semester its chain attended no class in (a counted class row, as missingSemestersSql reads it), that the
+ * chain has no counted class row of and no nilai sebelum sistem for. From semester 1 for every chain: one from before the
+ * system or from a program elsewhere too, unlike Luluskan's ruling R2, since the transkrip lists the whole program and
+ * nilai sebelum sistem fill those semesters. Columns: course_id, semester.
+ */
+export const kurikulumNotTakenSql = (profileId: SQL | SQLWrapper) => sql`
+  select pc.course_id, k.semester from ${curriculumPackages} k join ${curriculumPackageCourses} pc on pc.package_id = k.id
+  join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
+  cross join lateral (with recursive chain(id) as (
+      select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)
+    select coalesce(array_agg(${classOfferings.semester}), '{}') as taken, coalesce(array_agg(${enrollments.courseId}), '{}') as took
+    from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
+    join ${terms} on ${terms.id} = ${classOfferings.termId}
+    where ${countedRowSql}) t
+  where sp.id = ${profileId} and k.semester <> all(t.taken) and pc.course_id <> all(t.took)
+  and not exists (select 1 from (${priorGradesSql(sql`select ${profileId}::uuid`)}) p where p.course_id = pc.course_id)`
+
 /** The check per row of an outer query whose entry id is `profileId`: a kurikulum semester Luluskan would stop at */
 export const kurikulumMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (${missingSemestersSql(profileId)})`
 

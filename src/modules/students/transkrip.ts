@@ -5,7 +5,7 @@ import { AppError } from '../../lib/errors.ts'
 import { letterGrade, roundHalfUp } from '../../lib/letter-grade.ts'
 import { PROGRAM_STRUCTURE } from '../../types.ts'
 import { examAveragesOf } from '../magang/grades.ts'
-import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
+import { kurikulumNotTakenSql, latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { studentProfiles } from './schema.ts'
 
 // The transkrip rows (spec 2026-12-06-template-spi §2): one computation for the transkrip document and the student page
@@ -30,6 +30,9 @@ export const Transkrip = z.object({
   missing: z.number().int(),
   // Nilai of 0, not passed (Lulus needs every nilai above 0): left out of the rows and totals like a missing one
   failed: z.number().int(),
+  // Of missing: the kurikulum mata kuliah of a semester the chain never attended here, with no nilai sebelum sistem, by
+  // semester then code, so the student page can say which to import (SAK-70)
+  notTaken: z.array(z.object({ code: z.string(), name: z.string(), semester: z.number().int() })),
 }).openapi('Transkrip')
 export type Transkrip = z.infer<typeof Transkrip>
 
@@ -48,7 +51,8 @@ type CourseLine = Line & { semester: number; code: string }
  * The entry's transkrip: every mata kuliah of its chain with a final (latestCourseNilai) and every nilai sebelum sistem of
  * a course whose counted class row has none (the latest entry's when several have one), by semester then code; then the
  * magang (nilai ujian laporan magang, magangSks), then for a D3 the tugas akhir (tugasAkhirSks). A class row without a final
- * that no nilai sebelum sistem covers, and an exam with no average, count in `missing` and are left out of rows and totals.
+ * that no nilai sebelum sistem covers, a kurikulum course of a semester the chain never attended here with none either
+ * (kurikulumNotTakenSql, SAK-70), and an exam with no average, count in `missing` and are left out of rows and totals.
  * A nilai of 0 is not passed: it is no B-, and counts in `failed`, out of the rows and totals too (decision by
  * dharmawipraja, 2026-12-11).
  */
@@ -63,7 +67,11 @@ export async function transkripOf(tx: DbOrTx, profileId: string): Promise<Transk
 
   const graded = new Set(kuliah.filter((k) => k.final !== null).map((k) => k.code))
   const covered = new Set(prior.map((p) => p.code))
-  let missing = kuliah.filter((k) => k.final === null && !covered.has(k.code)).length
+  // A kurikulum course of a semester the chain never attended here, with no nilai sebelum sistem, is missing too (SAK-70)
+  const notTaken = [...await tx.execute<{ code: string; name: string; semester: number }>(sql`
+    select c.code, c.name, x.semester from (${kurikulumNotTakenSql(sql`${profileId}::uuid`)}) x join courses c on c.id = x.course_id order by x.semester, c.code`)]
+    .map((r) => ({ code: r.code, name: r.name, semester: r.semester }))
+  let missing = kuliah.filter((k) => k.final === null && !covered.has(k.code)).length + notTaken.length
   const lines: Line[] = [
     ...kuliah.filter((k) => k.final !== null).map((k): CourseLine => ({ semester: k.semester, code: k.code, nameIndonesian: k.name_indonesian, name: k.name, kredit: k.sks, nilai: Number(k.final), source: 'kuliah' })),
     ...prior.filter((p) => !graded.has(p.code)).map((p): CourseLine => ({ semester: p.semester, code: p.code, nameIndonesian: p.name_indonesian, name: p.name, kredit: p.sks, nilai: Number(p.score), source: 'sebelum_sistem' })),
@@ -84,5 +92,5 @@ export async function transkripOf(tx: DbOrTx, profileId: string): Promise<Transk
     const { angka, letter, points } = letterGrade(nilai)
     return { no: i + 1, nameIndonesian, name, kredit, angka, letter, kn: kredit * points, source }
   })
-  return { rows, ...totals(rows), missing, failed: lines.length - passed.length }
+  return { rows, ...totals(rows), missing, failed: lines.length - passed.length, notTaken }
 }

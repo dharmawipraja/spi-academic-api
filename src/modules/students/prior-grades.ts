@@ -59,13 +59,30 @@ const locked = (nim: string, level: Level) =>
 
 // The entries locked like applyGrade's: after the rounds lock, so a Luluskan beside it waits or has finished. Each with its
 // program as it is now: the rows were checked against the one read before the transaction
+// The entries whose transkrip is printed: the entry or a later one of its chain holds a No Sertifikat. Those later entries
+// are locked as lockCertificate takes them, so a transkrip download beside the import gave its number first or waits
+async function numbered(tx: DbOrTx, ids: string[]): Promise<Set<string>> {
+  const rows = await tx.execute<{ root: string; numbered: boolean }>(sql`
+    with recursive chain(root, id) as (
+      select ${studentProfiles.id}, ${studentProfiles.id} from ${studentProfiles} where ${inArray(studentProfiles.id, ids)}
+      union all
+      select chain.root, p.id from chain join ${studentProfiles} p on p.previous_profile_id = chain.id
+    )
+    select chain.root, p.certificate_number is not null as numbered from chain join ${studentProfiles} p on p.id = chain.id
+    order by p.id for no key update of p`)
+  return new Set([...rows].filter((r) => r.numbered).map((r) => r.root))
+}
+const printed = (nim: string, level: Level) =>
+  new AppError(409, 'NILAI_TERKUNCI', `Transkrip ${nim} ${level.toUpperCase()} sudah punya No Sertifikat, jadi nilainya tidak diubah lagi.`)
+
 const lockEntries = (tx: DbOrTx, ids: string[]) =>
   tx.select({ id: studentProfiles.id, level: studentProfiles.level }).from(studentProfiles).where(inArray(studentProfiles.id, ids)).orderBy(asc(studentProfiles.id)).for('no key update')
 
 /**
  * Impor nilai sebelum sistem: every row checked, then all go in or none, one audit row each. Refused per row: an unknown
  * NIM+Program or course, a semester past the program's or with no kuliah, a course with a nilai in a kelas kuliah of the entry's chain (that
- * one wins); the whole file when an entry, or a later one of its chain, is Lulus (NILAI_TERKUNCI).
+ * one wins); the whole file when the transkrip of an entry, or of a later one of its chain, has a No Sertifikat
+ * (NILAI_TERKUNCI). A Lulus entry with no number yet still takes them (owner, 2026-12-13, SAK-70).
  */
 export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, PRIOR_GRADE_COLUMNS, PriorGradeRow)
@@ -104,9 +121,11 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
       // A program fix committed since the rows were checked: they may not fit the program now (SAK-23)
       const levelNow = new Map((await lockEntries(tx, ids)).map((e) => [e.id, e.level]))
       if (planned.some((p) => levelNow.get(p.entry.id) !== p.entry.level)) throw new AppError(409, 'IMPORT_CONFLICT', 'Data berubah saat impor berlangsung. Unggah ulang file.')
-      const lulus = await lockedByLulus(tx, ids)
-      const first = planned.find((p) => lulus.has(p.entry.id))
-      if (first) throw locked(first.entry.nim, first.entry.level)
+      // A Lulus entry still takes them until its transkrip has a No Sertifikat, so one whose earlier semesters were never
+      // imported can be put right (owner, 2026-12-13, SAK-70)
+      const done = await numbered(tx, ids)
+      const first = planned.find((p) => done.has(p.entry.id))
+      if (first) throw printed(first.entry.nim, first.entry.level)
       // A kelas kuliah nilai of the chain wins on the transkrip; a class row with no final yet doesn't count
       const graded = ids.length ? await tx.execute<{ root: string; code: string }>(sql`
         select root, code from (${latestCourseNilai(sql`select ${studentProfiles.id} from ${studentProfiles} where ${inArray(studentProfiles.id, ids)}`)}) x where final is not null`) : []

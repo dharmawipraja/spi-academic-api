@@ -117,7 +117,7 @@ test('refuses an unknown course and an unknown NIM+Program', async () => {
   ])
 })
 
-test('locked once Lulus', async () => {
+test('Hapus locked once Lulus; the import stays open until a No Sertifikat', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id, totalFee: 20_000_000, outstandingBalance: 0 })
   await makeCourse('MK01')
   expect((await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]])).status).toBe(200)
@@ -128,7 +128,8 @@ test('locked once Lulus', async () => {
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
   await graduateWithNilai(app, s.profileId)
 
-  expect(await errorCode(await importRows([['24FBS1001', 'D1', 'MK01', 1, 90]]))).toEqual([409, 'NILAI_TERKUNCI'])
+  // The import still takes it while the transkrip has no No Sertifikat (SAK-70); the download test covers the number
+  expect((await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]])).status).toBe(200)
   expect(await errorCode(await remove(s.profileId, grade.id))).toEqual([409, 'NILAI_TERKUNCI'])
   // The page leaves Hapus off it now (SAK-51)
   expect((await (await list(s.profileId)).json()).items).toEqual([{ ...grade, locked: true }])
@@ -165,7 +166,9 @@ test('a nilai sebelum sistem on the newer entry keeps Urungkan lanjut program wa
   await db.update(studentProfiles).set({ previousProfileId: d1.profileId }).where(eq(studentProfiles.id, d2.profileId))
   await makeCourse('MK01')
   await makeCourse('MK02')
-  // The D1 entry is Lulus: its own row is locked, the D2 one isn't
+  // The D1 entry is Lulus: with no No Sertifikat yet it still takes nilai (SAK-70); with one its own row is locked, the D2 one isn't
+  expect((await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]], undefined, true)).status).toBe(200)
+  await db.update(studentProfiles).set({ certificateNumber: 1 }).where(eq(studentProfiles.id, d1.profileId))
   expect(await errorCode(await importRows([['24FBS1001', 'D1', 'MK01', 1, 80]]))).toEqual([409, 'NILAI_TERKUNCI'])
   expect((await importRows([['24FBS1001', 'D2', 'MK02', 2, 80]])).status).toBe(200)
   expect(await errorCode(await call(app, 'POST', `/api/students/${d2.profileId}/cancel-continue`, { cookie: await cookieFor(app) }))).toEqual([409, 'CONTINUE_IN_USE'])

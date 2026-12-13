@@ -95,7 +95,7 @@ test('a nilai of 0 is counted as not passed, not totalled', async () => {
 test('no rows: ipk is null', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   // No magang yet: its nilai is missing
-  expect(await transkripOf(db, s.profileId)).toEqual({ rows: [], totalKredit: 0, totalKn: 0, ipk: null, missing: 1, failed: 0 })
+  expect(await transkripOf(db, s.profileId)).toEqual({ rows: [], totalKredit: 0, totalKn: 0, ipk: null, missing: 1, failed: 0, notTaken: [] })
 })
 
 test('GET /api/students/{id}/transkrip: pimpinan 200, dosen 403', async () => {

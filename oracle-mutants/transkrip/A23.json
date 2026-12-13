@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A23",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level\n  cross join lateral (with recursive chain(id) as (\n      select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)\n    select coalesce(array_agg(${classOfferings.semester}), '{}') as taken",
+ "replace": "join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level\n  cross join lateral (with recursive chain(id) as (\n      select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)\n    select coalesce(array_agg(${classOfferings.semester}) filter (where false), '{}') as taken",
+ "intent": "no semester counts as attended",
+ "author": "claude (transkrip oracle, SAK-70)"
+}

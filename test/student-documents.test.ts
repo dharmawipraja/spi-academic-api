@@ -11,7 +11,8 @@ import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { fallbackAcademicYear } from '../src/modules/students/documents.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { aspectColumns, call, cookieFor, makeCourse, makeStudent, makeTerm, ownerDb, tookCourse } from './helpers.ts'
+import { aspectColumns, call, cookieFor, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, tookCourse, upload } from './helpers.ts'
+import { transkripOf } from '../src/modules/students/transkrip.ts'
 import { gradeAll, makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
 
 // Dokumen kelulusan of a Lulus program: transkrip nilai (SPI's template) and sertifikat kelulusan, as .docx or .pdf
@@ -144,6 +145,28 @@ test('after saving pengaturan the transkrip carries SPI fields and a stable numb
   // The text is the one first printed, even after the angkatan changes (owner, 2026-12-08)
   await db.update(studentProfiles).set({ angkatan: 25 }).where(eq(studentProfiles.id, s.profileId))
   expect(await wordText(await download(s.profileId, 'transkrip', 'docx'))).toContain('2025/SPI-24/TD3/VIII/2026')
+})
+
+// SAK-70 (owner, 2026-12-13): a kurikulum semester the chain attended no class in counts, course by course, until its
+// nilai sebelum sistem is in, also for a chain from before the system; the import stays open to a Lulus entry with no number
+test('a kurikulum course never taken here, with no nilai sebelum sistem, keeps the transkrip from a number until it is imported', async () => {
+  await savePengaturan()
+  const s = await lulus()
+  const mk = await makeCourse('MK101')
+  await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [mk.id] })
+  expect(await transkripOf(db, s.profileId)).toMatchObject({ missing: 1, notTaken: [{ code: 'MK101', semester: 1 }] })
+  expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
+  expect(await numberOf(s.profileId)).toBeNull()
+
+  const importPrior = async (score: number) => upload(app, '/api/students/prior-grades/import', {
+    cookie: await cookieFor(app, 'staf_akademik'), file: await sheetFile([['NIM', 'Program', 'Kode mata kuliah', 'Semester', 'Nilai'], [s.nim, 'D1', 'MK101', 1, score]]),
+  })
+  expect((await importPrior(85)).status).toBe(200)
+  expect((await transkripOf(db, s.profileId)).missing).toBe(0)
+  expect((await download(s.profileId, 'transkrip', 'pdf')).status).toBe(200)
+  expect(await numberOf(s.profileId)).toBe(1)
+  // Once the number is given, the transkrip stays as printed
+  expect(await code(await importPrior(90))).toEqual([409, 'NILAI_TERKUNCI'])
 })
 
 test('a transkrip with a nilai missing is refused and takes no number', async () => {

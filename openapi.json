@@ -7620,6 +7620,28 @@
           },
           "failed": {
             "type": "integer"
+          },
+          "notTaken": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "semester": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "name",
+                "semester"
+              ]
+            }
           }
         },
         "required": [
@@ -7628,7 +7650,8 @@
           "totalKn",
           "ipk",
           "missing",
-          "failed"
+          "failed",
+          "notTaken"
         ]
       },
       "TranskripRow": {

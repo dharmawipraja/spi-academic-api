@@ -24,8 +24,10 @@ rules and laws 6 and 7):
    a D3's tugas akhir; mata kuliah by semester, then code. The attempt that counts: of the rows in a started semester not
    left for a move, a removal or a cancellation, the latest semester, then the later entry; a row with no nilai at all
    doesn't replace when another passed. A later entry's classes, and a magang of another entry (D1 to D2 or D3), never count.
-2. Missing and failed: a nilai not there yet (a class row with no final and no prior grade, an exam with no average or no
-   exam at all) counts in `missing`; a nilai of 0 counts in `failed`, a class 0 over a prior grade too. Neither is a row.
+2. Missing and failed: a nilai not there yet (a class row with no final and no prior grade, a course of the entry's
+   kurikulum in a semester its chain attended no class in, with no class row of its own and no prior grade, an exam with
+   no average or no exam at all) counts in `missing`; a nilai of 0 counts in `failed`, a class 0 over a prior grade too.
+   Neither is a row. (The kurikulum clause: decision by dharmawipraja, 2026-12-13, SAK-70.)
 3. Each row: Kredit is the class's SKS (the course's when the class has none), the prior grade's own, 600 or 900 for the
    magang, 4 for the tugas akhir; Angka the nilai rounded half-up to 1 decimal; Huruf and points A 4 from 91, A- 3.75
    from 88, B+ 3.5 from 85, B 3 from 80, else B- 2.75; K.N Kredit × points; No from 1.
@@ -40,7 +42,8 @@ rules and laws 6 and 7):
 How the oracle knows. Each history is one student: one entry, or a D1 entry and the one that continued it, the
 transkrip asked for either; up to four mata kuliah, each with up to three attempts (entry, term, semester, the class's
 own SKS or none, a weight set, five component scores, left or not) and a prior grade per entry; a magang and a D3's
-tugas akhir with up to three graders; and, in about half, a neighbour student with its own nilai in the same courses and
+tugas akhir with up to three graders; a kurikulum semester of the asked entry's program for some of the mata kuliah;
+and, in about half, a neighbour student with its own nilai in the same courses and
 its own exams, written first, so a query that loses its student filter reads the neighbour's. The driver writes it in a
 transaction, reads `transkripOf`, and rolls back. The
 model works in whole hundredths from the rules above, never from SQL.
@@ -61,6 +64,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
+import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { examGrades, magang, tugasAkhir } from '../magang/schema.ts'
 import { insertMagang } from '../magang/service.ts'
@@ -105,6 +109,8 @@ const prior = fc.option(fc.record({ semester: fc.integer({ min: 1, max: 6 }), sk
 const course = fc.record({
   code: fc.integer({ min: 0, max: CODES.length - 1 }), sks: fc.integer({ min: 1, max: 4 }), indo: fc.boolean(),
   attempts: fc.array(attempt, { maxLength: 3 }), prior: fc.tuple(prior, prior),
+  // Its kurikulum semester in the asked entry's program, an index into that program's kuliah semesters
+  kurikulum: fc.option(fc.integer({ min: 0, max: 2 }), { freq: 2 }),
 })
 const exam = fc.option(fc.record({
   frozen: fc.boolean(), graders: fc.tuple(fc.option(scores(3), { freq: 6 }), fc.option(scores(5), { freq: 6 }), fc.option(scores(5), { freq: 6 })),
@@ -116,17 +122,21 @@ const history = fc.record({
 
 type Attempt = { entry: number; term: number; semester: number; sks: number; weights: number; scores: Score[]; left: number }
 type Prior = { semester: number; sks: number; score: Score }
-type Course = { code: number; sks: number; indo: boolean; attempts: Attempt[]; prior: [Prior | null, Prior | null] }
+type Course = { code: number; sks: number; indo: boolean; attempts: Attempt[]; prior: [Prior | null, Prior | null]; kurikulum: number | null }
 type Exam = { frozen: boolean; graders: [Score[] | null, Score[] | null, Score[] | null] }
 type History = { level: number; two: boolean; askEarlier: boolean; magangOnOther: boolean; neighbour: boolean; courses: Course[]; magang: Exam | null; ta: Exam | null }
 
 // ---- Plan: the student as stored ---------------------------------------------------------------------------------
 
 type PlanAttempt = { entry: number; term: number; semester: number; sks: number | null; weights: readonly number[]; scores: Score[]; left: (typeof LEFT)[number] }
-type PlanCourse = { code: string; sks: number; nameIndonesian: string | null; attempts: PlanAttempt[]; prior: { entry: number; semester: number; sks: number; score: number }[] }
+// kurikulum: the semester of the asked entry's program kurikulum that holds the course, or null when none does
+type PlanCourse = { code: string; sks: number; nameIndonesian: string | null; attempts: PlanAttempt[]; prior: { entry: number; semester: number; sks: number; score: number }[]; kurikulum: number | null }
 type PlanExam = { weights: typeof DEFAULT_WEIGHTS; frozen: boolean; graders: (Score[] | null)[] }
 // neighbour: another student, a D3 written first, with its own nilai in the same courses and its own exams
 type Plan = { levels: Level[]; asked: number; neighbour: boolean; courses: PlanCourse[]; magang: { on: number; exam: PlanExam } | null; ta: PlanExam | null }
+
+// The semesters with kuliah in each program (SPI, 2026-12-01): a kurikulum package holds courses only there
+const KULIAH: Record<Level, number[]> = { d1: [1], d2: [1, 2], d3: [1, 2, 5] }
 
 const planExam = (e: Exam): PlanExam => ({ weights: e.frozen ? FROZEN : DEFAULT_WEIGHTS, frozen: e.frozen, graders: e.graders })
 
@@ -155,7 +165,9 @@ function resolve(h: History): Plan {
       attempts.push({ entry, term: a.term, semester: a.semester, sks: a.sks === 0 ? null : a.sks, weights: WEIGHTS[a.weights], scores: a.scores, left })
     }
     const priors = c.prior.flatMap((p, entry) => (p && entry < entries && p.score !== null ? [{ entry, semester: p.semester, sks: p.sks, score: p.score }] : []))
-    plannedCourses.push({ code: CODES[code], sks: c.sks, nameIndonesian: c.indo ? `Mata Kuliah ${CODES[code]} (ID)` : null, attempts, prior: priors })
+    const kuliah = KULIAH[levels[asked]]
+    const kurikulum = c.kurikulum === null ? null : kuliah[c.kurikulum % kuliah.length]
+    plannedCourses.push({ code: CODES[code], sks: c.sks, nameIndonesian: c.indo ? `Mata Kuliah ${CODES[code]} (ID)` : null, attempts, prior: priors, kurikulum })
   }
   return {
     levels, asked, neighbour: h.neighbour, courses: plannedCourses,
@@ -167,7 +179,8 @@ function resolve(h: History): Plan {
 // ---- Model ------------------------------------------------------------------------------------------------------
 
 type Row = Transkrip['rows'][number]
-type Expected = Omit<Transkrip, 'rows'> & { rows: Row[] }
+// notTaken by name and semester: the stored codes carry the history's key
+type Expected = Omit<Transkrip, 'rows' | 'notTaken'> & { rows: Row[]; notTaken: { name: string; semester: number }[] }
 type Line = { semester: number; code: string; nameIndonesian: string | null; name: string; kredit: number; nilai: number; source: Row['source'] }
 
 const half = (n: number, d: number) => Math.floor((2 * n + d) / (2 * d)) // n ÷ d rounded half-up, n ≥ 0
@@ -186,6 +199,10 @@ function counted(plan: Plan, c: PlanCourse): PlanAttempt | null {
   const pool = passed ? rows.filter((a) => !noNilai(a)) : rows
   return pool.reduce<PlanAttempt | null>((best, a) => (!best || a.term > best.term || (a.term === best.term && a.entry > best.entry) ? a : best), null)
 }
+/** The semesters the asked entry's chain attended: those of every counted row, of any course */
+const attended = (plan: Plan) => new Set(plan.courses.flatMap((c) => candidates(plan, c).map((a) => a.semester)))
+/** A kurikulum course never taken here: its semester attended by no row of the chain, and no row or prior grade of its own */
+const notTaken = (plan: Plan, c: PlanCourse) => c.kurikulum !== null && !attended(plan).has(c.kurikulum) && !candidates(plan, c).length && !priorOf(plan, c)
 const priorOf = (plan: Plan, c: PlanCourse) => c.prior.filter((p) => p.entry <= plan.asked).reduce<PlanCourse['prior'][number] | null>((b, p) => (!b || p.entry > b.entry ? p : b), null)
 
 function graderResults(e: PlanExam): (number | null)[] {
@@ -213,7 +230,7 @@ function expectedTranskrip(plan: Plan): Expected {
     const f = a ? finalOf(a) : null
     if (a && f !== null) lines.push({ semester: a.semester, code: c.code, nameIndonesian: c.nameIndonesian, name, kredit: a.sks ?? c.sks, nilai: f, source: 'kuliah' })
     else if (p) lines.push({ semester: p.semester, code: c.code, nameIndonesian: c.nameIndonesian, name, kredit: p.sks, nilai: p.score, source: 'sebelum_sistem' })
-    else if (a) missing++
+    else if (a || notTaken(plan, c)) missing++
   }
   lines.sort((x, y) => x.semester - y.semester || (x.code < y.code ? -1 : x.code > y.code ? 1 : 0))
   const level = plan.levels[plan.asked]
@@ -235,7 +252,9 @@ function expectedTranskrip(plan: Plan): Expected {
     return { no: i + 1, nameIndonesian: l.nameIndonesian, name: l.name, kredit: l.kredit, angka: tenths / 10, letter, kn: (l.kredit * q) / 4, source: l.source }
   })
   // IPK in hundredths: ΣK.N ÷ ΣKredit × 100 = quarters × 25 ÷ kredit
-  return { rows, totalKredit: kredit, totalKn: quarters / 4, ipk: kredit ? half(quarters * 25, kredit) / 100 : null, missing, failed: lines.length - passed.length }
+  const notTakenCourses = plan.courses.filter((c) => notTaken(plan, c)).sort((x, y) => x.kurikulum! - y.kurikulum! || (x.code < y.code ? -1 : x.code > y.code ? 1 : 0))
+    .map((c) => ({ name: `Mata Kuliah ${c.code}`, semester: c.kurikulum! }))
+  return { rows, totalKredit: kredit, totalKn: quarters / 4, ipk: kredit ? half(quarters * 25, kredit) / 100 : null, missing, failed: lines.length - passed.length, notTaken: notTakenCourses }
 }
 
 // ---- States ------------------------------------------------------------------------------------------------------
@@ -247,6 +266,7 @@ const STATES = [
   'a class 0 over a prior grade', 'a prior grade of 0', 'an exam of 0', 'an exam short of a result', 'no magang',
   'a magang of the other entry', 'frozen exam weights', 'a D3 with no tugas akhir', 'a tugas akhir row', 'an angka at a letter edge',
   'one semester, ordered by code', 'an IPK on a half', 'no rows', 'an empty row after a 0', 'an exam nilai ending in 5 hundredths', 'a neighbour student',
+  'a kurikulum course never taken here', 'a kurikulum course of a semester attended', 'a kurikulum course covered by a prior grade',
 ] as const
 
 function states(plan: Plan): string[] {
@@ -274,6 +294,9 @@ function states(plan: Plan): string[] {
     if (p && f === 0) out.add('a class 0 over a prior grade')
     if (p && p.score === 0 && f === null) out.add('a prior grade of 0')
     if (a && noNilai(a) && rows.some((r) => finalOf(r) === 0)) out.add('an empty row after a 0')
+    if (notTaken(plan, c)) out.add('a kurikulum course never taken here')
+    if (c.kurikulum !== null && !rows.length && !p && attended(plan).has(c.kurikulum)) out.add('a kurikulum course of a semester attended')
+    if (c.kurikulum !== null && !rows.length && p && !attended(plan).has(c.kurikulum)) out.add('a kurikulum course covered by a prior grade')
   }
   const exams = [plan.magang && plan.magang.on === plan.asked ? plan.magang.exam : null, plan.ta]
   for (const x of exams) {
@@ -307,11 +330,15 @@ function semesterOf(plan: Plan, c: PlanCourse): number | null {
 
 const S = (s: Score): Score[] => [s, s, s, s, s]
 const at = (o: Partial<Attempt> & { term: number; scores: Score[] }): Attempt => ({ entry: 0, semester: 1, sks: 0, weights: 0, left: 0, ...o })
-const mk = (code: number, attempts: Attempt[], prior: [Prior | null, Prior | null] = [null, null], o: Partial<Course> = {}): Course => ({ code, sks: 2, indo: false, attempts, prior, ...o })
+const mk = (code: number, attempts: Attempt[], prior: [Prior | null, Prior | null] = [null, null], o: Partial<Course> = {}): Course => ({ code, sks: 2, indo: false, attempts, prior, kurikulum: null, ...o })
 const pass80: Exam = { frozen: false, graders: [[8000, 8000, 8000], S(8000), S(8000)] }
 const one = (courses: Course[], o: Partial<History> = {}): History => ({ level: 1, two: false, askEarlier: false, magangOnOther: false, neighbour: true, courses, magang: pass80, ta: null, ...o })
 
 const constructed: { name: string; enters: string[]; build: () => History }[] = [
+  // A D2 from before the system (SAK-70): MK1 and MK2 in semester 1 of its kurikulum, never taken here, MK2 with a prior 80;
+  // AB3 of semester 2 attended through MK10's class there, with no row of its own; the neighbour attends semester 1
+  { name: 'kurikulum not taken here', enters: ['a kurikulum course never taken here', 'a kurikulum course covered by a prior grade', 'a kurikulum course of a semester attended', 'a neighbour student'],
+    build: () => one([mk(0, [], [null, null], { kurikulum: 0 }), mk(2, [], [{ semester: 1, sks: 2, score: 8000 }, null], { kurikulum: 0 }), mk(1, [at({ term: 1, semester: 2, scores: S(8500) })]), mk(3, [], [null, null], { kurikulum: 1 })]) },
   // MK1: a class 0 in 2024 genap over a prior 85; no magang: no rows, one missing, one failed (decision 2026-12-11)
   { name: 'class 0 over a prior 85', enters: ['a class 0 over a prior grade', 'no magang', 'no rows'],
     build: () => one([mk(0, [at({ term: 3, scores: S(0) })], [{ semester: 1, sks: 2, score: 8500 }, null])], { magang: null }) },
@@ -404,6 +431,7 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
       ...(a.left && { leftAt: new Date(), leftReason: a.left }),
     })
   }
+  const kurikulum = new Map<number, string[]>()
   for (const c of plan.courses) {
     const [{ id: courseId }] = await tx.insert(courses).values({ code: `${key}${c.code}`, name: `Mata Kuliah ${c.code}`, nameIndonesian: c.nameIndonesian, sks: c.sks, weightKehadiran: 20, weightTugas: 10, weightSikap: 10, weightPraktik: 35, weightUjian: 25 }).returning({ id: courses.id })
     if (neighbour) {
@@ -415,6 +443,12 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
       await take(entries[a.entry], plan.levels[a.entry], courseId, a)
     }
     for (const p of c.prior) await tx.insert(priorCourseGrades).values({ studentProfileId: entries[p.entry], courseId, semester: p.semester, sks: p.sks, score: text(p.score)! })
+    if (c.kurikulum !== null) kurikulum.set(c.kurikulum, [...(kurikulum.get(c.kurikulum) ?? []), courseId])
+  }
+  // The asked entry's program kurikulum, of this history's own jurusan
+  for (const [semester, ids] of kurikulum) {
+    const [{ id: packageId }] = await tx.insert(curriculumPackages).values({ jurusanId, level: plan.levels[plan.asked], semester }).returning({ id: curriculumPackages.id })
+    await tx.insert(curriculumPackageCourses).values(ids.map((courseId) => ({ packageId, courseId })))
   }
   const dosen = await user(`Dosen ${key}`)
   const frozen = (e: PlanExam) => (e.frozen ? Object.fromEntries([...PEMBIMBING.map((a, i) => [`weight${cap(a)}`, FROZEN.pembimbing[i]]), ...PENGUJI.map((a, i) => [`weight${cap(a)}`, FROZEN.penguji[i]])]) : {})
@@ -452,7 +486,9 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     await db.transaction(async (tx) => {
       const profileId = await write(tx, plan)
       try {
-        observe('transkrip', await transkripOf(tx, profileId))
+        const t = await transkripOf(tx, profileId)
+        // The stored codes start with the history's random 6-letter key: recorded without it, so a replay reads the same
+        observe('transkrip', { ...t, notTaken: t.notTaken.map((n) => ({ ...n, code: n.code.slice(6) })) })
       } catch (error) {
         observe('transkrip', { error: String(error) })
       }
@@ -471,6 +507,7 @@ const pick = <K extends keyof Row>(t: unknown, keys: K[]) => {
   const rows = rowsOf(t)
   return Array.isArray(rows) ? rows.map((r: Row) => Object.fromEntries(keys.map((k) => [k, r[k]]))) : rows
 }
+const notTakenOf = (t: unknown) => (t && typeof t === 'object' && 'notTaken' in t ? (t as Transkrip).notTaken.map(({ name, semester }) => ({ name, semester })) : t)
 const fields = <K extends keyof Transkrip>(t: unknown, keys: K[]) => (t && typeof t === 'object' && 'rows' in t ? Object.fromEntries(keys.map((k) => [k, (t as Transkrip)[k]])) : t)
 const withTranskrip = (trace: ReadonlyArray<Observation>, f: (t: Transkrip) => Transkrip) => trace.map((o) => (o.checkpoint === 'transkrip' ? { ...o, value: f(o.value as Transkrip) } : o))
 
@@ -503,12 +540,13 @@ oracleProperty<History, Expected, Plan>({
   id: 'transkrip.missing',
   owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/lib/letter-grade.ts'],
   law: {
-    statement: 'For every student, `missing` counts each nilai not there yet (a counted class row with no final and no prior grade, an exam with no average or no exam at all) and `failed` each nilai of 0, a class 0 over a prior grade too; neither is a row or in the totals.',
-    authority: `${AUTHORITY}; ARCHITECTURE.md §4.`,
+    statement: 'For every student, `missing` counts each nilai not there yet (a counted class row with no final and no prior grade, a course of the entry\'s kurikulum in a semester its chain attended no class in with no row or prior grade of its own, which `notTaken` names by semester then code, an exam with no average or no exam at all) and `failed` each nilai of 0, a class 0 over a prior grade too; neither is a row or in the totals.',
+    authority: `${AUTHORITY}; the kurikulum clause by decision of dharmawipraja, 2026-12-13 (SAK-70); ARCHITECTURE.md §4.`,
     limits: LIMITS,
   },
   histories, resolve, model: expectedTranskrip, reached: states, driver,
-  check: (_p, trace, e): Verdict => differs('counts', MISSING, fields(got(trace), ['missing', 'failed']), fields(e, ['missing', 'failed']), 'another missing or failed count') ?? pass,
+  check: (_p, trace, e): Verdict => differs('counts', MISSING, fields(got(trace), ['missing', 'failed']), fields(e, ['missing', 'failed']), 'another missing or failed count')
+    ?? differs('not taken', MISSING, notTakenOf(got(trace)), e.notTaken, 'other kurikulum mata kuliah named as never taken here') ?? pass,
   calibrations: [{
     name: 'a class 0 over a prior grade not failed', law: MISSING, history: { constructed: 'class 0 over a prior 85' },
     corrupt: (trace) => withTranskrip(trace, (t) => ({ ...t, failed: 0 })),

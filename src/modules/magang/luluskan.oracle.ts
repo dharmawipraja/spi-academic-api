@@ -40,7 +40,8 @@ The laws:
    kurikulum semester is, else lulus; none for anyone else.
 5. A Lulus is Lulus from the given day, its wisuda record says luluskan, and one student.lulus audit row by the actor
    names it; a skipped entry keeps its status and gets neither.
-6. A Lulus entry's transkrip has no nilai missing or failed.
+6. A Lulus entry's transkrip has no nilai missing or failed, but for kurikulum mata kuliah never taken here, which wait for
+   their nilai sebelum sistem (amended by dharmawipraja, 2026-12-13, SAK-70: Luluskan stays as ruling R2 says).
 7. A Lulus joins the open gelombang exactly when its final document's day (the laporan's, a D3's tugas akhir's, even when
    the D3 continued a D2 on its laporan) is on or before its Pendaftaran tutup, else none; the audit row names the same.
 
@@ -666,7 +667,8 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         }
         try {
           const tr = await tx.transaction((s) => transkripOf(s, t.id))
-          transkrip[t.who] = { missing: tr.missing, failed: tr.failed }
+          // Kurikulum mata kuliah never taken here wait for their nilai sebelum sistem, not for Luluskan (SAK-70)
+          transkrip[t.who] = { missing: tr.missing - tr.notTaken.length, failed: tr.failed }
         } catch (error) {
           transkrip[t.who] = { error: String(error) }
         }
@@ -803,8 +805,8 @@ oracleProperty<History, Expected, Plan>({
   id: 'luluskan.transkrip',
   owns: ['src/modules/magang/laporan.ts#luluskanIn'],
   law: {
-    statement: 'For every entry Luluskan makes Lulus, its transkrip has no nilai missing and none failed, so its download is never refused for one.',
-    authority: `${DECIDED} (law 8 as proposed); ARCHITECTURE.md (the transkrip download refuses TRANSKRIP_BELUM_LENGKAP).`,
+    statement: 'For every entry Luluskan makes Lulus, its transkrip has no nilai missing and none failed, but for kurikulum mata kuliah never taken here (`notTaken`), so its download is refused for nothing else.',
+    authority: `${DECIDED} (law 8 as proposed), amended by dharmawipraja 2026-12-13 for the kurikulum mata kuliah never taken here, which wait for their nilai sebelum sistem (SAK-70); ARCHITECTURE.md (the transkrip download refuses TRANSKRIP_BELUM_LENGKAP).`,
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,

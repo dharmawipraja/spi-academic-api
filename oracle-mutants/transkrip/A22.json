@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A22",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "  and not exists (select 1 from (${priorGradesSql(sql`select ${profileId}::uuid`)}) p where p.course_id = pc.course_id)`",
+ "replace": "`",
+ "intent": "a kurikulum course with a nilai sebelum sistem counts as missing",
+ "author": "claude (transkrip oracle, SAK-70)"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "transkrip-A20",
+ "source": "src/modules/offerings/nilai-math.ts",
+ "find": "where sp.id = ${profileId} and k.semester <> all(t.taken) and pc.course_id <> all(t.took)",
+ "replace": "where sp.id = ${profileId} and pc.course_id <> all(t.took)",
+ "intent": "a kurikulum course of a semester the chain attended counts as missing",
+ "author": "claude (transkrip oracle, SAK-70)"
+}
