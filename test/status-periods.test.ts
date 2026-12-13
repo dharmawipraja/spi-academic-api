@@ -224,3 +224,15 @@ test('a status and a kelas are changed one at a time, as their classes follow ea
   // The same kelas sent again with a status is no kelas change
   expect((await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', cohortId: kelas.id })).status).toBe(200)
 })
+
+// SAK-80: Perbaiki sends only what changed, so a colleague's new day stays when only the reason is fixed, and the other way
+test('Perbaiki takes the reason alone or the day alone, leaving the other as a colleague left it', async () => {
+  const cookie = await cookieFor(app)
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
+  await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-04-01' })
+  const cuti = (await periods(s.profileId))[0]
+  // A colleague moved the day; this save fixes only the reason
+  expect((await fixPeriod(cookie, s.profileId, cuti.id, { startedOn: '2026-04-05' })).status).toBe(200)
+  expect((await fixPeriod(cookie, s.profileId, cuti.id, { reason: 'Sakit tifus' })).status).toBe(200)
+  expect((await periods(s.profileId))[0]).toMatchObject({ status: 'cuti', startedOn: '2026-04-05', reason: 'Sakit tifus' })
+})

@@ -196,7 +196,7 @@ export async function fixPeriod(tx: DbOrTx, profileId: string, periodId: string,
 }
 
 /** Perbaiki on the status card (PATCH /api/students/{id}/periods/{periodId}) */
-export async function fixStudentPeriod(profileId: string, periodId: string, fix: { startedOn: string; reason?: string }, actor: Actor): Promise<StudentSummary> {
+export async function fixStudentPeriod(profileId: string, periodId: string, fix: { startedOn?: string; reason?: string }, actor: Actor): Promise<StudentSummary> {
   try {
     return await db.transaction(async (tx) => {
       const [locked] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')

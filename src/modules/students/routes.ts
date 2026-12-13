@@ -363,7 +363,8 @@ const fixPeriodRoute = createRoute({
   path: '/{id}/periods/{periodId}',
   request: {
     params: z.object({ id: z.uuid(), periodId: z.uuid() }),
-    body: { content: json(z.object({ startedOn: StatusSince, reason: Reason.optional() }).strict().openapi('FixPeriodBody')), required: true },
+    // Only what changed: a field left out stays as it is now, so a colleague's change to it isn't undone (SAK-80)
+    body: { content: json(z.object({ startedOn: StatusSince.optional(), reason: Reason.optional() }).strict().openapi('FixPeriodBody')), required: true },
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Tanggal (dan alasan Cuti atau Keluar) di riwayat status diperbaiki. Cuti atau Keluar yang menghentikan magang ikut memindahkan tanggal berhentinya.' },

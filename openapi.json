@@ -7741,9 +7741,6 @@
             "maxLength": 300
           }
         },
-        "required": [
-          "startedOn"
-        ],
         "additionalProperties": false
       },
       "ContinueStudentBody": {
