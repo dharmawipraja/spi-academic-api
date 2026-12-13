@@ -5247,6 +5247,76 @@
           "items"
         ]
       },
+      "MyMagang": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "d1",
+                    "d2",
+                    "d3"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "sedang",
+                    "menunggu_laporan"
+                  ]
+                },
+                "place": {
+                  "type": "string"
+                },
+                "placeSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "startedOn": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "endedOn": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "supervisor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "level",
+                "state",
+                "place",
+                "placeSince",
+                "startedOn",
+                "endedOn",
+                "supervisor"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
       "NilaiStudentPage": {
         "type": "object",
         "properties": {
@@ -19042,6 +19112,50 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SupervisedStudents"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/magang": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Magang mahasiswa ini selama Sedang magang atau Menunggu laporan: tempat magang dan sejak kapan, mulai, kembali, dosen pembimbing (kartu Magang di Beranda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyMagang"
                 }
               }
             }

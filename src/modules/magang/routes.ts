@@ -16,6 +16,7 @@ import { NILAI_DOCUMENTS, NilaiStudent, nilaiDocumentOf, nilaiStudentsOf } from 
 import { NILAI_COLUMNS, importNilai } from './nilai-import.ts'
 import { TugasAkhirUndoBody, undoTugasAkhir, uploadTugasAkhir } from './tugas-akhir.ts'
 import { MagangBulkResult, changeSupervisor, fixMagang, fixMagangPlace, moveMagang, returnMagang, startMagang, undoMagangStep } from './service.ts'
+import { MyMagang, myMagang } from './my-magang.ts'
 import { MagangUndoStep } from './state.ts'
 
 // The bodies live here, not in service.ts: the students module imports the magang service, and BulkTarget (from
@@ -357,6 +358,14 @@ export const magangRoutes = createRouter()
     run: importNilai,
   }))
 
+// The Magang card on Beranda (SAK-109)
+const myMagangRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'get',
+  path: '/magang',
+  responses: { 200: { content: json(MyMagang), description: 'Magang mahasiswa ini selama Sedang magang atau Menunggu laporan: tempat magang dan sejak kapan, mulai, kembali, dosen pembimbing (kartu Magang di Beranda)' }, ...authErrors },
+})
+
 const myNilaiStudentsRoute = createRoute({
   tags: ['me'], security, middleware: allow('dosen'),
   method: 'get',
@@ -389,6 +398,7 @@ const myNilaiDocumentRoute = createRoute({
 
 // Mounted under /me beside the student routes, so the dosen's own page keeps one prefix
 export const magangMeRoutes = createRouter()
+  .openapi(myMagangRoute, async (c) => c.json(await myMagang(c.get('user').id), 200))
   .openapi(myNilaiStudentsRoute, async (c) => c.json(await nilaiStudentsOf(c.get('user').id, c.req.valid('query')), 200))
   .openapi(myNilaiDocumentRoute, async (c) => pdfDownload(c, await nilaiDocumentOf(c.get('user').id, c.req.valid('param').id, c.req.valid('param').doc)))
   .openapi(myNilaiRoute, async (c) => c.json(await saveDosenGrade(c.req.valid('json'), actorOf(c), c.get('user').id), 200))
