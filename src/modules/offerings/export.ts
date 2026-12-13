@@ -10,7 +10,7 @@ import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { attendanceSummary } from './attendance.ts'
 import { COMPONENTS } from './nilai-math.ts'
-import { getNilaiSheet, nilaiColumns } from './nilai.ts'
+import { getNilaiSheet, nilaiColumns, nilaiMark } from './nilai.ts'
 import { classOfferings } from './schema.ts'
 import { allOfferings, termNotFound } from './service.ts'
 import type { OfferingFilter } from './service.ts'
@@ -89,7 +89,8 @@ export async function exportClass(offeringId: string, viewer: SessionUser, actor
       final: n?.final ?? '',
     }
   })
-  const file = await writeSheet(columns, rows)
+  // Its nilai columns can be uploaded back, so it carries the template's mark (SAK-98)
+  const file = await writeSheet(columns, rows, nilaiMark(offeringId, `${k.code} ${k.kelas}`, sheet))
   await recordDownload({ actorId: actor.id, action: 'class_offering.exported', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
   return { file, filename: fileName(`kelas-kuliah-${k.code}-${k.kelas}`) }
 }

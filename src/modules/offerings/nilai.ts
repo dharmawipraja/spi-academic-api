@@ -255,10 +255,7 @@ export async function nilaiTemplate(offeringId: string, viewer: SessionUser, act
     .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
   const rows = sheet.rows.map((r) => ({ nim: r.nim, name: r.name, ...Object.fromEntries(COMPONENTS.map((c) => [c, r.scores[c] ?? ''])) }))
   // NIMs, names and scores leave the app, as with the class export (audit 2026-12-09)
-  // Marked with its kelas kuliah, so it can't be uploaded into another one by mistake (SAK-47), and with the nilai it was
-  // made from, so an upload can tell a cell the dosen changed from one changed since by someone else (SAK-93)
-  const downloaded = Object.fromEntries(sheet.rows.map((r) => [r.nim.toUpperCase(), Object.fromEntries(COMPONENTS.filter((c) => sheet.weights[c] > 0).map((c) => [c, r.scores[c] ?? null]))]))
-  const file = await writeSheet(nilaiColumns(sheet.weights), rows, { id: offeringId, name: `${k.code} ${k.kelas}`, data: JSON.stringify({ nilai: downloaded }) })
+  const file = await writeSheet(nilaiColumns(sheet.weights), rows, nilaiMark(offeringId, `${k.code} ${k.kelas}`, sheet))
   await recordDownload({ actorId: actor.id, action: 'class_offering.nilai_template_downloaded', entityType: 'class_offering', entityId: offeringId, after: { count: rows.length }, ip: actor.ip })
   return { file, filename: `nilai-${k.code}-${k.kelas}.xlsx`.replace(/[^\w.-]+/g, '-') }
 }
@@ -266,6 +263,16 @@ export async function nilaiTemplate(offeringId: string, viewer: SessionUser, act
 /** Refuses a nilai file downloaded from another kelas kuliah; one without a mark (a CSV, or made by hand) goes on (SAK-47) */
 export const nilaiFileFor = (offeringId: string) => (mark: FileMark) => {
   if (mark.id !== offeringId) throw new AppError(422, 'WRONG_KELAS_KULIAH', `File ini untuk ${mark.name}, bukan kelas kuliah ini. Unduh template dari kelas kuliah ini.`)
+}
+
+/**
+ * The mark of a file with a kelas kuliah's nilai columns (the template, the class's Unduh Excel): its kelas kuliah, so it
+ * can't be uploaded into another one (SAK-47, SAK-98), and the nilai it was made with, so an upload can tell a cell
+ * changed in the file from one changed since by someone else (SAK-93)
+ */
+export function nilaiMark(offeringId: string, name: string, sheet: NilaiSheet): FileMark {
+  const nilai = Object.fromEntries(sheet.rows.map((r) => [r.nim.toUpperCase(), Object.fromEntries(COMPONENTS.filter((c) => sheet.weights[c] > 0).map((c) => [c, r.scores[c] ?? null]))]))
+  return { id: offeringId, name, data: JSON.stringify({ nilai }) }
 }
 
 export type Downloaded = Map<string, Partial<Record<Component, number | null>>>

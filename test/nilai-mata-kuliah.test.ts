@@ -660,6 +660,20 @@ test('an old template that changes a nilai changed since its download is refused
   expect((await scoresOf(ea)).scoreTugas).toBe('80.00')
 })
 
+// SAK-98: the class's Unduh Excel has the nilai columns too, so it carries the template's mark and downloaded nilai
+test('the class Unduh Excel is refused as nilai in another kelas kuliah and goes into its own', async () => {
+  const { o, staf, cohort, term, a, ea } = await twoStudents()
+  const other = await makeCourse('MK202')
+  const [o2] = await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: other.id, semester: 1 }).returning({ id: classOfferings.id })
+  const e2 = await enroll(o2.id, a.profileId)
+  await db.update(enrollments).set({ scoreUjian: '70' }).where(eq(enrollments.id, ea))
+  const file = new File([await (await call(app, 'GET', `/api/class-offerings/${o.id}/export`, { cookie: staf })).arrayBuffer()], 'kelas.xlsx')
+  const res = await upload(app, IMPORT(o2.id, true), { cookie: staf, file })
+  expect(await refusal(res)).toEqual([422, 'WRONG_KELAS_KULIAH', 'File ini untuk MK201 FBS2-26A, bukan kelas kuliah ini. Unduh template dari kelas kuliah ini.'])
+  expect((await scoresOf(e2)).scoreUjian).toBeNull()
+  expect(await (await upload(app, IMPORT(o.id), { cookie: staf, file })).json()).toEqual({ imported: 0 })
+})
+
 // SAK-24: 85% typed in Excel is stored as 0.85; reading it as 0.85 would save a near-zero nilai
 test('a score cell formatted as percent is refused; plain and text numbers still go in', async () => {
   const { o, staf, ea } = await twoStudents()
