@@ -77,12 +77,13 @@ const deleteRoute = createRoute({
   },
 })
 
-// Rekap absensi of a kelas over its classes of one semester (SAK-13): whoever reads each class's rekap
+// Rekap absensi of a kelas over its classes of one semester (SAK-13): Staf Akademik's, as the Kelas page is. Pimpinan reads
+// each kelas kuliah's own rekap instead (SAK-105)
 const RekapQuery = z.object({ termId: z.uuid() })
 const rekapErrors = { ...authErrors, 404: errors('Kelas atau semester tidak ditemukan (COHORT_NOT_FOUND, TERM_NOT_FOUND)'), 422: errors('Data tidak valid') }
 const rekapRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik', 'pimpinan'),
+  middleware: allow('staf_akademik'),
   method: 'get',
   path: '/{id}/attendance-summary',
   request: { params: IdParam, query: RekapQuery },
@@ -90,7 +91,7 @@ const rekapRoute = createRoute({
 })
 const rekapExportRoute = createRoute({
   ...common,
-  middleware: allow('staf_akademik', 'pimpinan'),
+  middleware: allow('staf_akademik'),
   method: 'get',
   path: '/{id}/attendance-summary/export',
   request: { params: IdParam, query: RekapQuery },

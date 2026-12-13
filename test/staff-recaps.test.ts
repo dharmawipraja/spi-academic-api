@@ -121,10 +121,13 @@ test('a kelas rekap absensi has each class\'s own rekap per student, and their t
   for (const r of body.rows) expect(r.total).toEqual(sum(r.cells))
 })
 
-test('a kelas rekap absensi is for Staf Akademik and Pimpinan, and names an unknown kelas or semester (SAK-13)', async () => {
+// SAK-105: Pimpinan has no Kelas page (owner, 2026-11-30: Pimpinan reads Mahasiswa, Kelas kuliah, Magang and Mitra) and reads
+// each kelas kuliah's own rekap, so the kelas rekap and its download are Staf Akademik's alone
+test('a kelas rekap absensi is for Staf Akademik, and names an unknown kelas or semester (SAK-13)', async () => {
   const { term, a } = await kelasWithAbsensi()
   const pimpinan = await loginAs(app, await createUser({ roles: ['pimpinan'] }))
-  expect((await rekap(pimpinan, a.id, term.id)).status).toBe(200)
+  expect((await rekap(pimpinan, a.id, term.id)).status).toBe(403)
+  expect((await call(app, 'GET', `/api/cohorts/${a.id}/attendance-summary/export?termId=${term.id}`, { cookie: pimpinan })).status).toBe(403)
   expect((await rekap(await loginAs(app, await makeDosen({ name: 'Pak Dosen' })), a.id, term.id)).status).toBe(403)
   expect((await rekap(await loginAs(app, await createUser({ roles: ['admin_sistem'] })), a.id, term.id)).status).toBe(403)
   const staf = await cookieFor(app)
