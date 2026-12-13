@@ -4647,6 +4647,158 @@
           "feePaidOn"
         ]
       },
+      "MyDataDiri": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "nim": {
+            "type": "string"
+          },
+          "nik": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "l",
+              "p"
+            ]
+          },
+          "birthPlace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "birthDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "example": "2026-08-01"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jurusan": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "name"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "d1",
+              "d2",
+              "d3"
+            ]
+          },
+          "kelas": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergencyName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergencyRelation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergencyPhone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "nim",
+          "nik",
+          "gender",
+          "birthPlace",
+          "birthDate",
+          "email",
+          "jurusan",
+          "level",
+          "kelas",
+          "phone",
+          "address",
+          "emergencyName",
+          "emergencyRelation",
+          "emergencyPhone",
+          "version"
+        ]
+      },
+      "MyDataDiriBody": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "emergencyName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "emergencyRelation": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "emergencyPhone": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d{1,15}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "MyNilai": {
         "type": "object",
         "properties": {
@@ -6312,6 +6464,24 @@
               "null"
             ]
           },
+          "emergencyName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergencyRelation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergencyPhone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "intakeYear": {
             "type": "integer"
           },
@@ -6857,6 +7027,9 @@
           "birthPlace",
           "birthDate",
           "address",
+          "emergencyName",
+          "emergencyRelation",
+          "emergencyPhone",
           "intakeYear",
           "intakeWave",
           "angkatan",
@@ -18353,6 +18526,132 @@
         }
       }
     },
+    "/api/me/data-diri": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Data diri mahasiswa ini: yang diubah lewat Bagian Akademik (nama, NIM, NIK, jenis kelamin, tempat dan tanggal lahir, email, jurusan, program, kelas) dan yang diubahnya sendiri (No HP, alamat, kontak darurat)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyDataDiri"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MyDataDiriBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "No HP, alamat dan kontak darurat mahasiswa ini disimpan, langsung berlaku, tercatat di riwayat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyDataDiri"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bagian Akademik sudah mengubah data ini setelah halamannya dibuka (STUDENT_CHANGED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid, kolom yang bukan miliknya ikut dikirim, atau kontak darurat tidak lengkap (KONTAK_DARURAT_TIDAK_LENGKAP)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/nilai-saya": {
       "get": {
         "tags": [
@@ -20113,6 +20412,26 @@
                     ],
                     "maxLength": 500
                   },
+                  "emergencyName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200
+                  },
+                  "emergencyRelation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 50
+                  },
+                  "emergencyPhone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "intakeYear": {
                     "type": "integer",
                     "minimum": 2000,
@@ -21475,6 +21794,26 @@
                       "null"
                     ],
                     "maxLength": 500
+                  },
+                  "emergencyName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200
+                  },
+                  "emergencyRelation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 50
+                  },
+                  "emergencyPhone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "intakeYear": {
                     "type": "integer",

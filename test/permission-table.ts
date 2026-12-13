@@ -92,6 +92,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/magang/undo', label: 'Urungkan langkah magang terakhir', roles: STAF, source: 'MW18§5.2' },
   { op: 'PATCH /api/magang/places/{id}', label: 'Perbaiki tempat magang', roles: STAF, source: 'MW18§5.2' },
   { op: 'PATCH /api/magang/{id}', label: 'Perbaiki magang yang sudah berakhir (tanggal berakhir, dosen pembimbing)', roles: STAF, source: 'MW18§5.2' },
+  { op: 'PATCH /api/me/data-diri', label: 'Mahasiswa mengubah No HP, alamat dan kontak darurat sendiri (Data diri)', roles: ['mahasiswa'], source: 'SAK-9, SAK-10 (the owner on 2026-12-13)' },
   { op: 'PATCH /api/me/nilai', label: 'Dosen mengisi nilainya sendiri sebagai Pembimbing, Penguji 1 atau Penguji 2 (ujian laporan magang, tugas akhir D3)', roles: ['dosen'], source: 'the owner on 2026-11-28, 2026-12-05 (nilai tiga dosen)' },
 
   { op: 'POST /api/magang/laporan', label: 'Unggah laporan akhir (menunggu nilai dan Luluskan)', roles: STAF, source: 'the owner on 2026-11-28' },

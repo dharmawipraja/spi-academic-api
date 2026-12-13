@@ -49,6 +49,11 @@ export const students = pgTable('students', {
   birthDate: date({ mode: 'string' }),
   // Alamat, optional for now (SAK-63)
   address: text(),
+  // Kontak darurat (SAK-9, SAK-10): someone SPI can reach in an emergency when the student can't be reached, not only a parent
+  // or wali. Optional; the three together or none. The student keeps it on their Data diri page.
+  emergencyName: text(),
+  emergencyRelation: text(),
+  emergencyPhone: text(),
   // Total bayar and Sudah dibayar, copied from Kasir SPI by the kasir sync: one account per student, whatever programs they enter.
   // The total differs by angkatan and discount. A null paid_amount means the student is not in kasir; a null total_fee with a
   // paid amount means kasir has no total for them yet (kasir's 0 is stored as null). Either is belum diisi.
@@ -67,6 +72,10 @@ export const students = pgTable('students', {
   check('students_nik_format', sql`${t.nik} ~ '^[0-9]{16}$'`),
   check('students_birth_place_format', sql`${t.birthPlace} = btrim(${t.birthPlace}) and length(${t.birthPlace}) between 1 and 100`),
   check('students_address_format', sql`${t.address} = btrim(${t.address}) and length(${t.address}) between 1 and 500`),
+  check('students_emergency_name_format', sql`${t.emergencyName} = btrim(${t.emergencyName}) and length(${t.emergencyName}) between 1 and 200`),
+  check('students_emergency_relation_format', sql`${t.emergencyRelation} = btrim(${t.emergencyRelation}) and length(${t.emergencyRelation}) between 1 and 50`),
+  check('students_emergency_phone_format', sql`${t.emergencyPhone} ~ '^([+]62|0)[0-9]{8,13}$'`),
+  check('students_emergency_complete', sql`(${t.emergencyName} is null) = (${t.emergencyRelation} is null) and (${t.emergencyName} is null) = (${t.emergencyPhone} is null)`),
   check('students_birth_date_range', sql`${t.birthDate} >= date '1950-01-01'`),
   check('students_paid_min', sql`${t.paidAmount} >= 0`),
   // Kasir takes a minus; one stored here would read as lunas (sisa below 0)

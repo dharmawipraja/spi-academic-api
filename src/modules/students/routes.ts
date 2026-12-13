@@ -1,8 +1,9 @@
 import { createRoute, z } from '@hono/zod-openapi'
+import { MyDataDiri, MyDataDiriBody, myDataDiri, saveMyDataDiri } from './my-data-diri.ts'
 import { MyNilai, myNilai } from './my-nilai.ts'
 import { db } from '../../db/client.ts'
 import { createRouter } from '../../lib/errors.ts'
-import { Address, Angkatan, BirthDate, BirthPlace, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
+import { Address, Angkatan, EmergencyName, EmergencyPhone, EmergencyRelation, BirthDate, BirthPlace, Email, Name, Nik, Nim, Phone, Reason, StatusSince } from '../../lib/fields.ts'
 import { importRoutes } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, docxPdfContent, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
 import { PaginationQuery } from '../../lib/pagination.ts'
@@ -133,6 +134,26 @@ const alumniStatusRoute = createRoute({
   },
 })
 
+const myDataDiriRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'get',
+  path: '/data-diri',
+  responses: { 200: { content: json(MyDataDiri), description: 'Data diri mahasiswa ini: yang diubah lewat Bagian Akademik (nama, NIM, NIK, jenis kelamin, tempat dan tanggal lahir, email, jurusan, program, kelas) dan yang diubahnya sendiri (No HP, alamat, kontak darurat)' }, ...authErrors },
+})
+
+const saveMyDataDiriRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'patch',
+  path: '/data-diri',
+  request: { body: { content: json(MyDataDiriBody), required: true } },
+  responses: {
+    200: { content: json(MyDataDiri), description: 'No HP, alamat dan kontak darurat mahasiswa ini disimpan, langsung berlaku, tercatat di riwayat' },
+    ...authErrors,
+    409: errors('Bagian Akademik sudah mengubah data ini setelah halamannya dibuka (STUDENT_CHANGED)'),
+    422: errors('Data tidak valid, kolom yang bukan miliknya ikut dikirim, atau kontak darurat tidak lengkap (KONTAK_DARURAT_TIDAK_LENGKAP)'),
+  },
+})
+
 const myNilaiRoute = createRoute({
   tags: ['me'], security, middleware: allow('mahasiswa'),
   method: 'get',
@@ -156,6 +177,10 @@ const Fields = {
   birthPlace: BirthPlace,
   birthDate: BirthDate,
   address: Address.nullable(),
+  // Kontak darurat (SAK-10), optional; the three together or none
+  emergencyName: EmergencyName.nullable(),
+  emergencyRelation: EmergencyRelation.nullable(),
+  emergencyPhone: EmergencyPhone.nullable(),
   intakeYear: z.number().int().min(2000).max(2100),
   // Gelombang masuk: Reguler or Non-reguler; a kelas member shares the kelas's
   intakeWave: z.enum(INTAKE_WAVES),
@@ -186,6 +211,9 @@ const createStudentRoute = createRoute({
         ...Fields,
         nik: Fields.nik.optional(),
         address: Fields.address.optional(),
+        emergencyName: Fields.emergencyName.optional(),
+        emergencyRelation: Fields.emergencyRelation.optional(),
+        emergencyPhone: Fields.emergencyPhone.optional(),
         cameFromLevel: Fields.cameFromLevel.optional(),
         status: Status.optional(),
         statusSince: Fields.statusSince.optional(),
@@ -435,5 +463,7 @@ export const studentRoutes = createRouter()
   .openapi(tugasAkhirRoute, async (c) => pdfDownload(c, await studentDocumentOf(c.req.valid('param').id, 'tugas-akhir')))
 
 export const studentMeRoutes = createRouter()
+  .openapi(myDataDiriRoute, async (c) => c.json(await myDataDiri(c.get('user').id), 200))
+  .openapi(saveMyDataDiriRoute, async (c) => c.json(await saveMyDataDiri(c.get('user').id, actorOf(c), c.req.valid('json')), 200))
   .openapi(myNilaiRoute, async (c) => c.json(await myNilai(c.get('user').id), 200))
   .openapi(supervisedRoute, async (c) => c.json(await mySupervisedStudents(c.get('user').id), 200))

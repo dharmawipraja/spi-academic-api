@@ -27,6 +27,9 @@ export const BirthDate = z.iso
 export const BirthPlace = z.string().trim().min(1).max(100)
 // Alamat, optional for now (SAK-63): one free-text field for the whole address; blank is none
 export const Address = z.string().trim().max(500, 'Alamat paling panjang 500 karakter').transform((v) => v || null)
+// Kontak darurat (SAK-10), optional; blank is none. The three together or none is checked on save (KONTAK_DARURAT_TIDAK_LENGKAP).
+export const EmergencyName = z.string().trim().max(200, 'Nama kontak darurat paling panjang 200 karakter').transform((v) => v || null)
+export const EmergencyRelation = z.string().trim().max(50, 'Hubungan kontak darurat paling panjang 50 karakter').transform((v) => v || null)
 
 // The jurusan's name in Indonesian (the Bidang Studi on the transkrip); null clears it
 export const NameIndonesian = z.string().trim().min(1).max(120).nullable().optional()
@@ -43,6 +46,8 @@ export const Phone = z
   .transform((v) => v.replace(/[\s\-.()]/g, ''))
   .transform((v) => (v.startsWith('8') ? `0${v}` : v.startsWith('62') ? `+${v}` : v))
   .pipe(z.string().regex(/^(\+62|0)\d{8,13}$/, 'Nomor HP tidak valid'))
+// The kontak darurat's No HP: as a No HP, blank is none
+export const EmergencyPhone = z.string().trim().transform((v) => v || null).pipe(z.union([z.null(), Phone]))
 
 // NIMs follow SPI's format, e.g. 1666.24.07.2023 (number, angkatan, month, intake year); legacy ones may carry dots, slashes or hyphens. No '@' (login reads that as an email) and no spaces
 export const Nim = z
