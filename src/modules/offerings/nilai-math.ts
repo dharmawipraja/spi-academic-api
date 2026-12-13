@@ -41,7 +41,7 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
  * (with no final on any row, bool_or is null: coalesced to false, or the newest row sorts last, SAK-26).
  * Columns: root, code, name, final, and for the transkrip sks, semester and term_id; enrollment_id, the row read (the nilai card's counts).
  */
-/** A class row that counts: not left for a move (one left for a status still counts), in a semester already started (D13) */
+/** A class row that counts: not left for a move, by Keluarkan or by a cancelled class (one left for a status still counts; SAK-106), in a semester already started (D13) */
 const countedRowSql = sql`(${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}`
 
 export const latestCourseNilai = (roots: SQL): SQL => sql`

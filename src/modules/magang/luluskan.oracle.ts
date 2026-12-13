@@ -19,7 +19,8 @@ attended semester 1? Because a semester is attended by any class the chain sat i
 started, not only by the attempt of a mata kuliah that counts for its nilai.
 
 Three parts decide it. The attended classes: every class row of the entry and the entries it continued from, in a
-started semester, not left for a move (left for a status still attends). The counted attempt: per mata kuliah, the
+started semester, not left for a move, a removal (Keluarkan) or a cancelled class (left for a status still attends;
+owner, 2026-12-13, SAK-106). The counted attempt: per mata kuliah, the
 latest of those rows, a row with no nilai at all not replacing when another passed. The cover: a nilai sebelum sistem
 covers its semester for the kurikulum, and covers a counted attempt with no final yet; a final of 0 still fails.
 
@@ -127,7 +128,7 @@ const score = often(5, fc.integer({ min: 0, max: 4 }), 3)
 const graders = fc.tuple(score, score, score)
 const row = fc.record({
   course: fc.integer({ min: 0, max: COURSES - 1 }), entry: fc.integer({ min: 0, max: 1 }), term: fc.integer({ min: 0, max: 5 }),
-  semester: fc.constantFrom(1, 2, 5), nilai: score, left: often(0, fc.integer({ min: 1, max: 2 }), 5),
+  semester: fc.constantFrom(1, 2, 5), nilai: score, left: often(0, fc.integer({ min: 1, max: 4 }), 5),
 })
 const prior = fc.record({ course: fc.integer({ min: 0, max: COURSES - 1 }), entry: fc.integer({ min: 0, max: 1 }), semester: fc.integer({ min: 0, max: 2 }), score: fc.constantFrom(5500, 8000) })
 const student = fc.record({
@@ -158,7 +159,7 @@ type History = { terms: number[]; kurikulum: { d1: number[][]; d2: number[][]; d
 
 // ---- Plan: the students as stored ----------------------------------------------------------------------------------
 
-type Row = { course: number; entry: number; term: number; semester: number; nilai: Score; left: null | 'status' | 'moved' }
+type Row = { course: number; entry: number; term: number; semester: number; nilai: Score; left: null | 'status' | 'moved' | 'removed' | 'cancelled' }
 type Magang = { on: number; end: null | 'kembali' | 'berhenti'; laporan: boolean }
 type Student = {
   levels: Level[]; cameFrom: Level | null; intakeYear: number; nonReguler: boolean; status: (typeof STATUSES)[number]; target: number
@@ -185,16 +186,16 @@ function resolve(h: History): Plan {
     const live = new Set<string>()
     const rows: Row[] = []
     const add = (r: Row) => {
-      if (r.left !== 'moved') {
+      if (r.left === null || r.left === 'status') {
         if (live.has(`${r.entry}:${r.term}:${r.course}`)) return
         live.add(`${r.entry}:${r.term}:${r.course}`)
       }
       rows.push(termStates[r.term] === 'none' ? { ...r, nilai: null } : r)
     }
-    for (const r of s.rows) add({ course: r.course, entry: r.entry % levels.length, term: r.term, semester: r.semester, nilai: SCORES[r.nilai], left: ([null, 'status', 'moved'] as const)[r.left] })
+    for (const r of s.rows) add({ course: r.course, entry: r.entry % levels.length, term: r.term, semester: r.semester, nilai: SCORES[r.nilai], left: ([null, 'status', 'moved', 'removed', 'cancelled'] as const)[r.left] })
     if (s.fill) {
       for (const [semester, cs] of kurikulum[levels[last]]) for (const course of cs) {
-        if (!rows.some((r) => r.course === course && r.left !== 'moved')) add({ course, entry: last, term: firstRun, semester, nilai: 8000, left: null })
+        if (!rows.some((r) => r.course === course && (r.left === null || r.left === 'status'))) add({ course, entry: last, term: firstRun, semester, nilai: 8000, left: null })
       }
     }
     // One nilai sebelum sistem per entry and course, in a kuliah semester of its program (the import's rules)
@@ -234,8 +235,9 @@ function countedMagang(st: Student, which: number): Magang | null {
 
 /** The attended classes, the counted attempt per mata kuliah, and what the kurikulum and mata kuliah checks name */
 function standing(plan: Plan, st: Student, which: number) {
-  // Attended: the chain's rows in a started semester (run, or closed) not left for a move
-  const attended = st.rows.filter((r) => r.entry <= which && plan.terms[r.term] !== 'none' && r.left !== 'moved')
+  // Attended: the chain's rows in a started semester (run, or closed) not left for a move, a removal or a cancelled class
+  // (left for a status still attends; owner, 2026-12-13, SAK-106)
+  const attended = st.rows.filter((r) => r.entry <= which && plan.terms[r.term] !== 'none' && (r.left === null || r.left === 'status'))
   const counted = new Map<number, Row>()
   for (const course of new Set(attended.map((r) => r.course))) {
     const rs = attended.filter((r) => r.course === course)
@@ -362,7 +364,7 @@ const STATES = [
   'a kurikulum semester missing', 'mata kuliah to finish', 'exactly five mata kuliah', 'more than five mata kuliah', 'biaya owed', 'biaya not filled', 'paid over the total',
   'a retake in another semester', 'before the system by intake', 'before the system by came from', 'no term run yet', 'the first run a genap',
   'a term closed without running', 'the count starts at a class that does not count', 'a nilai sebelum sistem covers a semester',
-  'an empty kurikulum semester', 'before the system with no class', 'a moved class attends nothing', 'a class in a term not started',
+  'an empty kurikulum semester', 'before the system with no class', 'a moved class attends nothing', 'a removed or cancelled class attends nothing', 'a class in a term not started',
   'a later entry\'s class left out', 'a nilai sebelum sistem covers a missing final', 'a 0 over a nilai sebelum sistem',
   'an empty row after a pass', 'some nilai after a pass', 'nilai state gagal', 'nilai state belum', 'nilai state lulus', 'no nilai state',
   'joins the open gelombang', 'joins on its Pendaftaran tutup', 'waits: the final day after Pendaftaran tutup', 'a D3 waits though its laporan came in before Pendaftaran tutup',
@@ -427,6 +429,7 @@ function states(plan: Plan): string[] {
     if (required.some((sem) => covered.has(sem) && !s.attended.some((r) => r.semester === sem))) out.add('a nilai sebelum sistem covers a semester')
     if ([...plan.kurikulum[st.levels[t.which]]].some(([, cs]) => !cs.length)) out.add('an empty kurikulum semester')
     if (st.rows.some((r) => r.entry <= t.which && r.left === 'moved' && plan.terms[r.term] !== 'none' && required.includes(r.semester) && !s.attended.some((a) => a.semester === r.semester))) out.add('a moved class attends nothing')
+    if (st.rows.some((r) => r.entry <= t.which && (r.left === 'removed' || r.left === 'cancelled') && plan.terms[r.term] !== 'none' && required.includes(r.semester) && !s.attended.some((a) => a.semester === r.semester))) out.add('a removed or cancelled class attends nothing')
     if (st.rows.some((r) => r.entry <= t.which && plan.terms[r.term] === 'none')) out.add('a class in a term not started')
     if (st.rows.some((r) => r.entry > t.which)) out.add('a later entry\'s class left out')
     // The mata kuliah: a nilai sebelum sistem beside the counted attempt; a later row with no nilai, or some, after a pass
@@ -512,6 +515,9 @@ const constructed: { name: string; enters: string[]; build: () => History }[] = 
   // A D3 whose only semester-1 class was moved away, its semester 2 empty in the kurikulum
   { name: 'moved class', enters: ['a moved class attends nothing', 'an empty kurikulum semester', 'a kurikulum semester missing'],
     build: () => h([st({ chain: 2, fill: false, rows: [at(0, 0, 1, 5, { left: 2 }), at(3, 3, 5, 5)] })], { kurikulum: { ...KUR, d3: [[0], [], [3]] } }) },
+  // SAK-106: a D3 whose only semester-1 class it was taken out of with Keluarkan, and one whose only semester-1 class was cancelled
+  { name: 'removed or cancelled class', enters: ['a removed or cancelled class attends nothing', 'a kurikulum semester missing'],
+    build: () => h([st({ chain: 2, fill: false, rows: [at(0, 0, 1, 5, { left: 3 }), at(3, 3, 5, 5)] }), st({ chain: 2, fill: false, rows: [at(0, 0, 1, 5, { left: 4 }), at(3, 3, 5, 5)] })], { kurikulum: { ...KUR, d3: [[0], [], [3]] } }) },
   // The unknown id alone
   { name: 'nothing found', enters: ['nothing found'], build: () => h([st()], { target: 2 }) },
 ]
@@ -597,7 +603,8 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
     }
     for (const r of s.rows) {
       const [{ id: cohortId }] = await tx.insert(cohorts).values({ jurusanId, level: s.levels[r.entry], intakeYear: 2002, label: `K${kelas++}`, currentSemester: r.semester }).returning({ id: cohorts.id })
-      const [{ id: offeringId }] = await tx.insert(classOfferings).values({ termId: termIds[r.term], cohortId, courseId: courseIds[r.course], semester: r.semester }).returning({ id: classOfferings.id })
+      // A row left for a cancellation sits in a cancelled class, as Batalkan kelas kuliah leaves it
+      const [{ id: offeringId }] = await tx.insert(classOfferings).values({ termId: termIds[r.term], cohortId, courseId: courseIds[r.course], semester: r.semester, ...(r.left === 'cancelled' && { cancelledAt: new Date() }) }).returning({ id: classOfferings.id })
       const value = (j: number) => (r.nilai === null ? null : r.nilai === 'partial' ? (j === 0 ? '70.00' : null) : text(r.nilai))
       await tx.insert(enrollments).values({ studentProfileId: entries[r.entry], offeringId, ...Object.fromEntries(COMPONENTS.map((c, j) => [`score${c}`, value(j)])), ...(r.left && { leftAt: new Date(), leftReason: r.left }) })
     }
@@ -747,8 +754,8 @@ oracleProperty<History, Expected, Plan>({
   id: 'luluskan.kurikulum',
   owns: ['src/modules/offerings/nilai-math.ts#missingKurikulumSemesters', 'src/modules/offerings/nilai-math.ts#kurikulumMissingSql'],
   law: {
-    statement: 'For every entry, the kurikulum semesters named are those of its kurikulum that hold a mata kuliah, from 1, that no attended class (a class row of the chain in a started semester, not left for a move) and no nilai sebelum sistem of the chain covers; a chain from before the system counts from its first attended semester, and not at all with none.',
-    authority: `${DECIDED}: any attended class counts, and the count of a chain from before the system starts at its first attended class (ARCHITECTURE.md: "from the first semester it has class rows"); owner ruling R2, revised 2026-12-02; owner 2026-12-08 (nilai sebelum sistem cover their semesters); spec 2026-12-01 "Luluskan".`,
+    statement: 'For every entry, the kurikulum semesters named are those of its kurikulum that hold a mata kuliah, from 1, that no attended class (a class row of the chain in a started semester, not left for a move, a removal or a cancelled class) and no nilai sebelum sistem of the chain covers; a chain from before the system counts from its first attended semester, and not at all with none.',
+    authority: `${DECIDED}: any attended class counts, and the count of a chain from before the system starts at its first attended class (ARCHITECTURE.md: "from the first semester it has class rows"); owner ruling R2, revised 2026-12-02; owner 2026-12-08 (nilai sebelum sistem cover their semesters); owner 2026-12-13, SAK-106 (a class row left by Keluarkan or a cancelled class attends nothing); spec 2026-12-01 "Luluskan".`,
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
