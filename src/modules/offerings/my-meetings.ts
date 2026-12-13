@@ -7,6 +7,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { continuedAsSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
+import { terms } from '../terms/schema.ts'
 import { MEETING_CHANGES, meetingViews } from './meetings.ts'
 import { classOfferings, enrollments } from './schema.ts'
 
@@ -33,7 +34,10 @@ export const MyMeetingsAhead = z.object({
 }).openapi('MyMeetingsAhead')
 export type MyMeetingsAhead = z.infer<typeof MyMeetingsAhead>
 
-/** The signed-in student's meetings ahead, in the classes they are still in (as the KRS counts). Scoped by userId only. */
+/**
+ * The signed-in student's meetings ahead, in the classes of the active semester (as the KRS) they are still in, until
+ * Tutup semester. A prepared next semester's meetings can still change before Mulai, so they don't count. Scoped by userId only.
+ */
 export async function myMeetingsAhead(userId: string): Promise<MyMeetingsAhead> {
   const today = witaDate(new Date())
   const rows = await db.selectDistinct({ id: classOfferings.id, code: courses.code, name: courses.name, kelas: cohorts.label })
@@ -43,7 +47,8 @@ export async function myMeetingsAhead(userId: string): Promise<MyMeetingsAhead> 
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
-    .where(and(eq(students.userId, userId), isNull(classOfferings.cancelledAt), sql`(${enrollments.leftAt} is null or ${continuedAsSql} is not null)`))
+    .innerJoin(terms, eq(terms.id, classOfferings.termId))
+    .where(and(eq(students.userId, userId), eq(terms.isActive, true), isNull(terms.closedAt), isNull(classOfferings.cancelledAt), sql`(${enrollments.leftAt} is null or ${continuedAsSql} is not null)`))
     .orderBy(asc(classOfferings.id))
   const views = await meetingViews(db, rows.map((r) => r.id))
   const ahead = rows.flatMap((o) => (views.get(o.id) ?? []).filter((m) => m.date >= today).map((m) => ({

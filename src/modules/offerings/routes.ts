@@ -250,7 +250,7 @@ const meetingsAheadRoute = createRoute({
   tags: ['me'], security, middleware: allow('mahasiswa'),
   method: 'get',
   path: '/meetings-ahead',
-  responses: { 200: { content: json(MyMeetingsAhead), description: 'Pertemuan mahasiswa ini hari ini (yang dibatalkan juga) dan di hari kuliah berikutnya, di kelas kuliah yang masih diikutinya, dengan ruang, dosen pertemuan itu dan perubahannya dari jadwal (Beranda mahasiswa)' }, ...authErrors },
+  responses: { 200: { content: json(MyMeetingsAhead), description: 'Pertemuan mahasiswa ini hari ini (yang dibatalkan juga) dan di hari kuliah berikutnya, di kelas kuliah semester aktif yang masih diikutinya (sampai Tutup semester), dengan ruang, dosen pertemuan itu dan perubahannya dari jadwal (Beranda mahasiswa)' }, ...authErrors },
 })
 
 const absensiRoute = createRoute({

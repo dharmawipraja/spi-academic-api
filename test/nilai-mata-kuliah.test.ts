@@ -794,8 +794,8 @@ test('student course nilai groups by semester and marks the retake that counts',
   // student's Kelas kuliah list instead)
   expect(t.map((x: { termId: string; semester: number }) => [x.termId, x.semester])).toEqual([[past.id, 1], [term.id, 1]])
   expect(t.map((x: { courses: unknown[] }) => x.courses)).toEqual([
-    [{ enrollmentId: e1, code: 'MK201', name: expect.any(String), sks: expect.any(Number), level: 'd2', final: 40, counts: false }],
-    [{ enrollmentId: e2, code: 'MK201', name: expect.any(String), sks: expect.any(Number), level: 'd2', final: 80, counts: true }],
+    [{ enrollmentId: e1, code: 'MK201', name: expect.any(String), sks: expect.any(Number), level: 'd2', final: 40, counts: false, scoredAt: null }],
+    [{ enrollmentId: e2, code: 'MK201', name: expect.any(String), sks: expect.any(Number), level: 'd2', final: 80, counts: true, scoredAt: null }],
   ])
   expect(t.flatMap((x: { courses: { enrollmentId: string }[] }) => x.courses.map((c) => c.enrollmentId))).not.toContain(e3)
 })

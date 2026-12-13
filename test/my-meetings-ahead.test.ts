@@ -5,6 +5,7 @@ import { db } from '../src/db/client.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
 
 // Beranda mahasiswa (SAK-8): a student's meetings of today and of their next class day, as the Pertemuan list has them
@@ -21,10 +22,10 @@ type Ahead = {
 }
 
 // Kelas A has MK201 (Bu Sari, Lab Kitchen) and MK202 on Mondays 08:00; Ayu is in both; Budi moved to kelas B (MK301, Tuesdays) on 2026-10-20
-async function setup() {
-  at('2026-11-23T06:00:00+08:00')
+async function setup(now = '2026-11-23T06:00:00+08:00', year = 2026) {
+  at(now)
   const staf = await cookieFor(app)
-  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const term = await makeTerm({ academicYear: year, kind: 'ganjil', isActive: true })
   const a = await makeCohort({ intakeYear: 2026, label: 'A', code: 'FBS26A' })
   const b = await makeCohort({ intakeYear: 2026, label: 'B', code: 'FBS26B' })
   const sari = await makeDosen({ name: 'Bu Sari' })
@@ -51,11 +52,13 @@ async function setup() {
   await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
   const meetingOn = async (o: { id: string }, date: string) =>
     (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))[0]
-  // Today's MK202 is cancelled; MK201 of 30 Nov is moved to Wednesday 25 Nov; MK202 of 30 Nov is cancelled too
-  await db.update(classMeetings).set({ cancelledReason: 'Dosen sakit' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-23')).id))
-  await db.update(classMeetings).set({ date: '2026-11-25', edited: true }).where(eq(classMeetings.id, (await meetingOn(mk201, '2026-11-30')).id))
-  await db.update(classMeetings).set({ cancelledReason: 'Libur' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-30')).id))
-  return { staf, ayu, budi }
+  if (year === 2026) {
+    // Today's MK202 is cancelled; MK201 of 30 Nov is moved to Wednesday 25 Nov; MK202 of 30 Nov is cancelled too
+    await db.update(classMeetings).set({ cancelledReason: 'Dosen sakit' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-23')).id))
+    await db.update(classMeetings).set({ date: '2026-11-25', edited: true }).where(eq(classMeetings.id, (await meetingOn(mk201, '2026-11-30')).id))
+    await db.update(classMeetings).set({ cancelledReason: 'Libur' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-30')).id))
+  }
+  return { staf, term, a, ayu, budi }
 }
 
 const ahead = async (student: { email: string; password: string }): Promise<Ahead> => {
@@ -95,4 +98,24 @@ test('a student sees only the classes they are still in; staff and dosen can\'t 
   // A student with no classes
   const lone = await makeStudent({ nim: '26FBS2009', jurusan: 'FBS', level: 'd2' })
   expect(await ahead(lone)).toEqual({ today: '2026-11-23', items: [] })
+})
+
+test('only the active semester\'s classes count, until it is closed: a prepared next semester is not the next class day (SAK-8)', async () => {
+  // Ganjil 2025/2026 (ends 31 Jan 2026), on Tuesday 27 Jan 2026: its last Monday was yesterday. A test clock stays in the
+  // past: a new account's temporary password expires 7 days after it was really made
+  const { term, a, ayu } = await setup('2026-01-27T06:00:00+08:00', 2025)
+  // Genap 2025/2026 is prepared but not started: its Monday class from 2 Feb 2026 already has meetings
+  const genap = await makeTerm({ academicYear: 2025, kind: 'genap' })
+  const [mk401] = await db.insert(classOfferings).values({ termId: genap.id, cohortId: a.id, courseId: (await makeCourse('MK401', 2)).id, semester: 2 }).returning()
+  expect((await call(app, 'PUT', `/api/class-offerings/${mk401.id}/slots`, { cookie: await cookieFor(app), json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
+  await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: mk401.id, termId: genap.id, courseId: mk401.courseId, source: 'generated' })
+  expect((await db.select().from(classMeetings).where(eq(classMeetings.offeringId, mk401.id))).length).toBeGreaterThan(0)
+  expect(await ahead(ayu)).toEqual({ today: '2026-01-27', items: [] })
+  // A ganjil meeting moved to Thursday 29 Jan comes, until Tutup semester
+  const [last] = await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+    .where(and(eq(classOfferings.termId, term.id), eq(classOfferings.cohortId, a.id), eq(classMeetings.date, '2026-01-26'), isNull(classMeetings.cancelledReason)))
+  await db.update(classMeetings).set({ date: '2026-01-29', edited: true }).where(eq(classMeetings.id, last.class_meetings.id))
+  expect((await ahead(ayu)).items.map((m) => m.date)).toEqual(['2026-01-29'])
+  await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, term.id))
+  expect((await ahead(ayu)).items).toEqual([])
 })
