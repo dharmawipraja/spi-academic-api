@@ -236,3 +236,15 @@ test('Perbaiki takes the reason alone or the day alone, leaving the other as a c
   expect((await fixPeriod(cookie, s.profileId, cuti.id, { reason: 'Sakit tifus' })).status).toBe(200)
   expect((await periods(s.profileId))[0]).toMatchObject({ status: 'cuti', startedOn: '2026-04-05', reason: 'Sakit tifus' })
 })
+
+// SAK-82: the later entry starts on or after the day the earlier one ended (Naik program or Lulus), never before it
+test('Perbaiki can\'t move a Lanjut program entry\'s first day to before the earlier entry\'s Naik program day', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ level: 'd1', intakeYear: 2025 })
+  const s = await makeStudent({ nim: '25FBS1001', cohortId: kelas.id, statusSince: '2025-08-01' })
+  const d2 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: await lanjutBody({ level: 'd2' }) })).json()
+  const [first] = await periods(d2.id)
+  const res = await fixPeriod(cookie, d2.id, first.id, { startedOn: '2026-01-15' })
+  expect([res.status, (await res.json()).error?.code]).toEqual([400, 'PERIOD_DATE'])
+  expect((await periods(d2.id))[0].startedOn).toBe(today)
+})

@@ -111,12 +111,22 @@ export async function removeLatestPeriod(tx: DbOrTx, profileId: string, actor?: 
   return { removed, current }
 }
 
+/** The day an entry's earlier entry ended (its current period: Naik program or Lulus), or null for a first entry */
+async function earlierEntryEnd(tx: DbOrTx, profileId: string): Promise<string | null> {
+  const [r] = await tx.select({ startedOn: statusPeriods.startedOn }).from(studentProfiles)
+    .innerJoin(statusPeriods, and(eq(statusPeriods.studentProfileId, studentProfiles.previousProfileId), eq(statusPeriods.current, true)))
+    .where(eq(studentProfiles.id, profileId))
+  return r?.startedOn ?? null
+}
+
 /** Moves a period's day, between its neighbours' days (either may be the same day) and not after today */
 export async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: string): Promise<void> {
   const [p] = await tx.select({ profileId: statusPeriods.studentProfileId, seq: statusPeriods.seq }).from(statusPeriods).where(eq(statusPeriods.id, periodId))
   const near = await tx.select({ seq: statusPeriods.seq, startedOn: statusPeriods.startedOn }).from(statusPeriods)
     .where(and(eq(statusPeriods.studentProfileId, p.profileId), inArray(statusPeriods.seq, [p.seq - 1, p.seq + 1])))
-  const from = near.find((n) => n.seq < p.seq)?.startedOn ?? null
+  // An entry's first period starts on or after the day its earlier entry ended (Naik program or Lulus), as Lanjut program
+  // made it (SAK-82); the earlier entry's current period is that day
+  const from = near.find((n) => n.seq < p.seq)?.startedOn ?? (p.seq === 1 ? await earlierEntryEnd(tx, p.profileId) : null)
   const to = near.find((n) => n.seq > p.seq)?.startedOn ?? null
   if (startedOn < (from ?? FLOOR) || startedOn > (to ?? witaDate(new Date()))) throw periodDate(from, to)
   await tx.update(statusPeriods).set({ startedOn }).where(eq(statusPeriods.id, periodId))
