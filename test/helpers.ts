@@ -124,7 +124,7 @@ export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear:
   const [j] = await db.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, s.jurusanId))
   if (!j) return randomUUID()
   const label = kelasCode({ jurusanCode: j.code, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', letter })
-  const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.level, s.level), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.intakeWave, s.intakeWave ?? 'reguler'), eq(cohorts.label, label))
+  const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.intakeWave, s.intakeWave ?? 'reguler'), eq(cohorts.label, label))
   const [found] = await db.select({ id: cohorts.id }).from(cohorts).where(where)
   return found?.id ?? (await db.insert(cohorts).values({ jurusanId: s.jurusanId, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id
 }

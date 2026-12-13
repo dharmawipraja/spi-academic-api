@@ -200,7 +200,7 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
   const offerings = await db.select({ id: classOfferings.id, cohortId: classOfferings.cohortId, code: courses.code }).from(classOfferings)
     .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(eq(classOfferings.termId, term.id))
-    .orderBy(asc(jurusan.code), asc(cohorts.level), desc(cohorts.intakeYear), asc(cohorts.label), asc(courses.code))
+    .orderBy(asc(jurusan.code), desc(cohorts.intakeYear), asc(cohorts.label), asc(courses.code))
   const timetable = buildTimetable(offerings, lecturers)
   // The room list, made when missing like the courses; a jadwal picks from it
   const roomNames = Object.values(DEMO_ROOMS).flat()

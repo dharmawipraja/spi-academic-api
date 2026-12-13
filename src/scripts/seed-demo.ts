@@ -146,7 +146,7 @@ async function demoKelas(tx: DbOrTx, jurusanId: string, level: Level, intakeYear
   const labels = (intakeWave === 'reguler' ? KELAS_LABELS : ['A']).map((letter) => kelasCode({ jurusanCode: code, level, intakeYear, intakeWave, letter }))
   await tx.insert(cohorts).values(labels.map((label) => ({ jurusanId, level, intakeYear, intakeWave, label, currentSemester }))).onConflictDoNothing()
   const rows = await tx.select({ id: cohorts.id }).from(cohorts)
-    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.level, level), eq(cohorts.intakeYear, intakeYear), eq(cohorts.intakeWave, intakeWave), inArray(cohorts.label, labels))).orderBy(cohorts.label)
+    .where(and(eq(cohorts.jurusanId, jurusanId), eq(cohorts.intakeYear, intakeYear), eq(cohorts.intakeWave, intakeWave), inArray(cohorts.label, labels))).orderBy(cohorts.label)
   return rows.map((r) => r.id)
 }
 

@@ -228,3 +228,21 @@ test('a mata kuliah with a class in a semester not yet closed stays in its kurik
   await db.update(classOfferings).set({ cancelledAt: new Date() }).where(eq(classOfferings.id, o.id))
   expect((await put('d2', [a.id])).status).toBe(200)
 })
+
+// SAK-78: a kelas made in the app carries the kelas level column's default, D3, whoever its students are. Only a kelas with
+// a current member of the program blocks a removal from that program's kurikulum.
+test('a kelas with no student of the program does not keep a mata kuliah in that program kurikulum, whatever its stored level', async () => {
+  const cookie = await cookieFor(app)
+  const fbs = await jurusanId('FBS')
+  const k = await makeCourse('MK101')
+  await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [k.id] })
+  await makePackage({ jurusan: 'FBS', level: 'd3', semester: 1, courseIds: [k.id] })
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd3', intakeYear: 2026, code: 'FBS1-26A' })
+  await makeStudent({ nim: '26FBS1001', cohortId: kelas.id, level: 'd1' })
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: k.id, semester: 1 })
+  const put = (level: string) => call(app, 'PUT', `/api/curriculum-packages/${fbs}/${level}/1`, { cookie, json: { courseIds: [] } })
+  expect((await put('d3')).status).toBe(200)
+  // Its D1 student still holds it in the D1 kurikulum
+  expect((await (await put('d1')).json()).error.code).toBe('KURIKULUM_DIPAKAI')
+})

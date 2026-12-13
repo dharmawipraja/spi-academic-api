@@ -92,7 +92,8 @@ async function removedInUse(tx: DbOrTx, input: { jurusanId: string; level: Level
     join terms t on t.id = o.term_id and t.closed_at is null
     join cohorts k on k.id = o.cohort_id and k.jurusan_id = ${input.jurusanId}
     where pc.package_id = ${packageId} ${kept}
-      and (k.level = ${input.level} or exists (select 1 from cohort_memberships m join student_profiles sp on sp.id = m.student_profile_id where m.cohort_id = k.id and m.ended_at is null and sp.jurusan_id = ${input.jurusanId} and sp.level = ${input.level}))
+      -- Its current members' programs, never the kelas's own level column, which every new kelas leaves at D3 (SAK-78)
+      and exists (select 1 from cohort_memberships m join student_profiles sp on sp.id = m.student_profile_id where m.cohort_id = k.id and m.ended_at is null and sp.jurusan_id = ${input.jurusanId} and sp.level = ${input.level})
     order by c.code, k.label limit 1`)
   return row
 }
