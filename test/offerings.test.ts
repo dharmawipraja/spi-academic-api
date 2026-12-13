@@ -35,12 +35,41 @@ test('the plan proposes the current semester before a cohort has any classes', a
   const res = await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })
   expect((await res.json()).items).toEqual([{
     cohort: { id: cohort.id, name: 'FBS2-26A' }, jurusanId: await jurusanId('FBS'), missingCourses: 2, programs: ['d2'], emptyPrograms: [], cutiPrograms: [], activeStudents: 1, trainingStudents: 0,
-    currentSemester: 1, proposedSemester: 1, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
+    currentSemester: 1, proposedSemester: 1, intakeSemester: 3, maxSemester: 4, generated: false, packageCourses: 2, existingClasses: 0,
     bySemester: [
       { semester: 1, emptyPrograms: [], packageCourses: 2 }, { semester: 2, emptyPrograms: ['d2'], packageCourses: 0 },
       { semester: 3, emptyPrograms: [], packageCourses: 0 }, { semester: 4, emptyPrograms: [], packageCourses: 0 },
     ],
   }])
+})
+
+// SAK-92: a kelas with no classes yet keeps the semester typed for it, which never moves on by itself. The plan also gives
+// the semester its intake reaches in the term (Reguler from the Ganjil of its year, Non-reguler from the Genap), so the page
+// can flag the two when they differ; null once the kelas has classes, whose own history counts the semester
+test('the plan gives the semester counted from the intake for a kelas with no classes yet', async () => {
+  const cookie = await cookieFor(app)
+  const genap = await makeTerm({ academicYear: 2026, kind: 'genap', isActive: true })
+  const reguler = await makeCohort({ jurusan: 'FBS', level: 'd3', intakeYear: 2024, label: 'A', currentSemester: 2 })
+  const nonReguler = await makeCohort({ jurusan: 'FBS', level: 'd3', intakeYear: 2024, intakeWave: 'non_reguler', label: 'A', currentSemester: 5 })
+  const later = await makeCohort({ jurusan: 'FBS', level: 'd3', intakeYear: 2027, label: 'A', currentSemester: 1 })
+  await makeStudent({ cohortId: reguler.id, nim: '24FBS3001', level: 'd3', intakeYear: 2024 })
+  await makeStudent({ cohortId: nonReguler.id, nim: '24FBS3002', level: 'd3', intakeYear: 2024, intakeWave: 'non_reguler' })
+  await makeStudent({ cohortId: later.id, nim: '27FBS3001', level: 'd3', intakeYear: 2027 })
+  const items = (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${genap.id}`, { cookie })).json()).items
+  const row = (id: string) => items.find((r: { cohort: { id: string } }) => r.cohort.id === id)
+  expect(row(reguler.id)).toMatchObject({ proposedSemester: 2, intakeSemester: 6 })
+  expect(row(nonReguler.id)).toMatchObject({ proposedSemester: 5, intakeSemester: 5 })
+  // A term before the intake began has no semester for it
+  expect(row(later.id)).toMatchObject({ proposedSemester: 1, intakeSemester: null })
+})
+
+test('the plan gives no intake semester once the kelas has classes', async () => {
+  const { cohort, term, cookie } = await setup()
+  await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
+  const next = await makeTerm({ academicYear: 2027, kind: 'genap' })
+  const items = (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${next.id}`, { cookie })).json()).items
+  expect(items[0]).toMatchObject({ proposedSemester: 2, intakeSemester: null })
+  expect((await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()).items[0]).toMatchObject({ generated: true, intakeSemester: null })
 })
 
 test('generating creates an offering per package course and enrolls only studying members', async () => {

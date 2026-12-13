@@ -552,6 +552,12 @@
           "proposedSemester": {
             "type": "integer"
           },
+          "intakeSemester": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "maxSemester": {
             "type": "integer"
           },
@@ -610,6 +616,7 @@
           "trainingStudents",
           "currentSemester",
           "proposedSemester",
+          "intakeSemester",
           "maxSemester",
           "generated",
           "jurusanId",

@@ -5,7 +5,7 @@ import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
 import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, nextKuliah, semesterKind } from '../../types.ts'
-import type { Actor, Level } from '../../types.ts'
+import type { Actor, IntakeWave, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
@@ -37,6 +37,11 @@ export const ClassPlanRow = z.object({
   // The kelas's semester before this term: its classes' in the latest earlier term, else the starting one set on the kelas
   currentSemester: z.number().int(),
   proposedSemester: z.number().int(),
+  // For a kelas with no classes in this term or before, whose proposal is the semester typed on the kelas (it never moves
+  // on by itself): the semester its intake reaches in this term, counted from the Ganjil of the intake year (Reguler) or
+  // the Genap after it (Non-reguler). The page flags the two when they differ (SAK-92). Null with classes, and for a term
+  // before the intake began
+  intakeSemester: z.number().int().nullable(),
   maxSemester: z.number().int(),
   generated: z.boolean(),
   jurusanId: z.string(),
@@ -66,6 +71,13 @@ const pkgKey = (jurusanId: string, level: string, semester: number) => `${jurusa
 
 // The last semester any of the programs has; a kelas with none studying shows the longest program's
 const lastSemester = (programs: Level[]) => programs.length ? Math.max(...programs.map((l) => LEVEL_SEMESTERS[l])) : LEVEL_SEMESTERS.d3
+
+// The semester an intake reaches in a term: 1 in its first term (Reguler: the Ganjil of the intake year, Non-reguler: the
+// Genap after it), one more for each term after; null before it began
+const intakeSemester = (k: { intakeYear: number; intakeWave: IntakeWave }, term: { academicYear: number; kind: string }): number | null => {
+  const n = termRank(term) - (k.intakeYear * 2 + (k.intakeWave === 'non_reguler' ? 1 : 0)) + 1
+  return n >= 1 ? n : null
+}
 
 export async function planClasses(termId: string): Promise<ClassPlan> {
   const [term] = await db.select().from(terms).where(eq(terms.id, termId))
@@ -137,6 +149,7 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
         // As the Kelas page reads it: this term's classes once made, else the latest earlier ones, else the starting semester
         currentSemester: here.get(r.id) ?? before.get(r.id)?.semester ?? r.currentSemester,
         proposedSemester,
+        intakeSemester: stored === undefined && !last ? intakeSemester(r, term) : null,
         maxSemester: lastSemester(own),
         generated: stored !== undefined,
         jurusanId: r.jurusanId,
