@@ -227,7 +227,7 @@ test('magang facet ignores Lulus and Naik program entries', async () => {
   // Back from the tempat magang (kembali): waiting for the laporan
   expect(await ids('magang=menunggu_laporan')).toEqual([returned.profileId])
   expect((await list('')).facets.magang).toEqual([{ value: 'belum', count: 3 }, { value: 'sedang', count: 1 }, { value: 'menunggu_laporan', count: 1 }, { value: 'tugas_akhir', count: 0 }, { value: 'menunggu_lunas', count: 0 }])
-  expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'kembali', placeSince: '2026-09-01', laporan: null, ujianLaporan: { average: null, done: 0 }, tugasAkhir: null })
+  expect(((await list('magang=menunggu_laporan')).items[0] as unknown as { magang: unknown }).magang).toEqual({ state: 'menunggu_laporan', startedOn: '2026-09-01', endedOn: '2026-11-01', endedAs: 'kembali', placeSince: '2026-09-01', laporan: null, ujianLaporan: { average: null, done: 0 }, tugasAkhir: null, laporanLock: null })
 
   // Mulai sorts the longest first; Kembali sorts with the unknown last, both ways
   const both = 'magang=sedang&magang=menunggu_laporan'
@@ -722,6 +722,8 @@ const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH
 // One aspect of each grader's row: the pembimbing's ketepatan, a penguji's materi
 const graders = (magangId: string) => q(sql`select role, dosen_id, coalesce(score_ketepatan, score_materi) as score from exam_grades where magang_id = ${magangId} order by role`)
 const dosenSama = 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.'
+// SAK-84: on a magang still running Isi nilai waits for Kembali, so the skip names that step
+const dosenSamaRunning = 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain. Pengujinya bisa diganti lewat Isi nilai setelah Kembali dari tempat magang dicatat.'
 
 // Review Focus 4
 test('a new dosen pembimbing on an ended magang is refused while the pembimbing\'s nilai is filled (NILAI_ADA), as the undos are; a penguji can\'t become the pembimbing', async () => {
@@ -767,7 +769,7 @@ test('dosen picked before Urungkan kembali stay on the magang: no penguji become
   expect(await graders(m)).toEqual([{ role: 'penguji_1', dosen_id: penguji.id, score: null }])
   // Ganti dosen pembimbing skips that student for the penguji and changes the rest
   expect(await (await post('/api/magang/supervisor', { target: { ids: [s.profileId, t.profileId] }, supervisorId: penguji.id })).json())
-    .toEqual({ changed: 1, changedIds: [t.profileId], skipped: [skip(s, '26FBS1001', 'DOSEN_SAMA', dosenSama)] })
+    .toEqual({ changed: 1, changedIds: [t.profileId], skipped: [skip(s, '26FBS1001', 'DOSEN_SAMA', dosenSamaRunning)] })
   expect((await profile(s.profileId)).supervisorId).toBe(sari)
   expect((await profile(t.profileId)).supervisorId).toBe(penguji.id)
   // Urungkan mulai waits for a part too, then deletes the magang with the dosen picked on it

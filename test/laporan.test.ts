@@ -763,7 +763,8 @@ test('Urungkan unggah laporan reopens the magang under its dosen pembimbing only
   const [{ id: magangId }] = await magangOf(s.profileId)
   await db.insert(examGrades).values({ exam: 'ujian_laporan', magangId, role: 'penguji_1', dosenId: penguji.id })
   const clash = await post('/api/magang/laporan/undo', { studentProfileId: s.profileId, supervisorId: penguji.id })
-  expect([clash.status, (await clash.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.' }])
+  // SAK-84: a Lulus locks the nilai, so Isi nilai can't change the penguji: the only step is another dosen
+  expect([clash.status, (await clash.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain.' }])
   expect((await profileOf(s.profileId)).status).toBe('lulus')
   // With an active dosen: Training again under them, from the unknown Sejak it had; the audit row keeps both dosen
   const sari = await makeDosen({ name: 'Bu Sari' })
@@ -1298,6 +1299,32 @@ test('a laporan carried from a Lulus D2 entry is not changed through the D3 entr
   const d1 = await returned({ nim: '24FBS1002' })
   const next = await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))
   expect((await (await preview(((await next.json()) as { id: string }).id)).json()).error.code).toBe('MAGANG_REQUIRED')
+})
+
+// SAK-84: the D3 page reads why a carried laporan can't change through it, so it offers no action the API refuses
+test('the student view says when a carried laporan is locked to the earlier entry', async () => {
+  const lock = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()).magang.laporanLock
+  // Handed in through the D3 entry: it is the D3's step, and Urungkan works there
+  const through = await returnedThenD3('24FBS1001')
+  expect((await send(through.d3)).status).toBe(200)
+  expect(await lock(through.d3)).toBeNull()
+  // In on the D2 before Lanjut program: Urungkan on the D3 is refused (the step before is Urungkan lanjut program)
+  const before = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd2', statusSince: '2026-08-01' })
+  expect((await (await post('/api/magang/start', { target: { ids: [before.profileId] }, ...(await placement()), since: '2026-09-01' })).json()).changed).toBe(1)
+  await kembali(before.profileId)
+  expect((await send(before.profileId)).status).toBe(200)
+  const naik = ((await (await post(`/api/students/${before.profileId}/continue`, await lanjutBody({ level: 'd3' }))).json()) as { id: string }).id
+  expect(await lock(before.profileId)).toBeNull()
+  expect(await lock(naik)).toBe('lanjut')
+  expect((await (await undoUpload(naik)).json()).error.code).toBe('LANGKAH_BERUBAH')
+  // A Lulus D2's laporan: neither Ganti laporan nor Urungkan through the D3 (LAPORAN_TERKUNCI)
+  const d2 = await makeStudent({ nim: '24FBS1003', jurusan: 'FBS', level: 'd2', statusSince: '2026-08-01' })
+  expect((await (await post('/api/magang/start', { target: { ids: [d2.profileId] }, ...(await placement()), since: '2026-09-01' })).json()).changed).toBe(1)
+  await kembali(d2.profileId)
+  expect((await send(d2.profileId)).status).toBe(200)
+  await graduateWithNilai(app, d2.profileId)
+  const d3 = ((await (await post(`/api/students/${d2.profileId}/continue`, await lanjutBody({ level: 'd3' }))).json()) as { id: string }).id
+  expect(await lock(d3)).toBe('lulus')
 })
 
 test('Urungkan lulus while a semester runs audits the classes it brings back under who pressed it', async () => {

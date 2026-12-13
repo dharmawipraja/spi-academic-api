@@ -284,9 +284,16 @@ export async function clearPembimbingGrade(tx: DbOrTx, magangId: string): Promis
  * The refusal for making `dosenId` the magang's dosen pembimbing while they are a penguji of its ujian laporan (DOSEN_SAMA),
  * as applyGrade words it; null when they are not
  */
-export async function pembimbingClash(tx: DbOrTx, magangId: string, dosenId: string): Promise<string | null> {
+// The step that frees the dosen, by where the magang stands (SAK-84): Isi nilai changes the penguji once the magang is back;
+// while it runs, Isi nilai waits for Kembali (MAGANG_BELUM_KEMBALI); a Lulus locks the nilai (NILAI_TERKUNCI)
+const CLASH_NEXT = {
+  kembali: 'Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.',
+  berjalan: 'Pilih dosen lain. Pengujinya bisa diganti lewat Isi nilai setelah Kembali dari tempat magang dicatat.',
+  lulus: 'Pilih dosen lain.',
+} as const
+export async function pembimbingClash(tx: DbOrTx, magangId: string, dosenId: string, stands: keyof typeof CLASH_NEXT = 'kembali'): Promise<string | null> {
   const [r] = await tx.select({ role: examGrades.role }).from(examGrades).where(and(eq(examGrades.magangId, magangId), eq(examGrades.dosenId, dosenId)))
-  return r ? `Dosen ini sudah menjadi ${ROLE_LABELS[r.role]} ${EXAM_NAMES.ujian_laporan}. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.` : null
+  return r ? `Dosen ini sudah menjadi ${ROLE_LABELS[r.role]} ${EXAM_NAMES.ujian_laporan}. Ketiga dosen penilainya harus orang yang berbeda. ${CLASH_NEXT[stands]}` : null
 }
 
 /** Simpan nilai (Staf Akademik): the rounds lock, then the entry, the order Luluskan and every wisuda write take */

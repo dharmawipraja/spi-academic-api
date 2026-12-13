@@ -229,7 +229,7 @@ export async function changeSupervisor(target: BulkTarget, input: { supervisorId
       const changing: typeof rows = []
       for (const r of rows.filter((x) => running.has(x.id) && running.get(x.id)!.supervisorId !== input.supervisorId)) {
         // A penguji picked before an Urungkan kembali stays on the magang; the three dosen penilai are different people
-        const clash = await pembimbingClash(tx, running.get(r.id)!.id, input.supervisorId)
+        const clash = await pembimbingClash(tx, running.get(r.id)!.id, input.supervisorId, 'berjalan')
         if (clash) skipped.push(skipOf(r, 'DOSEN_SAMA', clash))
         else changing.push(r)
       }

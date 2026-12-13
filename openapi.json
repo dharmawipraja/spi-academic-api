@@ -6892,6 +6892,17 @@
                   "average",
                   "done"
                 ]
+              },
+              "laporanLock": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "lulus",
+                  "lanjut",
+                  null
+                ]
               }
             },
             "required": [
@@ -6902,7 +6913,8 @@
               "placeSince",
               "laporan",
               "ujianLaporan",
-              "tugasAkhir"
+              "tugasAkhir",
+              "laporanLock"
             ]
           },
           "isActive": {

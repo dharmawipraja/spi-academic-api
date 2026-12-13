@@ -385,7 +385,8 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
             const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, r.supervisorId))
             throw new AppError(409, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`)
           }
-          const clash = await pembimbingClash(tx, reopened.magangId, input.supervisorId)
+          // A Lulus being undone locks the nilai, so Isi nilai can't free the dosen (SAK-84)
+          const clash = await pembimbingClash(tx, reopened.magangId, input.supervisorId, look.period.status === 'lulus' ? 'lulus' : 'kembali')
           if (clash) throw new AppError(409, 'DOSEN_SAMA', clash)
           reopened.replacement = input.supervisorId
         }

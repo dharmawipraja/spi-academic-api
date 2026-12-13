@@ -160,6 +160,10 @@ export const StudentSummary = z.object({
     // A D3's tugas akhir once its document is in, with its nilai as ujianLaporan; null for a level without one, or before
     // the document (SAK-37)
     tugasAkhir: z.object({ average: z.number().nullable(), done: z.number().int() }).nullable(),
+    // A laporan carried from the earlier entry that can't change through this one (SAK-84): lulus, that entry is Lulus on it
+    // (Ganti laporan and Urungkan are refused, LAPORAN_TERKUNCI); lanjut, it came in before Lanjut program (Urungkan is
+    // refused, LANGKAH_BERUBAH: Urungkan lanjut program comes first). Null when it is this entry's to change.
+    laporanLock: z.enum(['lulus', 'lanjut']).nullable(),
   }),
   isActive: z.boolean(),
   // baru: first entry; lanjut: continued from an earlier entry (fromProfileId) of the same person; sebelum_sistem: came from a program done before the system
@@ -349,6 +353,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       ujianLaporanAverage: examAverageSql('ujian_laporan', latestMagang.magangId),
       ujianLaporanDone: examDoneSql('ujian_laporan', latestMagang.magangId),
       tugasAkhirIn: tugasAkhirInSql,
+      laporanBeforeEntry: sql<boolean>`coalesce(${latestMagang.carried} and exists (select 1 from magang m where m.id = ${latestMagang.magangId} and m.laporan_received_at < ${studentProfiles.createdAt}), false)`,
       tugasAkhirAverage: tugasAkhirAverageSql,
       tugasAkhirDone: tugasAkhirDoneSql,
       graduation: {
@@ -381,13 +386,14 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, laporanBeforeEntry, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
     laporan: l?.driveId && l.name && l.receivedOn ? { name: l.name, url: studentDocumentUrl(r.id, 'laporan'), receivedOn: l.receivedOn } : null,
     ujianLaporan: { average: ujianLaporanAverage === null ? null : Number(ujianLaporanAverage), done: ujianLaporanDone },
     tugasAkhir: tugasAkhirIn ? { average: tugasAkhirAverage === null ? null : Number(tugasAkhirAverage), done: tugasAkhirDone } : null,
+    laporanLock: !laporanBeforeEntry || !l?.driveId ? null : previous?.status === 'lulus' ? 'lulus' : 'lanjut',
   },
   origin: previous?.id
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
