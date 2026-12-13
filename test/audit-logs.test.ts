@@ -60,14 +60,15 @@ test('student rows in the listing leave out any payment amount, the NIK, the pho
   const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
   const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, nik: '5171014501070001', phone: '081234567890' } })).json()
   await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { status: 'cuti', statusReason: 'Sakit' } })
+  expect((await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { address: 'Jl. Kenanga 3', emergencyName: 'Made Sari', emergencyRelation: 'Ibu', emergencyPhone: '081333334444' } })).status).toBe(200)
 
   // No step writes amounts today; a row that carried them (any writer, now or later) is hidden all the same
   await recordAudit({ actorId: null, action: 'student.updated', entityType: 'student', entityId: created.id, before: { totalFee: 20_000_000, paidAmount: 15_500_000, outstandingBalance: 4_500_000 }, after: { totalFee: 18_000_000, paidAmount: 18_000_000, outstandingBalance: 0 }, ip: null })
 
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${created.id}`, { cookie: adminCookie })).json()
-  expect(page.items).toHaveLength(3)
+  expect(page.items).toHaveLength(4)
   for (const i of page.items) {
-    for (const key of ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'statusReason']) {
+    for (const key of ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'statusReason', 'address', 'emergencyName', 'emergencyRelation', 'emergencyPhone']) {
       expect(i.before ?? {}).not.toHaveProperty(key)
       expect(i.after).not.toHaveProperty(key)
     }

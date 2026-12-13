@@ -138,7 +138,7 @@ const myDataDiriRoute = createRoute({
   tags: ['me'], security, middleware: allow('mahasiswa'),
   method: 'get',
   path: '/data-diri',
-  responses: { 200: { content: json(MyDataDiri), description: 'Data diri mahasiswa ini: yang diubah lewat Bagian Akademik (nama, NIM, NIK, jenis kelamin, tempat dan tanggal lahir, email, jurusan, program, kelas) dan yang diubahnya sendiri (No HP, alamat, kontak darurat)' }, ...authErrors },
+  responses: { 200: { content: json(MyDataDiri), description: 'Data diri mahasiswa ini: yang diubah lewat Bagian Akademik (nama, NIM, NIK, jenis kelamin, tempat dan tanggal lahir, email, jurusan, program, kelas) dan yang diubahnya sendiri (No HP, alamat, kontak darurat)' }, ...authErrors, 404: errors('Akun ini belum punya data mahasiswa (STUDENT_NOT_FOUND)') },
 })
 
 const saveMyDataDiriRoute = createRoute({
@@ -149,6 +149,7 @@ const saveMyDataDiriRoute = createRoute({
   responses: {
     200: { content: json(MyDataDiri), description: 'No HP, alamat dan kontak darurat mahasiswa ini disimpan, langsung berlaku, tercatat di riwayat' },
     ...authErrors,
+    404: errors('Akun ini belum punya data mahasiswa (STUDENT_NOT_FOUND)'),
     409: errors('Bagian Akademik sudah mengubah data ini setelah halamannya dibuka (STUDENT_CHANGED)'),
     422: errors('Data tidak valid, kolom yang bukan miliknya ikut dikirim, atau kontak darurat tidak lengkap (KONTAK_DARURAT_TIDAK_LENGKAP)'),
   },

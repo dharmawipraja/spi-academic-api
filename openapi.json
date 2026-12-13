@@ -4797,6 +4797,9 @@
             "pattern": "^\\d{1,15}$"
           }
         },
+        "required": [
+          "version"
+        ],
         "additionalProperties": false
       },
       "MyNilai": {
@@ -18566,6 +18569,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Akun ini belum punya data mahasiswa (STUDENT_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -18621,6 +18634,16 @@
           },
           "403": {
             "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun ini belum punya data mahasiswa (STUDENT_NOT_FOUND)",
             "content": {
               "application/json": {
                 "schema": {

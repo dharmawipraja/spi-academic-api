@@ -41,21 +41,22 @@ test('a student sees their data diri and saves No HP, Alamat and kontak darurat 
   const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.updated'), eq(auditLogs.entityId, s.profileId))).orderBy(desc(auditLogs.id)).limit(1)
   expect(log).toMatchObject({ actorId: s.userId, before: { phone: '081234567890', address: null, emergencyName: null }, after: { phone: '081299990000', address: 'Jl. Kenanga 3', emergencyName: 'Made Sari' } })
   // Kontak darurat is optional: all three blank clears it
-  expect((await save(cookie, { emergencyName: '', emergencyRelation: ' ', emergencyPhone: '' })).status).toBe(200)
+  expect((await save(cookie, { emergencyName: '', emergencyRelation: ' ', emergencyPhone: '', version: (await get(cookie)).version })).status).toBe(200)
   expect(await row('26FBS3001')).toMatchObject({ emergencyName: null, emergencyRelation: null, emergencyPhone: null })
 })
 
 test('a student can\'t change what is Bagian Akademik\'s, nor leave No HP empty or kontak darurat half filled (SAK-10)', async () => {
   const { cookie } = await setup()
+  const version = (await get(cookie)).version
   for (const extra of [{ name: 'Ayu L' }, { nim: '26FBS3999' }, { email: 'baru@example.com' }, { nik: '5171014501070001' }, { birthDate: '2005-01-01' }, { level: 'd2' }, { cohortId: null }]) {
-    expect((await save(cookie, { phone: '081200001111', ...extra })).status).toBe(422)
+    expect((await save(cookie, { phone: '081200001111', ...extra, version })).status).toBe(422)
   }
-  expect((await save(cookie, { phone: '' })).status).toBe(422)
-  expect((await save(cookie, { phone: '12345' })).status).toBe(422)
-  const half = await save(cookie, { emergencyName: 'Made Sari', emergencyRelation: '', emergencyPhone: '' })
+  expect((await save(cookie, { phone: '', version })).status).toBe(422)
+  expect((await save(cookie, { phone: '12345', version })).status).toBe(422)
+  const half = await save(cookie, { emergencyName: 'Made Sari', emergencyRelation: '', emergencyPhone: '', version })
   expect(half.status).toBe(422)
   expect((await half.json()).error.code).toBe('KONTAK_DARURAT_TIDAK_LENGKAP')
-  expect((await save(cookie, { ...KONTAK, emergencyPhone: '12' })).status).toBe(422)
+  expect((await save(cookie, { ...KONTAK, emergencyPhone: '12', version })).status).toBe(422)
   expect(await row('26FBS3001')).toMatchObject({ emergencyName: null })
   expect((await db.select({ phone: users.phone }).from(users).innerJoin(students, eq(students.userId, users.id)).where(eq(students.nim, '26FBS3001')))[0].phone).toBe('081234567890')
 })
@@ -69,7 +70,7 @@ test('a save over a staff change made since the page opened is refused; a studen
   expect((await res.json()).error.code).toBe('STUDENT_CHANGED')
   // No tempat and tanggal lahir: the student can't fill them, so their own save doesn't ask for them
   await db.update(students).set({ birthPlace: null, birthDate: null }).where(eq(students.id, s.studentId))
-  expect((await save(cookie, { phone: '081200001111', ...KONTAK })).status).toBe(200)
+  expect((await save(cookie, { phone: '081200001111', ...KONTAK, version: (await get(cookie)).version })).status).toBe(200)
 })
 
 test('staff edit kontak darurat on the student (optional, all or none) and get it in the Excel export; only students call the student route (SAK-10)', async () => {
@@ -86,4 +87,26 @@ test('staff edit kontak darurat on the student (optional, all or none) and get i
     expect((await call(app, 'PATCH', '/api/me/data-diri', { cookie, json: { phone: '081200001111' } })).status).toBe(403)
   }
   expect((await call(app, 'GET', '/api/me/data-diri')).status).toBe(401)
+})
+
+test('a save names the version it opened with, lands only on the signed-in student, and a part of kontak darurat keeps the rest (SAK-10)', async () => {
+  const { cookie } = await setup()
+  const other = await makeStudent({ nim: '26FBS3002', name: 'Putu Ari', jurusan: 'FBS', level: 'd1' })
+  // Without a version the overwrite check can't run, so the route asks for it
+  expect((await save(cookie, { phone: '081200001111' })).status).toBe(422)
+  let v = (await get(cookie)).version
+  const saved = await save(cookie, { ...KONTAK, version: v })
+  expect(saved.status).toBe(200)
+  v = (await saved.json()).version
+  // One part changed, the other two kept; one part emptied leaves it half filled, refused
+  const ayah = await save(cookie, { emergencyRelation: 'Ayah', version: v })
+  expect(ayah.status).toBe(200)
+  const now = await ayah.json()
+  expect(now).toMatchObject({ emergencyName: 'Made Sari', emergencyRelation: 'Ayah', emergencyPhone: '081333334444' })
+  const gap = await save(cookie, { emergencyPhone: '', version: now.version })
+  expect(gap.status).toBe(422)
+  expect((await gap.json()).error.code).toBe('KONTAK_DARURAT_TIDAK_LENGKAP')
+  // The other student is untouched, and has no audit row from it
+  expect(await row('26FBS3002')).toMatchObject({ emergencyName: null, emergencyRelation: null })
+  expect(await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.updated'), eq(auditLogs.entityId, other.profileId)))).toHaveLength(0)
 })

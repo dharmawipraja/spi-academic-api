@@ -33,7 +33,8 @@ export const MyDataDiriBody = z.object({
   emergencyName: EmergencyName.optional(),
   emergencyRelation: EmergencyRelation.optional(),
   emergencyPhone: EmergencyPhone.optional(),
-  version: z.string().regex(/^\d{1,15}$/).optional(),
+  // Required: the student's page always has it, and without it a staff change made since would be overwritten
+  version: z.string().regex(/^\d{1,15}$/),
 }).strict().openapi('MyDataDiriBody')
 export type MyDataDiriBody = z.infer<typeof MyDataDiriBody>
 
