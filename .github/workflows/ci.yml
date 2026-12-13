@@ -24,7 +24,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # About 13 minutes: the tests take 11 on a runner, then the image builds
+    # The test files run side by side, each worker on its own copy of academic_test (vitest.config.ts), then the image builds
     timeout-minutes: 25
     # The tests' database, as vitest.config.ts expects it: the owner `academic` on academic_test; the global setup
     # migrates it and creates the app role

@@ -44,7 +44,7 @@ It refuses to run with `NODE_ENV=production` or when the database already holds 
 | Script | What it does |
 |---|---|
 | `pnpm dev` | API with watch mode and pretty logs |
-| `pnpm test` | Vitest against the `academic_test` database (needs Docker running) |
+| `pnpm test` | Vitest, test files side by side, each worker on its own copy of `academic_test` (needs Docker running) |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm check` | `pnpm check:except-oracles`, then `pnpm test:oracles`. The release runs both, as two CI jobs side by side |
 | `pnpm check:except-oracles` | The shared-rules check, typecheck, tests and `pnpm audit --prod --audit-level high` |

@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
@@ -13,7 +14,9 @@ export default defineConfig({
       LOG_LEVEL: 'silent',
     },
     globalSetup: './test/global-setup.ts',
-    setupFiles: ['./test/setup.ts'],
-    fileParallelism: false,
+    // Test files side by side, each worker on its own academic_test_<n> and upload folder (test/worker-db.ts, SAK-112).
+    // At most 4: each worker holds up to about 20 connections, and Postgres allows 100.
+    setupFiles: ['./test/worker-db.ts', './test/setup.ts'],
+    maxWorkers: Math.min(4, Math.max(1, availableParallelism() - 1)),
   },
 })
