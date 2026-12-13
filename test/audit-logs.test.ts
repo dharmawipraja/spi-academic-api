@@ -189,3 +189,35 @@ test('the rows that tell whether biaya kuliah was lunas show it as it is, consis
     ['magang.returned', { status: 'training', statusSince: '2026-09-01' }, { status: 'lulus', statusSince: '2026-11-18', magang: 'kembali' }],
   ])
 })
+
+// SAK-95: a nilai is student data, so Admin Sistem's listing leaves out every score: the magang and tugas akhir aspects,
+// a nilai sebelum sistem, the kelas kuliah sheet's rows, scores that followed a kelas move, and a download's nilai filter
+test('nilai rows in the listing leave out the scores and a download leaves out its nilai filter', async () => {
+  const s = '00000000-0000-4000-8000-000000000001'
+  const o = '00000000-0000-4000-8000-000000000002'
+  const move = [{ fromEnrollmentId: 'a', toEnrollmentId: 'b', before: { ujian: null }, after: { ujian: 70 } }]
+  const rows: Parameters<typeof recordAudit>[0][] = [
+    { actorId: null, action: 'magang.nilai_saved', entityType: 'student', entityId: s, before: { exam: 'ujian_laporan', role: 'penguji_1', pendahuluan: null }, after: { exam: 'ujian_laporan', role: 'penguji_1', magangId: 'm', dosenId: 'd', pendahuluan: 80, teori: 70, pembahasan: 75, presentasi: 90, materi: 85 } },
+    { actorId: null, action: 'tugas_akhir.nilai_saved', entityType: 'student', entityId: s, before: { exam: 'tugas_akhir', role: 'pembimbing' }, after: { exam: 'tugas_akhir', role: 'pembimbing', format: 80, bimbingan: 70, ketepatan: 60 } },
+    { actorId: null, action: 'student.prior_grades_imported', entityType: 'student', entityId: s, before: {}, after: { code: 'MK101', semester: 1, sks: 2, score: 85 } },
+    { actorId: null, action: 'student.classes_followed', entityType: 'student', entityId: s, after: { from: null, to: 'k', classesLeft: 1, classesJoined: 1, scoresMoved: move } },
+    { actorId: null, action: 'enrollment.nilai_saved', entityType: 'class_offering', entityId: o, after: { rows: [{ enrollmentId: 'e', before: { ujian: null }, after: { ujian: 70 } }] } },
+    { actorId: null, action: 'class_offering.restored', entityType: 'class_offering', entityId: o, after: { studentsBack: 1, scoresMoved: move } },
+    { actorId: null, action: 'student.exported', entityType: 'student', after: { count: 1, filter: { search: 'Ayu', nilai: ['gagal'] } } },
+    { actorId: null, action: 'student.document_downloaded', entityType: 'student', entityId: s, after: { document: 'transkrip', format: 'pdf' } },
+  ]
+  for (const r of rows) await recordAudit(r)
+  const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
+  const page = await (await call(app, 'GET', '/api/audit-logs?pageSize=50', { cookie: admin })).json()
+  const of = (action: string) => page.items.find((i: { action: string }) => i.action === action)
+  expect(of('magang.nilai_saved')).toMatchObject({ before: { exam: 'ujian_laporan', role: 'penguji_1' }, after: { exam: 'ujian_laporan', role: 'penguji_1', magangId: 'm', dosenId: 'd' } })
+  expect(Object.keys(of('magang.nilai_saved').after).sort()).toEqual(['dosenId', 'exam', 'magangId', 'role'])
+  expect(of('tugas_akhir.nilai_saved').after).toEqual({ exam: 'tugas_akhir', role: 'pembimbing' })
+  expect(of('student.prior_grades_imported').after).toEqual({ code: 'MK101', semester: 1, sks: 2 })
+  expect(of('student.classes_followed').after).toEqual({ from: null, to: 'k', classesLeft: 1, classesJoined: 1 })
+  expect(of('enrollment.nilai_saved').after).toEqual({})
+  expect(of('class_offering.restored').after).toEqual({ studentsBack: 1 })
+  expect(of('student.exported').after).toEqual({ count: 1, filter: { search: 'Ayu' } })
+  // A document's file type is no nilai
+  expect(of('student.document_downloaded').after).toEqual({ document: 'transkrip', format: 'pdf' })
+})

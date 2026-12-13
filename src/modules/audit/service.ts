@@ -164,23 +164,29 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
  * no current write puts one in a student row, and the keys stay hidden so a future writer can't expose them. Whether biaya kuliah was lunas at a step is shown on the rows
  * of that step (the upload's outcome, a Lulus, Koreksi's Tidak ikut to Hadir): every Lulus means it was, and the order of
  * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone, the birth place and date, the address, the kontak darurat and the
- * laporan and tugas akhir files are hidden too.
+ * laporan and tugas akhir files are hidden too. So is every nilai (SAK-95): the magang and tugas akhir aspects, a nilai
+ * sebelum sistem's score, the kelas kuliah sheet's rows and scores that followed a kelas move; the dosen, exam and role stay.
  */
+const NILAI_KEYS = ['score', 'scoresMoved']
+// The aspects, on Simpan nilai's own rows only: `format` is also a document download's file type
+const ASPECT_KEYS = ['format', 'bimbingan', 'ketepatan', 'pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi']
 const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'address', 'emergencyName', 'emergencyRelation', 'emergencyPhone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName'],
+  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'address', 'emergencyName', 'emergencyRelation', 'emergencyPhone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', ...NILAI_KEYS],
   // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's); tidakIkutAuto marks a payment-caused Tidak ikut
   wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
   // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
   graduation_round: [],
   settings: [],
-  user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], class_offering: [], enrollment: [],
+  user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], enrollment: [],
+  // Simpan nilai's rows hold each student's scores; a restore carries the scores that followed
+  class_offering: ['rows', 'scoresMoved'],
   // A meeting's absensi per student is student data; its Materi note is not
   // The MoU's Drive file id: files reach people only through the app (owner, 2026-12-04)
   class_meeting: ['students'], partner: ['driveId'], room: [],
 }
-// Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today
-// (the `magang` filter stays visible: Laporan diterima is a laporan fact, the laporan being in, not a kasir one)
-const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda'], graduation_round: ['word', 'search'] }
+// Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today, and a
+// nilai filter (Gagal) whose nilai failed (SAK-95). The `magang` filter stays visible: Laporan diterima is a laporan fact
+const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda', 'nilai'], graduation_round: ['word', 'search'] }
 
 // Aksi is left out: its cell shows a label, so the stored action's order would read as random
 export const AUDIT_SORTS = ['createdAt', 'actor', 'entity'] as const
@@ -220,7 +226,7 @@ export async function listAuditLogs(q: {
     const byType = log.entityType && Object.hasOwn(HIDDEN, log.entityType) ? HIDDEN[log.entityType] : undefined
     if (!byType) return null
     // The tugas akhir file (tugas_akhir.uploaded and undone), whose name holds the student's; a rename (student.updated) keeps its name
-    const hidden = log.action.startsWith('tugas_akhir.') ? [...byType, 'driveId', 'name'] : byType
+    const hidden = [...byType, ...(log.action.startsWith('tugas_akhir.') ? ['driveId', 'name'] : []), ...(log.action.endsWith('.nilai_saved') ? ASPECT_KEYS : [])]
     if (!v || typeof v !== 'object' || Array.isArray(v)) return v
     const rest: Record<string, unknown> = Object.fromEntries(Object.entries(v).filter(([k]) => !hidden.includes(k)))
     // A download's filter can read "belum lunas" (or "belum bayar" on the Wisuda page) next to one NIM and a count of 1,
