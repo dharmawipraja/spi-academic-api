@@ -1,7 +1,8 @@
-import { asc, count, eq, ilike, inArray, or } from 'drizzle-orm'
+import { asc, count, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
+import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
@@ -27,7 +28,17 @@ export type Course = z.infer<typeof Course>
 
 const notFound = () => new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 const codeTaken = () => new AppError(409, 'COURSE_CODE_TAKEN', 'Kode mata kuliah sudah digunakan')
-const inUse = () => new AppError(409, 'COURSE_IN_USE', 'Mata kuliah ini masih dipakai di kurikulum atau di kelas kuliah, jadi tidak bisa dihapus.')
+const inUse = (places = ['kurikulum atau di kelas kuliah']) => new AppError(409, 'COURSE_IN_USE', `Mata kuliah ini masih dipakai di ${places.join(', di ')}, jadi tidak bisa dihapus.`)
+
+// What still holds a mata kuliah, named so staff can find it: a nilai sebelum sistem or a cancelled kelas kuliah too (SAK-100)
+async function holders(tx: DbOrTx, id: string): Promise<string[]> {
+  const [r] = [...(await tx.execute(sql`select
+    exists (select 1 from curriculum_package_courses where course_id = ${id}) as kurikulum,
+    exists (select 1 from class_offerings where course_id = ${id} and cancelled_at is null) as live,
+    exists (select 1 from class_offerings where course_id = ${id} and cancelled_at is not null) as cancelled,
+    exists (select 1 from prior_course_grades where course_id = ${id}) as prior`))]
+  return [r.kurikulum && 'kurikulum', r.live && 'kelas kuliah', r.cancelled && 'kelas kuliah yang dibatalkan', r.prior && 'nilai sebelum sistem'].filter((p): p is string => !!p)
+}
 
 const view = (r: typeof courses.$inferSelect): Course => ({
   id: r.id,
@@ -99,6 +110,8 @@ export async function updateCourse(id: string, patch: { code?: string; name?: st
 export async function deleteCourse(id: string, actor: Actor): Promise<void> {
   try {
     await db.transaction(async (tx) => {
+      const held = await holders(tx, id)
+      if (held.length) throw inUse(held)
       const [row] = await tx.delete(courses).where(eq(courses.id, id)).returning()
       if (!row) throw notFound()
       await recordAudit({ actorId: actor.id, action: 'course.deleted', entityType: 'course', entityId: id, before: view(row), ip: actor.ip }, tx)

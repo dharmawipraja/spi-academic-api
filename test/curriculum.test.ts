@@ -5,6 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
+import { priorCourseGrades } from '../src/modules/students/schema.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
@@ -59,7 +60,22 @@ test('the semester must fit the level, and a course in a package cannot be delet
   expect((await (await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/3`, { cookie, json: { courseIds: [a.id] } })).json()).error.code).toBe('SEMESTER_OUT_OF_RANGE')
   expect((await call(app, 'PUT', `/api/curriculum-packages/${fbs}/d3/5`, { cookie, json: { courseIds: [a.id] } })).status).toBe(200)
   const inUse = (await (await call(app, 'DELETE', `/api/courses/${a.id}`, { cookie })).json()).error
-  expect(inUse).toEqual({ code: 'COURSE_IN_USE', message: 'Mata kuliah ini masih dipakai di kurikulum atau di kelas kuliah, jadi tidak bisa dihapus.' })
+  expect(inUse).toEqual({ code: 'COURSE_IN_USE', message: 'Mata kuliah ini masih dipakai di kurikulum, jadi tidak bisa dihapus.' })
+})
+
+// SAK-100: Hapus names what holds the mata kuliah, a nilai sebelum sistem or a cancelled kelas kuliah among them
+test('Hapus mata kuliah names what still holds it', async () => {
+  const cookie = await cookieFor(app)
+  const del = async (id: string) => (await (await call(app, 'DELETE', `/api/courses/${id}`, { cookie })).json()).error?.message
+  const prior = await makeCourse('MK02')
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
+  await db.insert(priorCourseGrades).values({ studentProfileId: s.profileId, courseId: prior.id, semester: 1, sks: 2, score: '80' })
+  expect(await del(prior.id)).toBe('Mata kuliah ini masih dipakai di nilai sebelum sistem, jadi tidak bisa dihapus.')
+  const cancelled = await makeCourse('MK03')
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, label: 'A' })
+  await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: cancelled.id, semester: 1, cancelledAt: new Date() })
+  expect(await del(cancelled.id)).toBe('Mata kuliah ini masih dipakai di kelas kuliah yang dibatalkan, jadi tidak bisa dihapus.')
 })
 
 test('the curriculum import adds courses to packages, all or nothing', async () => {  // spec §9
