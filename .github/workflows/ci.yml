@@ -22,7 +22,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # pnpm check alone takes about 18 minutes on a runner (tests 11, oracles 6), then the image builds; 20 cut runs off
+    timeout-minutes: 35
     # The tests' database, as vitest.config.ts expects it: the owner `academic` on academic_test; the global setup
     # migrates it and creates the app role
     services:
