@@ -4568,6 +4568,14 @@
               "naik_program"
             ]
           },
+          "level": {
+            "type": "string",
+            "enum": [
+              "d1",
+              "d2",
+              "d3"
+            ]
+          },
           "lulusOn": {
             "type": [
               "string",
@@ -4672,6 +4680,7 @@
         },
         "required": [
           "status",
+          "level",
           "lulusOn",
           "laporanReceivedOn",
           "sisa",

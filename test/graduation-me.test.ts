@@ -28,6 +28,7 @@ test('a student sees their word, what is left of biaya kuliah, the deadline and 
   await makeCandidate({ profileId: s.profileId, roundId: round.id })
   expect(await mine(s.cookie)).toEqual({
     status: 'lulus',
+    level: 'd1',
     lulusOn: today(),
     // The wisuda record here is written straight to the database, with no laporan on a magang
     laporanReceivedOn: null,
@@ -91,7 +92,7 @@ test('before any laporan there is nothing; with the laporan in and biaya kuliah 
   body.set('studentProfileId', s.profileId)
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
-  const waiting = { status: 'in_house', lulusOn: null, laporanReceivedOn: today(), sisa: 500_000, lunas: false, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
+  const waiting = { status: 'in_house', level: 'd1', lulusOn: null, laporanReceivedOn: today(), sisa: 500_000, lunas: false, word: null, reason: null, waitingBecause: null, lastRoundName: null, round: null, feePaidOn: null }
   expect(await mine(s.cookie)).toEqual(waiting)
   // Cuti after the laporan came in: the laporan is still theirs to see, and the card can say it is Cuti that holds Luluskan
   // back; only before any laporan is there nothing

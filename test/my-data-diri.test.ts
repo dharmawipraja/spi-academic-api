@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, loginAs, makeStudent, readXlsx } from './helpers.ts'
+import { call, cookieFor, loginAs, makeCohort, makeStudent, readXlsx } from './helpers.ts'
 
 // Data diri (SAK-10): a student keeps their own No HP, Alamat and kontak darurat; the rest is Bagian Akademik's (SAK-9)
 
@@ -119,4 +119,11 @@ test('a student can clear their Alamat by sending null, as staff can (SAK-90)', 
   const res = await save(cookie, { address: null, version: (await get(cookie)).version })
   expect(res.status, await res.clone().text()).toBe(200)
   expect((await row('26FBS3001')).address).toBeNull()
+})
+
+// SAK-87: Lulus ends the kelas membership; the student still sees the kelas they graduated from, as staff do
+test('a Lulus student sees the kelas they graduated from (SAK-87)', async () => {
+  const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2024, code: 'FBS-24A' })
+  const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd1', status: 'lulus', cohortId: kelas.id })
+  expect((await get(await loginAs(app, s))).kelas).toBe('FBS-24A (sampai Lulus)')
 })

@@ -6,6 +6,7 @@ import { witaDate } from '../../lib/time.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { hasLaterEntry } from '../students/filter.ts'
 import { currentPeriods, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
+import { levelEnum } from '../jurusan/schema.ts'
 import { graduationRounds, wisudaRecords } from './schema.ts'
 import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.ts'
 
@@ -19,6 +20,8 @@ import { WaitingBecause, WisudaWord, tuitionLunas, wisudaStatus } from './words.
 // can say what holds a Cuti student's laporan back (Luluskan refuses them) before any word applies.
 export const MyGraduation = z.object({
   status: z.enum(studentStatusEnum.enumValues),
+  // A D3 also needs its nilai tugas akhir before Luluskan; the card's sentence says so (SAK-87)
+  level: z.enum(levelEnum.enumValues),
   lulusOn: IsoDay.nullable(),
   laporanReceivedOn: IsoDay.nullable(),
   sisa: z.number().int().nullable(),
@@ -47,6 +50,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
   const [row] = await db
     .select({
       status: currentPeriods.status,
+      level: studentProfiles.level,
       since: currentPeriods.since,
       laporanReceivedOn: latestMagang.laporanReceivedOn,
       totalFee: students.totalFee,
@@ -80,6 +84,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
   const { round } = row
   return {
     status: row.status,
+    level: row.level,
     lulusOn: row.status === 'lulus' ? row.since : null,
     laporanReceivedOn: row.laporanReceivedOn,
     sisa: tuitionLunas(row) ? null : row.outstandingBalance,

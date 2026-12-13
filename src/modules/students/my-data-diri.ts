@@ -50,7 +50,9 @@ async function newestEntry(userId: string): Promise<string> {
 
 const view = (s: StudentSummary): MyDataDiri => ({
   name: s.name, nim: s.nim, nik: s.nik, gender: s.gender, birthPlace: s.birthPlace, birthDate: s.birthDate, email: s.email,
-  jurusan: { code: s.jurusan.code, name: s.jurusan.name }, level: s.level, kelas: s.cohort?.name ?? null,
+  jurusan: { code: s.jurusan.code, name: s.jurusan.name }, level: s.level,
+  // Lulus ends the membership: the kelas they graduated from, as staff see it (SAK-87)
+  kelas: s.cohort?.name ?? (s.leftCohort ? `${s.leftCohort.name} (sampai Lulus)` : null),
   phone: s.phone, address: s.address, emergencyName: s.emergencyName, emergencyRelation: s.emergencyRelation, emergencyPhone: s.emergencyPhone,
   version: s.version ?? '0',
 })
