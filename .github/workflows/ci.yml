@@ -1,6 +1,8 @@
-# The checks `pnpm check` runs on the laptop (typecheck, tests, dependency audit), plus actionlint on the workflows
-# and a build of the production image, on every push and pull request, and before every release (release.yml runs
-# them). They never deploy: deploy.yml does (deploy/README.md, Releasing).
+# The checks `pnpm check` runs on the laptop (typecheck, tests, oracle tests, dependency audit), plus actionlint on the
+# workflows and a build of the production image, on every push and pull request, and before every release (release.yml
+# runs them, and waits for both jobs). They never deploy: deploy.yml does (deploy/README.md, Releasing).
+# Two jobs side by side, each with its own Postgres: `check` runs `pnpm check:except-oracles` and builds the image,
+# `oracles` runs `pnpm test:oracles`. In a row they took about 18 minutes (SAK-112).
 name: CI
 
 on:
@@ -22,8 +24,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # pnpm check alone takes about 18 minutes on a runner (tests 11, oracles 6), then the image builds; 20 cut runs off
-    timeout-minutes: 35
+    # About 13 minutes: the tests take 11 on a runner, then the image builds
+    timeout-minutes: 25
     # The tests' database, as vitest.config.ts expects it: the owner `academic` on academic_test; the global setup
     # migrates it and creates the app role
     services:
@@ -53,7 +55,35 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm check:except-oracles
       - name: Build the production image
         run: docker build --build-arg APP_VERSION=${{ github.sha }} --tag academic-api:ci .
 
+  oracles:
+    runs-on: ubuntu-latest
+    # About 7 minutes: the oracle tests take 6 on a runner
+    timeout-minutes: 20
+    # Its own copy of the tests' database; the global setup migrates it, as in `check`
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: academic
+          POSTGRES_PASSWORD: academic
+          POSTGRES_DB: academic_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U academic -d academic_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:oracles
