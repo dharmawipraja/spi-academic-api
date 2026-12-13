@@ -12,7 +12,7 @@ import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import type { Level } from '../../types.ts'
-import { LEVELS, nextKuliah } from '../../types.ts'
+import { LEVELS, intakeRank, nextKuliah } from '../../types.ts'
 
 // How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
 // so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
@@ -179,8 +179,8 @@ export async function kelasPrograms(tx: Pick<DbOrTx, 'selectDistinct'>, ids: str
  * cancelled class counts as made: a run never makes it again.
  */
 export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<number> {
-  const [k] = await tx.execute<{ cohort_id: string; jurusan_id: string; level: Level; term_id: string; academic_year: number; kind: string; current_semester: number; made: boolean }>(sql`
-    select m.cohort_id, sp.jurusan_id, sp.level, t.id as term_id, t.academic_year, t.kind, c.current_semester,
+  const [k] = await tx.execute<{ cohort_id: string; jurusan_id: string; level: Level; term_id: string; academic_year: number; kind: string; current_semester: number; intake_year: number; intake_wave: string; made: boolean }>(sql`
+    select m.cohort_id, sp.jurusan_id, sp.level, t.id as term_id, t.academic_year, t.kind, c.current_semester, c.intake_year, c.intake_wave,
       exists (select 1 from ${classOfferings} o where o.cohort_id = m.cohort_id and o.term_id = t.id) as made
     from ${cohortMemberships} m
     join ${studentProfiles} sp on sp.id = m.student_profile_id
@@ -188,7 +188,8 @@ export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<
     join ${cohorts} c on c.id = m.cohort_id
     join ${terms} t on t.is_active and t.closed_at is null
     where m.student_profile_id = ${profileId} and m.ended_at is null`)
-  if (!k) return 0
+  // A kelas whose intake begins after the active term gets no classes there (SAK-96)
+  if (!k || intakeRank({ intakeYear: k.intake_year, intakeWave: k.intake_wave }) > termRank({ academicYear: k.academic_year, kind: k.kind })) return 0
   if (k.made) {
     const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n
       from (select distinct o.semester from ${classOfferings} o where o.cohort_id = ${k.cohort_id} and o.term_id = ${k.term_id}) ks

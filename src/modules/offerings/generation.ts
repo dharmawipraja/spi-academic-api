@@ -4,7 +4,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import { AppError } from '../../lib/errors.ts'
-import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, nextKuliah, semesterKind } from '../../types.ts'
+import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, intakeRank, intakeTermName, nextKuliah, semesterKind } from '../../types.ts'
 import type { Actor, IntakeWave, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
@@ -75,7 +75,7 @@ const lastSemester = (programs: Level[]) => programs.length ? Math.max(...progra
 // The semester an intake reaches in a term: 1 in its first term (Reguler: the Ganjil of the intake year, Non-reguler: the
 // Genap after it), one more for each term after; null before it began
 const intakeSemester = (k: { intakeYear: number; intakeWave: IntakeWave }, term: { academicYear: number; kind: string }): number | null => {
-  const n = termRank(term) - (k.intakeYear * 2 + (k.intakeWave === 'non_reguler' ? 1 : 0)) + 1
+  const n = termRank(term) - intakeRank(k) + 1
   return n >= 1 ? n : null
 }
 
@@ -114,12 +114,14 @@ export async function planClasses(termId: string): Promise<ClassPlan> {
 
   const ids = [...new Set([...students.keys(), ...here.keys(), ...training.keys()])]
   if (!ids.length) return { term: termView(term), items: [] }
-  const rows = await db
+  const kelasRows = db
     .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, jurusanCode: jurusan.code, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave, label: cohorts.label, currentSemester: cohorts.currentSemester })
     .from(cohorts)
     .innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId))
     .where(inArray(cohorts.id, ids))
     .orderBy(desc(cohorts.intakeYear), asc(jurusan.code), asc(cohorts.intakeWave), asc(cohorts.label))
+  // A kelas whose intake begins after this term has no classes here, unless some were made before this rule (SAK-96)
+  const rows = (await kelasRows).filter((r) => intakeRank(r) <= termRank(term) || here.has(r.id))
   const programs = await kelasPrograms(db, ids)
   const onCuti = await kelasPrograms(db, ids, ['cuti'])
   const pkgRows = await db
@@ -176,7 +178,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
     // Id order, so two overlapping runs lock in the same order and cannot deadlock
     const ids = input.cohorts.map((c) => c.cohortId).sort()
     const locked = await tx
-      .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, label: cohorts.label })
+      .select({ id: cohorts.id, jurusanId: cohorts.jurusanId, label: cohorts.label, intakeYear: cohorts.intakeYear, intakeWave: cohorts.intakeWave })
       .from(cohorts)
       .where(inArray(cohorts.id, ids))
       .orderBy(asc(cohorts.id))
@@ -196,6 +198,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
       const skip = (skipped: string) => items.push({ ...result, skipped })
 
       const programs = programsOf.get(cohortId) ?? []
+      if (intakeRank(c) > termRank(thisTerm)) { skip(`Kelas ini baru mulai kuliah di ${intakeTermName(c)}, setelah semester ini, jadi belum mendapat kelas kuliah.`); continue }
       if (!programs.length) { skip('Kelas ini belum punya mahasiswa In house atau Magang'); continue }
       if (semester > lastSemester(programs)) { skip('Semester melebihi jumlah semester program'); continue }
       // The courses of every program's kurikulum, once each; a student then joins only their own program's (inOwnKurikulum)

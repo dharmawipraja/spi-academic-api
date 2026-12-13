@@ -28,6 +28,14 @@ export const semesterKind = (level: Level, semester: number): SemesterKind | und
 // kuliah skips as a magang semester. Counted in terms gone by, as the students are still In house when the term right after
 // semester 2 is prepared. `before`: the kelas's latest earlier classes (term rank and semester); `rank`: the term's.
 // Siapkan semester's plan and a student's missingClasses (students/classes.ts) both read it.
+/**
+ * A kelas's first term as terms/service.ts termRank counts terms: Reguler from the Ganjil of its intake year, Non-reguler
+ * from the Genap. A term ranked below it comes before the intake, and the kelas has no classes there (SAK-96).
+ */
+export const intakeRank = (k: { intakeYear: number; intakeWave: string }): number => k.intakeYear * 2 + (k.intakeWave === 'non_reguler' ? 1 : 0)
+/** The intake's first term by name, "Genap 2026/2027" */
+export const intakeTermName = (k: { intakeYear: number; intakeWave: string }): string => `${k.intakeWave === 'non_reguler' ? 'Genap' : 'Ganjil'} ${k.intakeYear}/${k.intakeYear + 1}`
+
 export const nextKuliah = (before: { rank: number; semester: number }, rank: number, programs: Level[], inHouse: number) => {
   const elapsed = before.semester + rank - before.rank
   return inHouse > 0 && programs.some((l) => semesterKind(l, elapsed) === 'kuliah') ? elapsed : before.semester + 1

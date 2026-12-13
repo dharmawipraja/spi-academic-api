@@ -59,8 +59,8 @@ test('the plan gives the semester counted from the intake for a kelas with no cl
   const row = (id: string) => items.find((r: { cohort: { id: string } }) => r.cohort.id === id)
   expect(row(reguler.id)).toMatchObject({ proposedSemester: 2, intakeSemester: 6 })
   expect(row(nonReguler.id)).toMatchObject({ proposedSemester: 5, intakeSemester: 5 })
-  // A term before the intake began has no semester for it
-  expect(row(later.id)).toMatchObject({ proposedSemester: 1, intakeSemester: null })
+  // A term before the intake began has no classes for it, so the kelas is not in its plan (SAK-96)
+  expect(row(later.id)).toBeUndefined()
 })
 
 test('the plan gives no intake semester once the kelas has classes', async () => {
@@ -482,4 +482,25 @@ test('the class list pages, and a kelas that has classes cannot be deleted even 
   const res = await call(app, 'DELETE', `/api/cohorts/${cohort.id}`, { cookie })
   expect(res.status).toBe(409)
   expect(await db.select().from(classOfferings)).toHaveLength(2)
+})
+
+// SAK-96: a kelas whose intake begins after the term has no classes there: Non-reguler 2026 starts in Genap 2026, so the
+// Ganjil 2026 plan leaves it out, Buat kelas kuliah skips it and its students miss no class. Reguler 2026 starts now.
+test('a kelas whose intake begins after the term is left out of its plan, skipped by Buat kelas kuliah, and misses no class', async () => {
+  const cookie = await cookieFor(app)
+  const k1 = await makeCourse('MK101')
+  await makePackage({ semester: 1, courseIds: [k1.id] })
+  const ganjil = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const now = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A', currentSemester: 1 })
+  const later = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, intakeWave: 'non_reguler', label: 'A', currentSemester: 1 })
+  await makeStudent({ cohortId: now.id, nim: '26FBS2001', intakeYear: 2026 })
+  const nr = await makeStudent({ cohortId: later.id, nim: '26FBS2002', intakeYear: 2026, intakeWave: 'non_reguler' })
+  const plan = async () => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${ganjil.id}`, { cookie })).json()).items.map((r: { cohort: { id: string } }) => r.cohort.id)
+  expect(await plan()).toEqual([now.id])
+  const run = await (await gen(cookie, ganjil.id, [{ cohortId: later.id, semester: 1 }])).json()
+  expect(run.items).toEqual([expect.objectContaining({ offeringsCreated: 0, skipped: 'Kelas ini baru mulai kuliah di Genap 2026/2027, setelah semester ini, jadi belum mendapat kelas kuliah.' })])
+  expect((await (await call(app, 'GET', `/api/students/${nr.profileId}`, { cookie })).json()).missingClasses).toBe(0)
+  // In its own first term it is planned as usual
+  const genap = await makeTerm({ academicYear: 2026, kind: 'genap' })
+  expect((await (await call(app, 'GET', `/api/class-offerings/plan?termId=${genap.id}`, { cookie })).json()).items.map((r: { cohort: { id: string } }) => r.cohort.id)).toContain(later.id)
 })
