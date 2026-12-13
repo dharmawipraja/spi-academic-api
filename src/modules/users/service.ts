@@ -1,4 +1,4 @@
-import { and, asc, count, eq, exists, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, count, eq, exists, gt, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { IsoInstant } from '../../lib/openapi.ts'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
@@ -6,7 +6,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
-import { newTemporaryPassword } from '../../lib/passwords.ts'
+import { UNUSABLE_PASSWORD_HASH, newTemporaryPassword } from '../../lib/passwords.ts'
 import { EMPLOYEE_ROLES, ROLES } from '../../types.ts'
 import type { Actor, Role } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -205,6 +205,7 @@ export async function updateUser(
       const after = Object.fromEntries(keys.map((k) => [k, changes[k]]))
       const [row] = await tx.update(users).set({ ...after, updatedAt: new Date() }).where(eq(users.id, id)).returning()
       if (patch.isActive === false) await revokeUserSessions(id, {}, tx)
+      if (email !== undefined && email !== current.email && (await endTemporaryPassword(tx, id))) Object.assign(after, { temporaryPasswordEnded: true })
       await recordAudit({ actorId: actor.id, action: 'user.updated', entityType: 'user', entityId: id, before, after, ip: actor.ip }, tx)
       return (await summaries([row], tx))[0]
     })
@@ -257,4 +258,16 @@ export async function resetUserPassword(id: string, actor: Actor): Promise<{ tem
     await recordAudit({ actorId: actor.id, action: 'user.password_reset', entityType: 'user', entityId: id, ip: actor.ip }, tx)
   })
   return { temporaryPassword }
+}
+
+/**
+ * A temporary password not yet used went to the account's old email: a new email ends it and the sessions it opened, so
+ * a password sent to a wrong address stops working once the address is corrected (SAK-72). The account goes back to
+ * Belum aktif and gets a new one at the new address. A password the user chose stays. True when one was ended.
+ */
+export async function endTemporaryPassword(tx: DbOrTx, userId: string): Promise<boolean> {
+  const ended = await tx.update(users).set({ passwordHash: UNUSABLE_PASSWORD_HASH, updatedAt: new Date() })
+    .where(and(eq(users.id, userId), eq(users.mustChangePassword, true), ne(users.passwordHash, UNUSABLE_PASSWORD_HASH))).returning({ id: users.id })
+  if (ended.length) await revokeUserSessions(userId, {}, tx)
+  return ended.length > 0
 }

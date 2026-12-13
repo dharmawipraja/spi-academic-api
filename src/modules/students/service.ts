@@ -30,7 +30,7 @@ import { classOfferings, enrollments, meetingAttendance } from '../offerings/sch
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { KASIR_SKIPS, KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSkipped, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
-import { insertAccount } from '../users/service.ts'
+import { endTemporaryPassword, insertAccount } from '../users/service.ts'
 import { latestMagang, magang, magangEndEnum, tugasAkhir } from '../magang/schema.ts'
 import { lulusUndoName } from '../graduation/join.ts'
 import { ExamNilai, examAverageSql, examDoneSql } from '../magang/exam-sql.ts'
@@ -1000,9 +1000,10 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       if (keys.includes('status') && next.status === 'keluar') await revokeUserSessions(student.userId, {}, tx)
       const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
       if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, user.id))
+      const passwordEnded = keys.includes('email') && (await endTemporaryPassword(tx, user.id))
 
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }) }
+      const after = { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }), ...(passwordEnded && { temporaryPasswordEnded: true }) }
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })

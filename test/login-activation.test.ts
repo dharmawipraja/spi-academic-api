@@ -246,3 +246,26 @@ test('kirim ulang for one aktif student sends a new temporary password and ends 
   const audit = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.login_resent'))
   expect(audit.map((r) => r.entityId)).toEqual([aktif.userId])
 })
+
+// SAK-72: a temporary password sent to a wrong address must stop working once the address is corrected
+test('correcting the email of an account waiting on its temporary password ends that password and its sessions', async () => {
+  for (const [nim, via] of [['31FBS1006', 'student'], ['31FBS1007', 'pengguna']] as const) {
+    const s = await fresh(nim, `salah-${nim.toLowerCase()}@mail.test`)
+    expect((await send([s.profileId])).status).toBe(200)
+    const pw = passwordIn(`salah-${nim.toLowerCase()}@mail.test`)!
+    const session = (await login(nim, pw)).headers.get('set-cookie')!.split(';')[0]
+    const email = `${nim.toLowerCase()}@mail.test`
+    const res = via === 'student'
+      ? await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: await cookieFor(app), json: { email } })
+      : await call(app, 'PATCH', `/api/users/${s.userId}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { email } })
+    expect(res.status).toBe(200)
+    expect((await login(nim, pw)).status).toBe(401)
+    expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
+    expect(await stateOf(nim)).toBe('belum_aktif')
+  }
+  // A password the student chose stays: only a temporary one went to the old address
+  const aktif = await fresh('31FBS1008')
+  await db.update(users).set({ mustChangePassword: false, passwordHash: await hashPassword('milik-sendiri-1') }).where(eq(users.id, aktif.userId))
+  expect((await call(app, 'PATCH', `/api/students/${aktif.profileId}`, { cookie: await cookieFor(app), json: { email: 'baru-31fbs1008@mail.test' } })).status).toBe(200)
+  expect((await login('31FBS1008', 'milik-sendiri-1')).status).toBe(200)
+})
