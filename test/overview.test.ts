@@ -46,16 +46,19 @@ test('overview says how teaching is going in the active semester', async () => {
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 },
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK102')).id, semester: 1 },
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK103')).id, semester: 1, cancelledAt: new Date() },
+    // SAK-101: a class nobody is on yet: its nilai is complete, as the staff recap counts it
+    { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK104')).id, semester: 1 },
   ]).returning({ id: classOfferings.id })
   await db.insert(offeringLecturers).values({ offeringId: full.id, userId: (await makeDosen()).id })
   await db.insert(offeringSlots).values({ offeringId: full.id, day: 1, startsAt: '08:00', endsAt: '10:00' })
   const meeting = (offeringId: string, date: string, cancelledReason?: string) => ({ offeringId, originalDate: date, originalStartsAt: '08:00', date, startsAt: '08:00', endsAt: '10:00', cancelledReason })
   const [filled] = await db.insert(classMeetings).values([
-    meeting(full.id, '2020-01-06'),
-    meeting(full.id, '2020-01-13'), // held, absensi not filled
-    meeting(full.id, '2020-01-20', 'Nyepi'), // cancelled: not held
+    meeting(full.id, '2026-09-07'),
+    meeting(full.id, '2026-09-14'), // held, absensi not filled
+    meeting(full.id, '2026-09-21', 'Nyepi'), // cancelled: not held
     meeting(full.id, '2099-01-05'), // still to come
-    meeting(cancelled.id, '2020-01-06'), // a cancelled class doesn't count
+    meeting(cancelled.id, '2026-09-07'), // a cancelled class doesn't count
+    meeting(bare.id, '2026-09-08'), // held, but its one row was added later and lists nobody that day: no absensi to ask for (SAK-101)
   ]).returning({ id: classMeetings.id })
   await db.insert(meetingAttendance).values([{ meetingId: filled.id, studentProfileId: a.profileId, status: 'hadir' }, { meetingId: filled.id, studentProfileId: b.profileId, status: 'alpa' }])
   // Nilai: the full class has every final (one of them 0, which fails); the bare one has a row with nothing entered
@@ -63,16 +66,17 @@ test('overview says how teaching is going in the active semester', async () => {
   await db.insert(enrollments).values([
     { studentProfileId: a.profileId, offeringId: full.id, ...scores('80') },
     { studentProfileId: b.profileId, offeringId: full.id, ...scores('0') },
-    { studentProfileId: a.profileId, offeringId: bare.id },
+    // Added today by hand: listed from today, so not on the bare class's September meeting
+    { studentProfileId: a.profileId, offeringId: bare.id, source: 'manual' },
   ])
 
   const body = await (await overview()).json()
   expect(body.term).toEqual({
     academicYear: 2026, kind: 'ganjil', closed: false,
-    classes: 2, withoutDosen: 1, withoutJadwal: 1,
-    meetingsHeld: 2, meetingsWithoutAbsensi: 1,
+    classes: 3, withoutDosen: 2, withoutJadwal: 2,
+    meetingsHeld: 3, meetingsWithoutAbsensi: 1,
     absensi: { hadir: 1, izin: 0, sakit: 0, alpa: 1 },
-    nilai: { classesComplete: 1, rows: 3, rowsScored: 2, rowsFailed: 1 },
+    nilai: { classesComplete: 2, rows: 3, rowsScored: 2, rowsFailed: 1 },
   })
 })
 

@@ -7,6 +7,7 @@ import { graduationRounds, wisudaStatus } from '../graduation/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { finalScoreSql } from '../offerings/nilai-math.ts'
+import { meetingViews } from '../offerings/meetings.ts'
 import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { heldRow } from '../students/classes.ts'
@@ -135,10 +136,16 @@ async function activeTerm(today: string): Promise<Overview['term']> {
     })
     .from(classOfferings).where(live)
   // Held: a meeting before today that wasn't cancelled; today's may not have happened yet
-  const [meetings] = await db
-    .select({ held: count(), withoutAbsensi: n(not(exists(db.select().from(meetingAttendance).where(eq(meetingAttendance.meetingId, classMeetings.id))))) })
+  const held = await db
+    .select({ id: classMeetings.id, offeringId: classMeetings.offeringId, filled: exists(db.select().from(meetingAttendance).where(eq(meetingAttendance.meetingId, classMeetings.id))) })
     .from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
     .where(and(live, isNull(classMeetings.cancelledReason), lt(classMeetings.date, today)))
+  // Without absensi only where somebody is on its list, as Beranda dosen asks for it: a meeting nobody was listed for
+  // has no absensi to fill (SAK-101)
+  const empty = held.filter((m) => !m.filled)
+  const views = empty.length ? await meetingViews(db, [...new Set(empty.map((m) => m.offeringId))]) : new Map()
+  const listed = new Set([...views.values()].flat().filter((m) => (m.attendance?.listed ?? 0) > 0).map((m) => m.id))
+  const meetings = { held: held.length, withoutAbsensi: empty.filter((m) => listed.has(m.id)).length }
   const rows = await db
     .select({ status: meetingAttendance.status, count: count() })
     .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
@@ -149,7 +156,8 @@ async function activeTerm(today: string): Promise<Overview['term']> {
     .select({ rows: count(), scored: sql<number>`count(${finalScoreSql})`.mapWith(Number), failed: n(sql`${finalScoreSql} <= 0`) })
     .from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
     .where(and(live, heldRow)).groupBy(enrollments.offeringId)
-  const nilai = nilaiRows.reduce((t, c) => ({ classesComplete: t.classesComplete + (c.scored === c.rows ? 1 : 0), rows: t.rows + c.rows, rowsScored: t.rowsScored + c.scored, rowsFailed: t.rowsFailed + c.failed }), { classesComplete: 0, rows: 0, rowsScored: 0, rowsFailed: 0 })
+  // A class with nobody on its list has no nilai missing: complete, as the staff recap counts it (SAK-101)
+  const nilai = nilaiRows.reduce((t, c) => ({ classesComplete: t.classesComplete + (c.scored === c.rows ? 1 : 0), rows: t.rows + c.rows, rowsScored: t.rowsScored + c.scored, rowsFailed: t.rowsFailed + c.failed }), { classesComplete: classes.classes - nilaiRows.length, rows: 0, rowsScored: 0, rowsFailed: 0 })
   const absensi = Object.fromEntries(attendanceStatusEnum.enumValues.map((s) => [s, rows.find((r) => r.status === s)?.count ?? 0])) as Record<(typeof attendanceStatusEnum.enumValues)[number], number>
   return {
     academicYear: term.academicYear, kind: term.kind, closed: term.closedAt !== null,
