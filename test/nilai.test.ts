@@ -631,3 +631,28 @@ test('a magang carried from a Lulus D2 stays locked on its D3: staff and the D2-
   expect((await listed.json()).items).toEqual([])
   expect((await studentNilaiOf(db, d3)).ujianLaporanLocked).toBe(locked.message)
 })
+
+// SAK-97: a new dosen fills the aspects themselves, so naming one in the import would empty the last one's nilai. The
+// import refuses that unless the row fills every aspect of the role; Isi nilai warns and keeps doing it
+test('the nilai import refuses a new dosen over filled nilai unless the row fills all of that role', async () => {
+  const b = await withLaporan('24FBS1002')
+  const sari = await makeDosen({ name: 'Ibu Made Sari' })
+  const made = await makeDosen({ name: 'Pak Made' })
+  expect((await save(b.profileId, { role: 'penguji_1', dosenId: sari.id, scores: pg(70) })).status).toBe(200)
+  const refused = 'Penguji 1 ujian laporan magang sekarang Ibu Made Sari dan nilainya sudah diisi. Dosen baru mengisi nilainya sendiri, jadi nilai Ibu Made Sari dikosongkan: '
+  for (const cells of [PG(null), [null, null, null, '80', '80', null, null, null]]) {
+    for (const dry of [true, false]) {
+      const res = await importNilai(await sheetFile([HEAD, ['24FBS1002', 'D1', UL, 'Penguji 1', 'Pak Made', ...cells]]), dry)
+      expect(res.status).toBe(422)
+      const [e] = (await res.json()).error.details.errors
+      expect(e).toMatchObject({ row: 2, column: 'Dosen' })
+      expect(e.message.startsWith(refused)).toBe(true)
+    }
+  }
+  const [e] = (await (await importNilai(await sheetFile([HEAD, ['24FBS1002', 'D1', UL, 'Penguji 1', 'Pak Made', ...PG(null)]]))).json()).error.details.errors
+  expect(e.message).toBe(`${refused}Pendahuluan, Konsep dan landasan teori, Pembahasan, kesimpulan & saran, Cara presentasi, Penguasaan materi. Isi semua nilai Penguji 1 di baris ini, atau ganti dosennya lewat Isi nilai.`)
+  expect((await gradesOf((await magangOf(b.profileId)).id))[0]).toMatchObject({ dosenId: sari.id, scorePendahuluan: '70.00' })
+  // Every aspect filled: the new dosen and their nilai go in
+  expect(await (await importNilai(await sheetFile([HEAD, ['24FBS1002', 'D1', UL, 'Penguji 1', 'Pak Made', ...PG('85')]]))).json()).toEqual({ imported: 1 })
+  expect((await studentNilaiOf(db, b.profileId)).ujianLaporan!.graders[1]).toMatchObject({ dosen: { id: made.id }, scores: pg(85) })
+})

@@ -155,7 +155,11 @@ const pickAspects = <T>(o: Record<Aspect, T>, role: GraderRole): Partial<Record<
  * people (the ujian laporan pembimbing is the magang's dosen pembimbing). A new dosen clears the aspects the last one
  * entered. Locked once the entry is Lulus or Naik program, or a carried magang's own entry is Lulus; Urungkan lulus opens it again.
  */
-export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor): Promise<StudentNilai> {
+/**
+ * keepFilled (the import, SAK-97): a new dosen over filled nilai is refused unless the input fills every aspect of the
+ * role, since a new dosen's nilai start empty. Isi nilai warns instead and goes on.
+ */
+export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opts: { keepFilled?: boolean } = {}): Promise<StudentNilai> {
   const { studentProfileId: id, exam, role } = input
   const [entry] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
   if (!entry) throw studentNotFound()
@@ -205,6 +209,11 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor): Pr
   // A new dosen fills the aspects themselves: the last one's go with them
   const kept = dosenId !== before.dosenId && dosenId !== null ? partsOf(role, undefined) : partsOf(role, row)
   const parts: PartValues = { ...kept, ...Object.fromEntries(own.filter((a) => input.scores?.[a] !== undefined).map((a) => [a, input.scores![a]])) }
+  const emptied = dosenId !== before.dosenId && before.dosenId ? own.filter((a) => before[a] !== null && parts[a] === null) : []
+  if (opts.keepFilled && emptied.length) {
+    const [last] = await tx.select({ name: users.name }).from(users).where(eq(users.id, before.dosenId!))
+    throw conflict('NILAI_DIKOSONGKAN', `${ROLE_LABELS[role]} ${EXAM_NAMES[exam]} sekarang ${last.name} dan nilainya sudah diisi. Dosen baru mengisi nilainya sendiri, jadi nilai ${last.name} dikosongkan: ${emptied.map((a) => ASPECT_LABELS[a]).join(', ')}. Isi semua nilai ${ROLE_LABELS[role]} di baris ini, atau ganti dosennya lewat Isi nilai.`)
+  }
   const hasParts = own.some((a) => parts[a] !== null)
   if (hasParts && ownDosen && !dosenId) {
     if (before.dosenId) throw conflict('NILAI_ADA', `${ROLE_LABELS[role]} sudah mengisi nilai. Kosongkan nilainya dulu, lalu hapus dosennya.`)

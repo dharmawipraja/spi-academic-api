@@ -26,7 +26,7 @@ export const NILAI_COLUMNS: readonly Column[] = [
   { key: 'level', header: 'Program', example: 'D1', options: LEVELS.map((l) => l.toUpperCase()) },
   { key: 'exam', header: 'Ujian', example: 'Ujian laporan magang', options: Object.keys(EXAM_CELLS) },
   { key: 'role', header: 'Peran', example: 'Penguji 1', options: Object.keys(ROLE_CELLS) },
-  { key: 'dosen', header: 'Dosen', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai: memilih Penguji 1 dan 2, dan Pembimbing tugas akhir. Pembimbing ujian laporan magang adalah dosen pembimbing magangnya, jadi kosongkan. Kosong: tidak diubah.' },
+  { key: 'dosen', header: 'Dosen', example: 'Ibu Made Sari', optional: true, note: 'Nama dosen persis seperti di halaman Pegawai: memilih Penguji 1 dan 2, dan Pembimbing tugas akhir. Pembimbing ujian laporan magang adalah dosen pembimbing magangnya, jadi kosongkan. Kosong: tidak diubah. Dosen yang menggantikan dosen yang sudah mengisi nilai: isi semua nilainya di baris yang sama.' },
   // The example row is a Penguji 1: its five aspects filled, the pembimbing's left empty
   ...ASPECTS.map((a): Column => {
     const pembimbing = (PEMBIMBING_ASPECTS as readonly Aspect[]).includes(a)
@@ -57,7 +57,7 @@ const NilaiRow = z.object({
 })
 
 // Refusals of Simpan nilai that are about the grader's dosen, named on the Dosen column
-const DOSEN_CODES = new Set(['DOSEN_SAMA', 'PENGUJI_BELUM_ADA', 'NOT_A_LECTURER'])
+const DOSEN_CODES = new Set(['DOSEN_SAMA', 'PENGUJI_BELUM_ADA', 'NOT_A_LECTURER', 'NILAI_DIKOSONGKAN'])
 
 /**
  * Impor nilai: every row is checked, then all go in or none (an import can't be undone). Each row is one Simpan nilai of
@@ -131,7 +131,8 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
           }
         }
         try {
-          await applyGrade(tx, input, actor)
+          // A new dosen named over filled nilai would empty them without a word, unlike Isi nilai's warning (SAK-97)
+          await applyGrade(tx, input, actor, { keepFilled: true })
         } catch (err) {
           if (!(err instanceof AppError)) throw err
           // Every refusal comes before a write, and the whole transaction rolls back when any row is refused, so going on
