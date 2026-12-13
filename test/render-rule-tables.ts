@@ -33,7 +33,7 @@ ROWS.forEach((r, i) => {
   lines.push(`| ${i + 1} | ${cell(r.situasi)} | ${cell(r.aksi)} | ${r.oleh} | ${flag}${cell(r.hasil)} | | |`)
 })
 
-lines.push('', '## Siapa boleh melakukan apa', '', 'Pengguna dengan peran lain mendapat penolakan. Pimpinan dan calon mahasiswa belum punya tugas di rilis 1, dan mahasiswa belum masuk aplikasi.', '')
+lines.push('', '## Siapa boleh melakukan apa', '', 'Daftar ini memuat tindakan yang mengubah data. Pengguna dengan peran lain mendapat penolakan. Pimpinan hanya melihat data, dan calon mahasiswa belum punya tugas di rilis 1. Mahasiswa masuk ke Portal Mahasiswa dan hanya mengubah Data diri-nya sendiri.', '')
 const groups = new Map<string, string[]>()
 for (const p of PERMISSIONS) {
   const who = p.roles === 'anyone' ? 'Siapa saja' : p.roles === 'signed-in' ? 'Semua pengguna yang sudah masuk' : p.roles.map((r) => ROLE[r]).join(', ')
