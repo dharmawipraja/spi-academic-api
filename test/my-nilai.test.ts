@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { tugasAkhir } from '../src/modules/magang/schema.ts'
+import { and, eq } from 'drizzle-orm'
+import { examGrades, latestMagang, tugasAkhir } from '../src/modules/magang/schema.ts'
+import { courses } from '../src/modules/courses/schema.ts'
+import { enrollments } from '../src/modules/offerings/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { priorCourseGrades } from '../src/modules/students/schema.ts'
 import { gradeAll } from './graduation-helpers.ts'
@@ -11,7 +14,7 @@ import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen,
 
 const app = createApp()
 
-type Course = { enrollmentId: string; code: string; final: number | null; counts: boolean }
+type Course = { enrollmentId: string; code: string; final: number | null; counts: boolean; scoredAt: string | null }
 type Term = { termId: string; name: string; courses: Course[] }
 
 async function setup() {
@@ -37,6 +40,8 @@ async function setup() {
   return { staf, old, now, ayu, budi }
 }
 
+const courseOf = async (code: string) => (await db.select({ id: courses.id }).from(courses).where(eq(courses.code, code)))[0]
+
 const mine = async (student: { email: string; password: string }) => {
   const res = await call(app, 'GET', '/api/me/nilai-saya', { cookie: await loginAs(app, student) })
   expect(res.status, await res.clone().text()).toBe(200)
@@ -59,7 +64,7 @@ test('a student sees their own nilai per semester exactly as the staff student p
   // Imported past grades, as the staff card lists them, without their ids or lock
   expect(body.prior).toEqual([{ id: expect.any(String), level: 'd2', code: 'P1', name: 'Mata Kuliah P1', semester: 1, sks: 2, score: 75, used: true }])
   // The nilai ujian laporan magang: the average once all three dosen are done
-  expect(body.exams).toEqual([{ level: 'd2', ujianLaporan: { final: 80 }, tugasAkhir: null }])
+  expect(body.exams).toEqual([{ level: 'd2', ujianLaporan: { final: 80, scoredAt: null }, tugasAkhir: null }])
 })
 
 test('a student sees only their own nilai; a magang or tugas akhir not graded yet is there without a nilai; staff and dosen can\'t call it (SAK-6)', async () => {
@@ -67,7 +72,7 @@ test('a student sees only their own nilai; a magang or tugas akhir not graded ye
   const body = await mine(budi)
   expect((body.terms as Term[]).map((t) => [t.termId, t.courses.map((c) => c.code)])).toEqual([[now.id, ['MK103']]])
   expect(body.prior).toEqual([])
-  expect(body.exams).toEqual([{ level: 'd3', ujianLaporan: { final: null }, tugasAkhir: { final: null } }])
+  expect(body.exams).toEqual([{ level: 'd3', ujianLaporan: { final: null, scoredAt: null }, tugasAkhir: { final: null, scoredAt: null } }])
   for (const cookie of [staf, await cookieFor(app, 'dosen'), await cookieFor(app, 'pimpinan')])
     expect((await call(app, 'GET', '/api/me/nilai-saya', { cookie })).status).toBe(403)
   expect((await call(app, 'GET', '/api/me/nilai-saya')).status).toBe(401)
@@ -101,4 +106,19 @@ test('a past grade imported on both program entries shows twice, each with its p
   const prior = (await mine(d1)).prior as { id: string; level: string; used: boolean }[]
   expect(prior.map((p) => [p.level, p.used])).toEqual([['d2', true], ['d1', false]])
   expect(new Set(prior.map((p) => p.id)).size).toBe(2)
+})
+
+test('each nilai carries when it was last saved, so the Beranda can show the new ones (SAK-8)', async () => {
+  const { ayu, budi } = await setup()
+  // MK102's nilai saved on 1 Dec; the magang's three graders on 2, 3 and 4 Dec
+  await db.update(enrollments).set({ scoredAt: new Date('2026-12-01T10:00:00+08:00') }).where(and(eq(enrollments.studentProfileId, ayu.profileId), eq(enrollments.courseId, (await courseOf('MK102')).id)))
+  const [m] = await db.select({ id: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, ayu.profileId))
+  const graders = await db.select({ id: examGrades.id }).from(examGrades).where(eq(examGrades.magangId, m.id!))
+  for (const [i, g] of graders.entries()) await db.update(examGrades).set({ scoredAt: new Date(`2026-12-0${i + 2}T10:00:00+08:00`) }).where(eq(examGrades.id, g.id))
+  const body = await mine(ayu)
+  const scored = (body.terms as Term[]).flatMap((t) => t.courses.map((c) => [c.code, c.scoredAt !== null]))
+  expect(scored).toEqual([['MK101', false], ['MK101', false], ['MK102', true], ['MK104', false]])
+  // The ujian laporan magang: the latest of its graders' saves
+  expect(body.exams[0].ujianLaporan).toEqual({ final: 80, scoredAt: new Date('2026-12-04T10:00:00+08:00').toISOString() })
+  expect((await mine(budi)).exams).toEqual([{ level: 'd3', ujianLaporan: { final: null, scoredAt: null }, tugasAkhir: { final: null, scoredAt: null } }])
 })

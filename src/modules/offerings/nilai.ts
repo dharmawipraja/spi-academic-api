@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi'
+import { IsoInstant } from '../../lib/openapi.ts'
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -353,6 +354,8 @@ export const StudentCourseNilai = z.object({
       final: z.number().nullable(),
       // The attempt Luluskan reads (courseGaps): not replaced by a later attempt of the course, and its semester has started
       counts: z.boolean(),
+      // When the nilai was last saved (any component); null for one never saved through the app
+      scoredAt: IsoInstant.nullable(),
     })),
   })),
 }).openapi('StudentCourseNilai')
@@ -369,7 +372,7 @@ export async function studentCourseNilai(profileId: string): Promise<StudentCour
     .select({
       enrollmentId: enrollments.id, term: terms, semester: classOfferings.semester, ownKelas: sql<boolean>`${enrollments.source} <> 'manual'`.mapWith(Boolean), level: studentProfiles.level, code: courses.code, name: courses.name,
       sks: sql<number>`coalesce(${classOfferings.sks}, ${courses.sks})`.mapWith(Number), final: finalScoreSql,
-      counts: sql<boolean>`${enrollments.id} in (${read})`,
+      counts: sql<boolean>`${enrollments.id} in (${read})`, scoredAt: enrollments.scoredAt,
     })
     .from(enrollments)
     .innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
@@ -383,7 +386,7 @@ export async function studentCourseNilai(profileId: string): Promise<StudentCour
   for (const r of rows) {
     let t = out.find((x) => x.termId === r.term.id)
     if (!t) out.push(t = { termId: r.term.id, name: termView(r.term).name, semester: r.semester, courses: [] })
-    t.courses.push({ enrollmentId: r.enrollmentId, code: r.code, name: r.name, sks: r.sks, level: r.level, final: num(r.final), counts: r.counts })
+    t.courses.push({ enrollmentId: r.enrollmentId, code: r.code, name: r.name, sks: r.sks, level: r.level, final: num(r.final), counts: r.counts, scoredAt: r.scoredAt?.toISOString() ?? null })
   }
   // A row not added by hand is a class of the student's own kelas (source, ARCHITECTURE.md); a retake (manual) names the semester only when there is nothing else
   for (const t of out) {

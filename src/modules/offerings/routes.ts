@@ -1,4 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
+import { MyMeetingsAhead, myMeetingsAhead } from './my-meetings.ts'
 import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { createRouter } from '../../lib/errors.ts'
 import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
@@ -245,6 +246,13 @@ const krsRoute = createRoute({
   responses: { 200: { content: json(MyKrs), description: 'KRS semester aktif milik mahasiswa' }, ...authErrors },
 })
 
+const meetingsAheadRoute = createRoute({
+  tags: ['me'], security, middleware: allow('mahasiswa'),
+  method: 'get',
+  path: '/meetings-ahead',
+  responses: { 200: { content: json(MyMeetingsAhead), description: 'Pertemuan mahasiswa ini hari ini (yang dibatalkan juga) dan di hari kuliah berikutnya, di kelas kuliah yang masih diikutinya, dengan ruang, dosen pertemuan itu dan perubahannya dari jadwal (Beranda mahasiswa)' }, ...authErrors },
+})
+
 const absensiRoute = createRoute({
   tags: ['me'], security, middleware: allow('mahasiswa'),
   method: 'get',
@@ -332,6 +340,7 @@ export const offeringRoutes = createRouter()
 export const lecturerRoutes = createRouter().openapi(lecturerListRoute, async (c) => c.json(await listLecturers(c.req.valid('query')), 200))
 
 export const meRoutes = createRouter()
+  .openapi(meetingsAheadRoute, async (c) => c.json(await myMeetingsAhead(c.get('user').id), 200))
   .openapi(absensiRoute, async (c) => c.json(await myAbsensi(c.get('user').id, c.req.valid('query').termId), 200))
   .openapi(myMeetingsRoute, async (c) => c.json({ items: await dosenMeetings(db, c.get('user').id, true) }, 200))
   .openapi(teachingMeetingsRoute, async (c) => c.json({ items: await dosenMeetings(db, c.get('user').id) }, 200))

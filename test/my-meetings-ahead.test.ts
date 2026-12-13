@@ -1,0 +1,98 @@
+import { and, eq, isNull } from 'drizzle-orm'
+import { afterEach, expect, test, vi } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
+import { rooms } from '../src/modules/rooms/schema.ts'
+import { cohortMemberships } from '../src/modules/students/schema.ts'
+import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+
+// Beranda mahasiswa (SAK-8): a student's meetings of today and of their next class day, as the Pertemuan list has them
+
+const app = createApp()
+const at = (iso: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) })
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+type Ahead = {
+  today: string
+  items: { id: string; date: string; startsAt: string; endsAt: string; course: { code: string; name: string }; kelas: string; room: string | null; lecturers: string[]; cancelledReason: string | null; changes: string[]; originalDate: string }[]
+}
+
+// Kelas A has MK201 (Bu Sari, Lab Kitchen) and MK202 on Mondays 08:00; Ayu is in both; Budi moved to kelas B (MK301, Tuesdays) on 2026-10-20
+async function setup() {
+  at('2026-11-23T06:00:00+08:00')
+  const staf = await cookieFor(app)
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const a = await makeCohort({ intakeYear: 2026, label: 'A', code: 'FBS26A' })
+  const b = await makeCohort({ intakeYear: 2026, label: 'B', code: 'FBS26B' })
+  const sari = await makeDosen({ name: 'Bu Sari' })
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const offer = async (kelasId: string, code: string, slot: { day: number; startsAt: string; endsAt: string; roomId: string | null }) => {
+    const mk = await makeCourse(code, 2)
+    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1 }).returning()
+    expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [slot] } })).status).toBe(200)
+    return o
+  }
+  const mk201 = await offer(a.id, 'MK201', { day: 1, startsAt: '08:00', endsAt: '10:00', roomId: lab.id })
+  const mk202 = await offer(a.id, 'MK202', { day: 1, startsAt: '10:00', endsAt: '12:00', roomId: null })
+  const mk301 = await offer(b.id, 'MK301', { day: 2, startsAt: '13:00', endsAt: '15:00', roomId: null })
+  expect((await call(app, 'PUT', `/api/class-offerings/${mk201.id}/lecturers`, { cookie: staf, json: { userIds: [sari.id] } })).status).toBe(200)
+  const ayu = await makeStudent({ cohortId: a.id, nim: '26FBS2001', name: 'Ayu' })
+  const budi = await makeStudent({ cohortId: a.id, nim: '26FBS2002', name: 'Budi' })
+  const moved = new Date('2026-10-20T09:00:00+08:00')
+  for (const o of [mk201, mk202]) {
+    await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: o.id, termId: term.id, courseId: o.courseId, source: 'generated' })
+    await db.insert(enrollments).values({ studentProfileId: budi.profileId, offeringId: o.id, termId: term.id, courseId: o.courseId, source: 'generated', leftAt: moved, leftReason: 'moved' })
+  }
+  await db.insert(enrollments).values({ studentProfileId: budi.profileId, offeringId: mk301.id, termId: term.id, courseId: mk301.courseId, source: 'kelas', createdAt: moved })
+  await db.update(cohortMemberships).set({ endedAt: moved }).where(and(eq(cohortMemberships.studentProfileId, budi.profileId), isNull(cohortMemberships.endedAt)))
+  await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
+  const meetingOn = async (o: { id: string }, date: string) =>
+    (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))[0]
+  // Today's MK202 is cancelled; MK201 of 30 Nov is moved to Wednesday 25 Nov; MK202 of 30 Nov is cancelled too
+  await db.update(classMeetings).set({ cancelledReason: 'Dosen sakit' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-23')).id))
+  await db.update(classMeetings).set({ date: '2026-11-25', edited: true }).where(eq(classMeetings.id, (await meetingOn(mk201, '2026-11-30')).id))
+  await db.update(classMeetings).set({ cancelledReason: 'Libur' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-30')).id))
+  return { staf, ayu, budi }
+}
+
+const ahead = async (student: { email: string; password: string }): Promise<Ahead> => {
+  const res = await call(app, 'GET', '/api/me/meetings-ahead', { cookie: await loginAs(app, student) })
+  expect(res.status, await res.clone().text()).toBe(200)
+  return res.json()
+}
+const brief = (a: Ahead) => a.items.map((m) => [m.date, m.startsAt, m.course.code, m.cancelledReason, m.changes])
+
+test('a student sees today\'s meetings, cancelled ones with their reason, then their next class day (SAK-8)', async () => {
+  const { ayu } = await setup()
+  const monday = await ahead(ayu)
+  expect(monday.today).toBe('2026-11-23')
+  expect(brief(monday)).toEqual([
+    ['2026-11-23', '08:00', 'MK201', null, []],
+    ['2026-11-23', '10:00', 'MK202', 'Dosen sakit', []],
+    // The next day with a class: MK201 moved from 30 Nov
+    ['2026-11-25', '08:00', 'MK201', null, ['tanggal']],
+  ])
+  expect(monday.items[0]).toMatchObject({ course: { code: 'MK201', name: 'Mata Kuliah MK201' }, kelas: 'FBS26A', room: 'Lab Kitchen', lecturers: ['Bu Sari'], endsAt: '10:00' })
+  expect(monday.items[2].originalDate).toBe('2026-11-30')
+  // Thursday: nothing today; 30 Nov has only a cancelled meeting, so the next class day is 7 Dec
+  at('2026-11-26T06:00:00+08:00')
+  expect(brief(await ahead(ayu))).toEqual([
+    ['2026-12-07', '08:00', 'MK201', null, []],
+    ['2026-12-07', '10:00', 'MK202', null, []],
+  ])
+})
+
+test('a student sees only the classes they are still in; staff and dosen can\'t call it (SAK-8)', async () => {
+  const { staf, budi } = await setup()
+  // Budi left kelas A for kelas B: MK301 on Tuesday, none of kelas A's
+  expect(brief(await ahead(budi))).toEqual([['2026-11-24', '13:00', 'MK301', null, []]])
+  for (const cookie of [staf, await cookieFor(app, 'dosen'), await cookieFor(app, 'pimpinan')])
+    expect((await call(app, 'GET', '/api/me/meetings-ahead', { cookie })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/me/meetings-ahead')).status).toBe(401)
+  // A student with no classes
+  const lone = await makeStudent({ nim: '26FBS2009', jurusan: 'FBS', level: 'd2' })
+  expect(await ahead(lone)).toEqual({ today: '2026-11-23', items: [] })
+})

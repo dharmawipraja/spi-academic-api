@@ -1,9 +1,10 @@
 import { z } from '@hono/zod-openapi'
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm'
+import { IsoInstant } from '../../lib/openapi.ts'
+import { and, desc, eq, inArray, isNotNull, max } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { examAveragesOf } from '../magang/grades.ts'
 import { countedMagang } from '../magang/nilai.ts'
-import { tugasAkhir } from '../magang/schema.ts'
+import { examGrades, tugasAkhir } from '../magang/schema.ts'
 import { StudentCourseNilai, studentCourseNilai } from '../offerings/nilai.ts'
 import { LEVELS } from '../../types.ts'
 import { listPriorGrades } from './prior-grades.ts'
@@ -12,7 +13,8 @@ import { priorCourseGrades, studentProfiles, students } from './schema.ts'
 // Nilai saya (SAK-6): a student's own nilai, as the staff student page's Nilai section shows them. Only finals: a mata kuliah's
 // once complete (SAK-5), an exam's average once its three dosen are done; never a component or aspect score.
 
-const Final = z.object({ final: z.number().nullable() })
+// scoredAt: the latest of its graders' saves, null before any
+const Final = z.object({ final: z.number().nullable(), scoredAt: IsoInstant.nullable() })
 
 export const MyNilai = z.object({
   // Per started semester, oldest first, as GET /api/students/{id}/course-nilai
@@ -46,7 +48,12 @@ export async function myNilai(userId: string): Promise<MyNilai> {
     if (m) seen.add(m.id)
     if (!magang && !ta) continue
     const avg = await examAveragesOf(db, e.id)
-    exams.push({ level: e.level, ujianLaporan: magang ? { final: avg.ujianLaporan } : null, tugasAkhir: ta ? { final: avg.tugasAkhir } : null })
+    const lastSaved = async (where: ReturnType<typeof eq>) => (await db.select({ at: max(examGrades.scoredAt) }).from(examGrades).where(where))[0]?.at?.toISOString() ?? null
+    exams.push({
+      level: e.level,
+      ujianLaporan: magang ? { final: avg.ujianLaporan, scoredAt: await lastSaved(eq(examGrades.magangId, magang.id)) } : null,
+      tugasAkhir: ta ? { final: avg.tugasAkhir, scoredAt: await lastSaved(eq(examGrades.tugasAkhirId, ta.id)) } : null,
+    })
   }
   const entryOf = new Map(items.length ? (await db.select({ id: priorCourseGrades.id, entry: priorCourseGrades.studentProfileId }).from(priorCourseGrades).where(inArray(priorCourseGrades.id, items.map((p) => p.id)))).map((r) => [r.id, r.entry]) : [])
   const levelOf = new Map(entries.map((e) => [e.id, e.level]))

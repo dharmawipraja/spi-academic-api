@@ -4113,6 +4113,115 @@
         },
         "additionalProperties": false
       },
+      "MyMeetingsAhead": {
+        "type": "object",
+        "properties": {
+          "today": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-08-01"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "startsAt": {
+                  "type": "string"
+                },
+                "endsAt": {
+                  "type": "string"
+                },
+                "course": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "name"
+                  ]
+                },
+                "kelas": {
+                  "type": "string"
+                },
+                "room": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lecturers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cancelledReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "tanggal",
+                      "jam",
+                      "ruang",
+                      "dosen"
+                    ]
+                  }
+                },
+                "originalDate": {
+                  "type": "string",
+                  "format": "date",
+                  "example": "2026-08-01"
+                },
+                "makeUpReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "date",
+                "startsAt",
+                "endsAt",
+                "course",
+                "kelas",
+                "room",
+                "lecturers",
+                "cancelledReason",
+                "changes",
+                "originalDate",
+                "makeUpReason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "today",
+          "items"
+        ]
+      },
       "MyAbsensi": {
         "type": "object",
         "properties": {
@@ -4588,6 +4697,14 @@
                       },
                       "counts": {
                         "type": "boolean"
+                      },
+                      "scoredAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time",
+                        "example": "2026-08-01T01:30:00.000Z"
                       }
                     },
                     "required": [
@@ -4597,7 +4714,8 @@
                       "sks",
                       "level",
                       "final",
-                      "counts"
+                      "counts",
+                      "scoredAt"
                     ]
                   }
                 }
@@ -4681,10 +4799,19 @@
                         "number",
                         "null"
                       ]
+                    },
+                    "scoredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "example": "2026-08-01T01:30:00.000Z"
                     }
                   },
                   "required": [
-                    "final"
+                    "final",
+                    "scoredAt"
                   ]
                 },
                 "tugasAkhir": {
@@ -4698,10 +4825,19 @@
                         "number",
                         "null"
                       ]
+                    },
+                    "scoredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "example": "2026-08-01T01:30:00.000Z"
                     }
                   },
                   "required": [
-                    "final"
+                    "final",
+                    "scoredAt"
                   ]
                 }
               },
@@ -7239,6 +7375,14 @@
                       },
                       "counts": {
                         "type": "boolean"
+                      },
+                      "scoredAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time",
+                        "example": "2026-08-01T01:30:00.000Z"
                       }
                     },
                     "required": [
@@ -7248,7 +7392,8 @@
                       "sks",
                       "level",
                       "final",
-                      "counts"
+                      "counts",
+                      "scoredAt"
                     ]
                   }
                 }
@@ -17844,6 +17989,50 @@
           },
           "422": {
             "description": "File tidak valid; tidak ada baris yang diimpor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/meetings-ahead": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pertemuan mahasiswa ini hari ini (yang dibatalkan juga) dan di hari kuliah berikutnya, di kelas kuliah yang masih diikutinya, dengan ruang, dosen pertemuan itu dan perubahannya dari jadwal (Beranda mahasiswa)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyMeetingsAhead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
             "content": {
               "application/json": {
                 "schema": {
