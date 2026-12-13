@@ -531,3 +531,15 @@ test('a running semester end can not move before a meeting already gone by, unti
   for (const m of (await meetings(id)).filter((x) => x.date > day(-5) && x.date <= day(0))) await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Tidak jadi' } })
   expect((await move()).status).toBe(200)
 })
+
+// SAK-81: Pulihkan holds a meeting later today that hasn't started as still to come, as the switch-off check does
+test.skipIf(witaTime(new Date()) >= '23:50')('Pulihkan drops a switched-off dosen pengganti from a meeting later today that has not started', async () => {
+  const { id, patch, cookie, m } = await firstMeeting()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  await patch({ lecturerIds: [andi.id] })
+  await ownerDb.update(classMeetings).set({ date: witaDate(new Date()), startsAt: '23:58', endsAt: '23:59' }).where(eq(classMeetings.id, m.id))
+  expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/users/${andi.id}`, { cookie: await cookieFor(app, 'admin_sistem'), json: { isActive: false } })).status).toBe(200)
+  const back = await (await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })).json()
+  expect([back.droppedLecturers, await lecturersOf(m.id)]).toEqual([['Pak Andi'], []])
+})

@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi'
 import { IsoDay } from '../../lib/openapi.ts'
-import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists } from 'drizzle-orm'
+import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists, or } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -439,11 +439,20 @@ export async function deleteMeeting(id: string, actor: Actor): Promise<void> {
   })
 }
 
+/**
+ * A meeting is still to come until it starts: a later day, or later today (WITA), as Ubah jadwal treats it. The switch-off
+ * check (users/service.ts) and Pulihkan share it (audit 2026-12-09, SAK-81).
+ */
+export const stillToCome = (now: Date) => {
+  const today = witaDate(now)
+  return or(gt(classMeetings.date, today), and(eq(classMeetings.date, today), gt(classMeetings.startsAt, witaTime(now))))
+}
+
 /** Dosen taken off this mata kuliah's meetings to come because they were switched off or lost the role (Pulihkan). */
-export async function dropInactiveMeetingLecturers(tx: DbOrTx, offeringId: string, today = witaDate(new Date())): Promise<string[]> {
+export async function dropInactiveMeetingLecturers(tx: DbOrTx, offeringId: string, now = new Date()): Promise<string[]> {
   const rows = await tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name, isActive: users.isActive })
     .from(meetingLecturers).innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId)).innerJoin(users, eq(users.id, meetingLecturers.userId))
-    .where(and(eq(classMeetings.offeringId, offeringId), gt(classMeetings.date, today))).orderBy(asc(users.id)).for('share', { of: users })
+    .where(and(eq(classMeetings.offeringId, offeringId), stillToCome(now))).orderBy(asc(users.id)).for('share', { of: users })
   if (!rows.length) return []
   const dosen = new Set((await tx.select({ id: userRoles.userId }).from(userRoles).where(and(inArray(userRoles.userId, [...new Set(rows.map((r) => r.id))]), eq(userRoles.role, 'dosen')))).map((r) => r.id))
   const gone = rows.filter((r) => !r.isActive || !dosen.has(r.id))
