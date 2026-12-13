@@ -2780,6 +2780,32 @@
               "status": {
                 "type": "string",
                 "enum": [
+                  "unusable"
+                ]
+              },
+              "nim": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "nim",
+              "name",
+              "message"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
                   "unavailable"
                 ]
               },

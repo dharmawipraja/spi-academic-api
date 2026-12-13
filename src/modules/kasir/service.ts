@@ -124,6 +124,8 @@ export const KasirLookup = z.discriminatedUnion('status', [
   z.object({ status: z.literal('found'), nim: z.string(), name: z.string(), totalFee: z.number().int().nullable(), paidAmount: z.number().int() }),
   z.object({ status: z.literal('missing') }),
   z.object({ status: z.literal('ambiguous'), message: z.string() }),
+  // In kasir with a minus amount: no figures to use, as the sync skips it (isUsableAccount, SAK-83)
+  z.object({ status: z.literal('unusable'), nim: z.string(), name: z.string(), message: z.string() }),
   z.object({ status: z.literal('unavailable'), message: z.string() }),
 ]).openapi('KasirLookup')
 
@@ -134,6 +136,7 @@ export async function lookupKasir(nim: string): Promise<z.infer<typeof KasirLook
     const a = await kasir.find(nim.trim().toUpperCase())
     if (!a) return { status: 'missing' }
     if (a === 'ambiguous') return { status: 'ambiguous', message: 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.' }
+    if (!isUsableAccount(a)) return { status: 'unusable', nim: a.nim, name: a.name, message: 'Kasir mencatat angka minus untuk NIM ini, jadi angka pembayarannya belum bisa dipakai. Minta kasir membetulkannya dulu.' }
     return { status: 'found', nim: a.nim, name: a.name, totalFee: kasirFigures(a).totalFee, paidAmount: a.paidAmount }
   } catch (err) {
     logger.warn({ err }, 'kasir lookup failed')

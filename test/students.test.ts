@@ -79,6 +79,7 @@ const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, n
 const studentRow = async (id: string) => (await db.select().from(students).innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, id)))[0].students
 const NIM_LOCKED = 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.'
 const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
+const KASIR_MINUS = 'Kasir mencatat angka minus untuk NIM ini, jadi angka pembayarannya belum bisa dipakai. Minta kasir membetulkannya dulu.'
 const KASIR_DOWN = 'Kasir tidak bisa dihubungi, jadi NIM ini belum bisa diganti. Coba lagi sebentar lagi.'
 
 test('create takes the figures kasir has', async () => {
@@ -144,11 +145,11 @@ test('PATCH with totalFee is refused and changes nothing', async () => {
 test('a matched NIM can\'t move to a NIM kasir doesn\'t know', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', totalFee: 1000, outstandingBalance: 400 })
   fakeKasir.configured = true
-  // An account with a negative amount is not used, so it is no better than none
+  // An account with a negative amount is not used, so it is no better than none, and the refusal says why (SAK-83)
   fakeKasir.accounts = [account('26FBS1001', 1000, 600), account('26FBS1003', 1000, -500), account('26FBS1004', -1000, 500)]
-  for (const nim of ['26FBS1002', '26FBS1003', '26FBS1004']) {
+  for (const [nim, message] of [['26FBS1002', NIM_LOCKED], ['26FBS1003', KASIR_MINUS], ['26FBS1004', KASIR_MINUS]]) {
     const res = await patch(await cookieFor(app), s.profileId, { nim })
-    expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message: NIM_LOCKED }])
+    expect([res.status, (await res.json()).error]).toEqual([400, { code: 'NIM_LOCKED', message }])
   }
   expect(await studentRow(s.profileId)).toMatchObject({ nim: '26FBS1001', totalFee: 1000, paidAmount: 600 })
 })

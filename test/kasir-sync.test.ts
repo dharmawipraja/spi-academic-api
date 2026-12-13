@@ -11,6 +11,7 @@ import { fakeKasir } from './fake-kasir.ts'
 const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
 
 const app = createApp()
+const KASIR_MINUS = 'Kasir mencatat angka minus untuk NIM ini, jadi angka pembayarannya belum bisa dipakai. Minta kasir membetulkannya dulu.'
 const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })
 const row = async (studentId: string) => (await db.select().from(students).where(eq(students.id, studentId)))[0]
 const withFigures = async (nim: string, totalFee: number, paidAmount: number) => {
@@ -178,6 +179,9 @@ test('lookup answers found, missing, ambiguous and unavailable', async () => {
   expect(await get('26fbs1002')).toEqual({ status: 'found', nim: '26FBS1002', name: 'Nama 26FBS1002', totalFee: 2000, paidAmount: 500 })
   expect(await get('26fbs1001')).toMatchObject({ status: 'found', totalFee: null, paidAmount: 3000 })
   expect(await get('26FBS7777')).toEqual({ status: 'missing' })
+  // A minus amount makes the row unusable, as the sync treats it (SAK-83)
+  fakeKasir.accounts.push(account('26FBS1003', 1000, -200))
+  expect(await get('26FBS1003')).toEqual({ status: 'unusable', nim: '26FBS1003', name: 'Nama 26FBS1003', message: KASIR_MINUS })
   // Listed twice is not the same as not in kasir: staff need kasir to fix its data, not to add the student
   fakeKasir.accounts.push(account(' 26fbs1002', 2000, 900))
   expect(await get('26FBS1002')).toEqual({ status: 'ambiguous', message: KASIR_TWICE })

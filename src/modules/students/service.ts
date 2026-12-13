@@ -221,7 +221,7 @@ const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus s
 const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
 const nimLocked = (kasir: z.infer<typeof KasirLookup> | undefined) => new AppError(400, 'NIM_LOCKED', kasir?.status === 'unavailable'
   ? 'Kasir tidak bisa dihubungi, jadi NIM ini belum bisa diganti. Coba lagi sebentar lagi.'
-  : kasir?.status === 'ambiguous' ? kasir.message : 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.')
+  : kasir?.status === 'ambiguous' || kasir?.status === 'unusable' ? kasir.message : 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.')
 const STATUS_REASON_REQUIRED = 'Alasan wajib diisi untuk status Cuti dan Keluar'
 const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', STATUS_REASON_REQUIRED)
 // A magang is its own record now: Training begins with Mulai magang and ends with Kembali dari tempat magang, Cuti or Keluar
