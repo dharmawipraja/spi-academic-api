@@ -342,14 +342,15 @@ const updateRoute = createRoute({
   request: {
     params: IdParam,
     // version: the student's `version` when the form opened (absent from pages before this check, which skip it)
-    body: { content: json(z.object(Fields).partial().extend({ version: z.string().regex(/^\d{1,15}$/).optional() }).strict()), required: true },
+    // fromCohortId: the kelas the page saw the student in (null: none), sent by Keluarkan and Tambah mahasiswa (SAK-75)
+    body: { content: json(z.object(Fields).partial().extend({ version: z.string().regex(/^\d{1,15}$/).optional(), fromCohortId: z.string().uuid().nullable().optional() }).strict()), required: true },
   },
   responses: {
     200: { content: json(StudentSummary), description: 'Mahasiswa diperbarui' },
     400: errors('Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa, Cuti atau Keluar tanpa alasan (STATUS_REASON_REQUIRED), status Magang dipilih (USE_MULAI_MAGANG), Magang diubah ke In house (USE_KEMBALI_MAGANG), tanggal Cuti atau Keluar sebelum tempat magang terakhirnya dimulai (BEFORE_MAGANG_START), status baru sebelum status sekarang dimulai (PERIOD_DATE), Sejak atau Alasan saja yang diubah dengan aturan Perbaiki riwayat status (PERIOD_DATE, PERIOD_FROM_MAGANG, BEFORE_MAGANG_START), program data lanjutan tidak lagi lebih tinggi dari program sebelumnya di jurusan yang sama (PROGRAM_ORDER), Asal bukan program di bawah Program (CAME_FROM_NOT_LOWER), Asal diisi pada data hasil Lanjut program (CAME_FROM_CONTINUED), status dan kelas diubah sekaligus (STATUS_AND_KELAS), atau NIM yang sudah cocok dengan data kasir diganti ke NIM yang tidak ada di kasir atau saat kasir tidak bisa dihubungi (NIM_LOCKED)'),
     ...authErrors,
     404: errors('Mahasiswa, jurusan atau kelas tidak ditemukan'),
-    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES) atau nilai sebelum sistem (PROGRAM_HAS_PRIOR_GRADES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), program diubah ke program tanpa tugas akhir saat tugas akhirnya sudah diunggah (TUGAS_AKHIR_ADA) atau dinilai (NILAI_ADA), kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM), atau isian yang sama sudah diubah orang lain setelah formulir dibuka (STUDENT_CHANGED)'),
+    409: errors('NIM (milik orang lain) atau email sudah digunakan, mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti, statusnya sudah Lulus atau Naik program (STATUS_LOCKED), program, jurusan atau kelasnya terkunci (PROGRAM_LOCKED), program atau jurusan diubah setelah mahasiswa punya mata kuliah (PROGRAM_HAS_CLASSES) atau nilai sebelum sistem (PROGRAM_HAS_PRIOR_GRADES), program diubah pada data yang sudah punya program berikutnya (NOT_NEWEST_PROGRAM), program diubah ke program tanpa tugas akhir saat tugas akhirnya sudah diunggah (TUGAS_AKHIR_ADA) atau dinilai (NILAI_ADA), kelas mahasiswa yang sudah punya mata kuliah diganti saat belum ada semester yang berjalan (NO_ACTIVE_TERM), isian yang sama sudah diubah orang lain setelah formulir dibuka, atau mahasiswa sudah tidak di kelas fromCohortId (STUDENT_CHANGED)'),
     422: errors('Data tidak valid'),
   },
 })

@@ -742,3 +742,20 @@ test('the test helper finds or makes the kelas of the asked gelombang', async ()
   expect(nr).not.toBe(reg)
   expect(await kelasFor({ ...s, intakeWave: 'non_reguler' })).toBe(nr)
 })
+
+// SAK-75: Keluarkan and Tambah mahasiswa send the kelas the page saw; a move a colleague made since is not undone
+test('a kelas change from a page that saw another kelas is refused, naming where the student is now', async () => {
+  const cookie = await cookieFor(app)
+  const a = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
+  const b = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'B' })
+  const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', intakeYear: 2026, cohortId: a.id })
+  const loose = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1', intakeYear: 2026 })
+  expect((await patch(cookie, s.profileId, { cohortId: b.id })).status).toBe(200)
+  const out = await patch(cookie, s.profileId, { cohortId: null, fromCohortId: a.id })
+  expect([out.status, (await out.json()).error]).toEqual([409, { code: 'STUDENT_CHANGED', message: 'Mahasiswa ini sudah di kelas FBS1-26B, bukan kelas yang tampil di halaman ini. Muat ulang halamannya, lalu ulangi bila masih perlu.' }])
+  expect((await patch(cookie, loose.profileId, { cohortId: b.id })).status).toBe(200)
+  const add = await patch(cookie, loose.profileId, { cohortId: a.id, fromCohortId: null })
+  expect([add.status, (await add.json()).error?.message]).toEqual([409, 'Mahasiswa ini sudah di kelas FBS1-26B, bukan kelas yang tampil di halaman ini. Muat ulang halamannya, lalu ulangi bila masih perlu.'])
+  // The kelas the page saw: the change goes through
+  expect((await patch(cookie, s.profileId, { cohortId: null, fromCohortId: b.id })).status).toBe(200)
+})

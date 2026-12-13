@@ -822,7 +822,7 @@ export function assertEmergencyComplete(s: Pick<StudentFields, 'emergencyName' |
  * opts.self: the student saving their own Data diri (SAK-10). They can't fill tempat and tanggal lahir, so a student made
  * before those were required isn't asked for them here.
  */
-export async function updateStudent(id: string, { version, ...patch }: Partial<StudentFields> & { version?: string }, actor: Actor, opts: { self?: boolean } = {}): Promise<StudentSummary> {
+export async function updateStudent(id: string, { version, fromCohortId, ...patch }: Partial<StudentFields> & { version?: string; fromCohortId?: string | null }, actor: Actor, opts: { self?: boolean } = {}): Promise<StudentSummary> {
   const wanted: Partial<StudentFields> = {
     ...patch,
     nim: patch.nim?.trim().toUpperCase(),
@@ -849,6 +849,11 @@ export async function updateStudent(id: string, { version, ...patch }: Partial<S
       const [student] = await tx.select().from(students).where(eq(students.id, profile.studentId)).for('no key update')
       const [user] = await tx.select().from(users).where(eq(users.id, student.userId)).for('update')
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
+      // A kelas page that saw the student elsewhere: a colleague moved them since, and this change would undo it (SAK-75)
+      if (fromCohortId !== undefined && (open?.cohortId ?? null) !== fromCohortId) {
+        const [now] = open ? await tx.select({ label: cohorts.label }).from(cohorts).where(eq(cohorts.id, open.cohortId)) : []
+        throw new AppError(409, 'STUDENT_CHANGED', `Mahasiswa ini sudah ${now ? `di kelas ${now.label}` : 'tanpa kelas'}, bukan kelas yang tampil di halaman ini. Muat ulang halamannya, lalu ulangi bila masih perlu.`)
+      }
       const cur = await currentPeriod(tx, id)
       const current: StudentFields = {
         nim: student.nim,
