@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, min, ne, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, max, min, ne, or, sql } from 'drizzle-orm'
 import { IsoDay } from '../../lib/openapi.ts'
 import { sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
@@ -140,6 +140,17 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
       const [first] = await tx.select({ date: min(classMeetings.date) }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
         .innerJoin(meetingAttendance, eq(meetingAttendance.meetingId, classMeetings.id)).where(eq(classOfferings.termId, id))
       if (first?.date && input.startsOn > first.date) throw new AppError(400, 'TERM_STARTED', `Sudah ada absensi pertemuan ${formatTanggal(first.date)}, jadi tanggal mulai semester paling lambat hari itu.`)
+    }
+    // Its twin for the end (SAK-74): a meeting held, or one with absensi, past a new end would sit outside the semester,
+    // where it can't be changed, deleted or moved back
+    if (termStarted(row) && row.endsOn && input.endsOn < row.endsOn) {
+      const today = witaDate(new Date())
+      const [held] = await tx.select({ date: max(classMeetings.date) }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+        .where(and(eq(classOfferings.termId, id), isNull(classOfferings.cancelledAt), isNull(classMeetings.cancelledReason), lte(classMeetings.date, today)))
+      if (held?.date && input.endsOn < held.date) throw new AppError(400, 'TERM_STARTED', `Pertemuan ${formatTanggal(held.date)} sudah lewat, jadi tanggal selesai semester paling awal hari itu. Batalkan dulu pertemuan yang tidak jadi diadakan.`)
+      const [last] = await tx.select({ date: max(classMeetings.date) }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+        .innerJoin(meetingAttendance, eq(meetingAttendance.meetingId, classMeetings.id)).where(eq(classOfferings.termId, id))
+      if (last?.date && input.endsOn < last.date) throw new AppError(400, 'TERM_STARTED', `Sudah ada absensi pertemuan ${formatTanggal(last.date)}, jadi tanggal selesai semester paling awal hari itu.`)
     }
     const [updated] = await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
     await recordAudit({ actorId: actor.id, action: 'term.dates_changed', entityType: 'term', entityId: id, before: { startsOn: row.startsOn, endsOn: row.endsOn }, after: input, ip: actor.ip }, tx)

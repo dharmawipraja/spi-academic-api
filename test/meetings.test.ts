@@ -503,3 +503,31 @@ test('a past unedited meeting keeps no labels after the weekly jadwal or the dos
   const items = await listOf(id, cookie)
   expect(items.find((m) => m.date === '2027-08-02')!.changes).toEqual([])
 })
+
+// SAK-74: an earlier end can't leave a meeting already held, or one with absensi, outside the semester, where it could be
+// neither changed nor deleted. The start's twin rule.
+test('the semester end can not move before a meeting that has absensi', async () => {
+  const { id, term, cookie } = await scheduled()
+  const s = await makeStudent({ nim: '27FBS2001', jurusan: 'FBS', level: 'd2' })
+  const later = (await meetings(id)).find((m) => m.date === '2028-01-10')!
+  await db.insert(meetingAttendance).values({ meetingId: later.id, studentProfileId: s.profileId, status: 'hadir' })
+  const early = await call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: '2027-08-01', endsOn: '2027-12-31' } })
+  expect([early.status, (await early.json()).error]).toEqual([400, { code: 'TERM_STARTED', message: 'Sudah ada absensi pertemuan 10 Jan 2028, jadi tanggal selesai semester paling awal hari itu.' }])
+  expect((await call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: '2027-08-01', endsOn: '2028-01-10' } })).status).toBe(200)
+})
+
+test('a running semester end can not move before a meeting already gone by, until that meeting is cancelled', async () => {
+  const cookie = await cookieFor(app)
+  const { id, term } = await offering()
+  const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
+  const day = (n: number) => new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
+  await db.update(terms).set({ academicYear: Number(day(-30).slice(0, 4)), startsOn: day(-30), endsOn: day(120) }).where(eq(terms.id, term.id))
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: weekdayOf(day(-3)) }] } })).status).toBe(200)
+  const move = () => call(app, 'PATCH', `/api/terms/${term.id}`, { cookie, json: { startsOn: day(-30), endsOn: day(-5) } })
+  const early = await move()
+  const error = (await early.json()).error
+  expect([early.status, error?.code]).toEqual([400, 'TERM_STARTED'])
+  expect(error.message).toMatch(/^Pertemuan .* sudah lewat, jadi tanggal selesai semester paling awal hari itu\. Batalkan dulu pertemuan yang tidak jadi diadakan\.$/)
+  for (const m of (await meetings(id)).filter((x) => x.date > day(-5) && x.date <= day(0))) await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Tidak jadi' } })
+  expect((await move()).status).toBe(200)
+})
