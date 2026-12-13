@@ -1,8 +1,8 @@
 {
  "id": "luluskan-L1",
  "source": "src/modules/offerings/nilai-math.ts",
- "find": "where ${countedRowSql}) t",
- "replace": "where ${termStartedSql}) t",
+ "find": "where ${countedRowSql}) t\n  cross join lateral (select coalesce(array_agg(p.semester), '{}') as covered",
+ "replace": "where ${termStartedSql}) t\n  cross join lateral (select coalesce(array_agg(p.semester), '{}') as covered",
  "intent": "a class moved away attends its semester",
  "author": "claude (luluskan oracle)"
 }
