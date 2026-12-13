@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
+import { listedOn } from '../src/modules/offerings/meetings.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
@@ -409,4 +410,17 @@ test('a late joiner with no kelas rows is listed from their membership start; an
   // Neither had rows, so both take every class of the kelas this term
   expect(await rows(late.profileId)).toEqual(Array(3).fill(['kelas', joinedAt]))
   expect(await rows(early.profileId)).toEqual(Array(3).fill(['generated', null]))
+})
+
+// SAK-110: Keluarkan then Tambah mahasiswa on a row Buat kelas kuliah made, in a class made mid-semester, lists the student
+// on the same meetings as before: from the semester's start, not from the day the row was made
+test('a generated row taken out and added back stays generated, so it lists the student from the semester start again', async () => {
+  const { m1, sA, cookie, term } = await setup()
+  const [row] = await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, sA.profileId), eq(enrollments.offeringId, m1)))
+  await db.update(enrollments).set({ createdAt: new Date('2027-10-01T02:00:00Z') }).where(eq(enrollments.id, row.id))
+  expect((await call(app, 'DELETE', `/api/class-offerings/${m1}/enrollments/${row.id}`, { cookie })).status).toBe(204)
+  expect((await enroll(cookie, m1, sA.profileId)).status).toBe(201)
+  const [back] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
+  const [t] = await db.select().from(terms).where(eq(terms.id, term.id))
+  expect([back.source, back.leftAt, listedOn(back, t.startsOn!, t.startsOn)]).toEqual(['generated', null, true])
 })

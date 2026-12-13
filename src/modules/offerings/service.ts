@@ -292,7 +292,9 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
         await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: seat.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
         return (await loadDetail(tx, offeringId))!
       }
-      const source = member && own?.source !== 'manual' ? 'kelas' : 'manual'
+      // A row Buat kelas kuliah made, back for a member of the kelas (Keluarkan then Tambah mahasiswa), stays one: it lists
+      // them from the semester's start again, as before it was taken out (SAK-110)
+      const source = member && own?.source === 'generated' ? 'generated' : member && own?.source !== 'manual' ? 'kelas' : 'manual'
       // Taken out earlier (by hand, a kelas move or a cancel): the same row comes back, so its history stays in one place
       const [created] = own
         ? await tx.update(enrollments).set({ leftAt: null, leftReason: null, source }).where(eq(enrollments.id, own.id)).returning({ id: enrollments.id })
