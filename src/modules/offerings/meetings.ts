@@ -105,9 +105,11 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
  * is filled. Past weeks are created
  * for a row the jadwal gains (a jadwal set late still starts at week 1), but not when a row moved, leaving a past meeting
  * of the old day unpaired: those weeks already happened.
+ * `previousDosen`: the mata kuliah's dosen before this change, given when its dosen changed. An edited or cancelled
+ * meeting not held yet whose dosen are exactly those takes the new ones; its own dosen pengganti stays (SAK-88).
  * Callers hold the class_offerings row lock and have checked the term is open.
  */
-export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor, today = witaDate(new Date()), time = witaTime(new Date())): Promise<SyncResult> {
+export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor, today = witaDate(new Date()), time = witaTime(new Date()), previousDosen?: string[]): Promise<SyncResult> {
   const result: SyncResult = { created: 0, updated: 0, removed: 0, flagged: 0 }
   const [o] = await tx.select({ cancelledAt: classOfferings.cancelledAt, startsOn: terms.startsOn, endsOn: terms.endsOn })
     .from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
@@ -129,6 +131,16 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
   // teaches it, who fills its absensi later
   const heldOf = new Map<string, boolean>()
   for (const { m } of pairs) if (m) heldOf.set(m.id, m.date < today || (m.date === today && (hhmm(m.startsAt) <= time || (await hasAttendance(tx, m.id)))))
+  // A dosen change reaches an edited or cancelled meeting to come that was still the old dosen's: its edit was the room,
+  // time or date, not the dosen (SAK-88). One with a dosen pengganti, or already held, keeps its own
+  if (previousDosen && !sameSet(previousDosen, dosen)) {
+    for (const m of existing) {
+      if (!own(m) || heldOf.get(m.id) || !sameSet(dosenOf(m.id), previousDosen)) continue
+      await tx.delete(meetingLecturers).where(eq(meetingLecturers.meetingId, m.id))
+      if (dosen.length) await tx.insert(meetingLecturers).values(dosen.map((userId) => ({ meetingId: m.id, userId })))
+      result.updated++
+    }
+  }
   // Past weeks are created for a row the jadwal gained (a jadwal set late, or Siapkan semester's one block per save), not
   // for a row it moved: a move leaves the old day's held meetings unpaired, and those weeks already happened
   const movedAway = pairs.some((p) => p.m && !p.e && heldOf.get(p.m.id))

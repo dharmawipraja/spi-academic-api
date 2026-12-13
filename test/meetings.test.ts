@@ -178,6 +178,35 @@ test('changing the mata kuliah dosen updates future unedited meetings only', asy
   expect(await lecturersOf(at(rows, '2027-11-08').id)).toEqual([andi.id])
 })
 
+// SAK-88 (owner, 2026-12-13): an edited meeting still taught by the old class dosen takes the new one; a real dosen
+// pengganti stays, and so does a meeting already held
+test('a new class dosen takes over meetings to come that were edited only for room or time, or cancelled; a dosen pengganti stays', async () => {
+  const { id, cookie, sari, actor } = await scheduled()
+  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  const budi = await makeDosen({ name: 'Pak Budi' })
+  const rows = await meetings(id)
+  const patch = (m: { id: string; date: string }, json: object) => call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie, json: { date: m.date, startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [sari.id], ...json } })
+  const roomOnly = at(rows, '2027-08-09'), pengganti = at(rows, '2027-08-16'), cancelled = at(rows, '2027-08-23'), plain = at(rows, '2027-08-30')
+  expect((await patch(roomOnly, { roomId: lab.id })).status).toBe(200)
+  expect((await patch(pengganti, { lecturerIds: [budi.id] })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/class-meetings/${cancelled.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/lecturers`, { cookie, json: { userIds: [andi.id] } })).status).toBe(200)
+  expect(await lecturersOf(roomOnly.id)).toEqual([andi.id])
+  expect(await lecturersOf(cancelled.id)).toEqual([andi.id])
+  expect(await lecturersOf(plain.id)).toEqual([andi.id])
+  expect(await lecturersOf(pengganti.id)).toEqual([budi.id])
+  // The room change itself stays
+  expect((await meetings(id)).find((m) => m.id === roomOnly.id)).toMatchObject({ edited: true, roomId: lab.id })
+  // A meeting already held keeps who taught it, edited or not
+  await db.update(classMeetings).set({ edited: true }).where(eq(classMeetings.date, '2027-10-04'))
+  await db.update(offeringLecturers).set({ userId: budi.id }).where(eq(offeringLecturers.offeringId, id))
+  await syncMeetings(db, id, actor, MID, '12:00', [andi.id])
+  const after = await meetings(id)
+  expect(await lecturersOf(at(after, '2027-10-04').id)).toEqual([andi.id])
+  expect(await lecturersOf(at(after, '2027-11-01').id)).toEqual([budi.id])
+})
+
 test('PUT lecturers and Isi dosen otomatis reach the meetings', async () => {
   const { id, cookie } = await scheduled()
   const andi = await makeDosen({ name: 'Pak Andi' })

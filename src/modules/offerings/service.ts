@@ -375,7 +375,7 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor, 
     await tx.delete(offeringLecturers).where(eq(offeringLecturers.offeringId, id))
     if (userIds.length) await tx.insert(offeringLecturers).values(userIds.map((userId) => ({ offeringId: id, userId })))
     await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_changed', entityType: 'class_offering', entityId: id, before: { userIds: before.map((b) => b.userId) }, after: { userIds: [...userIds].sort() }, ip: actor.ip }, tx)
-    await syncMeetings(tx, id, actor)
+    await syncMeetings(tx, id, actor, undefined, undefined, before.map((b) => b.userId))
     return (await loadOffering(tx, id))!
   })
 }
@@ -442,7 +442,8 @@ export async function fillLecturers(termId: string, actor: Actor): Promise<FillL
     if (rows.length) {
       await tx.insert(offeringLecturers).values(rows)
       await recordAudit({ actorId: actor.id, action: 'class_offering.lecturers_filled', entityType: 'term', entityId: termId, after: { termId, filled }, ip: actor.ip }, tx)
-      for (const f of filled) await syncMeetings(tx, f.offeringId, actor)
+      // These classes had no dosen, so an edited meeting with none takes theirs too (SAK-88)
+      for (const f of filled) await syncMeetings(tx, f.offeringId, actor, undefined, undefined, [])
     }
     return { filled: filled.length, notFound: empty.length - filled.length - several, several }
   })
