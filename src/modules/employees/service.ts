@@ -17,7 +17,7 @@ import { emailTemporaryPassword } from '../users/account-email.ts'
 import type { EmailStatus } from '../users/account-email.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { insertAccount, updateUser } from '../users/service.ts'
+import { endTemporaryPassword, insertAccount, updateUser } from '../users/service.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses, employeeProfiles } from './schema.ts'
 
@@ -168,6 +168,8 @@ export async function updateEmployee(
       }
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = Object.fromEntries(keys.map((k) => [k, wanted[k]]))
+      // A temporary password not yet used went to the old address (SAK-72)
+      if (keys.includes('email') && (await endTemporaryPassword(tx, userId))) Object.assign(after, { temporaryPasswordEnded: true })
       await recordAudit({ actorId: actor.id, action: 'employee.updated', entityType: 'employee', entityId: userId, before, after, ip: actor.ip }, tx)
       return (await load(userId, tx))!
     })

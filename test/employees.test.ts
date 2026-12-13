@@ -309,3 +309,24 @@ test('the unique constraints a lost NIP or email race lands on still have the na
   const rows = await db.execute<{ conname: string }>(sql`select conname from pg_constraint where contype = 'u' and conname in ('employee_profiles_employeeNumber_unique', 'users_email_unique') order by conname`)
   expect([...rows].map((r) => r.conname)).toEqual(['employee_profiles_employeeNumber_unique', 'users_email_unique'])
 })
+
+// SAK-72: a pegawai's temporary password goes by email too, so a corrected email ends one not yet used, from the Pegawai
+// page and from Pengguna Ubah; the password the pegawai chose stays
+test('correcting a pegawai email ends a temporary password not yet used, from Pegawai and from Pengguna', async () => {
+  const cookie = await cookieFor(app, 'admin_sistem')
+  const login = (identifier: string, password: string) => call(app, 'POST', '/api/auth/login', { json: { identifier, password } })
+  for (const [n, path] of [['1', 'employees'], ['2', 'users']] as const) {
+    const res = await call(app, 'POST', '/api/employees', { cookie, json: { name: `Budi ${n}`, email: `salah${n}@spi.test`, roles: ['dosen'] } })
+    const { employee, temporaryPassword } = await res.json()
+    const session = (await login(`salah${n}@spi.test`, temporaryPassword)).headers.get('set-cookie')!.split(';')[0]
+    const edited = await call(app, 'PATCH', `/api/${path}/${employee.userId}`, { cookie, json: { email: `budi${n}@spi.test` } })
+    expect([path, edited.status, edited.status === 200 ? '' : await edited.text()]).toEqual([path, 200, ''])
+    expect((await login(`budi${n}@spi.test`, temporaryPassword)).status).toBe(401)
+    expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
+    const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.entityId, employee.userId), sql`${auditLogs.action} in ('employee.updated', 'user.updated')`))
+    expect(log.after).toMatchObject({ email: `budi${n}@spi.test`, temporaryPasswordEnded: true })
+  }
+  const chose = await createUser({ roles: ['dosen'], email: 'pilih@spi.test', password: 'milik-sendiri-1' })
+  expect((await call(app, 'PATCH', `/api/employees/${chose.id}`, { cookie, json: { email: 'pilih2@spi.test' } })).status).toBe(200)
+  expect((await login('pilih2@spi.test', 'milik-sendiri-1')).status).toBe(200)
+})
