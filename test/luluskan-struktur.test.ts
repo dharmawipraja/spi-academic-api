@@ -11,6 +11,7 @@ import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.t
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/offerings/nilai-math.ts'
 import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
+import { transkripOf } from '../src/modules/students/transkrip.ts'
 import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
 import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
@@ -224,4 +225,27 @@ test('the student page lists the missing kurikulum semesters', async () => {
   await classes(s.profileId, [1, 2])
   const student = await (await call(app, 'GET', `/api/students/${s.profileId}`, { cookie: await cookieFor(app) })).json()
   expect(student.kurikulumGaps).toEqual([5])
+})
+
+// SAK-94 (owner, 2026-12-13): a kurikulum semester filled only after the chain had already attended a later semester was
+// empty when it went through, so Buat kelas kuliah gave it nothing there. It doesn't block Luluskan, nor count missing on
+// the transkrip. A chain still before that semester when it was filled needs it as before.
+test('a kurikulum semester filled after the chain went past it is not required, on Luluskan and the transkrip', async () => {
+  await kurikulum('d3', [1, 5])
+  const older = await back('24FBS1001', 'd3')
+  const newer = await back('24FBS1002', 'd3')
+  await classes(older.profileId, [1, 5])
+  await classes(newer.profileId, [1, 5])
+  const startOn = (profileId: string, at: string) => db.execute(sql`update terms set started_at = ${at}::timestamptz where id in (
+    select o.term_id from enrollments e join class_offerings o on o.id = e.offering_id where e.student_profile_id = ${profileId})`)
+  await startOn(older.profileId, '2026-01-05T00:00:00Z')
+  await startOn(newer.profileId, '2026-09-05T00:00:00Z')
+  const { id: filled } = await makePackage({ jurusan: 'FBS', level: 'd3', semester: 2, courseIds: [(await makeCourse('KD32')).id] })
+  await db.execute(sql`update curriculum_packages set created_at = '2026-06-01T00:00:00Z' where id = ${filled}`)
+  expect(await missingKurikulumSemesters(db, older.profileId)).toEqual([])
+  expect(await missingKurikulumSemesters(db, newer.profileId)).toEqual([2])
+  expect((await luluskan(older.profileId)).changedIds).toEqual([older.profileId])
+  expect((await transkripOf(db, older.profileId)).missing).toBe(0)
+  expect(await skipOf(newer.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
+  expect(await broken()).toEqual([])
 })

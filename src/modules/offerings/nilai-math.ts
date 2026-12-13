@@ -99,6 +99,14 @@ export const priorGradesSql = (profileIds: SQL): SQL => sql`
   from chain join ${priorCourseGrades} g on g.student_profile_id = chain.id join ${courses} c on c.id = g.course_id`
 
 /**
+ * Inside the chain's lateral over its counted class rows, with the kurikulum package `k` in scope: whether the chain
+ * attended a later semester in a term that started before this semester's kurikulum was made. It was empty then, so
+ * Buat kelas kuliah gave the chain nothing there, and filling it later doesn't make it owed (SAK-94, owner 2026-12-13).
+ * An emptied package's row is deleted (curriculum savePackage), so a refilled semester is dated by its refill.
+ */
+const pastSql = sql`coalesce(bool_or(${classOfferings.semester} > k.semester and ${terms.startedAt} < k.created_at), false)`
+
+/**
  * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
  * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters its chain
  * attended: any class row it didn't leave for a move (left_reason null or 'status'), in a semester already started, not
@@ -114,7 +122,8 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
   select k.semester from ${curriculumPackages} k join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
   cross join lateral (with recursive chain(id) as (
       select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)
-    select min(${classOfferings.semester}) as first, coalesce(array_agg(${classOfferings.semester}), '{}') as taken
+    select min(${classOfferings.semester}) as first, coalesce(array_agg(${classOfferings.semester}), '{}') as taken,
+      ${pastSql} as past
     from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
     join ${terms} on ${terms.id} = ${classOfferings.termId}
     where ${countedRowSql}) t
@@ -126,7 +135,7 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
       or coalesce(r.intake_year * 2 + (r.intake_wave = 'non_reguler')::int
         < (select min(${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int) from ${terms} where ${terms.startedAt} is not null), true) as before
     from up join ${studentProfiles} r on r.id = up.id where up.prev is null) root
-  where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken || prior.covered)
+  where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken || prior.covered) and not t.past
   and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`
 
 /**
@@ -141,11 +150,12 @@ export const kurikulumNotTakenSql = (profileId: SQL | SQLWrapper) => sql`
   join ${studentProfiles} sp on sp.jurusan_id = k.jurusan_id and sp.level = k.level
   cross join lateral (with recursive chain(id) as (
       select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)
-    select coalesce(array_agg(${classOfferings.semester}), '{}') as taken, coalesce(array_agg(${enrollments.courseId}), '{}') as took
+    select coalesce(array_agg(${classOfferings.semester}), '{}') as taken, coalesce(array_agg(${enrollments.courseId}), '{}') as took,
+      ${pastSql} as past
     from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
     join ${terms} on ${terms.id} = ${classOfferings.termId}
     where ${countedRowSql}) t
-  where sp.id = ${profileId} and k.semester <> all(t.taken) and pc.course_id <> all(t.took)
+  where sp.id = ${profileId} and k.semester <> all(t.taken) and pc.course_id <> all(t.took) and not t.past
   and not exists (select 1 from (${priorGradesSql(sql`select ${profileId}::uuid`)}) p where p.course_id = pc.course_id)`
 
 /** The check per row of an outer query whose entry id is `profileId`: a kurikulum semester Luluskan would stop at */

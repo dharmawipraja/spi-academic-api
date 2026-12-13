@@ -34,7 +34,9 @@ The laws:
 2. The kurikulum: the semesters of the entry's kurikulum that hold a mata kuliah, from 1, that no attended class and no
    nilai sebelum sistem of the chain covers. A chain from before the system (its first entry came from a program
    elsewhere, or its intake began before the first semester run here, or none has run) counts from its first attended
-   semester, and none with no attended class.
+   semester, and none with no attended class. Each history's kurikulum is made before any of its terms starts, so a
+   semester filled after the chain went past it (not owed, SAK-94) never comes up here: test/luluskan-struktur.test.ts
+   covers that one.
 3. The mata kuliah: each one whose counted attempt has no final and no nilai sebelum sistem, or a final of 0.
 4. The Nilai state of an In house entry back from Kembali: gagal when a nilai is 0, else belum while one is missing or a
    kurikulum semester is, else lulus; none for anyone else.
@@ -84,6 +86,10 @@ import { luluskanIn } from './laporan.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
 import { insertMagang } from './service.ts'
 import { nilaiStateSql } from './state.ts'
+
+// Before any term starts, whatever the clocks of Node and Postgres say: a semester filled after the chain went past it
+// is not owed (SAK-94), and no history here has one
+const KURIKULUM_MADE = new Date('2000-01-01T00:00:00Z')
 
 // ---- Histories --------------------------------------------------------------------------------------------------
 
@@ -544,7 +550,7 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
     courseIds.push((await tx.insert(courses).values({ code: `${key}${code(c)}`, name: `Mata Kuliah ${LETTER[c]}`, sks: 2, weightKehadiran: 20, weightTugas: 10, weightSikap: 10, weightPraktik: 35, weightUjian: 25 }).returning({ id: courses.id }))[0].id)
   }
   for (const level of LEVELS) for (const [semester, cs] of plan.kurikulum[level]) {
-    const [{ id: packageId }] = await tx.insert(curriculumPackages).values({ jurusanId, level, semester }).returning({ id: curriculumPackages.id })
+    const [{ id: packageId }] = await tx.insert(curriculumPackages).values({ jurusanId, level, semester, createdAt: KURIKULUM_MADE }).returning({ id: curriculumPackages.id })
     if (cs.length) await tx.insert(curriculumPackageCourses).values(cs.map((c) => ({ packageId, courseId: courseIds[c] })))
   }
   const user = async (name: string) => (await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0].id

@@ -78,6 +78,10 @@ import { z } from '@hono/zod-openapi'
 import { Transkrip as TranskripSchema, TranskripRow as TranskripRowSchema, transkripOf } from './transkrip.ts'
 import type { Transkrip } from './transkrip.ts'
 
+// Before any term starts, whatever the clocks of Node and Postgres say: a semester filled after the chain went past it
+// is not owed (SAK-94), and no history here has one
+const KURIKULUM_MADE = new Date('2000-01-01T00:00:00Z')
+
 // ---- Histories --------------------------------------------------------------------------------------------------
 
 const LEVELS = ['d1', 'd2', 'd3'] as const
@@ -447,7 +451,7 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
   }
   // The asked entry's program kurikulum, of this history's own jurusan
   for (const [semester, ids] of kurikulum) {
-    const [{ id: packageId }] = await tx.insert(curriculumPackages).values({ jurusanId, level: plan.levels[plan.asked], semester }).returning({ id: curriculumPackages.id })
+    const [{ id: packageId }] = await tx.insert(curriculumPackages).values({ jurusanId, level: plan.levels[plan.asked], semester, createdAt: KURIKULUM_MADE }).returning({ id: curriculumPackages.id })
     await tx.insert(curriculumPackageCourses).values(ids.map((courseId) => ({ packageId, courseId })))
   }
   const dosen = await user(`Dosen ${key}`)
