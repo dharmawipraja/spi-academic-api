@@ -250,7 +250,7 @@ export async function resetUserPassword(id: string, actor: Actor): Promise<{ tem
     // (ARCHITECTURE section 7, SAK-22). A student who is also a pegawai keeps the reset.
     const roles = (await tx.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role)
     if (roles.includes('mahasiswa') && !roles.some((r) => (EMPLOYEE_ROLES as readonly string[]).includes(r)))
-      throw new AppError(409, 'STUDENT_PASSWORD_BY_EMAIL', 'Kata sandi mahasiswa hanya dikirim ke email mahasiswa sendiri. Buka Mahasiswa, centang mahasiswanya, lalu Aktifkan akun login dengan Kirim ulang.')
+      throw new AppError(409, 'STUDENT_PASSWORD_BY_EMAIL', 'Kata sandi mahasiswa hanya dikirim ke email mahasiswa sendiri. Buka Mahasiswa, centang mahasiswa itu saja, lalu Aktifkan akun login dengan Kirim ulang. Itu juga untuk mahasiswa yang lupa kata sandinya.')
     const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
     if (!row) throw notFound()
     await revokeUserSessions(id, {}, tx)

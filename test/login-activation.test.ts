@@ -221,3 +221,28 @@ test('passwords are made before the students are locked, so a long run never hol
   }
   expect(locked).toEqual([])
 })
+
+// SAK-71: a student who forgot the password they chose gets a new temporary one by email, when Staf picks that student
+// alone with Kirim ulang; a run over several never replaces a password a student chose
+test('kirim ulang for one aktif student sends a new temporary password and ends their sessions; with others it skips them', async () => {
+  const aktif = await fresh('31FBS1002')
+  await db.update(users).set({ mustChangePassword: false, passwordHash: await hashPassword('milik-sendiri-1') }).where(eq(users.id, aktif.userId))
+  const other = await fresh('31FBS1003')
+  const session = (await login('31FBS1002', 'milik-sendiri-1')).headers.get('set-cookie')!.split(';')[0]
+
+  // Several picked: the chosen password stays
+  expect((await preview([aktif.profileId, other.profileId], true)).skipped.map((s: { reason: string }) => s.reason)).toEqual(['ALREADY_ACTIVE'])
+  // Alone, without Kirim ulang: skipped too
+  expect((await preview([aktif.profileId])).skipped.map((s: { reason: string }) => s.reason)).toEqual(['ALREADY_ACTIVE'])
+  expect(await preview([aktif.profileId], true)).toMatchObject({ sending: 1, skipped: [] })
+
+  const res = await send([aktif.profileId], true)
+  expect(await res.json()).toMatchObject({ sent: 1, failed: [], skipped: [] })
+  const pw = passwordIn('31fbs1002@mail.test')!
+  expect((await login('31FBS1002', 'milik-sendiri-1')).status).toBe(401)
+  expect((await login('31FBS1002', pw)).status).toBe(200)
+  expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
+  expect(await stateOf('31FBS1002')).toBe('menunggu')
+  const audit = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.login_resent'))
+  expect(audit.map((r) => r.entityId)).toEqual([aktif.userId])
+})

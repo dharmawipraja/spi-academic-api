@@ -62,13 +62,18 @@ const SKIPS = {
   LEFT_SPI: 'Sudah keluar dari SPI, jadi tidak bisa masuk.',
   PEGAWAI: 'Akun ini juga akun pegawai. Kata sandinya diatur Admin Sistem di Pengguna.',
   NO_EMAIL: 'Belum ada email. Isi emailnya di halaman mahasiswa dulu.',
-  ALREADY_ACTIVE: 'Akun loginnya sudah aktif: mahasiswa ini sudah membuat kata sandi sendiri.',
+  ALREADY_ACTIVE: 'Akun loginnya sudah aktif: mahasiswa ini sudah membuat kata sandi sendiri. Bila lupa kata sandinya, pilih mahasiswa ini saja lalu centang Kirim ulang.',
   WAITING: 'Kata sandi sementara sudah dikirim dan belum dipakai. Centang Kirim ulang untuk mengirim kata sandi baru.',
   EXPIRED: 'Kata sandi sementara sudah lewat 7 hari. Centang Kirim ulang untuk mengirim yang baru.',
 } as const
 
-/** Who gets an email (resent: their temporary password is replaced) and who is skipped, in the order the screen reads */
+/**
+ * Who gets an email (resent: their password is replaced and their sessions end) and who is skipped, in the order the
+ * screen reads. A password the student chose is replaced only by Kirim ulang for that one account, for a student who
+ * forgot it (SAK-71): a run over several never touches one.
+ */
 function decide(accounts: Account[], resend: boolean) {
+  const forgot = resend && accounts.length === 1
   const send: (Account & { email: string; resent: boolean })[] = []
   const skipped: Skip[] = []
   for (const a of accounts) {
@@ -79,9 +84,9 @@ function decide(accounts: Account[], resend: boolean) {
     else if (a.left) skip('LEFT_SPI')
     else if (a.pegawai) skip('PEGAWAI')
     else if (!a.email) skip('NO_EMAIL')
-    else if (a.hash !== UNUSABLE_PASSWORD_HASH && !a.mustChange) skip('ALREADY_ACTIVE')
+    else if (a.hash !== UNUSABLE_PASSWORD_HASH && !a.mustChange && !forgot) skip('ALREADY_ACTIVE')
     else if (waiting && !resend) skip(Date.now() - a.setAt.getTime() > TEMPORARY_PASSWORD_MS ? 'EXPIRED' : 'WAITING', 'WAITING')
-    else send.push({ ...a, email: a.email, resent: waiting })
+    else send.push({ ...a, email: a.email, resent: a.hash !== UNUSABLE_PASSWORD_HASH })
   }
   return { send, skipped }
 }
