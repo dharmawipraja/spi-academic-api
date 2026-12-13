@@ -110,3 +110,13 @@ test('a save names the version it opened with, lands only on the signed-in stude
   expect(await row('26FBS3002')).toMatchObject({ emergencyName: null, emergencyRelation: null })
   expect(await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.updated'), eq(auditLogs.entityId, other.profileId)))).toHaveLength(0)
 })
+
+// SAK-90: the student's save reads an Alamat sent as null as no Alamat, as the staff edit does
+test('a student can clear their Alamat by sending null, as staff can (SAK-90)', async () => {
+  const { cookie } = await setup()
+  const mine = await get(cookie)
+  expect((await save(cookie, { address: 'Jl. Kenanga 3', version: mine.version })).status).toBe(200)
+  const res = await save(cookie, { address: null, version: (await get(cookie)).version })
+  expect(res.status, await res.clone().text()).toBe(200)
+  expect((await row('26FBS3001')).address).toBeNull()
+})

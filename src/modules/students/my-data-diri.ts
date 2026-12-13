@@ -29,7 +29,8 @@ export type MyDataDiri = z.infer<typeof MyDataDiri>
 // Only these; anything else (nama, NIM, email, ...) is refused, as the body is strict. No HP is required, as on the staff form.
 export const MyDataDiriBody = z.object({
   phone: Phone.optional(),
-  address: Address.optional(),
+  // null is no Alamat, as on the staff edit (SAK-90)
+  address: Address.nullable().optional(),
   emergencyName: EmergencyName.optional(),
   emergencyRelation: EmergencyRelation.optional(),
   emergencyPhone: EmergencyPhone.optional(),
