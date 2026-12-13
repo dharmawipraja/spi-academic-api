@@ -12,7 +12,7 @@ import { type AuditEntry, recordDownload } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { WISUDA_WORDS, WISUDA_WORD_LABELS, rupiah, tuitionLunas, wisudaStatus } from '../graduation/words.ts'
+import { WISUDA_WORDS, WISUDA_WORD_LABELS, lunasByTick, rupiah, tuitionLunas, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MAGANG_STATES, NILAI_STATES, magangStateSql, nilaiStateSql } from '../magang/state.ts'
 import type { MagangState } from '../magang/state.ts'
@@ -175,7 +175,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
   // The wisuda view is joined only when a wisuda filter reads its word
   const wisuda = !!q.wisuda?.length
   const distinctStudents = db
-    .selectDistinctOn([students.id], { totalFee: students.totalFee, outstandingBalance: students.outstandingBalance })
+    .selectDistinctOn([students.id], { totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, lunasConfirmedAt: studentProfiles.lunasConfirmedAt })
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
@@ -196,9 +196,10 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
     // One row per distinct student among the matching rows: payment is one account per student
     db
       .select({
-        lunas: sql<number>`count(*) filter (where m.outstanding_balance <= 0)`.mapWith(Number),
+        // A ticked entry with no Total bayar is lunas (paymentOf)
+        lunas: sql<number>`count(*) filter (where m.outstanding_balance <= 0 or (m.total_fee is null and m.lunas_confirmed_at is not null))`.mapWith(Number),
         belumLunas: sql<number>`count(*) filter (where m.outstanding_balance > 0)`.mapWith(Number),
-        belumDiisi: sql<number>`count(*) filter (where m.total_fee is null)`.mapWith(Number),
+        belumDiisi: sql<number>`count(*) filter (where m.total_fee is null and m.lunas_confirmed_at is null)`.mapWith(Number),
         outstanding: sql<number>`coalesce(sum(greatest(m.outstanding_balance, 0)), 0)`.mapWith(Number),
       })
       // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
@@ -310,7 +311,7 @@ export async function exportStudents(q: StudentFilter & Sorting, actor: Actor): 
       ujianLaporanNilai: ujianLaporanText(s),
       // The row's own tugas akhir nilai, as the list shows it (SAK-37); none given before the document is in
       tugasAkhirNilai: hasTugasAkhir(s.level) ? nilaiText(s.magang.tugasAkhir ?? { average: null, done: 0 }) : '',
-      tuition: tuitionLunas(s) ? 'Lunas' : s.totalFee === null || s.outstandingBalance === null ? 'Total bayar belum diisi' : `sisa ${rupiah(s.outstandingBalance)}`,
+      tuition: tuitionLunas(s) ? lunasByTick(s) ? 'Lunas, dikonfirmasi keuangan' : 'Lunas' : s.totalFee === null || s.outstandingBalance === null ? 'Total bayar belum diisi' : `sisa ${rupiah(s.outstandingBalance)}`,
     })))
     await recordDownload(audit)
     return { file, filename: `magang-${list}.xlsx` }

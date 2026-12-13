@@ -307,9 +307,12 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
     // Hadir needs the tick (closing only makes a ticked student Hadir); a waiting student's tick can be removed
     if (!state.feePaidAt) throw new AppError(400, 'BELUM_BAYAR', 'Biaya wisudanya tidak lagi ditandai dibayar. Tandai sudah bayar dulu (di gelombang yang dibuka), lalu koreksi kehadirannya.')
     if (from === 'tidak_ikut' && !state.lunas) {
-      const sisa = state.totalFee === null || state.outstandingBalance === null ? 'Total bayar belum diisi di kasir' : `sisa ${rupiah(state.outstandingBalance)}`
+      // With no Total bayar at kasir, the tick Lunas, dikonfirmasi keuangan is the way (SAK-111)
+      const message = state.totalFee === null || state.outstandingBalance === null
+        ? 'Biaya kuliah belum lunas (Total bayar belum diisi di kasir). Centang Lunas, dikonfirmasi keuangan di halaman mahasiswanya setelah keuangan mengonfirmasi, lalu koreksi kehadirannya.'
+        : `Biaya kuliah belum lunas (sisa ${rupiah(state.outstandingBalance)}). Koreksi menjadi Hadir setelah kasir mencatat lunas.`
       // With the time kasir's figures last came in, as every answer decided on them (Review Focus 3)
-      throw new AppError(400, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Koreksi menjadi Hadir setelah kasir mencatat lunas.`, { kasirSyncedAt: syncedAt() })
+      throw new AppError(400, 'BIAYA_KULIAH_BELUM_LUNAS', message, { kasirSyncedAt: syncedAt() })
     }
     // Sudah diwisuda: out of the open gelombang it joined meanwhile
     if (state.openRoundId) {

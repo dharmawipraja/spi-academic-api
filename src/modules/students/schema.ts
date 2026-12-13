@@ -113,12 +113,18 @@ export const studentProfiles = pgTable('student_profiles', {
   // The whole No Sertifikat as first printed (2025/SPI-24/TD3/VIII/2026), so a later download prints the same text even
   // after the angkatan or the Tanggal Kelulusan changes (owner, 2026-12-08)
   certificateLabel: text(),
+  // Lunas, dikonfirmasi keuangan (SAK-64, SAK-111): Staf Akademik's tick, after keuangan confirms this entry is paid. It
+  // writes no figure and counts only while kasir has no Total bayar for the student (tuitionLunas, words.ts). Per entry,
+  // so a D3 continued from a ticked D2 is not lunas by it
+  lunasConfirmedAt: timestamp({ withTimezone: true }),
+  lunasConfirmedBy: uuid().references(() => users.id),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('student_profiles_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),
   check('student_profiles_angkatan_range', sql`${t.angkatan} between 1 and 999`),
   check('student_profiles_certificate_number_min', sql`${t.certificateNumber} > 0`),
+  check('student_profiles_lunas_confirmed_both', sql`(${t.lunasConfirmedAt} is null) = (${t.lunasConfirmedBy} is null)`),
   // A Status alumni needs a Lulus entry: the trigger student_profiles_alumni_needs_lulus holds it, since it reads status_periods
   check('student_profiles_alumni_since_floor', sql`${t.alumniSince} >= '2000-01-01'`),
   check('student_profiles_alumni_since_fits', sql`${t.alumniSince} is null or ${t.alumniStatus} is not null`),

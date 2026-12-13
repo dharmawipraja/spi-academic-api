@@ -6974,6 +6974,20 @@
           "certificateGiven": {
             "type": "boolean"
           },
+          "lunasConfirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
+          },
+          "lunasConfirmedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "loginState": {
             "type": "string",
             "enum": [
@@ -7117,6 +7131,8 @@
           "origin",
           "hasLaterProgram",
           "certificateGiven",
+          "lunasConfirmedAt",
+          "lunasConfirmedBy",
           "loginState",
           "alumni",
           "graduation"
@@ -8458,6 +8474,40 @@
           "by",
           "level",
           "changes"
+        ]
+      },
+      "LunasConfirmed": {
+        "type": "object",
+        "properties": {
+          "lunasConfirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-08-01T01:30:00.000Z"
+          },
+          "lunasConfirmedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "lunasConfirmedAt",
+          "lunasConfirmedBy"
+        ]
+      },
+      "LunasConfirmedBody": {
+        "type": "object",
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed"
         ]
       },
       "TermPage": {
@@ -23186,6 +23236,111 @@
           },
           "404": {
             "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Data tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/lunas-confirmed": {
+      "put": {
+        "tags": [
+          "students"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LunasConfirmedBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Centang Lunas, dikonfirmasi keuangan diatur (confirmed true) atau dihapus (false); keduanya null setelah dihapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LunasConfirmed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Isi permintaan tidak bisa dibaca (BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum masuk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tidak memiliki akses (FORBIDDEN), harus ganti kata sandi dulu (PASSWORD_CHANGE_REQUIRED), atau asal permintaan tidak diizinkan (BAD_ORIGIN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mahasiswa tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Kasir sudah mencatat Total bayar mahasiswa ini, jadi lunas dibaca dari kasir (KASIR_ADA_TOTAL); menghapus centang tetap bisa",
             "content": {
               "application/json": {
                 "schema": {

@@ -191,8 +191,9 @@ export async function uploadLaporan(input: { studentProfileId: string; file: Fil
 
 // An exam's average (null until all three dosen are done) and how many of the three are done
 type Standing = { average: string | null; done: number }
-// balance: the student's sisa biaya kuliah, read under its row lock
-type Checks = { balance: number | null; ujian: Standing | undefined; ta: (Standing & { driveId: string | null }) | undefined; kurikulum: number[]; gaps: Awaited<ReturnType<typeof courseGaps>> }
+// balance: the student's sisa biaya kuliah, read under its row lock; confirmed: the entry is ticked Lunas, dikonfirmasi
+// keuangan (SAK-111), read under the entry's lock
+type Checks = { balance: number | null; confirmed: boolean; ujian: Standing | undefined; ta: (Standing & { driveId: string | null }) | undefined; kurikulum: number[]; gaps: Awaited<ReturnType<typeof courseGaps>> }
 // "2", "2 dan 5", "2, 3 dan 5"
 const listed = (n: number[]) => (n.length < 2 ? String(n[0]) : `${n.slice(0, -1).join(', ')} dan ${n.at(-1)}`)
 
@@ -201,7 +202,7 @@ const listed = (n: number[]) => (n.length < 2 ? String(n[0]) : `${n.slice(0, -1)
 // ujian laporan magang passed (`ujian`: the average of its three dosen), for D3 the tugas akhir with a passed average (`ta`), a class
 // attended in every kurikulum semester (`kurikulum`: missingKurikulumSemesters), every mata kuliah taken passed (`gaps`:
 // courseGaps) and biaya kuliah lunas
-function luluskanSkip(r: Target, { balance, ujian, ta, kurikulum, gaps }: Checks): Skip | null {
+function luluskanSkip(r: Target, { balance, confirmed, ujian, ta, kurikulum, gaps }: Checks): Skip | null {
   const { status } = r
   if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
   if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Laporan diterima.')
@@ -227,10 +228,12 @@ function luluskanSkip(r: Target, { balance, ujian, ta, kurikulum, gaps }: Checks
     return skipOf(r, 'NILAI_MATA_KULIAH', `Nilai mata kuliah belum lengkap atau tidak lulus: ${named}${more}. Isi atau perbaiki nilainya dulu, lalu luluskan.`)
   }
   // tuitionLunas for an In house entry, which has no later program (invariants.ts): the sisa (total − paid) is null exactly
-  // while kasir has no Total bayar (students_total_needs_paid)
-  if (balance === null || balance > 0) {
-    const sisa = balance === null ? 'Total bayar belum diisi di kasir' : `sisa ${rupiah(balance)}`
-    return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (${sisa}). Luluskan setelah kasir mencatat lunas.`)
+  // while kasir has no Total bayar (students_total_needs_paid), and then the tick decides
+  if (balance === null && !confirmed) {
+    return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', 'Biaya kuliah belum lunas (Total bayar belum diisi di kasir). Centang Lunas, dikonfirmasi keuangan di halaman mahasiswanya setelah keuangan mengonfirmasi, lalu luluskan.')
+  }
+  if (balance !== null && balance > 0) {
+    return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (sisa ${rupiah(balance)}). Luluskan setelah kasir mencatat lunas.`)
   }
   return null
 }
@@ -282,9 +285,14 @@ export async function luluskanIn(tx: DbOrTx, target: BulkTarget, actor: Actor, t
   const rows = await targets(target, tx, true)
   // The sisa as kasir's sync left it: read under the share lock, so a sync that got there first is seen
   const balances = new Map<string, number | null>()
+  const confirmedIds = new Set<string>()
   if (rows.length) {
     const locked = await tx.select({ id: students.id, balance: students.outstandingBalance }).from(students).where(inArray(students.id, rows.map((r) => r.studentId))).orderBy(asc(students.id)).for('share')
     for (const s of locked) balances.set(s.id, s.balance)
+    // The entries are locked (targets above), so a tick or untick waits, or went first
+    for (const p of await tx.select({ id: studentProfiles.id, at: studentProfiles.lunasConfirmedAt }).from(studentProfiles).where(inArray(studentProfiles.id, rows.map((r) => r.id)))) {
+      confirmedIds[p.at ? 'add' : 'delete'](p.id)
+    }
     await lockClassWriters(tx, rows.map((r) => r.id))
   }
   const skipped: Skip[] = []
@@ -295,7 +303,7 @@ export async function luluskanIn(tx: DbOrTx, target: BulkTarget, actor: Actor, t
       : []
     const [ta] = await tx.select({ driveId: tugasAkhir.driveId, average: examAverageSql('tugas_akhir', tugasAkhir.id), done: examDoneSql('tugas_akhir', tugasAkhir.id) })
       .from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, r.id))
-    const skip = luluskanSkip(r, { balance: balances.get(r.studentId)!, ujian, ta, kurikulum: await missingKurikulumSemesters(tx, r.id), gaps: await courseGaps(tx, r.id) })
+    const skip = luluskanSkip(r, { balance: balances.get(r.studentId)!, confirmed: confirmedIds.has(r.id), ujian, ta, kurikulum: await missingKurikulumSemesters(tx, r.id), gaps: await courseGaps(tx, r.id) })
     if (skip !== null) {
       skipped.push(skip)
       continue

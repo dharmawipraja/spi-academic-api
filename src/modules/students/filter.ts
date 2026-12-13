@@ -96,7 +96,8 @@ export type FacetKey = 'intakeYear' | 'intakeWave' | 'level' | 'jurusan' | 'stat
 // Every query that uses these joins students (on students.id = student_profiles.student_id), users (on users.id = students.user_id),
 // jurusan, currentPeriods (the status), and left-joins wisudaStatus (the wisuda word) and latestMagang (each on its
 // student_profile_id), where Tempat magang and dosen pembimbing live
-export const paymentOf = sql<string>`case when ${students.totalFee} is null then 'belum_diisi' when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
+// With no Total bayar at kasir, an entry ticked Lunas, dikonfirmasi keuangan is lunas (SAK-111, graduation/words.ts tuitionLunas)
+export const paymentOf = sql<string>`case when ${students.totalFee} is null then case when ${studentProfiles.lunasConfirmedAt} is not null then 'lunas' else 'belum_diisi' end when ${students.outstandingBalance} <= 0 then 'lunas' else 'belum' end`
 
 // The 7 days match the login's TEMPORARY_PASSWORD_EXPIRED (auth/service.ts). '!unusable' is UNUSABLE_PASSWORD_HASH inline,
 // so the facet's GROUP BY on this expression works (a bound parameter would differ between SELECT and GROUP BY)

@@ -888,7 +888,24 @@ test('with no Total bayar at kasir the upload waits for lunas and Luluskan skips
   await passNilai(s.profileId)
   const pressed = await luluskanIds([s.profileId])
   expect(await pressed.json()).toMatchObject({ changed: 0, skipped: [{ id: s.profileId, nim: '24FBS1001', name: 'Ayu', reason: 'BIAYA_KULIAH_BELUM_LUNAS',
-    message: 'Biaya kuliah belum lunas (Total bayar belum diisi di kasir). Luluskan setelah kasir mencatat lunas.' }] })
+    message: 'Biaya kuliah belum lunas (Total bayar belum diisi di kasir). Centang Lunas, dikonfirmasi keuangan di halaman mahasiswanya setelah keuangan mengonfirmasi, lalu luluskan.' }] })
+})
+
+// Lunas, dikonfirmasi keuangan (SAK-111): while kasir has no Total bayar, Staf Akademik's tick stands in for it
+test('with no Total bayar at kasir, an entry ticked Lunas, dikonfirmasi keuangan is made Lulus; with a Total bayar not paid, the tick no longer counts', async () => {
+  const a = await returned({ nim: '24FBS1001', name: 'Ayu', totalFee: null })
+  const b = await returned({ nim: '24FBS1002', name: 'Budi', totalFee: null })
+  for (const s of [a, b]) {
+    expect(await (await send(s.profileId)).json()).toEqual({ outcome: 'diterima' })
+    await passNilai(s.profileId)
+    expect((await call(app, 'PUT', `/api/students/${s.profileId}/lunas-confirmed`, { cookie: await cookieFor(app), json: { confirmed: true } })).status).toBe(200)
+  }
+  await db.update(students).set({ totalFee: 20_000_000, paidAmount: 19_000_000 }).where(eq(students.nim, '24FBS1002'))
+  expect(await (await luluskanIds([a.profileId, b.profileId])).json()).toMatchObject({
+    changed: 1, changedIds: [a.profileId],
+    skipped: [{ id: b.profileId, reason: 'BIAYA_KULIAH_BELUM_LUNAS', message: 'Biaya kuliah belum lunas (sisa Rp 1.000.000). Luluskan setelah kasir mencatat lunas.' }],
+  })
+  expect(await profileOf(a.profileId)).toMatchObject({ status: 'lulus' })
 })
 
 test('a laporan for a student who is Keluar is refused before the file goes to Drive, saying what to do', async () => {

@@ -18,6 +18,7 @@ import { MANUAL_STATUSES, genderEnum } from './schema.ts'
 import { BulkStatusBody, BulkStatusPreview, BulkStatusPreviewBody, BulkStatusResult, applyBulkStatus, previewBulkStatus } from './bulk.ts'
 import { LOGIN_ACTIVATION_LIMIT, LoginActivationBody, LoginActivationPreview, LoginActivationResult, applyLoginActivation, previewLoginActivation } from './login-activation.ts'
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
+import { LunasConfirmed, LunasConfirmedBody, setLunasConfirmed } from './lunas-confirmed.ts'
 import { StudentFilterQuery } from './filter.ts'
 import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
 import { StudentChangePage, studentChanges } from './changes.ts'
@@ -265,6 +266,22 @@ const changesRoute = createRoute({
   },
 })
 
+// Lunas, dikonfirmasi keuangan (SAK-111): Staf Akademik's tick on one program entry while kasir has no Total bayar
+const lunasConfirmedRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'put',
+  path: '/{id}/lunas-confirmed',
+  request: { params: IdParam, body: { content: json(LunasConfirmedBody), required: true } },
+  responses: {
+    200: { content: json(LunasConfirmed), description: 'Centang Lunas, dikonfirmasi keuangan diatur (confirmed true) atau dihapus (false); keduanya null setelah dihapus' },
+    ...authErrors,
+    404: errors('Mahasiswa tidak ditemukan'),
+    409: errors('Kasir sudah mencatat Total bayar mahasiswa ini, jadi lunas dibaca dari kasir (KASIR_ADA_TOTAL); menghapus centang tetap bisa'),
+    422: errors('Data tidak valid'),
+  },
+})
+
 const getRoute = createRoute({
   ...common,
   middleware: allow(...STUDENT_READERS),
@@ -462,6 +479,7 @@ export const studentRoutes = createRouter()
   .openapi(historyRoute, async (c) => c.json(await studentHistory(c.req.valid('param').id), 200))
   .openapi(changesRoute, async (c) => c.json(await studentChanges(c.req.valid('param').id, c.req.valid('query')), 200))
   .openapi(getRoute, async (c) => c.json(await getStudent(c.req.valid('param').id), 200))
+  .openapi(lunasConfirmedRoute, async (c) => c.json(await setLunasConfirmed(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 200))
   .openapi(laporanRoute, async (c) => pdfDownload(c, await studentDocumentOf(c.req.valid('param').id, 'laporan')))
   .openapi(tugasAkhirRoute, async (c) => pdfDownload(c, await studentDocumentOf(c.req.valid('param').id, 'tugas-akhir')))
 

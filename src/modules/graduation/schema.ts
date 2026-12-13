@@ -69,8 +69,9 @@ export const wisudaEntries = pgTable('wisuda_entries', {
  * Each wisuda record's word (spec 2026-11-18 §6.2), worked out from the facts above and kasir's copy of the payment
  * account: the only place it is decided, and every list, filter, export and the portal read it here. The checks, in order:
  * Hadir at a closed gelombang, Batal, not in the open gelombang (Menunggu), a Tidak ikut reason, no fee tick, not lunas,
- * Terdaftar. lunas is tuitionLunas (words.ts) in SQL: kasir's Total bayar is known and nothing is left, or the student went
- * on to a later program from this entry. roundId is the open gelombang's entry; lastRound* is the latest closed gelombang
+ * Terdaftar. lunas is tuitionLunas (words.ts) in SQL: kasir's Total bayar is known and nothing is left, or kasir has no
+ * Total bayar and the entry is ticked Lunas, dikonfirmasi keuangan (SAK-111), or the student went on to a later program
+ * from this entry. roundId is the open gelombang's entry; lastRound* is the latest closed gelombang
  * the student was in; waitingBecause says why a Menunggu student waits; tidakIkutReason is the reason the Tidak ikut word,
  * or the wait, is about. Columns are typed by hand, as latest_magang's.
  */
@@ -105,7 +106,7 @@ export const wisudaStatus = pgView('wisuda_status', {
     from wisuda_records r
     join student_profiles p on p.id = r.student_profile_id
     join students s on s.id = p.student_id
-    cross join lateral (select exists (select 1 from student_profiles n where n.previous_profile_id = p.id) or coalesce(s.outstanding_balance <= 0, false) as lunas) l
+    cross join lateral (select exists (select 1 from student_profiles n where n.previous_profile_id = p.id) or case when s.total_fee is null then p.lunas_confirmed_at is not null else coalesce(s.outstanding_balance <= 0, false) end as lunas) l
     left join graduation_rounds g on g.closed_at is null
     left join wisuda_entries o on o.round_id = g.id and o.student_profile_id = r.student_profile_id
     left join lateral (select e.round_id, c.name, e.outcome, e.tidak_ikut_reason from wisuda_entries e join graduation_rounds c on c.id = e.round_id

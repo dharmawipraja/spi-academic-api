@@ -37,7 +37,8 @@ ikut with their own reason, which may be closing's own words typed by staff), Ba
 waiting outside it, some with a Status alumni already, each with a laporan day. Then: maybe a refused close (before the
 ceremony, with no ceremony date, or ticking one who isn't Terdaftar), the close of G1 at its ceremony's very moment or
 the day after with some Terdaftar ticked, maybe a second close, maybe G2 opening, up to twelve of Koreksi on G1, the fee
-ticked, biaya kuliah paid, or Batal wisuda; and maybe G2 closing, then one more Koreksi on G1. The driver writes the
+ticked, biaya kuliah paid (at kasir, or with no Total bayar there by the tick Lunas, dikonfirmasi keuangan, SAK-111), or
+Batal wisuda; and maybe G2 closing, then one more Koreksi on G1. The driver writes the
 students in a transaction after clearing the wisuda tables there, runs each step on a savepoint, reads after each one
 every entry (gelombang, outcome, reason, written by closing), which gelombangs are closed, and each student's Status
 alumni and its day; and rolls back. The fee tick, the payment and Batal wisuda are written as their actions write them
@@ -88,7 +89,8 @@ const BELUM_BAYAR = 'belum bayar biaya wisuda'
 const BELUM_LUNAS = 'biaya kuliah belum lunas'
 const LANDBASE = 'landbase 2026-01-15'
 
-const student = fc.record({ kind: fc.integer({ min: 0, max: KINDS.length - 1 }), ticked: fc.boolean(), alumni: fc.boolean(), laporan: fc.integer({ min: 0, max: LAPORAN.length - 1 }), own: fc.integer({ min: 0, max: OWN_REASONS.length - 1 }) })
+// noTotal: kasir has no Total bayar, so biaya kuliah is lunas by Staf Akademik's tick Lunas, dikonfirmasi keuangan (SAK-111)
+const student = fc.record({ kind: fc.integer({ min: 0, max: KINDS.length - 1 }), ticked: fc.boolean(), noTotal: fc.boolean(), alumni: fc.boolean(), laporan: fc.integer({ min: 0, max: LAPORAN.length - 1 }), own: fc.integer({ min: 0, max: OWN_REASONS.length - 1 }) })
 // k: 0 Koreksi of student i to Hadir or Tidak hadir, 1 biaya kuliah paid, 2 the fee ticked, 3 Batal wisuda
 const event = fc.record({ k: fc.integer({ min: 0, max: 3 }), i: fc.integer({ min: 0, max: 5 }), hadir: fc.boolean() })
 const history = fc.record({
@@ -103,14 +105,14 @@ const history = fc.record({
   events: fc.array(event, { maxLength: 12 }),
   closeG2: fc.boolean(),
 })
-type StudentH = { kind: number; ticked: boolean; alumni: boolean; laporan: number; own: number }
+type StudentH = { kind: number; ticked: boolean; noTotal: boolean; alumni: boolean; laporan: number; own: number }
 type EventH = { k: number; i: number; hadir: boolean }
 type History = { students: StudentH[]; early: number; exact: boolean; again: boolean; g2: number; events: EventH[]; closeG2: boolean }
 
 // ---- Plan and model -----------------------------------------------------------------------------------------------
 
 type Round = 'G1' | 'G2'
-type Student = { kind: Kind; ticked: boolean; alumni: boolean; laporanOn: string; own: string }
+type Student = { kind: Kind; ticked: boolean; noTotal: boolean; alumni: boolean; laporanOn: string; own: string }
 type Step =
   | { do: 'close'; round: Round; when: 'before' | 'noDate' | 'at' | 'after'; ticks: number[] }
   | { do: 'open'; day: string }
@@ -207,7 +209,7 @@ function run(plan: Plan): Seen[] {
 
 function resolve(h: History): Plan {
   const students: Student[] = h.students.map((s) => ({
-    kind: KINDS[s.kind], ticked: s.ticked, alumni: s.alumni, own: OWN_REASONS[s.own],
+    kind: KINDS[s.kind], ticked: s.ticked, noTotal: s.noTotal, alumni: s.alumni, own: OWN_REASONS[s.own],
     // One waiting outside an open G1 has a laporan after its Pendaftaran tutup, or would have joined it
     laporanOn: KINDS[s.kind] === 'outside' ? LAPORAN[Math.max(1, s.laporan)] : LAPORAN[s.laporan],
   }))
@@ -249,7 +251,7 @@ const STATES = [
   'Koreksi Hadir to Tidak hadir', 'Koreksi Tidak hadir to Hadir', 'Koreksi Tidak ikut to Hadir', 'Koreksi refused: the same', 'Koreksi refused: own reason',
   'Koreksi refused: own reason in closing\'s words', 'Koreksi refused: to Tidak hadir from Tidak ikut', 'Koreksi refused: BELUM_BAYAR', 'Koreksi refused: not lunas', 'Koreksi refused: Batal',
   'Koreksi refused: a later gelombang closed', 'Koreksi refused: not in the gelombang', 'Koreksi Hadir leaves the open gelombang',
-  'Koreksi Tidak hadir joins the open gelombang', 'Koreksi Tidak hadir waits outside',
+  'Koreksi Tidak hadir joins the open gelombang', 'Koreksi Tidak hadir waits outside', 'lunas by the tick at closing', 'Koreksi to Hadir after the tick',
 ] as const
 
 function states(plan: Plan): string[] {
@@ -270,6 +272,7 @@ function states(plan: Plan): string[] {
           if (x.includes(BELUM_BAYAR)) out.add('Tidak ikut: belum bayar')
           if (x.endsWith(`${BELUM_LUNAS} | true`)) out.add('Tidak ikut: belum lunas')
           if (x.includes(' tidak_ikut ') && x.endsWith('| false')) out.add('Tidak ikut: own reason')
+          if ((x.includes(' hadir |') || x.includes(' tidak_hadir |')) && plan.students[Number(x.split(' ')[1].slice(1))].noTotal) out.add('lunas by the tick at closing')
         }
         if (Number(answer.split(' ')[5]) > 0) out.add('a Batal made Alumni')
         if (snap.alumni.some((a) => a.endsWith(LANDBASE))) out.add('a Status alumni kept')
@@ -291,6 +294,7 @@ function states(plan: Plan): string[] {
       if (answer === 'ok') {
         const inOpen = (x: Snap) => x.entries.some((y) => y.startsWith(`G2 ${label(s.i)} - `))
         if (s.hadir) out.add(was.includes(' tidak_ikut ') ? 'Koreksi Tidak ikut to Hadir' : 'Koreksi Tidak hadir to Hadir')
+        if (s.hadir && was.endsWith(`${BELUM_LUNAS} | true`) && plan.students[s.i].noTotal) out.add('Koreksi to Hadir after the tick')
         else out.add('Koreksi Hadir to Tidak hadir')
         if (s.hadir && inOpen(before!)) out.add('Koreksi Hadir leaves the open gelombang')
         if (!s.hadir) out.add(inOpen(snap) ? 'Koreksi Tidak hadir joins the open gelombang' : 'Koreksi Tidak hadir waits outside')
@@ -302,7 +306,7 @@ function states(plan: Plan): string[] {
 
 // ---- Constructed histories ----------------------------------------------------------------------------------------
 
-const st = (kind: Kind, o: Partial<StudentH> = {}): StudentH => ({ kind: KINDS.indexOf(kind), ticked: false, alumni: false, laporan: 0, own: 0, ...o })
+const st = (kind: Kind, o: Partial<StudentH> = {}): StudentH => ({ kind: KINDS.indexOf(kind), ticked: false, noTotal: false, alumni: false, laporan: 0, own: 0, ...o })
 const fix = (i: number, hadir: boolean): EventH => ({ k: 0, i, hadir })
 const pay = (i: number): EventH => ({ k: 1, i, hadir: false })
 const tick = (i: number): EventH => ({ k: 2, i, hadir: false })
@@ -320,6 +324,10 @@ const constructed: { name: string; enters: string[]; build: () => History }[] = 
     events: [fix(0, false), fix(1, true), fix(2, false), fix(2, true), tick(2), fix(2, true), fix(3, true), pay(3), fix(3, true), fix(4, true), fix(0, false), fix(5, true)],
     closeG2: true,
   }) },
+  // SAK-111: no Total bayar at kasir. One ticked Lunas, dikonfirmasi keuangan before closing, Hadir; one not, Tidak ikut
+  // belum lunas, its Koreksi refused, then ticked, then taken
+  { name: 'lunas by the tick', enters: ['lunas by the tick at closing', 'Hadir', 'Tidak ikut: belum lunas', 'Koreksi refused: not lunas', 'Koreksi to Hadir after the tick', 'Koreksi Tidak ikut to Hadir'],
+    build: () => ({ students: [st('terdaftar', { ticked: true, noTotal: true }), st('belum_lunas', { noTotal: true })], early: 0, exact: false, again: false, g2: 0, events: [fix(1, true), pay(1), fix(1, true)], closeG2: false }) },
   // No ceremony date first; G2 until 1 May, which a laporan of 1 August misses; Batal wisuda, then Koreksi to Hadir
   { name: 'no date, Batal', enters: ['closed with no ceremony date', 'Koreksi refused: Batal', 'Koreksi Tidak hadir waits outside', 'Koreksi Tidak hadir to Hadir', 'Koreksi Hadir to Tidak hadir'],
     build: () => ({ students: [st('terdaftar', { laporan: 2 }), st('terdaftar')], early: 2, exact: false, again: false, g2: 1, events: [batalOf(1), fix(1, true), fix(0, true), fix(0, false)], closeG2: false }) },
@@ -360,11 +368,13 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       const records: string[] = []
       const now = new Date()
       for (const [i, s] of plan.students.entries()) {
-        const [{ id: studentId }] = await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim: `W${key}${i}`, gender: 'l', totalFee: 1_000_000, paidAmount: s.kind === 'belum_lunas' ? 500_000 : 1_000_000 }).returning({ id: students.id })
+        const [{ id: studentId }] = await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim: `W${key}${i}`, gender: 'l', totalFee: s.noTotal ? null : 1_000_000, paidAmount: s.noTotal ? null : s.kind === 'belum_lunas' ? 500_000 : 1_000_000 }).returning({ id: students.id })
         const [{ id }] = await tx.insert(studentProfiles).values({ studentId, jurusanId, level: 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id })
         const magangId = await insertMagang(tx, { profileId: id, supervisorId: dosen, partnerId, startedOn: '2025-09-01', endedOn: s.laporanOn, endedAs: 'kembali' })
         await tx.update(magang).set({ laporanDriveId: `d-${key}-${i}`, laporanName: 'laporan.pdf', laporanReceivedOn: s.laporanOn, laporanReceivedAt: new Date(`${s.laporanOn}T10:00:00+08:00`) }).where(eq(magang.id, magangId))
         await firstPeriod(tx, id, studentId, { status: 'lulus', startedOn: '2025-12-01', reason: null, magangId: null })
+        // With no Total bayar, lunas is the tick (SAK-111)
+        if (s.noTotal && s.kind !== 'belum_lunas') await tx.update(studentProfiles).set({ lunasConfirmedAt: now, lunasConfirmedBy: actor.id }).where(eq(studentProfiles.id, id))
         // A Status alumni needs Lulus first
         if (s.alumni) await tx.update(studentProfiles).set({ alumniStatus: 'landbase', alumniSince: '2026-01-15', workplace: 'Hotel A' }).where(eq(studentProfiles.id, id))
         const feePaid = s.kind === 'terdaftar' || s.kind === 'belum_lunas' || s.kind === 'tidak_ikut'
@@ -412,8 +422,10 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
             await fixAttendanceIn(t, g1, { id: records[s.i], hadir: s.hadir, reason: 'Oracle' }, actor)
             return 'ok'
           }
-          // As the actions write them: biaya kuliah paid in full; the fee ticked; Batal wisuda, out of the open gelombang
-          if (s.do === 'pay') await t.update(students).set({ paidAmount: 1_000_000 }).where(eq(students.id, studentIds[s.i]))
+          // As the actions write them: biaya kuliah paid in full at kasir, or with no Total bayar the tick Lunas, dikonfirmasi
+          // keuangan (SAK-111); the fee ticked; Batal wisuda, out of the open gelombang
+          if (s.do === 'pay' && plan.students[s.i].noTotal) await t.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: actor.id }).where(eq(studentProfiles.id, profiles[s.i]))
+          else if (s.do === 'pay') await t.update(students).set({ paidAmount: 1_000_000 }).where(eq(students.id, studentIds[s.i]))
           if (s.do === 'tick') await t.update(wisudaRecords).set({ feePaidAt: new Date() }).where(eq(wisudaRecords.id, records[s.i]))
           if (s.do === 'batal') {
             await t.update(wisudaRecords).set({ batalReason: 'Oracle', batalAt: new Date() }).where(eq(wisudaRecords.id, records[s.i]))

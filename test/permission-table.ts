@@ -79,6 +79,7 @@ export const PERMISSIONS: Permission[] = [
   { op: 'POST /api/students/bulk-status/preview', label: 'Pratinjau ubah status massal', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/bulk-status', label: 'Ubah status perkuliahan massal', roles: STAF, source: 'D5, P1' },
   { op: 'POST /api/students/alumni-status', label: 'Ubah status alumni', roles: STAF, source: 'D5, P1' },
+  { op: 'PUT /api/students/{id}/lunas-confirmed', label: 'Centang atau hapus Lunas, dikonfirmasi keuangan (selama kasir belum punya Total bayar)', roles: STAF, source: 'SAK-64' },
   { op: 'POST /api/students/login-activation/preview', label: 'Pratinjau aktifkan akun login', roles: STAF, source: 'student logins spec 2026-12-11' },
   { op: 'POST /api/students/login-activation', label: 'Aktifkan akun login', roles: STAF, source: 'student logins spec 2026-12-11' },
   { op: 'POST /api/students/{id}/continue', label: 'Lanjut program', roles: STAF, source: 'D5, P1' },

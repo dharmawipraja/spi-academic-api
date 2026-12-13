@@ -178,6 +178,10 @@ export const StudentSummary = z.object({
   // A transkrip download gave this entry its No Sertifikat for good, so Urungkan lulus is refused until Tarik kembali nomor
   // takes it back (UNDO_NOMOR_SERTIFIKAT); the page offers no undo then (SAK-54)
   certificateGiven: z.boolean(),
+  // Lunas, dikonfirmasi keuangan (SAK-111): when Staf Akademik ticked this entry, and their name; both null while it is
+  // not ticked. It counts for lunas only while totalFee is null (graduation/words.ts tuitionLunas).
+  lunasConfirmedAt: IsoInstant.nullable(),
+  lunasConfirmedBy: z.string().nullable(),
   // Akun login (filter.ts loginStateOf); one account, so every program of the student shows the same
   loginState: z.enum(LOGIN_STATES),
   // Status alumni, set by hand; null until a Lulus student has one
@@ -341,6 +345,8 @@ export const selectSummaries = (tx: DbOrTx = db) =>
       previous: { id: previousProfile.id, level: previousProfile.level, status: previousStatus },
       hasLaterProgram: hasLaterEntry,
       certificateGiven: sql<boolean>`${studentProfiles.certificateNumber} is not null`,
+      lunasConfirmedAt: studentProfiles.lunasConfirmedAt,
+      lunasConfirmedBy: sql<string | null>`(select u.name from ${users} u where u.id = ${studentProfiles.lunasConfirmedBy})`,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
@@ -387,7 +393,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
 export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
-const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, magangCarried, laporanBeforeEntry, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
+const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, lunasConfirmedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, magangCarried, laporanBeforeEntry, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
   ...r,
   magang: {
     state: magangState as MagangState | null, startedOn: magangStartedOn, endedOn: magangEndedOn, endedAs: magangEndedAs, placeSince,
@@ -409,6 +415,7 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, ojtPartner, s
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
+  lunasConfirmedAt: lunasConfirmedAt?.toISOString() ?? null,
   kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null,
   cohort: cohort?.id ? { id: cohort.id, name: cohort.label } : null,
 })

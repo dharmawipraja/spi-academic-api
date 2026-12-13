@@ -90,6 +90,7 @@ export type AuditAction =
   | 'student.lulus'
   | 'student.lulus_undone'
   | 'student.alumni_updated'
+  | 'student.lunas_confirmed'
   | 'magang.started'
   | 'magang.returned'
   | 'magang.moved'

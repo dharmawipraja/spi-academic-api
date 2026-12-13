@@ -28,9 +28,15 @@ export type WaitingBecause = z.infer<typeof WaitingBecause>
 
 // Biaya kuliah lunas: a Total bayar is known (kasir's 0 means not entered yet and is stored as null) and nothing is left of it, or more than all of it was paid. A program the
 // student went on from counts as lunas: it was lunas to become Lulus, and a total raised later for the next program (one
-// payment account per student) must not hold back the finished program's wisuda. wisuda_status's lunas is this rule in SQL.
-export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: number | null; hasLaterProgram?: boolean }): boolean =>
-  !!p.hasLaterProgram || (p.totalFee !== null && p.outstandingBalance !== null && p.outstandingBalance <= 0)
+// payment account per student) must not hold back the finished program's wisuda. While kasir has no Total bayar, the
+// entry's Lunas, dikonfirmasi keuangan tick decides (SAK-111); once kasir has one, kasir decides and the tick no longer
+// counts. wisuda_status's lunas, students/filter.ts paymentOf and Luluskan are this rule in SQL or in their own reads.
+export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: number | null; hasLaterProgram?: boolean; lunasConfirmedAt?: Date | string | null }): boolean =>
+  !!p.hasLaterProgram || (p.totalFee === null ? !!p.lunasConfirmedAt : p.outstandingBalance !== null && p.outstandingBalance <= 0)
+
+/** Lunas by Staf Akademik's tick, not kasir's figures: the lists say "dikonfirmasi keuangan" next to Lunas */
+export const lunasByTick = (p: { totalFee: number | null; hasLaterProgram?: boolean; lunasConfirmedAt?: Date | string | null }): boolean =>
+  !p.hasLaterProgram && p.totalFee === null && !!p.lunasConfirmedAt
 
 /** The Urungkan that takes back a Lulus, named by the step that made it (ruling R15) */
 export const lulusUndoNameOf = (via: LulusVia | null | undefined): string => via === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'

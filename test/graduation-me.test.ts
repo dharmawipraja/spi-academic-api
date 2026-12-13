@@ -60,6 +60,17 @@ test('a Belum bayar student sees whether biaya kuliah is lunas', async () => {
   expect(await mine(await loginAs(app, { email: unknown.email, password: unknown.password }))).toMatchObject({ word: 'belum_bayar', sisa: null, lunas: false })
 })
 
+// SAK-111: with no Total bayar at kasir, Staf Akademik's tick Lunas, dikonfirmasi keuangan makes the card say lunas, as the staff screens do
+test('a student with no Total bayar at kasir sees biaya kuliah lunas once Staf Akademik ticks it', async () => {
+  const round = await makeRound(OPEN)
+  const s = await makeStudent({ nim: '24FBS4002', jurusan: 'FBS', level: 'd1', status: 'lulus', totalFee: null, email: 'mhs4002@mail.test' })
+  await makeCandidate({ profileId: s.profileId, roundId: round.id })
+  const cookie = await loginAs(app, { email: s.email, password: s.password })
+  expect(await mine(cookie)).toMatchObject({ word: 'belum_bayar', sisa: null, lunas: false })
+  expect((await call(app, 'PUT', `/api/students/${s.profileId}/lunas-confirmed`, { cookie: await cookieFor(app), json: { confirmed: true } })).status).toBe(200)
+  expect(await mine(cookie)).toMatchObject({ word: 'belum_bayar', sisa: null, lunas: true })
+})
+
 test('the date and location appear once staff fill them in', async () => {
   const round = await makeRound(OPEN)
   const s = await student()

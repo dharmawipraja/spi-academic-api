@@ -420,6 +420,62 @@ test(`Luluskan and Simpan nilai failing the ujian laporan magang on one student:
   if (N >= 10) expect([...order].sort()).toEqual(['luluskan', 'nilai'])
 }, TIMEOUT)
 
+// SAK-111: with no Total bayar at kasir, Luluskan reads the tick Lunas, dikonfirmasi keuangan. An untick at the same moment
+// lands before Luluskan reads it (skipped, no wisuda record) or after the Lulus (which stays, as a kasir change would leave it)
+test(`Luluskan and an untick of Lunas, dikonfirmasi keuangan on one student: Lulus only on a tick it read (x${N})`, async () => {
+  const order = new Set<string>()
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  const placed = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
+  for (let i = 0; i < N; i++) {
+    const s = await makeStudent({ nim: `26FBS7${String(i).padStart(4, '0')}`, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', totalFee: null, ...placed })
+    expect(await (await upload(one, s.profileId)).json()).toEqual({ outcome: 'diterima' })
+    await passNilai(s.profileId)
+    expect((await call(app, 'PUT', `/api/students/${s.profileId}/lunas-confirmed`, { cookie: two, json: { confirmed: true } })).status).toBe(200)
+    const press = () => call(app, 'POST', '/api/magang/luluskan', { cookie: one, json: { target: { ids: [s.profileId] } } })
+    const untick = () => call(app, 'PUT', `/api/students/${s.profileId}/lunas-confirmed`, { cookie: two, json: { confirmed: false } })
+    const [lulus, off] = await Promise.all(i % 2 ? [after(i, press), untick()] : [press(), after(i, untick)])
+    const answers = `${await lulus.clone().text()} ${await off.clone().text()}`
+    expect([lulus.status, off.status], answers).toEqual([200, 200])
+    const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
+    // The audit rows are written in commit order under the gelombang lock both take: the untick's id after the Lulus when Luluskan went first
+    const [{ lulusId, untickId }] = [...await ownerDb.execute(sql`select
+      (select max(id) from audit_logs where action = 'student.lulus' and entity_id = ${s.profileId}) as "lulusId",
+      (select max(id) from audit_logs where action = 'student.lunas_confirmed' and entity_id = ${s.profileId}) as "untickId"`)] as { lulusId: number | null; untickId: number }[]
+    if (changed === 1) {
+      order.add('luluskan')
+      expect(Number(lulusId) < Number(untickId), answers).toBe(true)
+    } else {
+      order.add('untick')
+      expect(skipped.map((x) => x.reason), answers).toEqual(['BIAYA_KULIAH_BELUM_LUNAS'])
+      expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
+    }
+    expect(await broken()).toEqual([])
+  }
+  // shortcut: the timing decides which goes first, so only a long run (RACE_N >= 10) is checked for both
+  if (N >= 10) expect([...order].sort()).toEqual(['luluskan', 'untick'])
+}, TIMEOUT)
+
+// SAK-111: closing a gelombang reads the wisuda word, which the tick decides with no Total bayar. An untick at the same
+// moment leaves the Terdaftar student Tidak hadir (closed first) or Tidak ikut "biaya kuliah belum lunas" (untick first)
+test(`Catat kehadiran dan tutup and an untick of Lunas, dikonfirmasi keuangan: one outcome, never a deadlock (x${N})`, async () => {
+  const one = await cookieFor(app)
+  const two = await cookieFor(app)
+  for (let i = 0; i < N; i++) {
+    const round = await makeRound({ name: `GU${i}`, registrationClosesOn: '2026-01-05', ceremonyAt: '2026-01-10T02:00:00.000Z' })
+    const s = await makeStudent({ nim: `24FBS8${String(i).padStart(3, '0')}`, jurusan: 'FBS', level: 'd1', status: 'lulus', totalFee: null })
+    await makeCandidate({ profileId: s.profileId, roundId: round.id, feePaid: true })
+    expect((await call(app, 'PUT', `/api/students/${s.profileId}/lunas-confirmed`, { cookie: two, json: { confirmed: true } })).status).toBe(200)
+    const close = () => call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie: one, json: { hadir: [] } })
+    const untick = () => call(app, 'PUT', `/api/students/${s.profileId}/lunas-confirmed`, { cookie: two, json: { confirmed: false } })
+    const [closed, off] = await Promise.all(i % 2 ? [after(i, close), untick()] : [close(), after(i, untick)])
+    const answers = `${await closed.clone().text()} ${await off.clone().text()}`
+    expect([closed.status, off.status], answers).toEqual([200, 200])
+    const ended = [...await ownerDb.execute(sql`select outcome, tidak_ikut_reason as reason from wisuda_entries where round_id = ${round.id}`)] as { outcome: string; reason: string | null }[]
+    expect([[{ outcome: 'tidak_hadir', reason: null }], [{ outcome: 'tidak_ikut', reason: 'biaya kuliah belum lunas' }]], answers).toContainEqual(ended)
+  }
+}, TIMEOUT)
+
 test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 student: the document only lands on a magang that still passes (x${N})`, async () => {
   const order = new Set<string>()
   const one = await cookieFor(app)

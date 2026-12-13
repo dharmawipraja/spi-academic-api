@@ -11,7 +11,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { missingOf, tuitionLunas, wisudaStatus } from '../src/modules/graduation/words.ts'
 import { paymentOf } from '../src/modules/students/filter.ts'
-import { students } from '../src/modules/students/schema.ts'
+import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb, graduateWithNilai } from './helpers.ts'
 import { closeAllHadir, makeCandidate, makeRound } from './graduation-helpers.ts'
 
@@ -226,23 +226,30 @@ test('the view\'s lunas is tuitionLunas, including a program the student went on
 
 // Three places say "lunas": tuitionLunas (the portal and Luluskan), the view's lunas (the word) and paymentOf (the Pembayaran filter)
 test('tuitionLunas, the view\'s lunas and paymentOf agree; a later program is lunas for the entry, while the account stays as kasir has it', async () => {
-  const cases: [string, { totalFee: number | null; outstandingBalance: number }, boolean, string][] = [
+  const cases: [string, { totalFee: number | null; outstandingBalance: number; ticked?: boolean }, boolean, string][] = [
     ['lunas', { totalFee: 1_000, outstandingBalance: 0 }, true, 'lunas'],
     ['kelebihan bayar', { totalFee: 1_000, outstandingBalance: -500 }, true, 'lunas'],
     ['belum lunas', { totalFee: 1_000, outstandingBalance: 500 }, false, 'belum'],
     ['belum diisi', { totalFee: null, outstandingBalance: 0 }, false, 'belum_diisi'],
+    // SAK-111: with no Total bayar, the entry's tick Lunas, dikonfirmasi keuangan; with one, kasir decides
+    ['belum diisi, dicentang', { totalFee: null, outstandingBalance: 0, ticked: true }, true, 'lunas'],
+    ['belum lunas, dicentang', { totalFee: 1_000, outstandingBalance: 500, ticked: true }, false, 'belum'],
   ]
-  for (const [label, c, lunas, payment] of cases) {
+  for (const [label, { ticked, ...c }, lunas, payment] of cases) {
     const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', ...c })
     await makeCandidate({ profileId: s.profileId })
-    const [row] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf }).from(students).where(eq(students.id, s.studentId))
+    if (ticked) await db.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: s.userId }).where(eq(studentProfiles.id, s.profileId))
+    // paymentOf reads the entry's tick, so it is read from the entry, as the list and its filter do
+    const [row] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, lunasConfirmedAt: studentProfiles.lunasConfirmedAt, payment: paymentOf })
+      .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, s.profileId))
     expect([tuitionLunas(row), (await statusOf(s.profileId)).lunas, row.payment === 'lunas'], label).toEqual([lunas, lunas, lunas])
     expect(row.payment, label).toBe(payment)
   }
   const d1 = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', totalFee: 1_000, outstandingBalance: 500 })
   await makeCandidate({ profileId: d1.profileId })
   expect((await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
-  const [acct] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf }).from(students).where(eq(students.id, d1.studentId))
+  const [acct] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf })
+    .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, d1.profileId))
   expect([tuitionLunas({ ...acct, hasLaterProgram: true }), (await statusOf(d1.profileId)).lunas, acct.payment]).toEqual([true, true, 'belum'])
 })
 

@@ -259,6 +259,12 @@ After a rollback to v1.4.3:
 
   No rows is what you want. Any row is a student who got a number and was then undone. Ask the owner what to do with each before you release, or the first nightly check after it fails.
 
+### Release: Lunas, dikonfirmasi keuangan (SAK-111)
+
+- Migration `0029_daily_scarlet_spider` adds `lunas_confirmed_at` and `lunas_confirmed_by` to `student_profiles`, both empty, and recreates the `wisuda_status` view with the same columns. The previous release still works on it: it never writes the new columns, and the view reads an empty tick as not lunas, as before.
+- Deploy the API first, then the web. The web's tick on the student page calls `PUT /api/students/{id}/lunas-confirmed`.
+- While kasir has no Total bayar for a student, Staf Akademik can tick Lunas, dikonfirmasi keuangan on the student page after keuangan confirms the payment. Luluskan, the wisuda word and Koreksi kehadiran then count the student as lunas. Once kasir sends a Total bayar, kasir decides again. Tell Staf Akademik, and agree with keuangan how they confirm a payment.
+
 ### CI and deploys
 
 Each repo has three workflows in `.github/workflows`:

@@ -56,6 +56,7 @@ export async function myGraduation(userId: string): Promise<MyGraduation | null>
       totalFee: students.totalFee,
       outstandingBalance: students.outstandingBalance,
       hasLaterProgram: hasLaterEntry,
+      lunasConfirmedAt: studentProfiles.lunasConfirmedAt,
       word: wisudaStatus.word,
       waitingBecause: wisudaStatus.waitingBecause,
       lastRoundName: wisudaStatus.lastRoundName,

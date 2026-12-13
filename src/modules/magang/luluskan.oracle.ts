@@ -29,7 +29,8 @@ The laws:
    made Lulus exactly when every check passes; otherwise it is skipped with the first that fails, in this order: its
    status (Magang, Lulus, Naik program, Cuti, Keluar), a counted magang back from Kembali (its own, or the D2 entry's for
    the D3 that continued it), the laporan, the nilai ujian laporan magang (missing, then 0), for a D3 the tugas akhir,
-   its nilai, the kurikulum, the mata kuliah, biaya kuliah lunas. The skip names the student and what is missing:
+   its nilai, the kurikulum, the mata kuliah, biaya kuliah lunas (kasir's Total bayar paid; with none at kasir, the
+   entry's own tick Lunas, dikonfirmasi keuangan, owner 2026-12-13, SAK-111). The skip names the student and what is missing:
    which step or nilai (by its name), the dosen done, the average, the semesters, the first five mata kuliah with their
    final and how many more, the sisa. Pressing again skips every new Lulus as Sudah Lulus and nothing else changes.
 2. The kurikulum: the semesters of the entry's kurikulum that hold a mata kuliah, from 1, that no attended class and no
@@ -50,7 +51,7 @@ The laws:
 
 How the oracle knows. Each history is up to three students in one jurusan with one kurikulum per program, over six
 terms of three academic years, each run by Mulai, closed by a later Mulai without running, or not started. A student is
-one entry or two (D1 then D2 or D3, D2 then D3), with a status, a magang, the three dosen of each exam, the fee, class
+one entry or two (D1 then D2 or D3, D2 then D3), with a status, a magang, the three dosen of each exam, the fee, a tick per entry, class
 rows and nilai sebelum sistem; beside them a closed gelombang, and an open one until a day around the final days, or
 none. The driver writes them in a transaction, reads the three lists, presses Luluskan twice, reads what was written,
 and rolls back. The model reads the plan alone. The facts of a skip message are read from it by name and number; the
@@ -139,6 +140,8 @@ const student = fc.record({
   // 0 no tugas akhir, 1 a row with a dosen picked and no document, 2 the document with its graders
   ta: often(2, fc.integer({ min: 0, max: 1 })), taGraders: graders,
   fee: often(1, fc.integer({ min: 0, max: FEES.length - 1 })),
+  // Lunas, dikonfirmasi keuangan (SAK-111): which entries are ticked, a bit per entry (1 the first, 2 the second)
+  tick: often(0, fc.integer({ min: 1, max: 3 }), 3),
   // A passed class of every kurikulum mata kuliah the chain has no live row of: most students near Lulus
   fill: often(true, fc.constant(false), 3),
   rows: fc.array(row, { maxLength: 7 }), priors: fc.array(prior, { maxLength: 2 }),
@@ -153,7 +156,7 @@ const history = fc.record({
   round: fc.integer({ min: 0, max: ROUNDS.length - 1 }),
 })
 
-type StudentH = { chain: number; cameFrom: boolean; intake: number; nonReguler: boolean; status: number; askEarlier: boolean; magang: number; ujian: number[]; ta: number; taGraders: number[]; fee: number; fill: boolean
+type StudentH = { chain: number; cameFrom: boolean; intake: number; nonReguler: boolean; status: number; askEarlier: boolean; magang: number; ujian: number[]; ta: number; taGraders: number[]; fee: number; tick: number; fill: boolean
   rows: { course: number; entry: number; term: number; semester: number; nilai: number; left: number }[]; priors: { course: number; entry: number; semester: number; score: number }[] }
 type History = { terms: number[]; kurikulum: { d1: number[][]; d2: number[][]; d3: number[][] }; students: StudentH[]; target: number; round: number }
 
@@ -163,7 +166,7 @@ type Row = { course: number; entry: number; term: number; semester: number; nila
 type Magang = { on: number; end: null | 'kembali' | 'berhenti'; laporan: boolean }
 type Student = {
   levels: Level[]; cameFrom: Level | null; intakeYear: number; nonReguler: boolean; status: (typeof STATUSES)[number]; target: number
-  magang: Magang | null; ujian: Score[]; ta: null | 'row' | Score[]; fee: readonly [number | null, number | null]
+  magang: Magang | null; ujian: Score[]; ta: null | 'row' | Score[]; fee: readonly [number | null, number | null]; ticked: boolean[]
   rows: Row[]; priors: { course: number; entry: number; semester: number; score: number }[]
 }
 type Plan = { terms: TermState[]; kurikulum: Record<Level, Map<number, number[]>>; students: Student[]; found: boolean; unknown: boolean; round: string | null }
@@ -205,7 +208,7 @@ function resolve(h: History): Plan {
       levels, cameFrom: levels.length === 1 && levels[0] !== 'd1' && s.cameFrom ? 'd1' : null, intakeYear: 2001 + s.intake, nonReguler: s.nonReguler, status,
       target: s.askEarlier && levels.length === 2 ? 0 : last, magang, ujian: s.ujian.map((g) => SCORES[g]),
       ta: levels[last] !== 'd3' || s.ta === 0 ? null : s.ta === 1 ? 'row' : s.taGraders.map((g) => SCORES[g]),
-      fee: FEES[s.fee], rows, priors,
+      fee: FEES[s.fee], ticked: levels.map((_, k) => ((s.tick >> k) & 1) === 1), rows, priors,
     }
   })
   return { terms: termStates, kurikulum, students: plannedStudents, found: h.target !== 2, unknown: h.target !== 0, round: ROUNDS[h.round] }
@@ -295,7 +298,8 @@ function decision(plan: Plan, i: number, which: number): Outcome {
     return skip(i, 'NILAI_MATA_KULIAH', 'mata kuliah', s.gaps.length > 5 ? [...named, String(s.gaps.length - 5)] : named)
   }
   const [total, paid] = st.fee
-  if (total === null || paid === null) return skip(i, 'BIAYA_KULIAH_BELUM_LUNAS', 'biaya')
+  // With no Total bayar at kasir the entry's own tick decides (SAK-111); with one, kasir's figures do
+  if (total === null || paid === null) return st.ticked[which] ? { lulus: true } : skip(i, 'BIAYA_KULIAH_BELUM_LUNAS', 'biaya')
   if (total - paid > 0) return skip(i, 'BIAYA_KULIAH_BELUM_LUNAS', 'biaya', [rupiah(total - paid)])
   return { lulus: true }
 }
@@ -361,7 +365,7 @@ const STATES = [
   'several students', 'an id that names none', 'nothing found', 'made Lulus', 'a D3 made Lulus', 'Lulus on a carried magang',
   'still on magang', 'already Lulus', 'the earlier entry asked', 'away', 'magang not finished', 'a magang of the earlier entry not carried',
   'no laporan', 'ujian incomplete', 'ujian 0', 'ujian just above 0', 'no tugas akhir document', 'tugas akhir incomplete', 'tugas akhir 0',
-  'a kurikulum semester missing', 'mata kuliah to finish', 'exactly five mata kuliah', 'more than five mata kuliah', 'biaya owed', 'biaya not filled', 'paid over the total',
+  'a kurikulum semester missing', 'mata kuliah to finish', 'exactly five mata kuliah', 'more than five mata kuliah', 'biaya owed', 'biaya not filled', 'paid over the total', 'lunas by the tick', 'a tick under a Total bayar not paid', 'a tick on the other entry',
   'a retake in another semester', 'before the system by intake', 'before the system by came from', 'no term run yet', 'the first run a genap',
   'a term closed without running', 'the count starts at a class that does not count', 'a nilai sebelum sistem covers a semester',
   'an empty kurikulum semester', 'before the system with no class', 'a moved class attends nothing', 'a removed or cancelled class attends nothing', 'a class in a term not started',
@@ -413,10 +417,13 @@ function states(plan: Plan): string[] {
       if (o.reason === 'NILAI_MATA_KULIAH' && s.gaps.length > 5) out.add('more than five mata kuliah')
       if (o.reason === 'NILAI_MATA_KULIAH' && s.gaps.length === 5) out.add('exactly five mata kuliah')
       if (o.reason === 'BIAYA_KULIAH_BELUM_LUNAS') out.add(o.facts.tokens.length ? 'biaya owed' : 'biaya not filled')
+      if (o.reason === 'BIAYA_KULIAH_BELUM_LUNAS' && st.ticked[t.which]) out.add('a tick under a Total bayar not paid')
+      if (o.reason === 'BIAYA_KULIAH_BELUM_LUNAS' && !st.ticked[t.which] && st.ticked.some(Boolean)) out.add('a tick on the other entry')
     }
     const ujian = exam(st.ujian).average
     if (ujian !== null && ujian > 0 && ujian < 100 && countedMagang(st, t.which)?.laporan) out.add('ujian just above 0')
     if (o.lulus && st.fee[0] !== null && st.fee[1]! > st.fee[0]) out.add('paid over the total')
+    if (o.lulus && st.fee[0] === null) out.add('lunas by the tick')
     // The kurikulum: a semester only a class that doesn't count attends; where a chain from before the system starts
     const countedSems = new Set([...s.counted.values()].map((r) => r.semester))
     const covered = new Set(s.priors.map((p) => p.semester))
@@ -451,7 +458,7 @@ function states(plan: Plan): string[] {
 
 const S = (g: number): number[] => [g, g, g]
 // The grammar's codes: SCORES index 0 absent, 1 partial, 2 → 0, 3 → 0.01, 4 → 55, 5 → 80
-const base: StudentH = { chain: 1, cameFrom: false, intake: 1, nonReguler: false, status: 0, askEarlier: false, magang: 3, ujian: S(5), ta: 2, taGraders: S(5), fee: 1, fill: true, rows: [], priors: [] }
+const base: StudentH = { chain: 1, cameFrom: false, intake: 1, nonReguler: false, status: 0, askEarlier: false, magang: 3, ujian: S(5), ta: 2, taGraders: S(5), fee: 1, tick: 0, fill: true, rows: [], priors: [] }
 const st = (o: Partial<StudentH> = {}): StudentH => ({ ...base, ...o })
 const at = (course: number, term: number, semester: number, nilai: number, o: { entry?: number; left?: number } = {}) => ({ course, term, semester, nilai, entry: o.entry ?? 0, left: o.left ?? 0 })
 const RUN = [1, 1, 1, 1, 1, 1]
@@ -512,6 +519,10 @@ const constructed: { name: string; enters: string[]; build: () => History }[] = 
   // Owing 1.500.000; not filled in kasir; paid over the total
   { name: 'biaya', enters: ['biaya owed', 'biaya not filled', 'paid over the total'],
     build: () => h([st({ fee: 2 }), st({ fee: 0 }), st({ fee: 3 })]) },
+  // SAK-111: not filled in kasir and ticked, Lulus; owing with a tick, the tick doesn't count; a D2 continued from a ticked
+  // D1, its own entry not ticked
+  { name: 'biaya by tick', enters: ['lunas by the tick', 'a tick under a Total bayar not paid', 'a tick on the other entry', 'biaya owed', 'biaya not filled'],
+    build: () => h([st({ fee: 0, tick: 1 }), st({ fee: 2, tick: 1 }), st({ chain: 3, fee: 0, tick: 1 })]) },
   // A D3 whose only semester-1 class was moved away, its semester 2 empty in the kurikulum
   { name: 'moved class', enters: ['a moved class attends nothing', 'an empty kurikulum semester', 'a kurikulum semester missing'],
     build: () => h([st({ chain: 2, fill: false, rows: [at(0, 0, 1, 5, { left: 2 }), at(3, 3, 5, 5)] })], { kurikulum: { ...KUR, d3: [[0], [], [3]] } }) },
@@ -583,6 +594,9 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
       entries.push(id)
     }
     const last = s.levels.length - 1
+    for (const [k, on] of s.ticked.entries()) {
+      if (on) await tx.update(studentProfiles).set({ lunasConfirmedAt: new Date('2026-08-01T02:00:00Z'), lunasConfirmedBy: actor }).where(eq(studentProfiles.id, entries[k]))
+    }
     let magangId: string | null = null
     if (s.magang) {
       magangId = await insertMagang(tx, { profileId: entries[s.magang.on], supervisorId: dosen, partnerId, startedOn: '2025-09-01', ...(s.magang.end && { endedOn: '2026-03-01', endedAs: s.magang.end }) })
@@ -737,8 +751,8 @@ oracleProperty<History, Expected, Plan>({
   owns: ['src/modules/magang/laporan.ts#luluskanIn', 'src/modules/offerings/nilai-math.ts#missingKurikulumSemesters', 'src/modules/offerings/nilai-math.ts#courseGaps',
     'src/modules/offerings/nilai-math.ts#kurikulumMissingSql', 'src/modules/offerings/nilai-math.ts#courseFinalMissingSql', 'src/modules/offerings/nilai-math.ts#courseFinalFailedSql', 'src/modules/magang/state.ts#nilaiStateSql'],
   law: {
-    statement: 'For every list of entries, each found is changed or skipped exactly once and an id that names none is left out; it is made Lulus exactly when every check passes, else skipped with the first that fails (status, a counted magang back from Kembali, the laporan, the nilai ujian laporan magang, for a D3 the tugas akhir and its nilai, the kurikulum, the mata kuliah, biaya kuliah lunas), naming the student and what is missing; a second press skips every new Lulus as Sudah Lulus.',
-    authority: `${DECIDED}, merging the second press and each entry once into this law, and the facts a skip names; ARCHITECTURE.md (Luluskan checks in this order); laporan.ts luluskan ("anyone else is skipped and named with what is missing"), luluskanSkip ("Sudah Lulus").`,
+    statement: 'For every list of entries, each found is changed or skipped exactly once and an id that names none is left out; it is made Lulus exactly when every check passes, else skipped with the first that fails (status, a counted magang back from Kembali, the laporan, the nilai ujian laporan magang, for a D3 the tugas akhir and its nilai, the kurikulum, the mata kuliah, biaya kuliah lunas: kasir\'s Total bayar paid, or with none at kasir the entry ticked Lunas, dikonfirmasi keuangan), naming the student and what is missing; a second press skips every new Lulus as Sudah Lulus.',
+    authority: `${DECIDED}, merging the second press and each entry once into this law, and the facts a skip names; ARCHITECTURE.md (Luluskan checks in this order); laporan.ts luluskan ("anyone else is skipped and named with what is missing"), luluskanSkip ("Sudah Lulus"); the tick for lunas while kasir has no Total bayar: owner 2026-12-13, SAK-64 option A, SAK-111.`,
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
