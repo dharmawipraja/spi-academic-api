@@ -235,6 +235,9 @@ test('kirim ulang for one aktif student sends a new temporary password and ends 
   // Alone, without Kirim ulang: skipped too
   expect((await preview([aktif.profileId])).skipped.map((s: { reason: string }) => s.reason)).toEqual(['ALREADY_ACTIVE'])
   expect(await preview([aktif.profileId], true)).toMatchObject({ sending: 1, skipped: [] })
+  // A filter that happens to match only them is still a run over a filter, not a student picked alone
+  const byFilter = await (await call(app, 'POST', PREVIEW, { cookie: await cookieFor(app), json: { target: { filter: { search: '31FBS1002' } }, resend: true } })).json()
+  expect(byFilter.skipped.map((s: { reason: string }) => s.reason)).toEqual(['ALREADY_ACTIVE'])
 
   const res = await send([aktif.profileId], true)
   expect(await res.json()).toMatchObject({ sent: 1, failed: [], skipped: [] })

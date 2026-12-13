@@ -69,11 +69,11 @@ const SKIPS = {
 
 /**
  * Who gets an email (resent: their password is replaced and their sessions end) and who is skipped, in the order the
- * screen reads. A password the student chose is replaced only by Kirim ulang for that one account, for a student who
- * forgot it (SAK-71): a run over several never touches one.
+ * screen reads. A password the student chose is replaced only by Kirim ulang for that one student ticked alone, for one
+ * who forgot it (SAK-71): a run over several, or over a filter, never touches one.
  */
-function decide(accounts: Account[], resend: boolean) {
-  const forgot = resend && accounts.length === 1
+function decide(accounts: Account[], resend: boolean, target: BulkTarget) {
+  const forgot = resend && 'ids' in target && accounts.length === 1
   const send: (Account & { email: string; resent: boolean })[] = []
   const skipped: Skip[] = []
   for (const a of accounts) {
@@ -92,7 +92,7 @@ function decide(accounts: Account[], resend: boolean) {
 }
 
 export async function previewLoginActivation(body: LoginActivationBody): Promise<LoginActivationPreview> {
-  const { send, skipped } = decide(await accountsOf(db, body.target, false), body.resend)
+  const { send, skipped } = decide(await accountsOf(db, body.target, false), body.resend, body.target)
   return { sending: send.length, skipped, limit: LOGIN_ACTIVATION_LIMIT, tooMany: send.length > LOGIN_ACTIVATION_LIMIT, mailConfigured: getMailer() !== null }
 }
 
@@ -111,13 +111,13 @@ export async function applyLoginActivation(body: LoginActivationBody, actor: Act
   const tooMany = () => new AppError(400, 'TOO_MANY_ACCOUNTS', `Paling banyak ${LOGIN_ACTIVATION_LIMIT} mahasiswa sekali kirim. Pilih lebih sedikit, misalnya per kelas.`)
   // Decided first without locks: a pick over the limit is refused before anything is locked, and the passwords (a slow
   // hash each) are made now, so the students stay locked only for the saving
-  const planned = decide(await accountsOf(db, body.target, false), body.resend).send
+  const planned = decide(await accountsOf(db, body.target, false), body.resend, body.target).send
   if (planned.length > LOGIN_ACTIVATION_LIMIT) throw tooMany()
   const made = new Map<string, Awaited<ReturnType<typeof newTemporaryPassword>>>()
   for (const a of planned) made.set(a.userId, await newTemporaryPassword())
   const { set, skipped } = await db.transaction(async (tx) => {
     // Decided again on the locked rows: another run or an edit may have changed them meanwhile
-    const { send, skipped } = decide(await accountsOf(tx, body.target, true), body.resend)
+    const { send, skipped } = decide(await accountsOf(tx, body.target, true), body.resend, body.target)
     if (send.length > LOGIN_ACTIVATION_LIMIT) throw tooMany()
     const set: { account: (typeof send)[number]; temporaryPassword: string; passwordHash: string }[] = []
     for (const account of send) {
