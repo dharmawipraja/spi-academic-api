@@ -352,21 +352,39 @@ A broken rule means data the screens should never have produced. Read the run's 
 
 ## Restore
 
-Tested on Coolify on 2026-12-11; see [Last test](#last-test). Anything saved after the backup was taken is lost.
+Tested on Coolify on 2026-12-11, and the restore over the live database on 2026-12-13 on a copy; see [Last test](#last-test). Anything saved after the backup was taken is lost.
 
 1. Stop the API (the API resource → Stop), so nobody writes into a half-restored database.
-2. Restore the database from one of these:
-   - A nightly backup: the database resource → Import Backups. Pick the backup from S3, or upload a file, and import it so it replaces the existing tables.
-   - A pre-deploy dump, in the server's terminal:
+2. Restore the backup into a new database, `academic_restore`, then swap the names. Don't restore over `academic_prod` itself. `pg_restore --clean` drops only what the backup holds, so a table a later release added stays behind. Its foreign keys stop the older tables from being dropped, the database ends up holding rows from two dates, and the next deploy's `migrate` fails on a table that already exists (SAK-99). A new database starts empty, and if anything in the restore fails, nothing is kept and `academic_prod` is untouched.
+
+   In the commands, `<owner URL>` is `DATABASE_OWNER_URL` without the database name at its end, that is everything before `/academic_prod`. Find the backup file first:
+   - A pre-deploy dump is in the `predeploy-backups` volume:
 
      ```bash
      docker volume ls --format '{{.Name}}' | grep predeploy-backups    # the volume's full name
      docker run --rm -v <that volume>:/backups:ro alpine:3.20 ls -l /backups
-     docker run --rm --network coolify -v <that volume>:/backups:ro postgres:18-alpine \
-       pg_restore --clean --if-exists -d '<DATABASE_OWNER_URL>' /backups/pre-deploy-<stamp>.dump
      ```
 
-   Restoring replaces every table, sessions included, so people stay logged in.
+   - A nightly backup is on the server for 7 days, in `/data/coolify/backups/databases/spi-team-0/postgresql-database-<uuid>/` (the live resource's Backups page shows the path). Use that folder in place of `<that volume>` below and its `pg-dump-academic_prod-<epoch>-<id>.dmp` in place of the dump's name. If `pg_restore` says the file isn't a valid archive, it is plain SQL: run `docker run --rm --network coolify -v <that folder>:/backups:ro postgres:18-alpine psql '<owner URL>/academic_restore' --single-transaction -v ON_ERROR_STOP=1 -f /backups/<file>` instead.
+
+   Then restore into the new database:
+
+   ```bash
+   docker run --rm --network coolify postgres:18-alpine psql '<owner URL>/postgres' -c 'create database academic_restore'
+   docker run --rm --network coolify -v <that volume>:/backups:ro postgres:18-alpine \
+     pg_restore --single-transaction --exit-on-error -d '<owner URL>/academic_restore' /backups/pre-deploy-<stamp>.dump
+   ```
+
+   If `pg_restore` stops with an error, it has written nothing: drop `academic_restore` (`docker run --rm --network coolify postgres:18-alpine psql '<owner URL>/postgres' -c 'drop database academic_restore'`) and read the error before trying again. Otherwise swap the names. The first line ends any session still open on `academic_prod`, which the rename needs. `-1` runs the three lines as one transaction, so if one fails, both names stay as they were:
+
+   ```bash
+   docker run --rm --network coolify postgres:18-alpine psql '<owner URL>/postgres' -1 -v ON_ERROR_STOP=1 \
+     -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'academic_prod' and pid <> pg_backend_pid()" \
+     -c 'alter database academic_prod rename to academic_prod_old' \
+     -c 'alter database academic_restore rename to academic_prod'
+   ```
+
+   Restoring replaces every table, sessions included, so people logged in when the backup was taken stay logged in. `academic_prod_old` keeps the database as it was before the restore. Once the API works again after step 4, drop it the same day: `docker run --rm --network coolify postgres:18-alpine psql '<owner URL>/postgres' -c 'drop database academic_prod_old'`. It holds student data, and no backup covers it.
 3. If the uploads need restoring too, download the volume backup from S3 to the server, for example into `/root/restore`, then extract it into the volume:
 
    ```bash
@@ -381,7 +399,7 @@ The restored database still points at the laporan akhir in Drive. One replaced a
 ### Onto a new server
 
 1. Get a new Hostinger VPS with Coolify, and do [First-time setup](#first-time-setup) steps 1 to 5 with the same domain. Point the domain's DNS at the new address, and Coolify gets a new certificate.
-2. Add the S3 storage, then restore the database and the uploads from it as above.
+2. Add the S3 storage. Restore the database with the database resource → Import Backups, picking the backup from S3: the new database is still empty, which is the case the 2026-12-11 test covered. Restore the uploads as in step 3 above.
 3. Skip step 6 of the setup: the admin accounts come back with the database.
 4. The new Coolify has a new API token, a new address and new resource UUIDs. Set `COOLIFY_TOKEN`, `COOLIFY_URL` and `COOLIFY_APP_UUID` again in both repos ([CI and deploys](#ci-and-deploys), steps 1 to 4), then deploy the latest release's tag to each resource.
 
@@ -395,3 +413,10 @@ The restored database still points at the laporan akhir in Drive. One replaced a
 4. Deleting the temporary resource: untick **Run Docker Cleanup**, which would also remove the older images kept for rollbacks.
 
 The test didn't restore into production or redeploy the API on a restored database.
+
+2026-12-13, restoring over the live database (SAK-99), on this laptop's PostgreSQL 18 with throwaway databases, not on Coolify. A database at migration 0024 was dumped as a pre-deploy dump would be, then migrated to 0028 (0025 adds `prior_course_grades`, with foreign keys to `users`, `student_profiles` and `courses`), and a row was written after the dump.
+
+1. **The old step, `pg_restore --clean --if-exists` over the live database**, on a copy: it exited 1 with 18 errors. `users`, `student_profiles` and `courses` couldn't be dropped and kept their rows, `prior_course_grades` stayed, and the migrations table went back to 25 entries. The next `migrate` then failed with `relation "prior_course_grades" already exists`, which would leave the API down.
+2. **Step 2 above**, the new database, `--single-transaction --exit-on-error` and the rename: it restored without errors. A rename made to fail with `-1` left both names as they were. The row written after the dump was gone, `prior_course_grades` was gone, and the migrations table had 25 entries. The older release's `migrate` (up to 0024) ran, the API's own role `academic_app` could read the tables, and migrating forward to 0028 worked too.
+
+Not tested: the nightly backup's file through these commands, and these commands on Coolify.
