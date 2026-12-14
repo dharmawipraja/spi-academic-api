@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -49,7 +49,7 @@ export const StudentHistory = z.object({
     lecturers: ClassOffering.shape.lecturers,
     slots: ClassOffering.shape.slots,
   })),
-  // Riwayat kelas: every kelas this entry and the ones before it in the chain were in, newest first. endedAt null: in it now.
+  // Riwayat kelas: every kelas this entry and the ones before it in the chain were in, newest first. endedOn null: in it now.
   // endedBy: moved (into another kelas at the same moment), lulus or naik_program (the step that ended it), or removed
   // (Kelas emptied, or Urungkan lanjut program found the kelas no longer fit)
   kelas: z.array(z.object({
@@ -59,7 +59,10 @@ export const StudentHistory = z.object({
     // null: the kelas the program began in, written with the entry (made or imported); that row's own time is not the day
     // the student joined, so it is left out
     startedAt: IsoInstant.nullable(),
-    endedAt: IsoInstant.nullable(),
+    // The WITA day it ended, null while in it: the day of the Lulus or Naik program that ended it, not the row's own time,
+    // which can be later (migration 0012 closed the kelas of those already Lulus when it ran); a move or Keluar dari kelas
+    // ends on its own day
+    endedOn: IsoDay.nullable(),
     endedBy: z.enum(['moved', 'lulus', 'naik_program', 'removed']).nullable(),
   })),
   // This entry's magang, newest first; Mulai is the first place's day. Each place oldest first, from the day it began
@@ -126,25 +129,29 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
 
   // A move ends one membership and starts the next in one transaction (same now()); Lulus and Naik program end it with the
   // period they add (same now() again), and the Lulus backfill (migration 0012) after it, so the latest period by then names it
+  const moved = sql`exists (select 1 from cohort_memberships n where n.student_profile_id = ${cohortMemberships.studentProfileId} and n.started_at = ${cohortMemberships.endedAt})`
+  // The step that ended it: the entry's latest period made by then, when that is Lulus or Naik program
+  const endingStep = (column: SQL) => sql`(select ${column} from status_periods sp where sp.student_profile_id = ${cohortMemberships.studentProfileId} and sp.created_at <= ${cohortMemberships.endedAt}
+    and sp.status in ('lulus', 'naik_program') and not exists (select 1 from status_periods l where l.student_profile_id = sp.student_profile_id and l.created_at <= ${cohortMemberships.endedAt} and l.seq > sp.seq)
+    limit 1)`
   const memberships = await db
     .select({
-      profileId: cohortMemberships.studentProfileId, cohort: { id: cohorts.id, name: cohorts.label }, endedAt: cohortMemberships.endedAt,
+      profileId: cohortMemberships.studentProfileId, cohort: { id: cohorts.id, name: cohorts.label },
       // shortcut: "written with the entry" is the entry's first kelas, within a minute of it (the seeds write the two in
       // separate statements); a kelas set later than that keeps its day. Upgrade to a column if staff need the real day a student joined.
       startedAt: sql<Date | null>`case when ${cohortMemberships.startedAt} < (select p.created_at from student_profiles p where p.id = ${cohortMemberships.studentProfileId}) + interval '1 minute'
         and not exists (select 1 from cohort_memberships e where e.student_profile_id = ${cohortMemberships.studentProfileId} and e.started_at < ${cohortMemberships.startedAt})
         then null else ${cohortMemberships.startedAt} end`.mapWith((v: string | Date | null) => (v === null ? null : new Date(v))),
       endedBy: sql<'moved' | 'lulus' | 'naik_program' | 'removed' | null>`case when ${cohortMemberships.endedAt} is null then null
-        when exists (select 1 from cohort_memberships n where n.student_profile_id = ${cohortMemberships.studentProfileId} and n.started_at = ${cohortMemberships.endedAt}) then 'moved'
-        else coalesce((select sp.status::text from status_periods sp where sp.student_profile_id = ${cohortMemberships.studentProfileId} and sp.created_at <= ${cohortMemberships.endedAt}
-          and sp.status in ('lulus', 'naik_program') and not exists (select 1 from status_periods l where l.student_profile_id = sp.student_profile_id and l.created_at <= ${cohortMemberships.endedAt} and l.seq > sp.seq)
-          limit 1), 'removed') end`,
+        when ${moved} then 'moved' else coalesce(${endingStep(sql`sp.status::text`)}, 'removed') end`,
+      endedOn: sql<string | null>`case when ${cohortMemberships.endedAt} is null then null
+        else coalesce(case when not ${moved} then ${endingStep(sql`sp.started_on`)} end, (${cohortMemberships.endedAt} at time zone 'Asia/Makassar')::date)::text end`,
     })
     .from(cohortMemberships)
     .innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
     .where(inArray(cohortMemberships.studentProfileId, upToViewed.map((e) => e.id)))
     .orderBy(desc(cohortMemberships.startedAt))
-  const kelas = memberships.map((m) => ({ ...m, level: levelOf.get(m.profileId)!, startedAt: m.startedAt?.toISOString() ?? null, endedAt: m.endedAt?.toISOString() ?? null }))
+  const kelas = memberships.map((m) => ({ ...m, level: levelOf.get(m.profileId)!, startedAt: m.startedAt?.toISOString() ?? null }))
 
   const records = await db
     .select({ id: magang.id, endedAs: magang.endedAs, endedOn: magang.endedOn, supervisor: { id: users.id, name: users.name } })

@@ -6,7 +6,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
-import { statusPeriods } from '../src/modules/students/schema.ts'
+import { cohortMemberships, statusPeriods } from '../src/modules/students/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
@@ -190,7 +190,7 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))).toEqual([{ ...marked, leftAt: null, leftReason: null, scoreKehadiran: '80.00', scoreTugas: '80.00', scoreSikap: '80.00', scorePraktik: '80.00', scoreUjian: '80.00' }])
   const history = await (await call(app, 'GET', `/api/students/${d1.profileId}/history`, { cookie })).json()
-  expect(history.kelas.map((k: { cohort: { id: string }; endedAt: string | null }) => [k.cohort.id, k.endedAt])).toEqual([[kelas.id, null]])
+  expect(history.kelas.map((k: { cohort: { id: string }; endedOn: string | null }) => [k.cohort.id, k.endedOn])).toEqual([[kelas.id, null]])
   expect(await broken()).toEqual([])
 })
 
@@ -611,8 +611,8 @@ test('a kelas\'s semester stops at the longest program among its students', asyn
 test('Riwayat kelas lists every kelas of the student\'s programs, newest first, with what ended each', async () => {
   const { kelas, d1, d3, cookie } = await mixed()
   const other = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
-  const historyOf = async (id: string) => ((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).kelas as { cohort: { name: string }; level: string; startedAt: string | null; endedAt: string | null; endedBy: string | null }[])
-    .map((k) => [k.cohort.name, k.level, k.endedBy, k.endedAt === null, k.startedAt === null])
+  const historyOf = async (id: string) => ((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).kelas as { cohort: { name: string }; level: string; startedAt: string | null; endedOn: string | null; endedBy: string | null }[])
+    .map((k) => [k.cohort.name, k.level, k.endedBy, k.endedOn === null, k.startedAt === null])
   expect((await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { cohortId: other.id } })).status).toBe(200)
   // The kelas written with the entry has no start day: its row's time is when it was entered, not when the student joined
   expect(await historyOf(d1.profileId)).toEqual([['FBS-26B', 'd1', null, true, false], ['FBS-26A', 'd1', 'moved', false, true]])
@@ -626,6 +626,28 @@ test('Riwayat kelas lists every kelas of the student\'s programs, newest first, 
   expect(await kelasOf(cookie)).toMatchObject({ programs: [], studentCount: 0, graduateCount: 2 })
   const del = await call(app, 'DELETE', `/api/cohorts/${kelas.id}`, { cookie })
   expect([del.status, (await del.json()).error.code]).toEqual([409, 'COHORT_IN_USE'])
+})
+
+test('Riwayat kelas ends a kelas on the day of the Lulus or Naik program that ended it, even when the row was closed later', async () => {
+  const { kelas, d1, cookie } = await mixed()
+  const other = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  expect((await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { cohortId: other.id } })).status).toBe(200)
+  const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
+  await setStatus(d2.id, 'lulus')
+  // The rows closed three days after their step, as migration 0012 closed the kelas of those already Lulus (and as the
+  // practice copy's graduates are, Lulus on an earlier day): each still ends on its step's day; a move on its own day
+  await db.update(cohortMemberships).set({ endedAt: sql`${cohortMemberships.endedAt} + interval '3 days'` })
+    .where(and(eq(cohortMemberships.studentProfileId, d2.id), sql`${cohortMemberships.endedAt} is not null`))
+  await db.update(cohortMemberships).set({ endedAt: sql`${cohortMemberships.endedAt} + interval '3 days'` })
+    .where(and(eq(cohortMemberships.studentProfileId, d1.profileId), eq(cohortMemberships.cohortId, other.id)))
+  const moved = await db.select({ endedAt: cohortMemberships.endedAt }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, d1.profileId), eq(cohortMemberships.cohortId, kelas.id)))
+  const today = witaDate(new Date())
+  const history = (await (await call(app, 'GET', `/api/students/${d2.id}/history`, { cookie })).json()).kelas as { cohort: { name: string }; endedBy: string | null; endedOn: string | null }[]
+  expect(history.map((k) => [k.cohort.name, k.endedBy, k.endedOn])).toEqual([
+    ['FBS-26A', 'lulus', today],
+    ['FBS-26B', 'naik_program', today],
+    ['FBS-26A', 'moved', witaDate(moved[0].endedAt!)],
+  ])
 })
 
 test('the student list filters on no kelas (none), alone or with kelas ids', async () => {
