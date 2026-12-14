@@ -31,6 +31,7 @@ import { seedGraduate, seedLaporan } from './seed-graduate.ts'
 import { firstPeriod } from '../modules/students/periods.ts'
 import { getSettings, updateSettings } from '../modules/settings/service.ts'
 import { usualTermDates } from '../modules/terms/service.ts'
+import { transkripOf } from '../modules/students/transkrip.ts'
 import type { Role } from '../types.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
@@ -154,7 +155,7 @@ async function seedScenario(db: Db) {
   // Dates are counted back from today, so the scenario reads the same whenever the copy is reset
   const ago = (days: number) => witaDate(new Date(Date.now() - days * 86_400_000))
   const actor = { id: null, ip: null }
-  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; level?: 'd1' | 'd2' | 'd3'; kelas?: string; kelasId?: string; wave?: 'non_reguler'; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; since?: string }
+  type S = { nim: string; name: string; gender: 'l' | 'p'; code: string; year: number; level?: 'd1' | 'd2' | 'd3'; kelas?: string; kelasId?: string; wave?: 'non_reguler'; status?: 'in_house' | 'cuti'; reason?: string; paid?: number; total?: null; since?: string }
   // Their first status begins with their intake (September), never after today: every row the app makes has a day
   const intakeDay = (year: number) => { const d = `${year}-09-01`; return d > ago(0) ? ago(0) : d }
   // Every student starts In house (or Cuti); magang and graduation go through the services below
@@ -162,7 +163,7 @@ async function seedScenario(db: Db) {
     // Made-up numbers, one per student
     const [u] = await db.insert(users).values({ name: s.name, email: null, phone: `0812000${String(++phones).padStart(5, '0')}`, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
     await db.insert(userRoles).values({ userId: u.id, role: 'mahasiswa' })
-    const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, birthPlace: BIRTH_PLACES[phones % BIRTH_PLACES.length], birthDate: `${s.year - 17 - (phones % 6)}-${String(1 + (phones % 12)).padStart(2, '0')}-${String(1 + ((phones * 7) % 28)).padStart(2, '0')}`, totalFee: 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
+    const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, birthPlace: BIRTH_PLACES[phones % BIRTH_PLACES.length], birthDate: `${s.year - 17 - (phones % 6)}-${String(1 + (phones % 12)).padStart(2, '0')}-${String(1 + ((phones * 7) % 28)).padStart(2, '0')}`, totalFee: s.total === null ? null : 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
     const [p] = await db.insert(studentProfiles).values({
       studentId: st.id, jurusanId: j[s.code], level: s.level ?? 'd1', intakeYear: s.year, intakeWave: s.wave ?? 'reguler', angkatan: s.year - 2000, fromImport: !!imported,
     }).returning({ id: studentProfiles.id })
@@ -265,13 +266,23 @@ async function seedScenario(db: Db) {
   // Her nilai ujian laporan magang is graded by three dosen. Her intake (Reguler 2025) began before Genap 2025/2026, the first
   // semester run here, so the kurikulum isn't checked and Luluskan stops only at biaya kuliah
   await student({ nim: '1009.25.09.2025', name: 'Surya Dharma', gender: 'l', code: 'FBS', year: 2025 }, { place: 2, dosen: 1 })
+  // Laporan in with its nilai passed, and kasir has her row but no Total bayar yet: Luluskan waits until Staf Akademik
+  // ticks Lunas, dikonfirmasi keuangan (Tandai lunas) on her page
+  const kirana = await student({ nim: '1020.25.09.2025', name: 'Putu Ayu Kirana', gender: 'p', code: 'FBS', year: 2025, paid: 18_000_000, total: null })
+  await mulai(kirana, 4, 120)
+  await seedLaporan(db, { profileId: kirana, uploadedOn: ago(9), laporanName: '1020.25.09.2025 - Putu Ayu Kirana - D1 FBS - Laporan akhir.pdf', passed: true })
 
   // Wisuda. A graduate: Training, then the laporan, the same placement an upload makes (the laporan ended their magang, so
   // Urungkan unggah laporan takes them back to Training). Not lunas when `paid` is below the total.
   const feeDay = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000)
   type G = { round: { id: string; registrationClosesOn: string }; uploadedAgo: number; feeAgo?: number; alumniSince?: string }
+  // Each graduate studied semester 1 before the system: their nilai sebelum sistem, so the transkrip is complete and
+  // Unduh transkrip gives a No Sertifikat
+  let graduates = 0
   const graduate = async (s: S, g: G) => {
     const id = await student(s)
+    const n = graduates++
+    await db.insert(priorCourseGrades).values(mk.map((c, i) => ({ studentProfileId: id, courseId: c.id, semester: 1, sks: [2, 2, 3][i], score: String(78 + ((n * 5 + i * 7) % 15)) })))
     await mulai(id, 0, g.uploadedAgo + 120)
     await seedGraduate(db, {
       profileId: id, uploadedOn: ago(g.uploadedAgo), round: g.round, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`,
@@ -379,6 +390,14 @@ async function selfCheck(db: Db) {
     ['No later semester yet: Tugas 13 adds Genap 2026/2027', sql`select (not exists (select 1 from terms where academic_year = 2026 and kind = 'genap'))::int as n`, 1],
     ['A semester 2 course already taught by a dosen who has it on their list (Isi dosen otomatis, Tugas 13)', sql`select count(distinct pc.course_id) as n from curriculum_package_courses pc join curriculum_packages p on p.id = pc.package_id join class_offerings o on o.course_id = pc.course_id join offering_lecturers l on l.offering_id = o.id join employee_courses ec on ec.user_id = l.user_id and ec.course_id = pc.course_id where p.semester = 2`, 1],
   ]
+  // Kasir has a row but no Total bayar (a null total_fee with a paid_amount): Tandai lunas on the student page, then Luluskan
+  needs.push(['Laporan diterima, kasir with no Total bayar (Tandai lunas, then Luluskan)', sql`select count(*) as n from student_profiles p join current_periods cp on cp.student_profile_id = p.id join latest_magang lm on lm.student_profile_id = p.id join students s on s.id = p.student_id where cp.status = 'in_house' and lm.laporan_drive_id is not null and s.total_fee is null and s.paid_amount is not null and p.lunas_confirmed_at is null`, 1])
+  // Every graduate's transkrip can be downloaded: no nilai missing, none failed (No Sertifikat, Tarik kembali nomor)
+  const lulus = await db.select({ id: schema.studentProfiles.id }).from(schema.studentProfiles).innerJoin(schema.currentPeriods, eq(schema.currentPeriods.studentProfileId, schema.studentProfiles.id)).where(eq(schema.currentPeriods.status, 'lulus'))
+  let incomplete = 0
+  for (const p of lulus) { const t = await transkripOf(db, p.id); if (t.missing || t.failed) incomplete++ }
+  if (!lulus.length || incomplete) throw new Error(`Latihan task without its data: Lulus with a complete transkrip (${incomplete} of ${lulus.length} incomplete)`)
+  console.log(`ok  Lulus with a complete transkrip (Unduh transkrip): ${lulus.length}`)
   // Every wisuda word has a student, and a task for it
   for (const w of WISUDA_WORDS) needs.push([`Wisuda: ${w}`, sql`select count(*) as n from wisuda_status where word = ${w}`, 1])
   for (const [task, q, min] of needs) {
