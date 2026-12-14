@@ -231,7 +231,7 @@ Cara memeriksa: isi kolom "Setuju?" dengan Ya atau Tidak. Bila Tidak, tulis yang
 | 165 | Sudah diwisuda; gelombang wisuda berikutnya sudah dibuka | Koreksi kehadiran menjadi Tidak hadir | Staf Akademik | Masuk gelombang yang terbuka seperti Ikutkan wisuda lagi: Terdaftar karena tanda bayarnya terbawa | | |
 | 166 | Tidak hadir di gelombang yang ditutup | Koreksi kehadiran menjadi Hadir | Staf Akademik | Sudah diwisuda di gelombang itu | | |
 | 167 | Tidak ikut karena biaya kuliah belum lunas, lalu kasir mencatat lunas | Koreksi kehadiran menjadi Hadir | Staf Akademik | Sudah diwisuda di gelombang itu (kasir dibaca ulang) | | |
-| 168 | Tidak ikut karena biaya kuliah belum lunas | Koreksi kehadiran menjadi Tidak hadir | Staf Akademik | Ditolak: Tidak ikut karena biaya kuliah belum lunas hanya dikoreksi menjadi Hadir, setelah kasir mencatat lunas | | |
+| 168 | Tidak ikut karena biaya kuliah belum lunas | Koreksi kehadiran menjadi Tidak hadir | Staf Akademik | Ditolak: Tidak ikut karena biaya kuliah belum lunas hanya dikoreksi menjadi Hadir, setelah biaya kuliahnya lunas | | |
 | 169 | Tidak ikut karena biaya kuliah belum lunas; kasir masih mencatat belum lunas | Koreksi kehadiran menjadi Hadir | Staf Akademik | Ditolak: biaya kuliah belum lunas, dengan sisanya | | |
 | 170 | Tidak ikut dengan alasan yang diketik staf, sama kata demi kata dengan "biaya kuliah belum lunas" | Koreksi kehadiran menjadi Hadir | Staf Akademik | Ditolak: hanya Tidak ikut yang dicatat otomatis saat gelombang ditutup karena biaya kuliah belum lunas yang bisa dikoreksi | | |
 | 171 | Tidak ikut (alasan lain) di gelombang yang ditutup | Koreksi kehadiran menjadi Hadir | Staf Akademik | Ditolak: hanya Tidak ikut karena biaya kuliah belum lunas yang bisa menjadi Hadir | | |

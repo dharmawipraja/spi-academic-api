@@ -291,7 +291,7 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
   if (from === to) throw new AppError(400, 'FIX_NOT_ALLOWED', `Kehadirannya sudah tercatat ${OUTCOME_WORDS[to]} di ${round.name}. Tidak ada yang diubah.`)
   const automatic = automaticTidakIkut(entry)
   if (from === 'tidak_ikut' && automatic && to !== 'hadir') {
-    const after = entry.tidakIkutReason === BELUM_LUNAS_REASON ? 'setelah kasir mencatat lunas' : 'setelah biaya wisudanya ditandai dibayar'
+    const after = entry.tidakIkutReason === BELUM_LUNAS_REASON ? 'setelah biaya kuliahnya lunas' : 'setelah biaya wisudanya ditandai dibayar'
     throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}. Koreksinya hanya menjadi Hadir, ${after}.`)
   }
   if (from === 'tidak_ikut' && !automatic) {

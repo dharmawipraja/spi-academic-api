@@ -182,7 +182,7 @@ test('a paid student not lunas at closing becomes Tidak ikut "biaya kuliah belum
   expect(await entryOf(round.id, dewi.profileId)).toMatchObject({ outcome: 'tidak_ikut' })
   // Tidak ikut "biaya kuliah belum lunas" only ever becomes Hadir: its refusal says so, without contradicting itself
   const toAway = await errorOf(await fix(round.id, { id: dewi.id, hadir: false, reason: 'Salah' }))
-  expect(toAway).toMatchObject({ code: 'FIX_NOT_ALLOWED', message: `Tercatat Tidak ikut (biaya kuliah belum lunas) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah kasir mencatat lunas.` })
+  expect(toAway).toMatchObject({ code: 'FIX_NOT_ALLOWED', message: `Tercatat Tidak ikut (biaya kuliah belum lunas) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya kuliahnya lunas.` })
 
   // Kasir now shows lunas: Hadir, read fresh
   fakeKasir.accounts = [{ nim: dewi.nim, name: 'Dewi', totalFee: 20_000_000, paidAmount: 20_000_000 }]
