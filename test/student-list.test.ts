@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
+import { FACET_CONNECTIONS, facetSlots } from '../src/modules/students/list.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
@@ -157,6 +158,39 @@ test('Pimpinan lists but does not download', async () => {
   const c = await cookieFor(app, 'pimpinan')
   expect((await call(app, 'GET', '/api/students', { cookie: c })).status).toBe(200)
   expect((await call(app, 'GET', '/api/students/export', { cookie: c })).status).toBe(403)
+})
+
+// The staff Beranda reads only how many students match. The list would also work out every filter's counts, about 20
+// queries for one number, and five at once kept the other requests waiting for a database connection.
+test('Jumlah mahasiswa gives the total of the list for the same search and filters, and nothing else', async () => {
+  const count = async (qs: string, c = cookie) => {
+    const res = await call(app, 'GET', `/api/students/count${qs}`, { cookie: c })
+    expect(res.status).toBe(200)
+    return res.json()
+  }
+  for (const qs of ['', '?level=d1', '?search=ayu', '?jurusan=HK&status=in_house', '?payment=belum', '?wisuda=tidak_ikut', '?kelas=none']) {
+    expect(await count(qs)).toEqual({ total: (await list(qs)).total })
+  }
+  expect(await count('?level=d1', await cookieFor(app, 'pimpinan'))).toEqual({ total: 4 })
+  expect((await call(app, 'GET', '/api/students/count')).status).toBe(401)
+  for (const role of ['admin_sistem', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/students/count', { cookie: await cookieFor(app, role) })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/students/count?level=d9', { cookie })).status).toBe(422)
+})
+
+// The 18 filter counts of one list ran at once, so two or three lists took every database connection and the login
+// check of any other request waited about 2 s for one (Sentry, 2026-12-12). They now share a few connections.
+test('the filter counts wait for a free filter-count slot, while other requests go straight through', async () => {
+  const release: (() => void)[] = []
+  const held = Array.from({ length: FACET_CONNECTIONS }, () => facetSlots(() => new Promise<void>((r) => release.push(r))))
+  let done = false
+  const listing = list().then((page) => ((done = true), page))
+  expect((await call(app, 'GET', '/api/students/count', { cookie })).status).toBe(200)
+  expect((await call(app, 'GET', '/api/jurusan', { cookie })).status).toBe(200)
+  await new Promise((r) => setTimeout(r, 500))
+  expect(done).toBe(false)
+  for (const r of release) r()
+  await Promise.all(held)
+  expect((await listing).total).toBe(6)
 })
 
 test('Staf Akademik and Pimpinan read one student', async () => {

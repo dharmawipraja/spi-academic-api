@@ -20,7 +20,7 @@ import { LOGIN_ACTIVATION_LIMIT, LoginActivationBody, LoginActivationPreview, Lo
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { LunasConfirmed, LunasConfirmedBody, setLunasConfirmed } from './lunas-confirmed.ts'
 import { StudentFilterQuery } from './filter.ts'
-import { SortDir, StudentPage, StudentSort, exportStudents, listStudents } from './list.ts'
+import { SortDir, StudentPage, StudentSort, countMatching, exportStudents, listStudents } from './list.ts'
 import { StudentChangePage, studentChanges } from './changes.ts'
 import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
@@ -59,6 +59,16 @@ const exportRoute = createRoute({
   path: '/export',
   request: { query: StudentFilterQuery.extend(Sorting) },
   responses: { 200: { content: xlsxContent, description: 'Excel berisi semua mahasiswa yang cocok dengan pencarian dan filter. Dengan satu daftar Magang (magang berisi satu nilai), isinya kolom daftar itu dan namanya magang-<daftar>.xlsx' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+// Registered before /{id}. Only the number, for the staff Beranda's lines: the list also works out its filter counts
+const countRoute = createRoute({
+  ...common,
+  middleware: allow(...STUDENT_READERS),
+  method: 'get',
+  path: '/count',
+  request: { query: StudentFilterQuery },
+  responses: { 200: { content: json(z.object({ total: z.number().int() }).openapi('StudentCount')), description: 'Jumlah mahasiswa yang cocok dengan pencarian dan filter, sama dengan total daftarnya' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 // Both registered before /{id}
@@ -436,6 +446,7 @@ const cancelContinueRoute = createRoute({
 
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
+  .openapi(countRoute, async (c) => c.json({ total: await countMatching(c.req.valid('query')) }, 200))
   .openapi(exportRoute, async (c) => {
     const { file, filename } = await exportStudents(c.req.valid('query'), actorOf(c))
     return xlsxResponse(c, file, filename) as never

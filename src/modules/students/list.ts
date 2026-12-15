@@ -3,6 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { FacetCount } from '../../lib/pagination.ts'
+import { createSlots } from '../../lib/slots.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { witaDate } from '../../lib/time.ts'
@@ -124,28 +125,33 @@ async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: Retu
   return [...named, ...empty]
 }
 
+// The 18 filter counts of one list share this many database connections with every other list's, so a few lists at once
+// (the staff Beranda asked five) leave the rest of the pool to everyone else instead of keeping them waiting (Sentry, 2026-12-12)
+export const FACET_CONNECTIONS = 4
+export const facetSlots = createSlots(FACET_CONNECTIONS)
+
 async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
   const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, login, magang, nilai, partner, kelas, angkatan, allJurusan] = await Promise.all([
-    facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`),
-    facetCounts(f, 'intakeWave', sql<string>`${studentProfiles.intakeWave}::text`),
-    facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`),
-    facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`),
-    facetCounts(f, 'status', sql<string>`${currentPeriods.status}::text`),
-    facetCounts(f, 'payment', paymentOf),
-    facetCounts(f, 'gender', sql<string>`${students.gender}::text`),
-    supervisorFacet(f),
-    facetCounts(f, 'wisuda', sql<string>`${wisudaStatus.word}`),
-    facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`),
-    facetCounts(f, 'origin', originOf),
-    facetCounts(f, 'login', loginStateOf),
+    facetSlots(() => facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`)),
+    facetSlots(() => facetCounts(f, 'intakeWave', sql<string>`${studentProfiles.intakeWave}::text`)),
+    facetSlots(() => facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`)),
+    facetSlots(() => facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`)),
+    facetSlots(() => facetCounts(f, 'status', sql<string>`${currentPeriods.status}::text`)),
+    facetSlots(() => facetCounts(f, 'payment', paymentOf)),
+    facetSlots(() => facetCounts(f, 'gender', sql<string>`${students.gender}::text`)),
+    facetSlots(() => supervisorFacet(f)),
+    facetSlots(() => facetCounts(f, 'wisuda', sql<string>`${wisudaStatus.word}`)),
+    facetSlots(() => facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`)),
+    facetSlots(() => facetCounts(f, 'origin', originOf)),
+    facetSlots(() => facetCounts(f, 'login', loginStateOf)),
     // Its null group (no list) is left out by withZeros, as wisuda's is
-    facetCounts(f, 'magang', magangStateSql as SQL<string>, magangTabWhere(f)),
-    facetCounts(f, 'nilai', nilaiStateSql as SQL<string>),
+    facetSlots(() => facetCounts(f, 'magang', magangStateSql as SQL<string>, magangTabWhere(f))),
+    facetSlots(() => facetCounts(f, 'nilai', nilaiStateSql as SQL<string>)),
     // Tempat magang: the latest magang's current place, as the filter reads it
-    namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids))),
-    namedFacet(f, 'kelas', openKelas, (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids)), { value: NO_KELAS, label: 'Tanpa kelas' }),
-    facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`),
-    db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code)),
+    facetSlots(() => namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids)))),
+    facetSlots(() => namedFacet(f, 'kelas', openKelas, (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids)), { value: NO_KELAS, label: 'Tanpa kelas' })),
+    facetSlots(() => facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`)),
+    facetSlots(() => db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code))),
   ])
   return {
     // Newest first
@@ -170,6 +176,22 @@ async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
   }
 }
 
+/** How many entries the list shows for this search and these filters: its `total`, without the page or the filter counts. */
+export async function countMatching(f: StudentFilter): Promise<number> {
+  const counted = db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(studentProfiles)
+    .innerJoin(students, eq(students.id, studentProfiles.studentId))
+    .innerJoin(users, eq(users.id, students.userId))
+    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
+    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
+    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
+    .$dynamic()
+  // The wisuda view is joined only when a wisuda filter reads its word
+  const [{ n }] = await (f.wisuda?.length ? counted.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : counted).where(studentWhere(f))
+  return n
+}
+
 export async function listStudents(q: StudentFilter & Sorting & { page: number; pageSize: number }): Promise<StudentPage> {
   const where = studentWhere(q)
   // The wisuda view is joined only when a wisuda filter reads its word
@@ -183,16 +205,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .$dynamic()
-  const counted = db
-    .select({ n: sql<number>`count(*)`.mapWith(Number) })
-    .from(studentProfiles)
-    .innerJoin(students, eq(students.id, studentProfiles.studentId))
-    .innerJoin(users, eq(users.id, students.userId))
-    .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
-    .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
-    .$dynamic()
-  const [[t], [{ n: total }], rows, facet] = await Promise.all([
+  const [[t], total, rows, facet] = await Promise.all([
     // One row per distinct student among the matching rows: payment is one account per student
     db
       .select({
@@ -204,7 +217,7 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
       })
       // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
       .from((wisuda ? distinctStudents.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : distinctStudents).where(studentWhere(q, 'payment')).as('m')),
-    (wisuda ? counted.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : counted).where(where),
+    countMatching(q),
     selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
     facets(q),
   ])
