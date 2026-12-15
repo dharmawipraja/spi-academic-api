@@ -56,7 +56,6 @@ export const NilaiSheet = z.object({
   rows: z.array(NilaiSheetRow),
 }).openapi('NilaiSheet')
 export type NilaiSheet = z.infer<typeof NilaiSheet>
-type NilaiSheetRow = z.infer<typeof NilaiSheetRow>
 
 // Only the components sent change; null empties one. `before`, optional: the value each changed cell started from on the
 // page; when the stored one differs, someone saved in between and it is refused (NILAI_BERUBAH; audit 2026-12-09). The Excel
