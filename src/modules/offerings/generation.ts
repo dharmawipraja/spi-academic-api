@@ -21,7 +21,7 @@ import { CohortRef, STUDYING_STATUSES, termNotFound } from './service.ts'
 // Buat kelas kuliah: the plan of what each kelas would get this semester, and the run that makes the classes and puts
 // the kelas's In house members in them
 
-export const ClassPlanRow = z.object({
+const ClassPlanRow = z.object({
   cohort: CohortRef,
   // The programs of the kelas's members In house or on magang, in order; its classes are the courses of all their kurikulum
   programs: z.array(z.enum(LEVELS)),

@@ -11,7 +11,7 @@ export type GraderRole = (typeof GRADER_ROLES)[number]
 
 // SPI's forms (spec 2026-12-06-template-spi §1): the pembimbing grades three aspects, each penguji five
 export const PEMBIMBING_ASPECTS = ['format', 'bimbingan', 'ketepatan'] as const
-export const PENGUJI_ASPECTS = ['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'] as const
+const PENGUJI_ASPECTS = ['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'] as const
 export type PembimbingAspect = (typeof PEMBIMBING_ASPECTS)[number]
 export type PengujiAspect = (typeof PENGUJI_ASPECTS)[number]
 export type Aspect = PembimbingAspect | PengujiAspect

@@ -14,7 +14,7 @@ import { studentProfiles } from './schema.ts'
 
 const Value = z.union([z.string(), z.number(), z.boolean()]).nullable()
 
-export const StudentChange = z
+const StudentChange = z
   .object({
     id: z.string(),
     action: z.string(),

@@ -14,7 +14,7 @@ export type IntakeWave = (typeof INTAKE_WAVES)[number]
 export const INTAKE_WAVE_LABELS: Record<IntakeWave, string> = { reguler: 'Reguler', non_reguler: 'Non-reguler' }
 export const LEVEL_SEMESTERS: Record<Level, number> = { d1: 2, d2: 4, d3: 6 }
 // SPI, 2026-12-01: a student has no kuliah in a magang or tugas akhir semester, so the kurikulum leaves those empty
-export type SemesterKind = 'kuliah' | 'magang' | 'tugas_akhir'
+type SemesterKind = 'kuliah' | 'magang' | 'tugas_akhir'
 export const SEMESTER_KINDS: Record<Level, readonly SemesterKind[]> = {
   d1: ['kuliah', 'magang'],
   d2: ['kuliah', 'kuliah', 'magang', 'magang'],

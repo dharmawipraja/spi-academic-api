@@ -19,9 +19,9 @@ import type { Transkrip, TranskripRow } from './transkrip.ts'
 // sertifikat kelulusan still plain (owner, 2026-12-01)
 
 export const DOCUMENTS = ['transkrip', 'sertifikat-kelulusan'] as const
-export type DocumentKind = (typeof DOCUMENTS)[number]
+type DocumentKind = (typeof DOCUMENTS)[number]
 export const FORMATS = ['docx', 'pdf'] as const
-export type DocumentFormat = (typeof FORMATS)[number]
+type DocumentFormat = (typeof FORMATS)[number]
 
 const TANGGAL_PANJANG = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' })
 const tanggal = (day: string | null) => (day === null ? '-' : TANGGAL_PANJANG.format(new Date(`${day}T00:00:00Z`)))

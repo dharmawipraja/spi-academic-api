@@ -58,7 +58,7 @@ export const Nim = z
 
 // Staff's own kelas code, shown as typed and unique across the system (owner, 2026-11-26): runs of spaces become one,
 // and the database check (cohorts_label_format) uses the same pattern
-export const KELAS_CODE_PATTERN = /^[A-Z0-9](?:[A-Z0-9-]| (?=[A-Z0-9-]))*$/
+const KELAS_CODE_PATTERN = /^[A-Z0-9](?:[A-Z0-9-]| (?=[A-Z0-9-]))*$/
 const KELAS_CODE_MESSAGE = 'Kelas 1-12 karakter: huruf, angka, spasi atau tanda hubung, diawali huruf atau angka'
 export const KelasCode = z
   .string()

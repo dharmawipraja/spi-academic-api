@@ -18,11 +18,10 @@ import { laporanDayOf } from './words.ts'
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length
 const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Mahasiswa yang sama dipilih dua kali.')
-export { Reason }
 
 // The wisuda actions (spec 2026-11-18 §6.3), on wisuda record ids: Tandai sudah bayar, Hapus tanda bayar, Tidak ikut,
 // Ikutkan gelombang ini, Batal wisuda and Ikutkan wisuda lagi
-export const WISUDA_ACTIONS = ['tandai_bayar', 'hapus_tanda_bayar', 'tidak_ikut', 'ikutkan_gelombang', 'batal', 'ikutkan_wisuda'] as const
+const WISUDA_ACTIONS = ['tandai_bayar', 'hapus_tanda_bayar', 'tidak_ikut', 'ikutkan_gelombang', 'batal', 'ikutkan_wisuda'] as const
 type WisudaAction = (typeof WISUDA_ACTIONS)[number]
 export const CandidateAction = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['tandai_bayar', 'hapus_tanda_bayar', 'ikutkan_gelombang', 'ikutkan_wisuda']), ids: Ids }).strict(),

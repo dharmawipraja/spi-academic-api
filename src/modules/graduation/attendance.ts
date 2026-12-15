@@ -20,8 +20,8 @@ import { WisudaWord, laporanDayOf, rupiah, wisudaStatus } from './words.ts'
 // Tutup gelombang = attendance (spec 2026-11-18 §6.4): the attendance sheet, closing with who came, and Koreksi kehadiran.
 
 // What closing records for those who can't be Hadir; Koreksi kehadiran turns only the second into Hadir
-export const BELUM_BAYAR_REASON = 'belum bayar biaya wisuda'
-export const BELUM_LUNAS_REASON = 'biaya kuliah belum lunas'
+const BELUM_BAYAR_REASON = 'belum bayar biaya wisuda'
+const BELUM_LUNAS_REASON = 'biaya kuliah belum lunas'
 
 type Outcome = (typeof wisudaOutcomeEnum.enumValues)[number]
 const Count = z.number().int()
@@ -36,7 +36,7 @@ const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisu
 // joined before the ceremony (staff untick no-shows). canAttend: Terdaftar, the only ones who can be Hadir. note: why a
 // row is not pre-ticked. reason: the Tidak ikut reason closing records for those who can't be Hadir. sisa: what is left
 // of biaya kuliah for Biaya kuliah belum lunas (null when kasir has no Total bayar).
-export const AttendanceRow = z.object({
+const AttendanceRow = z.object({
   id: z.string(),
   nim: z.string(),
   name: z.string(),
@@ -47,7 +47,7 @@ export const AttendanceRow = z.object({
   reason: z.string().nullable(),
   sisa: Count.nullable(),
 }).openapi('AttendanceRow')
-export type AttendanceRow = z.infer<typeof AttendanceRow>
+type AttendanceRow = z.infer<typeof AttendanceRow>
 
 // counts: as pre-ticked. alumni: the gelombang's students who become Alumni at closing; alumniBatal: the Batal wisuda
 // students who do (both without a Status alumni yet), for the confirm step

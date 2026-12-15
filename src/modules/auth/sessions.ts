@@ -14,7 +14,7 @@ import { sessions, userRoles, users } from './schema.ts'
 export const SESSION_COOKIE = env.COOKIE_SECURE ? '__Host-sid' : 'sid'
 const DAY = 24 * 3600_000
 // A session ends this long after login however much it is used (owner, 2026-12-08)
-export const SESSION_MAX_DAYS = 30
+const SESSION_MAX_DAYS = 30
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 const newExpiry = (createdAt: Date) => new Date(Math.min(Date.now() + env.SESSION_TTL_DAYS * DAY, createdAt.getTime() + SESSION_MAX_DAYS * DAY))
 

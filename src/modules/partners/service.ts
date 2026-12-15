@@ -33,7 +33,7 @@ export const PartnerListItem = Partner.extend({ activeMagang: z.number().int() }
 // What a Tempat magang picker needs; mouEndedOn is the MoU's end day, only when it has passed (the document stays with Staf Akademik)
 export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).extend({ mouEndedOn: IsoDay.nullable() }).openapi('PartnerOption')
 
-export type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string }
+type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string }
 
 const notFound = () => new AppError(404, 'PARTNER_NOT_FOUND', 'Mitra tidak ditemukan')
 const nameTaken = (name: string) => new AppError(409, 'PARTNER_NAME_TAKEN', `Mitra ${name} sudah ada.`)

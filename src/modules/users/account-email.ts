@@ -29,7 +29,7 @@ const PEGAWAI: Copy = {
  * Plain text plus a simple HTML version with inline styles only, no images or tracking.
  * shortcut: the password itself travels by email; a one-time set-password link would keep it out of inboxes. Switch if accounts get phished.
  */
-export function temporaryPasswordEmail(a: Account, c: Copy = PEGAWAI): Omit<Mail, 'to'> {
+function temporaryPasswordEmail(a: Account, c: Copy = PEGAWAI): Omit<Mail, 'to'> {
   const subject = c.subject
   const text = [
     `Halo ${a.name},`,
@@ -116,7 +116,7 @@ export function studentPasswordEmail(a: Account & { nim: string | null }): Omit<
  * 2026-12-13): a password sent to the new address would take the account over, so its owner hears of it. The new
  * address stays out of it.
  */
-export function emailChangedEmail(a: { name: string; changedAt: Date }): Omit<Mail, 'to'> {
+function emailChangedEmail(a: { name: string; changedAt: Date }): Omit<Mail, 'to'> {
   const subject = 'Email akun SPI Portal Anda diganti'
   const lines = [
     `Email akun SPI Portal Anda diganti oleh petugas SPI Bali pada ${formatWaktu(a.changedAt)} WITA. Alamat ini tidak lagi dipakai untuk akun Anda.`,

@@ -53,8 +53,8 @@ export async function assertActiveLecturers(tx: DbOrTx, userIds: string[]): Prom
 }
 
 type WeekRow = { day: number; startsAt: string; endsAt: string; roomId: string | null }
-export type ExpectedMeeting = { originalDate: string; originalStartsAt: string; startsAt: string; endsAt: string; roomId: string | null }
-export type SyncResult = { created: number; updated: number; removed: number; flagged: number }
+type ExpectedMeeting = { originalDate: string; originalStartsAt: string; startsAt: string; endsAt: string; roomId: string | null }
+type SyncResult = { created: number; updated: number; removed: number; flagged: number }
 
 const hhmm = (t: string) => t.slice(0, 5)
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -79,7 +79,7 @@ type MeetingRow = typeof classMeetings.$inferSelect
  * Pair a mata kuliah's meetings with what its weekly jadwal expects: by original date, and within one date by time order.
  * Saving the weekly jadwal replaces its rows, so rows have no lasting identity; a weekday is what ties a meeting to it.
  */
-export function pairMeetings<M extends Pick<MeetingRow, 'originalDate' | 'originalStartsAt'>>(expected: ExpectedMeeting[], existing: M[]) {
+function pairMeetings<M extends Pick<MeetingRow, 'originalDate' | 'originalStartsAt'>>(expected: ExpectedMeeting[], existing: M[]) {
   const dates = [...new Set([...expected.map((e) => e.originalDate), ...existing.map((m) => m.originalDate)])].sort()
   const pairs: { e?: ExpectedMeeting; m?: M }[] = []
   for (const d of dates) {
@@ -356,7 +356,7 @@ async function setLecturersOf(tx: DbOrTx, meetingId: string, userIds: string[]) 
 }
 
 type MeetingState = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; cancelledReason: string | null }
-export type MeetingInput = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; before?: MeetingState }
+type MeetingInput = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; before?: MeetingState }
 
 export async function changeMeeting(id: string, input: MeetingInput, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {

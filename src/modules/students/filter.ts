@@ -26,7 +26,7 @@ const Origin = z.enum(['baru', 'lanjut'])
 // Akun login, read from the account: no usable password yet; a temporary one not yet changed (past the login's 7 days:
 // kedaluwarsa); or the student's own
 export const LOGIN_STATES = ['belum_aktif', 'menunggu', 'kedaluwarsa', 'aktif'] as const
-export type LoginState = (typeof LOGIN_STATES)[number]
+type LoginState = (typeof LOGIN_STATES)[number]
 const Login = z.enum(LOGIN_STATES)
 // A dosen's id, or 'none' for students with no running magang
 export const NO_SUPERVISOR = 'none'

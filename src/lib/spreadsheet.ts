@@ -20,7 +20,7 @@ export const MAX_IMPORT_ROWS = 2000
 // Rows read at all, blank ones included, so a near-empty file cannot make the loop build a million rows
 const MAX_SHEET_ROWS = 10_000
 
-export const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
+const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
 // A CSV of 2,000 rows is a few hundred KB; a 10 MB one of bare delimiters would become millions of empty cells
 const MAX_CSV_CHARS = 2_000_000
 // No imported column holds more; one huge cell repeated down a sheet would otherwise be copied row by row

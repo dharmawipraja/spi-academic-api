@@ -37,7 +37,7 @@ import { MagangBulkResult } from './service.ts'
 
 // What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
 // makes Lulus, owner), or a laporan already in is replaced (a revised one, or a Lulus student's file)
-export const LaporanOutcome = z.enum(['diterima', 'ganti_file']).openapi('LaporanOutcome')
+const LaporanOutcome = z.enum(['diterima', 'ganti_file']).openapi('LaporanOutcome')
 // kasirSyncedAt: when the figures Luluskan used last came from kasir (null until the first sync since the API started);
 // kasir down means the stored copy decided.
 const KasirSyncedAt = z.string().nullable()

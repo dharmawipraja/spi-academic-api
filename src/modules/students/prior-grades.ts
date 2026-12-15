@@ -40,7 +40,7 @@ const PriorGradeRow = z.object({
   score: ScoreCell.unwrap().refine((v) => v !== 0, 'Nilai harus di atas 0.'),
 })
 
-export const PriorGrades = z.object({
+const PriorGrades = z.object({
   items: z.array(z.object({
     id: z.string(), code: z.string(), name: z.string(), nameIndonesian: z.string().nullable(), semester: z.number().int(), sks: z.number().int(), score: z.number(),
     // Whether the transkrip of this entry prints it: not when a class row of the course has a final, or a nearer entry
@@ -50,7 +50,7 @@ export const PriorGrades = z.object({
     locked: z.boolean(),
   })),
 }).openapi('PriorGrades')
-export type PriorGrades = z.infer<typeof PriorGrades>
+type PriorGrades = z.infer<typeof PriorGrades>
 
 const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const locked = (nim: string, level: Level) =>
@@ -175,7 +175,7 @@ export async function listPriorGrades(id: string, tx: DbOrTx = db): Promise<Prio
 }
 
 /** Hapus one row of the entry `id`'s list (its own or an earlier entry's); refused while that entry is locked by Lulus */
-export async function deletePriorGrade(id: string, gradeId: string, actor: Actor): Promise<PriorGrades> {
+async function deletePriorGrade(id: string, gradeId: string, actor: Actor): Promise<PriorGrades> {
   return db.transaction(async (tx) => {
     await lockRounds(tx)
     const [g] = await tx.execute<{ student_profile_id: string; code: string; semester: number; sks: number; score: string }>(sql`

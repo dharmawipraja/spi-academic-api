@@ -120,7 +120,7 @@ async function earlierEntryEnd(tx: DbOrTx, profileId: string): Promise<string | 
 }
 
 /** Moves a period's day, between its neighbours' days (either may be the same day) and not after today */
-export async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: string): Promise<void> {
+async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: string): Promise<void> {
   const [p] = await tx.select({ profileId: statusPeriods.studentProfileId, seq: statusPeriods.seq }).from(statusPeriods).where(eq(statusPeriods.id, periodId))
   const near = await tx.select({ seq: statusPeriods.seq, startedOn: statusPeriods.startedOn }).from(statusPeriods)
     .where(and(eq(statusPeriods.studentProfileId, p.profileId), inArray(statusPeriods.seq, [p.seq - 1, p.seq + 1])))

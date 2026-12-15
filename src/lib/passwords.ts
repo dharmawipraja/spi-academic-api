@@ -24,7 +24,7 @@ export async function verifyPassword(hashed: string, plain: string): Promise<boo
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
 
-export const generateTempPassword = (): string =>
+const generateTempPassword = (): string =>
   Array.from({ length: 10 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')
 
 export async function newTemporaryPassword(): Promise<{ temporaryPassword: string; passwordHash: string }> {

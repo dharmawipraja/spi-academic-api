@@ -50,11 +50,11 @@ import type { Gender, StudentStatus } from './schema.ts'
 
 // D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive and the nilai of its three dosen (magang/
 // grades.ts), each null until there. Here, not in the magang module, so the student schema needs no import back from it.
-export const TugasAkhir = z.object({
+const TugasAkhir = z.object({
   document: z.object({ name: z.string(), url: z.string(), receivedOn: IsoDay }).nullable(),
   nilai: z.union([ExamNilai, z.null()]),
 }).openapi('TugasAkhir')
-export type TugasAkhir = z.infer<typeof TugasAkhir>
+type TugasAkhir = z.infer<typeof TugasAkhir>
 
 export const STUDENT_DOCUMENTS = ['laporan', 'tugas-akhir'] as const
 export type StudentDocument = (typeof STUDENT_DOCUMENTS)[number]
@@ -72,7 +72,7 @@ export async function studentDocumentOf(profileId: string, doc: StudentDocument)
 }
 
 /** The entry's tugas akhir as the pages show it, all empty when there is none yet */
-export async function tugasAkhirOf(tx: DbOrTx, profileId: string): Promise<TugasAkhir> {
+async function tugasAkhirOf(tx: DbOrTx, profileId: string): Promise<TugasAkhir> {
   const [t] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
   if (!t) return { document: null, nilai: null }
   const { driveId, name, receivedOn } = t
@@ -223,7 +223,7 @@ const programHasPriorGrades = () => new AppError(409, 'PROGRAM_HAS_PRIOR_GRADES'
 const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
-export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti', details)
+const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa')
 // Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
 const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
@@ -236,7 +236,7 @@ const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', S
 export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Magang dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.')
 const useKembaliMagang = () => new AppError(400, 'USE_KEMBALI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Kembali dari tempat magang, di halaman Magang atau bagian Magang mahasiswa.')
 // A day that puts a magang's dates out of order, such as an end before its last place began
-export const beforeMagangStart = (message: string) => new AppError(400, 'BEFORE_MAGANG_START', message)
+const beforeMagangStart = (message: string) => new AppError(400, 'BEFORE_MAGANG_START', message)
 // That end, named with the place and its day (M-23); `which` is "sekarang" for a running magang
 export const beforePlaceStart = (place: { name: string; startedOn: string }, which: 'sekarang' | 'yang terakhir') =>
   beforeMagangStart(`Tempat magangnya ${which}, ${place.name}, mulai ${formatTanggal(place.startedOn)}. Pilih tanggal pada atau setelahnya.`)
@@ -271,7 +271,7 @@ const storable = (a: Parameters<typeof isUsableAccount>[0] | null | undefined): 
 
 // Same rule as a class offering's lecturers: an active user holding the dosen role
 export const hasDosenRole = exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen'))))
-export const isDosen = and(eq(users.isActive, true), hasDosenRole)
+const isDosen = and(eq(users.isActive, true), hasDosenRole)
 
 // The dosen's row is share-locked until the caller commits: deactivating the dosen (which locks the row, then counts the
 // Training students they supervise) waits for this change and sees it, or goes first and this then finds them inactive
@@ -390,7 +390,7 @@ export const selectSummaries = (tx: DbOrTx = db) =>
     .leftJoin(wisudaRecords, eq(wisudaRecords.id, wisudaStatus.recordId))
     .leftJoin(graduationRounds, eq(graduationRounds.id, wisudaStatus.roundId))
 
-export type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
+type SummaryRow = Awaited<ReturnType<typeof selectSummaries>>[number]
 
 // A membership's cohort always matches the profile's jurusan, program and intake year: every membership is checked against them
 const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, lunasConfirmedAt, ojtPartner, supervisor, graduation: g, alumniStatus, alumniSince, workplace, magangState, magangStartedOn, magangEndedOn, magangEndedAs, placeSince, laporan: l, ujianLaporanAverage, ujianLaporanDone, tugasAkhirIn, magangCarried, laporanBeforeEntry, tugasAkhirAverage, tugasAkhirDone, ...r }: SummaryRow): StudentSummary => ({
@@ -529,7 +529,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
   return { id: profile.id, classesJoined: joined }
 }
 
-export type StudentInput = {
+type StudentInput = {
   nim: string
   nik?: string | null
   name: string
@@ -608,7 +608,7 @@ export async function createStudent(rest: StudentInput, actor: Actor): Promise<S
   }
 }
 
-export type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; intakeWave?: IntakeWave; angkatan: number; cohortId?: string | null }
+type ContinueInput = { level: Level; jurusanId: string; intakeYear: number; intakeWave?: IntakeWave; angkatan: number; cohortId?: string | null }
 
 /**
  * Lanjut program: the student starts a higher program in the same jurusan, from their newest entry, In house, Cuti or
@@ -828,7 +828,7 @@ async function assertNotChanged(tx: DbOrTx, id: string, keys: readonly string[],
 }
 
 /** Kontak darurat (SAK-10) is the three together or none: a name, how they are related and a No HP */
-export function assertEmergencyComplete(s: Pick<StudentFields, 'emergencyName' | 'emergencyRelation' | 'emergencyPhone'>) {
+function assertEmergencyComplete(s: Pick<StudentFields, 'emergencyName' | 'emergencyRelation' | 'emergencyPhone'>) {
   const filled = [s.emergencyName, s.emergencyRelation, s.emergencyPhone].filter((v) => v !== null && v !== undefined).length
   if (filled !== 0 && filled !== 3) throw new AppError(422, 'KONTAK_DARURAT_TIDAK_LENGKAP', 'Isi nama, hubungan dan No HP kontak darurat, atau kosongkan ketiganya.')
 }

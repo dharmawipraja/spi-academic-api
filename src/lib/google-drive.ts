@@ -22,7 +22,7 @@ export type Drive = {
   /** The folder's link, making the path if it isn't there yet */
   folderUrl(): Promise<string>
 }
-export type DriveConfig = { clientId: string; clientSecret: string; refreshToken: string; folderPath: string }
+type DriveConfig = { clientId: string; clientSecret: string; refreshToken: string; folderPath: string }
 
 const unavailable = () => new AppError(502, 'DRIVE_UNAVAILABLE', 'Google Drive tidak bisa dihubungi. Coba lagi sebentar lagi, atau hubungi admin.')
 const reauth = () => new AppError(503, 'DRIVE_REAUTH_NEEDED', 'Akses Google Drive perlu diatur ulang. Hubungi admin.')

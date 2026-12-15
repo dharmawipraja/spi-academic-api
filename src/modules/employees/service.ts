@@ -189,7 +189,7 @@ export async function updateEmployee(
 }
 
 /** The actor's roles decide what they may reach: without Admin Sistem only dosen exist for them (404 otherwise). */
-export type Viewer = Actor & { roles: Role[] }
+type Viewer = Actor & { roles: Role[] }
 export const isAdmin = (viewer: { roles: Role[] }) => viewer.roles.includes('admin_sistem')
 
 export async function setEmployeeCourses(userId: string, courseIds: string[], actor: Viewer): Promise<EmployeeSummary> {

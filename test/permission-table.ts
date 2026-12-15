@@ -8,7 +8,7 @@
 // (Staf Akademik sets a dosen's mata kuliah and switches a dosen-only account on and off).
 import type { Role } from '../src/types.ts'
 
-export type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
+type Permission = { op: string; label: string; roles: Role[] | 'signed-in' | 'anyone'; source: string }
 
 const STAF: Role[] = ['staf_akademik']
 const ADMIN: Role[] = ['admin_sistem']

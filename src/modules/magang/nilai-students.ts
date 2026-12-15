@@ -42,7 +42,7 @@ export const NilaiStudent = z.object({
 export type NilaiStudent = z.infer<typeof NilaiStudent>
 
 export const NILAI_DOCUMENTS = ['laporan', 'tugas-akhir'] as const
-export type NilaiDocument = (typeof NILAI_DOCUMENTS)[number]
+type NilaiDocument = (typeof NILAI_DOCUMENTS)[number]
 const documentUrl = (id: string, doc: NilaiDocument) => `/api/me/nilai-students/${id}/${doc}`
 
 // A row is incomplete while one of its role's aspects is empty

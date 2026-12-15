@@ -19,13 +19,13 @@ import { correctable } from './attendance.ts'
 import { graduationRounds, wisudaEntries, wisudaOutcomeEnum, wisudaRecords } from './schema.ts'
 import { WISUDA_WORDS, WISUDA_WORD_LABELS, WaitingBecause, WisudaWord, missingOf, wisudaStatus } from './words.ts'
 
-export const WisudaOutcome = z.enum(wisudaOutcomeEnum.enumValues).openapi('WisudaOutcome')
+const WisudaOutcome = z.enum(wisudaOutcomeEnum.enumValues).openapi('WisudaOutcome')
 // The export's status filter. An open gelombang filters by each student's word; a closed one by what each ended as, so
 // today's word (waiting, Sudah diwisuda...) never stands in for the outcome: Sudah diwisuda is Hadir.
 export const ExportWord = z.enum([...WISUDA_WORDS, 'tidak_hadir']).openapi('ExportWord')
 // The Wisuda page's sort (web visibleCandidates), so a download keeps the order on screen (SAK-101)
 export const CANDIDATE_SORTS = ['nim', 'name', 'status'] as const
-export type ListOrder = { search?: string; sort?: (typeof CANDIDATE_SORTS)[number]; dir?: 'asc' | 'desc' }
+type ListOrder = { search?: string; sort?: (typeof CANDIDATE_SORTS)[number]; dir?: 'asc' | 'desc' }
 function onScreen<C extends { nim: string; name: string; word: WisudaWord }>(rows: C[], o: ListOrder): C[] {
   const q = o.search?.trim().toLowerCase()
   const key = (c: C) => (o.sort === 'name' ? c.name.toLowerCase() : o.sort === 'status' ? WISUDA_WORDS.indexOf(c.word) : c.nim)

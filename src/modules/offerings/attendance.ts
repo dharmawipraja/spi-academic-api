@@ -20,7 +20,7 @@ import { READ_ONLY_REASON } from './service.ts'
 // Absensi (spec 2026-11-21-absensi-design.md): for now only a record. Nothing is calculated from it or enforced.
 
 export const AttendanceStatusSchema = z.enum(attendanceStatusEnum.enumValues)
-export const AttendanceRow = z.object({ studentProfileId: z.string(), nim: z.string(), name: z.string(), status: AttendanceStatusSchema.nullable() })
+const AttendanceRow = z.object({ studentProfileId: z.string(), nim: z.string(), name: z.string(), status: AttendanceStatusSchema.nullable() })
 export const AttendanceView = z.object({
   meeting: WeekMeeting.extend({ materi: z.string().nullable() }),
   // Fillable now; when not, readOnlyReason says why (closed semester, cancelled, not held yet)
@@ -29,7 +29,7 @@ export const AttendanceView = z.object({
   students: z.array(AttendanceRow),
 }).openapi('AttendanceView')
 export type AttendanceView = z.infer<typeof AttendanceView>
-export type AttendanceInput = { materi?: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
+type AttendanceInput = { materi?: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
 
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
@@ -73,7 +73,7 @@ function readOnlyReason(f: MeetingFacts, today: string): string | null {
  * there. A rejoin reuses the class row, so the meetings between leaving and coming back list the student too (the spec
  * accepts that).
  */
-export async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeringId' | 'date' | 'termStartsOn'>) {
+async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeringId' | 'date' | 'termStartsOn'>) {
   const [rows, marks] = await Promise.all([
     tx.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
       .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))

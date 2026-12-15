@@ -52,7 +52,7 @@ let running: Promise<boolean> | undefined
 export const kasirSyncedAt = (): Date | null => syncedAt
 
 /** Why the last run left a student's figures as they were: kasir lists the NIM twice, has a minus, or left many out at once */
-export type KasirSkip = 'ambiguous' | 'negative' | 'kept'
+type KasirSkip = 'ambiguous' | 'negative' | 'kept'
 export const KASIR_SKIPS = ['ambiguous', 'negative', 'kept'] as const satisfies readonly KasirSkip[]
 // By NIM, from the last successful run, in memory beside syncedAt: their card shows the last good copy, not that run's time (SAK-52)
 let skipped = new Map<string, KasirSkip>()

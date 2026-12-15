@@ -30,7 +30,7 @@ export type RoundInput = z.infer<typeof RoundInput>
 const Count = z.number().int()
 // The phase decides the gelombang's sentence and main button (spec §6.3): Pendaftaran dibuka until Pendaftaran tutup
 // (a WITA day) has passed, Pendaftaran ditutup until the ceremony's moment, then Upacara sudah lewat until closed
-export const RoundPhase = z.enum(['pendaftaran_dibuka', 'pendaftaran_ditutup', 'upacara_lewat', 'selesai']).openapi('RoundPhase')
+const RoundPhase = z.enum(['pendaftaran_dibuka', 'pendaftaran_ditutup', 'upacara_lewat', 'selesai']).openapi('RoundPhase')
 // An open gelombang counts its students by word; a closed one what its entries ended as: Hadir as sudah_diwisuda, then
 // tidak_hadir and tidak_ikut
 const COUNT_KEYS = [...WISUDA_WORDS, 'tidak_hadir'] as const

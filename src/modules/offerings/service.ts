@@ -50,13 +50,13 @@ export const ScheduleSlot = z.object({
 }).openapi('ScheduleSlot')
 
 // One weekly row as staff set it: the room is picked from the fixed list (the owner, 2026-11-20), or left empty
-export const SlotInput = z.object({
+const SlotInput = z.object({
   day: z.number().int().min(1).max(7),
   startsAt: z.string().regex(HHMM),
   endsAt: z.string().regex(HHMM),
   roomId: z.uuid().nullable(),
 }).refine((s) => s.endsAt > s.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] }).openapi('SlotInput')
-export type SlotInput = z.infer<typeof SlotInput>
+type SlotInput = z.infer<typeof SlotInput>
 
 // A class's week: within the campus day, and no two rows of one class at overlapping times on the same day. Clashes with
 // other classes only warn (the owner, 2026-11-20), so they are the web's to show.

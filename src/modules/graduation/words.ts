@@ -22,7 +22,7 @@ export const WISUDA_WORD_LABELS: Record<WisudaWord, string> = {
 
 // Why a Menunggu student waits: the laporan came after the open gelombang's Pendaftaran tutup, Tidak ikut or Tidak hadir
 // at the latest closed gelombang, or no gelombang is open (G-25)
-export const WAITING_BECAUSE = ['lulus_setelah_tutup', 'tidak_ikut', 'tidak_hadir', 'belum_ada_gelombang'] as const
+const WAITING_BECAUSE = ['lulus_setelah_tutup', 'tidak_ikut', 'tidak_hadir', 'belum_ada_gelombang'] as const
 export const WaitingBecause = z.enum(WAITING_BECAUSE).openapi('WaitingBecause')
 export type WaitingBecause = z.infer<typeof WaitingBecause>
 

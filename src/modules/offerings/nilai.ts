@@ -33,7 +33,7 @@ const perComponent = <T>(f: (c: Component) => T) => Object.fromEntries(COMPONENT
 const shape = <T extends z.ZodType>(t: T) => z.object({ kehadiran: t, tugas: t, sikap: t, praktik: t, ujian: t })
 const LABEL = { kehadiran: 'Kehadiran', tugas: 'Tugas', sikap: 'Sikap', praktik: 'Praktik', ujian: 'Ujian' } satisfies Record<Component, string>
 
-export const NilaiSheetRow = z.object({
+const NilaiSheetRow = z.object({
   enrollmentId: z.string(),
   studentProfileId: z.string(),
   nim: z.string(),
@@ -56,7 +56,7 @@ export const NilaiSheet = z.object({
   rows: z.array(NilaiSheetRow),
 }).openapi('NilaiSheet')
 export type NilaiSheet = z.infer<typeof NilaiSheet>
-export type NilaiSheetRow = z.infer<typeof NilaiSheetRow>
+type NilaiSheetRow = z.infer<typeof NilaiSheetRow>
 
 // Only the components sent change; null empties one. `before`, optional: the value each changed cell started from on the
 // page; when the stored one differs, someone saved in between and it is refused (NILAI_BERUBAH; audit 2026-12-09). The Excel
@@ -85,11 +85,11 @@ export function nilaiGraceFrom(now = new Date()): Date {
  * A closed semester a dosen still writes nilai of: it ran (Mulai set started_at; one a later Mulai closed without ever
  * running gets none) and closed within NILAI_GRACE_DAYS
  */
-export const inNilaiGrace = (t: { startedAt: Date | null; closedAt: Date | null }, now = new Date()): boolean =>
+const inNilaiGrace = (t: { startedAt: Date | null; closedAt: Date | null }, now = new Date()): boolean =>
   t.startedAt !== null && t.closedAt !== null && t.closedAt >= nilaiGraceFrom(now)
 
 /** Why nilai can't be written now (D6, D13), in this order; null when it can */
-export function nilaiWriteRefusal(f: { termActive: boolean; closedAt: Date | null; startedAt: Date | null; cancelled: boolean }, staff: boolean): string | null {
+function nilaiWriteRefusal(f: { termActive: boolean; closedAt: Date | null; startedAt: Date | null; cancelled: boolean }, staff: boolean): string | null {
   if (f.cancelled) return 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi nilainya.'
   // A term never started still loses rows when a student leaves (leaveClasses, syncActiveTerm, Lulus)
   if (!termStarted({ startedAt: f.startedAt, isActive: f.termActive, closedAt: f.closedAt })) return 'Semester ini belum dimulai, jadi nilainya belum bisa diisi.'
@@ -164,7 +164,7 @@ export async function saveNilaiSheet(offeringId: string, input: NilaiSheetInput,
  * One Simpan nilai inside the caller's transaction, which already holds lockRounds and classRowsShared. Locks the class row, then its rows;
  * every refusal comes before any write. Returns the sheet and how many rows changed. A value equal to the stored one is no change: no write, no audit, no Lulus check.
  */
-export async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<{ sheet: NilaiSheet; changed: number }> {
+async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<{ sheet: NilaiSheet; changed: number }> {
   const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt, weights: perComponent(weight) })
     .from(classOfferings).where(eq(classOfferings.id, offeringId)).for('update')
   if (!o) throw offeringNotFound()
@@ -275,7 +275,7 @@ export function nilaiMark(offeringId: string, name: string, sheet: NilaiSheet): 
   return { id: offeringId, name, data: JSON.stringify({ nilai }) }
 }
 
-export type Downloaded = Map<string, Partial<Record<Component, number | null>>>
+type Downloaded = Map<string, Partial<Record<Component, number | null>>>
 const DownloadedMark = z.object({ nilai: z.record(z.string(), z.record(z.string(), z.number().nullable())) })
 /**
  * The nilai a template was made with, by NIM, from its mark (SAK-93); null for a file without them (a CSV, one made by

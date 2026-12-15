@@ -4,7 +4,7 @@ import { appSettings } from '../modules/settings/schema.ts'
 import { studentProfiles } from '../modules/students/schema.ts'
 import type { DbOrTx } from './client.ts'
 
-export const JURUSAN_SEED = [
+const JURUSAN_SEED = [
   { code: 'FBP', name: 'F&B Product' },
   { code: 'FBS', name: 'F&B Service + Bar & Barista' },
   { code: 'HK', name: 'Housekeeping & Front Office' },

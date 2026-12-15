@@ -21,7 +21,7 @@ import { MagangUndoStep } from './state.ts'
 
 // The bodies live here, not in service.ts: the students module imports the magang service, and BulkTarget (from
 // students/bulk.ts) used at load time there would close an import cycle
-export const MagangStartBody = z.object({
+const MagangStartBody = z.object({
   target: BulkTarget,
   // Tempat magang: one of the Mitra
   ojtPartnerId: z.uuid(),
@@ -31,14 +31,14 @@ export const MagangStartBody = z.object({
   since: StatusSince.optional(),
 }).strict().openapi('MagangStartBody')
 
-export const MagangReturnBody = z.object({
+const MagangReturnBody = z.object({
   target: BulkTarget,
   // Kembali dari tempat magang, a WITA day; today when left out
   on: StatusSince.optional(),
 }).strict().openapi('MagangReturnBody')
 
 // The dosen pembimbing stays (a new one is Ganti dosen pembimbing, ruling R12); a body that sends one is refused, like any unknown field
-export const MagangMoveBody = z.object({
+const MagangMoveBody = z.object({
   target: BulkTarget,
   // The new Tempat magang
   ojtPartnerId: z.uuid(),
@@ -46,7 +46,7 @@ export const MagangMoveBody = z.object({
   on: StatusSince.optional(),
 }).strict().openapi('MagangMoveBody')
 
-export const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).strict().openapi('MagangSupervisorBody')
+const MagangSupervisorBody = z.object({ target: BulkTarget, supervisorId: z.uuid() }).strict().openapi('MagangSupervisorBody')
 
 const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, 'Mahasiswa yang sama dipilih dua kali.')
 
@@ -54,10 +54,10 @@ const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(ids).size
 // Urungkan the last magang step of these students; `step` is the one the screen offered, so a student whose last step
 // has changed since is skipped (LANGKAH_BERUBAH). `supervisorId`: an active dosen who takes over a magang that Urungkan
 // kembali or berhenti reopens under a dosen no longer active; without it such a student is skipped (PEMBIMBING_TIDAK_AKTIF).
-export const MagangUndoBody = z.object({ ids: Ids, step: MagangUndoStep, supervisorId: z.uuid().optional() }).strict().openapi('MagangUndoBody')
+const MagangUndoBody = z.object({ ids: Ids, step: MagangUndoStep, supervisorId: z.uuid().optional() }).strict().openapi('MagangUndoBody')
 
 // Perbaiki one place of a magang: only the fields sent change
-export const MagangPlaceFix = z.object({
+const MagangPlaceFix = z.object({
   // Tempat magang of this place
   partnerId: z.uuid().optional(),
   // The day this place began (the first place's is Mulai magang): after the place before it, before the next
@@ -65,7 +65,7 @@ export const MagangPlaceFix = z.object({
 }).strict().openapi('MagangPlaceFix')
 
 // Perbaiki a magang that has ended: only the fields sent change
-export const MagangFix = z.object({
+const MagangFix = z.object({
   // Kembali only (a Berhenti day belongs to the Cuti or Keluar that stopped the magang: Perbaiki on that status): not
   // before the last place began, nor after the day its laporan came in
   endedOn: StatusSince.optional(),
@@ -74,7 +74,7 @@ export const MagangFix = z.object({
 }).strict().openapi('MagangFix')
 
 // Luluskan: In house students whose laporan is in, once the nilai ujian laporan magang passed and biaya kuliah is lunas (the Laporan diterima list)
-export const MagangLuluskanBody = z.object({ target: BulkTarget }).strict().openapi('MagangLuluskanBody')
+const MagangLuluskanBody = z.object({ target: BulkTarget }).strict().openapi('MagangLuluskanBody')
 
 const LaporanForm = z.object({
   studentProfileId: z.uuid(),

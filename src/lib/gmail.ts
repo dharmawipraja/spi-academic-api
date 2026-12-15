@@ -14,7 +14,7 @@ export type Mailer = {
   /** Uses the sign-in once: Google drops a refresh token left unused for six months */
   ping(): Promise<void>
 }
-export type GmailConfig = { clientId: string; clientSecret: string; refreshToken: string }
+type GmailConfig = { clientId: string; clientSecret: string; refreshToken: string }
 
 const SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64')
