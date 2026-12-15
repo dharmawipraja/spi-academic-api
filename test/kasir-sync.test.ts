@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { logger } from '../src/lib/logger.ts'
-import { call, cookieFor, createUser, makeStudent } from './helpers.ts'
+import { call, cookieFor, makeStudent } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
 
 const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
@@ -19,7 +19,6 @@ const withFigures = async (nim: string, totalFee: number, paidAmount: number) =>
   await db.update(students).set({ totalFee, paidAmount }).where(eq(students.id, s.studentId))
   return s
 }
-const other = account('99ZZZ9999', 1, 0) // kasir never gives an empty list, so "knows nobody we have" still needs one account
 
 test("sync copies kasir's figures onto matching students", async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })

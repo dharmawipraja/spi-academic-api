@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, jurusanId, lanjutBody, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
 
 const app = createApp()
 

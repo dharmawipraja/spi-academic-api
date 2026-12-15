@@ -2,7 +2,7 @@
 // enters or fixes any grader's five parts (PATCH /api/magang/nilai); a dosen saves only their own (PATCH /api/me/nilai).
 // The tugas akhir's graders are in test/tugas-akhir.test.ts. What each status allows is in test/transition-table.ts.
 import { expect, test } from 'vitest'
-import { and, eq, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'

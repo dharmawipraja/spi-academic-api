@@ -382,7 +382,7 @@ test('audit row has before and after', async () => {
 // ---- Scores follow a mid-semester move (Task 6) ----
 
 async function twoKelas() {
-  const { cohort: a, course, term, cookie } = await setup()
+  const { cohort: a, term, cookie } = await setup()
   const b = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'B', currentSemester: 1 })
   await makeStudent({ cohortId: b.id, nim: '26FBS2003' })
   const s = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })

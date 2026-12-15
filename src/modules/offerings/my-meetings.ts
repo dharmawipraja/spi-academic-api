@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { IsoDay } from '../../lib/openapi.ts'
 import { witaDate } from '../../lib/time.ts'

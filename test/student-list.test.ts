@@ -10,7 +10,7 @@ import { FACET_CONNECTIONS, facetSlots } from '../src/modules/students/list.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
-import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx, studentView } from './helpers.ts'
+import { call, cookieFor, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx, studentView } from './helpers.ts'
 import { gradeAll, makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
