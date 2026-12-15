@@ -51,7 +51,7 @@ async function setup() {
     })
     return s
   }
-  const meetingOn = async (date: string) => (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))[0]
+  const meetingOn = async (date: string) => firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))), `meeting on ${date}`)
   return { staf, term, kelas, mk, o, sari, enrol, meetingOn }
 }
 type Row = { studentProfileId: string; name: string; status: string | null }

@@ -68,8 +68,8 @@ const close = async (roundId: string) => {
   expect((await call(app, 'PATCH', `/api/graduation-rounds/${roundId}`, { cookie: await cookieFor(app), json: { registrationClosesOn: '2026-01-05', ceremonyAt: PAST } })).status).toBe(200)
   return closeAllHadir(app, await cookieFor(app), roundId)
 }
-const statusOf = async (profileId: string) => (await db.select().from(wisudaStatus).where(eq(wisudaStatus.studentProfileId, profileId)))[0]
-const recordOf = async (id: string) => (await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, id)))[0]
+const statusOf = async (profileId: string) => firstRow(await db.select().from(wisudaStatus).where(eq(wisudaStatus.studentProfileId, profileId)), 'wisuda status')
+const recordOf = async (id: string) => firstRow(await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, id)), 'wisuda record')
 // Kasir's copy of the payment account, as the sync writes it
 const owe = (studentId: string, n: number) => db.update(students).set({ paidAmount: 20_000_000 - n }).where(eq(students.id, studentId))
 

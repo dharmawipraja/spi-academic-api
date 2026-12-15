@@ -474,7 +474,7 @@ test('Cuti and Keluar need a reason, kept with the status and dropped when the s
   expect([log.before, log.after]).toEqual([{ statusReason: 'Pindah kampus' }, { statusReason: 'Pindah ke luar kota' }])
   // Back In house the reason goes, even if one is sent
   expect(await (await patch(cookie, id, { status: 'in_house', statusReason: 'Kembali' })).json()).toMatchObject({ status: 'in_house', statusReason: null })
-  expect((await profileOf(id)).statusReason).toBeNull()
+  expect(defined(await profileOf(id)).statusReason).toBeNull()
 
   // A new student entered as Keluar needs the reason too
   expect((await (await post(cookie, { nim: '26FBS1002', status: 'keluar' })).json()).error.code).toBe('STATUS_REASON_REQUIRED')

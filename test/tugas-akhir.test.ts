@@ -36,6 +36,7 @@ const pbs = (v: number | null) => aspects('pembimbing', v)
 const pgs = (v: number | null) => aspects('penguji_1', v)
 const W = { pembimbing: { format: 40, bimbingan: 30, ketepatan: 30 }, penguji: { pendahuluan: 20, teori: 20, pembahasan: 20, presentasi: 20, materi: 20 } }
 const gradesOf = async (taId: string) => db.select().from(examGrades).where(eq(examGrades.tugasAkhirId, taId)).orderBy(examGrades.role)
+// Optional: some tests check the row is gone
 const taOf = async (id: string) => (await db.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id)))[0]
 const error = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
 
@@ -160,7 +161,7 @@ test('a tugas akhir grader saves their own parts on the dosen page; the magang\'
   const give = (cookie: string, json: object) => call(app, 'PATCH', '/api/me/nilai', { cookie, json: { studentProfileId: s.profileId, exam: 'tugas_akhir', ...json } })
   const own = await give(await loginAs(app, p1), { scores: { ...pgs(80), materi: 82.5 } })
   expect([own.status, await own.json()]).toEqual([200, { role: 'penguji_1', weights: W.penguji, scores: { ...pgs(80), materi: 82.5 }, result: 80.5, average: null, done: 1 }])
-  const row = firstRow(await gradesOf((await taOf(s.profileId)).id))
+  const row = firstRow(await gradesOf(defined(await taOf(s.profileId)).id))
   expect([row.scoreMateri, row.scoredById]).toEqual(['82.50', p1.id])
   for (const cookie of [await loginAs(app, s.pembimbing), await loginAs(app, await makeDosen())]) {
     expect(await error(await give(cookie, { scores: pgs(10) }))).toEqual([404, 'STUDENT_NOT_FOUND'])
@@ -259,7 +260,7 @@ test('graduateWithNilai gives a D3 its tugas akhir through the API before Lulusk
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd3', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   expect((await form('/api/magang/laporan', s.profileId, new File([PDF], 'laporan.pdf'))).status).toBe(200)
   await graduateWithNilai(app, s.profileId)
-  const ta = await taOf(s.profileId)
+  const ta = defined(await taOf(s.profileId))
   expect(ta).toMatchObject({ name: '24FBS1001 - Test User - D3 FBS - Tugas akhir.pdf' })
   expect((await studentNilaiOf(db, s.profileId)).tugasAkhir).toMatchObject({ average: 80, done: 3 })
 })
@@ -372,7 +373,7 @@ test('the nilai import grades a D3 tugas akhir per grader: the Dosen picks the g
     { row: 4, column: 'Dosen', message: 'Pilih dosen Penguji 1 dulu, lalu isi nilainya.' },
     { row: 6, column: 'Dosen', message: 'Dosen ini sudah menjadi Pembimbing tugas akhir. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.' },
   ])
-  expect(await gradesOf((await taOf(ok.profileId)).id)).toEqual([])
+  expect(await gradesOf(defined(await taOf(ok.profileId)).id)).toEqual([])
   // A grader can be picked before the document is in
   const good = await imp([
     ['24FBS1001', 'D3', TA, 'Pembimbing', 'Bu Pembimbing TA', ...PB('70')],
@@ -382,7 +383,7 @@ test('the nilai import grades a D3 tugas akhir per grader: the Dosen picks the g
   ])
   expect([good.status, await good.json()]).toEqual([200, { imported: 4 }])
   expect((await studentNilaiOf(db, ok.profileId)).tugasAkhir).toMatchObject({ average: 78.5, done: 3 })
-  expect((await gradesOf((await taOf(noDocument.profileId)).id)).map((g) => g.role)).toEqual(['penguji_1'])
+  expect((await gradesOf(defined(await taOf(noDocument.profileId)).id)).map((g) => g.role)).toEqual(['penguji_1'])
   expect((await imp([['24FBS1001', 'D3', TA, 'Penguji 1', null, ...PG(null)]])).status).toBe(422)
 
   // The Magang list exports: the nilai of each exam, its average or how many of the three dosen are done

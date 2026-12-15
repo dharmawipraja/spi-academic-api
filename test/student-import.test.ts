@@ -282,7 +282,7 @@ test('a dry run checks every row and says who would go in, writing nothing', asy
 test('a Sejak that Excel made a date cell imports; a NIK that Excel made a number is refused', async () => {
   const row = (nim: string, nik: string | number, sejak: string | Date) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'Keluar', '', '', '', '', '', '', '', nik, 'Pindah', sejak]
   expect(await (await run([row('26FBS1001', '', new Date('2026-08-01T00:00:00Z'))])).json()).toMatchObject({ imported: 1 })
-  expect((await profileOf(defined((await db.select().from(studentProfiles))[0]).id)).statusSince).toBe('2026-08-01')
+  expect(defined(await profileOf(defined((await db.select().from(studentProfiles))[0]).id)).statusSince).toBe('2026-08-01')
   // Excel keeps 15 digits of a number, so the 16th is already gone by the time the file is saved
   const res = await run([row('26FBS1002', 5171014501070001, '')])
   expect(res.status).toBe(422)

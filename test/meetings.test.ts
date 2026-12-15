@@ -244,7 +244,10 @@ test('the semester start can\'t move past a meeting that has absensi: its studen
 test('a running semester\'s start can\'t move past a meeting already gone by, until that meeting is cancelled', async () => {
   const cookie = await cookieFor(app)
   const { id, term } = await offering()
-  const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
+  const parts = witaDate(new Date()).split('-').map(Number)
+  const y = defined(parts[0], 'year')
+  const mo = defined(parts[1], 'month')
+  const d = defined(parts[2], 'day')
   const day = (n: number) => new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
   // A ganjil starts in its own academic year (TERM_DATES), so the fixture's year follows the dates it is moved to
   await db.update(terms).set({ academicYear: Number(day(-10).slice(0, 4)), startsOn: day(-30), endsOn: day(120) }).where(eq(terms.id, term.id))
@@ -550,7 +553,10 @@ test('the semester end can not move before a meeting that has absensi', async ()
 test('a running semester end can not move before a meeting already gone by, until that meeting is cancelled', async () => {
   const cookie = await cookieFor(app)
   const { id, term } = await offering()
-  const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
+  const parts = witaDate(new Date()).split('-').map(Number)
+  const y = defined(parts[0], 'year')
+  const mo = defined(parts[1], 'month')
+  const d = defined(parts[2], 'day')
   const day = (n: number) => new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
   await db.update(terms).set({ academicYear: Number(day(-30).slice(0, 4)), startsOn: day(-30), endsOn: day(120) }).where(eq(terms.id, term.id))
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: weekdayOf(day(-3)) }] } })).status).toBe(200)

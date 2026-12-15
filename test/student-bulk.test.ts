@@ -18,7 +18,7 @@ beforeEach(async () => {
 })
 
 const post = (path: string, body: unknown, c = cookie) => call(app, 'POST', `/api/students/bulk-status${path}`, { cookie: c, json: body })
-const statusOf = async (id: string) => (await profileOf(id)).status
+const statusOf = async (id: string) => defined(await profileOf(id)).status
 const audits = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))
 
 test('preview and apply agree for a filter', async () => {

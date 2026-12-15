@@ -39,7 +39,7 @@ const sheetOf = (roundId: string) => get(`/api/graduation-rounds/${roundId}/atte
 const close = (roundId: string, hadir: string[]) => post(`/api/graduation-rounds/${roundId}/close`, { hadir })
 const fix = (roundId: string, json: { id: string; hadir: boolean; reason: string }) => post(`/api/graduation-rounds/${roundId}/attendance-fix`, json)
 const brokenRules = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
-const statusOf = async (recordId: string) => (await db.select().from(wisudaStatus).where(eq(wisudaStatus.recordId, recordId)))[0]
+const statusOf = async (recordId: string) => firstRow(await db.select().from(wisudaStatus).where(eq(wisudaStatus.recordId, recordId)), 'wisuda status')
 const entryOf = async (roundId: string, profileId: string) =>
   (await db.select().from(wisudaEntries).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, profileId))))[0]
 const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string; details?: unknown } }).error
@@ -442,7 +442,9 @@ test('the Excel download is named for the gelombang and filter, with biaya kulia
 
   const filtered = await download('?word=belum_lunas')
   expect(filtered.headers.get('content-disposition')).toBe('attachment; filename="wisuda-gelombang-1-2027-belum-lunas.xlsx"')
-  const [header, made] = await cells(filtered)
+  const filteredCells = await cells(filtered)
+  const header = filteredCells[0]
+  const made = defined(filteredCells[1], 'Made\'s row')
   expect(header).toEqual(['NIM', 'Nama', 'Jurusan', 'Program', 'No HP', 'Biaya kuliah', 'Sisa biaya kuliah', 'Biaya wisuda', 'Status wisuda', 'Alasan'])
   expect(made.slice(1, 9)).toEqual(['Made', 'FBS', 'D1', '081234567890', 'Belum lunas', 4_500_000, 'Sudah', 'Biaya kuliah belum lunas'])
   const all = await download()

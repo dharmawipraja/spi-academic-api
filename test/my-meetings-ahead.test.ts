@@ -53,7 +53,7 @@ async function setup(now = '2026-11-23T06:00:00+08:00', year = 2026) {
   await db.update(cohortMemberships).set({ endedAt: moved }).where(and(eq(cohortMemberships.studentProfileId, budi.profileId), isNull(cohortMemberships.endedAt)))
   await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
   const meetingOn = async (o: { id: string }, date: string) =>
-    (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))[0]
+    firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))), 'meeting')
   if (year === 2026) {
     // Today's MK202 is cancelled; MK201 of 30 Nov is moved to Wednesday 25 Nov; MK202 of 30 Nov is cancelled too
     await db.update(classMeetings).set({ cancelledReason: 'Dosen sakit' }).where(eq(classMeetings.id, (await meetingOn(mk202, '2026-11-23')).id))

@@ -20,7 +20,8 @@ test.each([
 
 test('the SPI sample sums to 942 kredit, 3514.5 K.N, IPK 3.73', () => {
   const kuliah = [88.2, 78.2, 81.2, 89.9, 92, 80.8, 92, 78.5, 88.2, 78.2, 79, 78.2, 80, 92, 81.3, 81.3, 92, 75.6, 80.6]
-  const rows = [...kuliah.map((n) => [n, 2]), [90.2, 900], [93.7, 4]].map(([n, kredit]) => ({ kredit, kn: kredit * letterGrade(n).points }))
+  const pairs: [number, number][] = [...kuliah.map((n): [number, number] => [n, 2]), [90.2, 900], [93.7, 4]]
+  const rows = pairs.map(([n, kredit]) => ({ kredit, kn: kredit * letterGrade(n).points }))
   expect(totals(rows)).toEqual({ totalKredit: 942, totalKn: 3514.5, ipk: 3.73 })
   expect(totals([])).toEqual({ totalKredit: 0, totalKn: 0, ipk: null })
 })

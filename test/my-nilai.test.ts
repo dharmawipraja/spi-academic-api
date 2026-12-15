@@ -22,7 +22,7 @@ async function setup() {
   const staf = await cookieFor(app)
   const old = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
   const now = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
-  const [mk101, mk102, mk103, mk104, mk105, p1] = await Promise.all(['MK101', 'MK102', 'MK103', 'MK104', 'MK105', 'P1'].map((c) => makeCourse(c, 2)))
+  const [mk101, mk102, mk103, mk104, mk105, p1] = await Promise.all([makeCourse('MK101', 2), makeCourse('MK102', 2), makeCourse('MK103', 2), makeCourse('MK104', 2), makeCourse('MK105', 2), makeCourse('P1', 2)])
   const ayu = await makeStudent({ nim: '25FBS1001', name: 'Ayu', jurusan: 'FBS', level: 'd2' })
   const budi = await makeStudent({ nim: '25FBS1002', name: 'Budi', level: 'd3', jurusan: 'FBS' })
   // Failed MK101 last year, retaking it now with nothing entered yet
@@ -41,7 +41,7 @@ async function setup() {
   return { staf, old, now, ayu, budi }
 }
 
-const courseOf = async (code: string) => (await db.select({ id: courses.id }).from(courses).where(eq(courses.code, code)))[0]
+const courseOf = async (code: string) => firstRow(await db.select({ id: courses.id }).from(courses).where(eq(courses.code, code)), `course ${code}`)
 
 const mine = async (student: { email: string; password: string }) => {
   const res = await call(app, 'GET', '/api/me/nilai-saya', { cookie: await loginAs(app, student) })

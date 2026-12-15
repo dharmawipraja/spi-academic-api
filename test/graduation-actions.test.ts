@@ -48,7 +48,7 @@ test('the fee tick stays through Tidak ikut and Status perkuliahan never changes
   await act({ action: 'tandai_bayar', ids: [c.id] })
   await act({ action: 'tidak_ikut', ids: [c.id], reason: 'Tidak ada biaya' })
   expect(defined((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, c.id)))[0]).feePaidAt).not.toBeNull()
-  expect((await profileOf(c.studentProfileId)).status).toBe('lulus')
+  expect(defined(await profileOf(c.studentProfileId)).status).toBe('lulus')
   // Hapus tanda bayar fits any state before Sudah diwisuda (G-8), Tidak ikut too
   expect((await (await act({ action: 'hapus_tanda_bayar', ids: [c.id] })).json()).changed).toBe(1)
   expect(await wordOf(c.id)).toBe('tidak_ikut')

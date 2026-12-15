@@ -13,6 +13,7 @@ import { witaDate } from '../src/lib/time.ts'
 import type { AppEnv } from '../src/types.ts'
 import { call, makeDosen, makePartner, profileOf, setStatus } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // A round written straight to the database, open unless `closed`. It takes in no waiting student (opening one through the
 // API does).
@@ -44,7 +45,7 @@ export async function makeCandidate(opts: {
     // The nilai ujian laporan magang passed, as Luluskan needs
     await gradeAll(opts.profileId, 'ujian_laporan', 80)
   }
-  if ((await profileOf(opts.profileId)).status !== 'lulus') await setStatus(opts.profileId, 'lulus')
+  if (defined(await profileOf(opts.profileId)).status !== 'lulus') await setStatus(opts.profileId, 'lulus')
   const now = new Date()
   const record = firstRow(await db
     .insert(wisudaRecords)

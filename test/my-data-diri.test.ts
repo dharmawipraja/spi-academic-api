@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeStudent, readXlsx } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
 // Data diri (SAK-10): a student keeps their own No HP, Alamat and kontak darurat; the rest is Bagian Akademik's (SAK-9)
@@ -24,7 +25,7 @@ const get = async (cookie: string) => {
   return res.json()
 }
 const save = (cookie: string, json: Record<string, unknown>) => call(app, 'PATCH', '/api/me/data-diri', { cookie, json })
-const row = async (nim: string) => (await db.select().from(students).where(eq(students.nim, nim)))[0]
+const row = async (nim: string) => firstRow(await db.select().from(students).where(eq(students.nim, nim)), 'student')
 
 test('a student sees their data diri and saves No HP, Alamat and kontak darurat at once, audit-logged with before and after (SAK-10)', async () => {
   const { s, cookie, staf } = await setup()

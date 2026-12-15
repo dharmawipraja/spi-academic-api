@@ -90,7 +90,9 @@ test('a student sees their own absensi per mata kuliah: the dosen rekap\'s count
   expect(body.term).toEqual({ id: term.id, name: 'Ganjil 2026/2027' })
   expect(body.terms).toEqual([{ id: term.id, name: 'Ganjil 2026/2027' }])
   expect(body.items.map((i: MyItem) => [i.course.code, i.lecturers])).toEqual([['MK201', ['Bu Sari']], ['MK202', []]])
-  const [i201, i202] = body.items as MyItem[]
+  const items = body.items as MyItem[]
+  const i201 = defined(items[0], 'MK201')
+  const i202 = defined(items[1], 'MK202')
   // The counts are the dosen's Rekap absensi for her row
   expect(i201.counts).toEqual(await rekapOf(staf, mk201.id, ayu.profileId))
   expect(i202.counts).toEqual(await rekapOf(staf, mk202.id, ayu.profileId))
@@ -217,8 +219,8 @@ test('a student in two classes of one mata kuliah (moved kelas mid-semester) see
     expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [monday] } })).status).toBe(200)
     ids.push(o.id)
   }
-  await db.insert(enrollments).values({ studentProfileId: dewi.profileId, offeringId: ids[0], termId: term.id, courseId: mk.id, source: 'generated', leftAt: moved, leftReason: 'moved' })
-  await db.insert(enrollments).values({ studentProfileId: dewi.profileId, offeringId: ids[1], termId: term.id, courseId: mk.id, source: 'kelas', createdAt: moved })
+  await db.insert(enrollments).values({ studentProfileId: dewi.profileId, offeringId: defined(ids[0]), termId: term.id, courseId: mk.id, source: 'generated', leftAt: moved, leftReason: 'moved' })
+  await db.insert(enrollments).values({ studentProfileId: dewi.profileId, offeringId: defined(ids[1]), termId: term.id, courseId: mk.id, source: 'kelas', createdAt: moved })
   for (let n = 0; n < 3; n++) {
     const items = (await mine(dewi)).items as (MyItem & { kelas: string })[]
     expect(items.map((i) => [i.offeringId, i.kelas])).toEqual([[ids[1], 'FBS26B'], [ids[0], 'FBS26A']])

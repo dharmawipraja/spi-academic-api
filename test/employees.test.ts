@@ -103,7 +103,9 @@ test('the employee import reads roles the way SPI writes them, all or nothing', 
     { row: 5, column: 'Jabatan', message: 'Isi tidak valid' },
   ])
   const ok = await upload(app, '/api/employees/import', { cookie, file: await sheetFile([head, ['Budi', 'budi@spi.test', null, null, 'Dosen Tetap', 'Dosen; staf akademik']]) })
-  const [header, row] = await readXlsx(ok)
+  const sheet = await readXlsx(ok)
+  const header = sheet[0]
+  const row = defined(sheet[1], 'Budi\'s row')
   expect(header).toEqual(['Nama', 'Email', 'Peran', 'Kata Sandi Sementara'])
   expect(row.slice(0, 3)).toEqual(['Budi', 'budi@spi.test', 'Staf Akademik, Dosen'])
 })

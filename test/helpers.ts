@@ -63,7 +63,7 @@ export function call(
 export async function loginAs(app: OpenAPIHono<AppEnv>, user: { email: string; password: string }): Promise<string> {
   const res = await call(app, 'POST', '/api/auth/login', { json: { identifier: user.email, password: user.password } })
   if (res.status !== 200) throw new Error(`loginAs failed: ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
+  return defined(res.headers.get('set-cookie')!.split(';')[0], 'session cookie')
 }
 
 export async function cookieFor(app: OpenAPIHono<AppEnv>, role: Role = 'staf_akademik'): Promise<string> {
@@ -104,11 +104,10 @@ export async function jurusanId(code: string): Promise<string> {
 
 export async function makeCourse(code: string, sks = 3): Promise<{ id: string }> {
   const w = DEFAULT_COURSE_WEIGHTS
-  const [row] = await db
+  return firstRow(await db
     .insert(courses)
     .values({ code, name: `Mata Kuliah ${code}`, sks, weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightSikap: w.sikap, weightPraktik: w.praktik, weightUjian: w.ujian })
-    .returning({ id: courses.id })
-  return row
+    .returning({ id: courses.id }))
 }
 
 // The program each kelas made here was made for, which makeStudent gives a member when the test names none. cohorts has
@@ -157,8 +156,7 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
   // Mitra names are unique, so a second call with the same name (a default Hotel A) is the same partner
   const [existing] = await db.select({ id: partners.id, name: partners.name }).from(partners).where(eq(partners.name, name))
   if (existing) return existing
-  const [row] = await db.insert(partners).values({ name, type, startDate: '2026-01-01', endDate: '2027-12-31' }).returning({ id: partners.id, name: partners.name })
-  return row
+  return firstRow(await db.insert(partners).values({ name, type, startDate: '2026-01-01', endDate: '2027-12-31' }).returning({ id: partners.id, name: partners.name }))
 }
 
 // A mahasiswa user with a known password, unless userId is given (then email and password are empty).
@@ -233,8 +231,7 @@ export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 
   const kind = opts.kind ?? 'ganjil'
   // An active or closed term has started (Mulai semester), as the migration that added started_at marks them
   const startedAt = opts.isActive || opts.closed ? new Date() : null
-  const [row] = await db.insert(terms).values({ academicYear, kind, isActive: opts.isActive ?? false, ...usualTermDates(academicYear, kind), closedAt: opts.closed ? new Date() : null, startedAt }).returning({ id: terms.id })
-  return row
+  return firstRow(await db.insert(terms).values({ academicYear, kind, isActive: opts.isActive ?? false, ...usualTermDates(academicYear, kind), closedAt: opts.closed ? new Date() : null, startedAt }).returning({ id: terms.id }))
 }
 
 export async function makePackage(opts: { jurusan?: string; level?: Level; semester: number; courseIds: string[] }): Promise<{ id: string }> {
@@ -290,7 +287,7 @@ export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: str
   const cookie = await cookieFor(app)
   const nilai = await gradeExam(app, profileId, 'ujian_laporan', scores.ujianLaporan)
   if (nilai.status !== 200) throw new Error(`Simpan nilai ujian laporan magang: ${nilai.status} ${await nilai.text()}`)
-  if (hasTugasAkhir((await profileOf(profileId)).level)) {
+  if (hasTugasAkhir(defined(await profileOf(profileId)).level)) {
     // D3: Unggah tugas akhir, then its three dosen
     const body = new FormData()
     body.set('studentProfileId', profileId)

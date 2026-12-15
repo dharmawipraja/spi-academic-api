@@ -10,11 +10,12 @@ import { studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent, profileOf, sheetFile, upload } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const today = witaDate(new Date())
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
-const statusOf = profileOf
+const statusOf = async (profileId: string) => defined(await profileOf(profileId), 'profile')
 
 test('the student form and the bulk dialog refuse a Sejak after today, and take today or earlier', async () => {
   const cookie = await cookieFor(app)

@@ -61,8 +61,11 @@ await dropDatabase()
 
 // The semester running today (WITA): ganjil from August to January, genap from February to July
 const { witaDate } = await import('../src/lib/time.ts')
+const { defined } = await import('../src/lib/test-support.ts')
 const today = witaDate(new Date())
-const [year, month] = today.split('-').map(Number)
+const dateParts = today.split('-').map(Number)
+const year = defined(dateParts[0], 'year')
+const month = defined(dateParts[1], 'month')
 const kind = month >= 8 || month === 1 ? 'ganjil' : 'genap'
 const academicYear = month >= 8 ? year : year - 1
 

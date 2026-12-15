@@ -72,7 +72,7 @@ test('final_received_on is the laporan day, or for a program with a tugas akhir 
   await db.insert(tugasAkhir).values({ studentProfileId: d3.profileId, driveId: 'drive-ta', name: 'ta.pdf', receivedOn: '2026-11-30', receivedAt: new Date('2026-11-30T03:00:00Z') })
   expect(await rowOf(d3.profileId)).toMatchObject({ finalReceivedOn: '2026-11-30' })
   // The magang row itself is untouched
-  expect(defined((await db.select({ on: magang.laporanReceivedOn }).from(magang).where(eq(magang.studentProfileId, d3.profileId)))[0]).on).toBe((await rowOf(d3.profileId)).laporanReceivedOn)
+  expect(defined((await db.select({ on: magang.laporanReceivedOn }).from(magang).where(eq(magang.studentProfileId, d3.profileId)))[0]).on).toBe(defined(await rowOf(d3.profileId)).laporanReceivedOn)
 })
 
 // The view writes its levels as literals; they must say what PROGRAM_STRUCTURE says

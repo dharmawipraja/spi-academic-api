@@ -46,7 +46,7 @@ test('before Lulus: D1 closes as Naik program and D2 starts In house', async () 
   // The In house period stays under it, for the undo
   expect(await periods(s.profileId)).toEqual([['naik_program', today(), null], ['in_house', '2025-08-01', null]])
   expect(await openKelas(s.profileId)).toHaveLength(0)
-  expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
+  expect(defined(await profile(d2.id)).previousProfileId).toBe(s.profileId)
   const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued')))
   expect([log.entityId, log.before]).toEqual([d2.id, { profileId: s.profileId, level: 'd1', jurusanId: fbs, status: 'in_house', statusSince: '2025-08-01', statusReason: null, cohortId: kelasA.id }])
   expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, intakeWave: 'reguler', angkatan: 27, cohortId: null })
@@ -56,7 +56,7 @@ test('Lanjut program needs the new program\'s Angkatan', async () => {
   const s = await d1()
   expect((await lanjut(s.profileId, { angkatan: undefined })).status).toBe(422)
   expect((await lanjut(s.profileId, { angkatan: null })).status).toBe(422)
-  expect((await profile(s.profileId)).status).toBe('in_house')
+  expect(defined(await profile(s.profileId)).status).toBe('in_house')
 })
 
 test('from Cuti keeps what is needed to undo it', async () => {
@@ -81,7 +81,7 @@ test('after Lulus: D1 stays Lulus', async () => {
   })
   expect(await profile(s.profileId)).toEqual(before)
   expect((await db.select().from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId)))[0]).toEqual(candidate)
-  expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
+  expect(defined(await profile(d2.id)).previousProfileId).toBe(s.profileId)
   // Both entries show in the list under the one NIM
   const list = await (await call(app, 'GET', '/api/students?search=25FBS1001', { cookie: await cookieFor(app) })).json()
   expect(list.items.map((x: { level: string; status: string }) => [x.level, x.status]).sort()).toEqual([['d1', 'lulus'], ['d2', 'in_house']])
@@ -121,7 +121,7 @@ test('refusals', async () => {
   await refuses(held.profileId, {}, 400, 'SAME_PROGRAM')
   expect((await lanjut(inHouse.profileId, { level: 's2' })).status).toBe(422)
   for (const role of ['pimpinan', 'admin_sistem', 'dosen'] as const) expect((await lanjut(inHouse.profileId, {}, role)).status).toBe(403)
-  expect((await profile(inHouse.profileId)).status).toBe('in_house')
+  expect(defined(await profile(inHouse.profileId)).status).toBe('in_house')
 })
 
 test('upgrade leaves the D1 kelas and its classes from the active term on', async () => {
@@ -194,7 +194,7 @@ test('Naik program is locked', async () => {
   await refused(await patch({ cohortId: kelasA.id }), 409, 'PROGRAM_LOCKED')
   const bulk = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId] }, status: 'keluar', reason: 'Pindah' } })
   expect(await bulk.json()).toEqual({ changed: 0, changedIds: [], skipped: [{ id: s.profileId, nim: '25FBS1001', name: 'Ayu Lestari', reason: 'STATUS_LOCKED', message: 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.' }] })
-  expect((await profile(s.profileId)).status).toBe('naik_program')
+  expect(defined(await profile(s.profileId)).status).toBe('naik_program')
   // What belongs to the person stays editable from any of their entries
   expect((await (await patch({ name: 'Ayu Lestari Dewi' })).json()).name).toBe('Ayu Lestari Dewi')
 })
@@ -231,7 +231,7 @@ test('Urungkan lulus is refused once a later program exists', async () => {
   expect((await lanjut(s.profileId)).status).toBe(201)
   const res = await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { ids: [s.profileId] } })
   expect(await res.json()).toMatchObject({ changed: 0, skipped: [{ reason: 'UNDO_LATER_PROGRAM' }] })
-  expect((await profile(s.profileId)).status).toBe('lulus')
+  expect(defined(await profile(s.profileId)).status).toBe('lulus')
 })
 
 test('login after upgrade', async () => {

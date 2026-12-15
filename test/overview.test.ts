@@ -6,6 +6,7 @@ import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/g
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -43,13 +44,16 @@ test('overview says how teaching is going in the active semester', async () => {
   const kelas = await makeCohort({ level: 'd1', intakeYear: 2026 })
   const a = await makeStudent({ nim: '26FBS0101', cohortId: kelas.id })
   const b = await makeStudent({ nim: '26FBS0102', cohortId: kelas.id })
-  const [full, bare, cancelled] = await db.insert(classOfferings).values([
+  const offerings = await db.insert(classOfferings).values([
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 },
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK102')).id, semester: 1 },
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK103')).id, semester: 1, cancelledAt: new Date() },
     // SAK-101: a class nobody is on yet: its nilai is complete, as the staff recap counts it
     { termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK104')).id, semester: 1 },
   ]).returning({ id: classOfferings.id })
+  const full = defined(offerings[0], 'MK101')
+  const bare = defined(offerings[1], 'MK102')
+  const cancelled = defined(offerings[2], 'MK103')
   await db.insert(offeringLecturers).values({ offeringId: full.id, userId: (await makeDosen()).id })
   await db.insert(offeringSlots).values({ offeringId: full.id, day: 1, startsAt: '08:00', endsAt: '10:00' })
   const meeting = (offeringId: string, date: string, cancelledReason?: string) => ({ offeringId, originalDate: date, originalStartsAt: '08:00', date, startsAt: '08:00', endsAt: '10:00', cancelledReason })

@@ -25,8 +25,8 @@ const fbs = { jurusan: 'FBS', level: 'd1' as const }
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
 const q = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))] as Record<string, unknown>[]
 // The profile with the Tempat magang and dosen pembimbing the lists read (latest_magang)
-const profile = async (id: string) => (await db.select({ ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since, statusReason: currentPeriods.reason, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId })
-  .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, id)))[0]
+const profile = async (id: string) => firstRow(await db.select({ ...getTableColumns(studentProfiles), status: currentPeriods.status, statusSince: currentPeriods.since, statusReason: currentPeriods.reason, ojtPartnerId: latestMagang.partnerId, supervisorId: latestMagang.supervisorId })
+  .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id)).where(eq(studentProfiles.id, id)), 'profile')
 // Mulai is the first place's day: the magang row holds no copy of it
 const magangOf = (id: string) => q(sql`select (select pl.started_on from magang_places pl where pl.magang_id = m.id order by pl.started_on nulls first limit 1) as started_on,
   m.ended_on, m.ended_as, m.supervisor_id from magang m where m.student_profile_id = ${id} order by m.created_at`)
@@ -982,7 +982,10 @@ test('Perbaiki keeps each place between its neighbours and the magang\'s end, na
   await post('/api/magang/move', { target, ojtPartnerId: (await makePartner('Hotel B')).id, on: '2026-10-10' })
   await post('/api/magang/move', { target, ojtPartnerId: (await makePartner('Hotel C')).id, on: '2026-10-20' })
   await back([s.profileId], '2026-10-30')
-  const [a, b, c] = await placeIds(s.profileId)
+  const ids = await placeIds(s.profileId)
+  const a = defined(ids[0])
+  const b = defined(ids[1])
+  const c = defined(ids[2])
   const m = firstRow(await magangIds(s.profileId))
   const order = (from: string, to: string) => ({ code: 'PLACE_DATE_ORDER', message: `Pilih tanggal setelah ${from} dan sebelum ${to}: tempat magang berurutan menurut tanggal mulainya.` })
   // A place starts after the one before it and before the one after it: an equal day is refused too, never a 500
@@ -1104,9 +1107,13 @@ test('Perbaiki refuses a Tempat magang equal to the place before or after it (TE
   const c = await makePartner('Hotel C')
   await post('/api/magang/move', { target, ojtPartnerId: b.id, on: '2026-10-10' })
   await post('/api/magang/move', { target, ojtPartnerId: c.id, on: '2026-10-20' })
-  const [first, middle, last] = await placeIds(s.profileId)
+  const ids = await placeIds(s.profileId)
+  const first = defined(ids[0])
+  const middle = defined(ids[1])
+  const last = defined(ids[2])
   const same = (side: string) => ({ code: 'TEMPAT_SAMA', message: `Tempat magang ini sama dengan tempat ${side}nya. Bila pindahnya salah, pakai Urungkan pindah.` })
-  for (const [place, to, side] of [[first, b.id, 'sesudah'], [middle, hotelA, 'sebelum'], [middle, c.id, 'sesudah'], [last, b.id, 'sebelum']]) {
+  const cases: [string, string, string][] = [[first, b.id, 'sesudah'], [middle, hotelA, 'sebelum'], [middle, c.id, 'sesudah'], [last, b.id, 'sebelum']]
+  for (const [place, to, side] of cases) {
     const res = await fix(place, { partnerId: to })
     expect([res.status, (await res.json()).error]).toEqual([400, same(side)])
   }

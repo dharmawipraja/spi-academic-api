@@ -8,6 +8,7 @@ import { ROLES } from '../src/types.ts'
 import type { Role } from '../src/types.ts'
 import { createUser, loginAs, makeStudent } from './helpers.ts'
 import { PERMISSIONS } from './permission-table.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 type Op = { requestBody?: { content: Record<string, unknown> } }
@@ -20,7 +21,7 @@ test('every operation that changes something has a row, and every row an operati
 
 const send = (key: string, cookie?: string) => {
   const [method, template] = key.split(' ')
-  const path = template.replace('{level}', 'd1').replace('{semester}', '1').replace(/\{[^}]+\}/g, () => randomUUID())
+  const path = defined(template, `the path of ${key}`).replace('{level}', 'd1').replace('{semester}', '1').replace(/\{[^}]+\}/g, () => randomUUID())
   const multipart = !!WRITES.find((w) => w.key === key)!.op.requestBody?.content['multipart/form-data']
   const headers: Record<string, string> = { Origin: 'http://localhost:5173', ...(cookie ? { Cookie: cookie } : {}), ...(multipart ? {} : { 'Content-Type': 'application/json' }) }
   return app.request(path, { method, headers, body: multipart ? new FormData() : '{}' })

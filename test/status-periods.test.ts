@@ -96,7 +96,9 @@ test('a closed entry\'s periods are locked: a Cuti before Lulus no longer moves'
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
   await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-04-01' })
   await db.transaction((tx) => addStep(tx, s.profileId, { status: 'lulus', startedOn: today }))
-  const [lulus, cuti] = await periods(s.profileId)
+  const list = await periods(s.profileId)
+  const lulus = defined(list[0], 'the Lulus period')
+  const cuti = defined(list[1], 'the Cuti period')
   for (const p of [lulus, cuti]) {
     const res = await fixPeriod(cookie, s.profileId, p.id, { startedOn: '2026-04-02' })
     expect([res.status, (await res.json()).error.code], p.status).toEqual([400, 'PERIOD_LOCKED'])

@@ -306,8 +306,10 @@ test('with no active semester, a student who holds classes keeps their kelas unt
 // R6 (2026-12-02): a course the student's programs passed in an earlier semester isn't joined again; a retake is a hand add
 test('Buat kelas kuliah and a kelas join skip a course the student\'s programs passed in an earlier semester; a failed one is taken again', async () => {
   const { term, a, b, cookie, m1, m2 } = await setup()
-  const [k1, k2] = (await db.select({ courseId: classOfferings.courseId }).from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId))
+  const courseIds = (await db.select({ courseId: classOfferings.courseId }).from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .where(inArray(classOfferings.id, [m1, m2])).orderBy(courses.code)).map((r) => r.courseId)
+  const k1 = defined(courseIds[0])
+  const k2 = defined(courseIds[1])
   const past = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const passed = await makeStudent({ cohortId: b.id, nim: '25FBS2010' })
   const failed = await makeStudent({ cohortId: b.id, nim: '25FBS2011' })
@@ -389,9 +391,9 @@ test('a class added mid-semester lists a student who joined the kelas after the 
   const added = await makeCourse('MK103', 2)
   await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: added.id })
   expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
-  const rowOf = async (profileId: string) => (await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.courseId, added.id))))[0]
+  const rowOf = async (profileId: string) => firstRow(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.courseId, added.id))), 'enrollment')
   expect((await rowOf(sA.profileId)).source).toBe('generated')
-  const lateRow = defined(await rowOf(late.id))
+  const lateRow = await rowOf(late.id)
   expect([lateRow.source, lateRow.createdAt]).toEqual(['kelas', joinedAt])
 })
 

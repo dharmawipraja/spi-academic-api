@@ -7,6 +7,7 @@ import { classMeetings, classOfferings, enrollments } from '../src/modules/offer
 import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, readXlsx, upload } from './helpers.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Excel downloads of the Kelas kuliah list, one kelas kuliah's absensi and nilai, and the kurikulum (Staf Akademik only)
 
@@ -74,7 +75,8 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   const rows = await readXlsx(res)
   expect(rows[0]).toEqual(['NIM', 'Nama', 'Keterangan', 'Hadir', 'Izin', 'Sakit', 'Alpa', 'Belum diisi', 'Kehadiran (20%)', 'Tugas (10%)', 'Sikap (10%)', 'Praktik (35%)', 'Ujian (25%)', 'Nilai Akhir'])
   // Belum diisi (column 8) is the rekap's own count of held meetings left empty, tested in attendance.test.ts
-  const [ayuRow, budiRow] = rows.slice(1)
+  const ayuRow = defined(rows[1], 'Ayu\'s row')
+  const budiRow = defined(rows[2], 'Budi\'s row')
   expect([...ayuRow.slice(0, 7), ...ayuRow.slice(8)]).toEqual(['26FBS1001', 'Ayu', '', '1', '0', '0', '0', '80', '80', '80', '80', '80', '80'])
   expect([...budiRow.slice(0, 7), ...budiRow.slice(8)]).toEqual(['26FBS1002', 'Budi', 'Berhenti ikut', '0', '0', '0', '1', '', '70', '', '', '', ''])
   expect(Number(ayuRow[7])).toBeGreaterThan(0)

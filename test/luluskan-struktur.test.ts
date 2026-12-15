@@ -16,6 +16,7 @@ import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
 import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -180,7 +181,7 @@ test('D2 to D3: the D2 magang counts, and the D2 entry\'s classes count by their
   expect(await skipOf(d3)).toEqual([['KURIKULUM_BELUM_SELESAI', expect.stringContaining('semester 5 (kurikulum D3 FBS)')]])
   await classes(d3, [5])
   expect((await luluskan(d3)).changedIds).toEqual([d3])
-  expect((await profileOf(d3)).status).toBe('lulus')
+  expect(defined(await profileOf(d3)).status).toBe('lulus')
   expect(await broken()).toEqual([])
 })
 

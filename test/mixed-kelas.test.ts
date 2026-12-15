@@ -334,7 +334,7 @@ test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lan
 // Day `n` from today (WITA) and 09:00 WITA on it
 const dayFrom = (n: number) => {
   const [y, mo, d] = witaDate(new Date()).split('-').map(Number)
-  return new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10)
+  return new Date(Date.UTC(defined(y, 'year'), defined(mo, 'month') - 1, defined(d, 'day') + n)).toISOString().slice(0, 10)
 }
 const nineOn = (n: number) => new Date(`${dayFrom(n)}T09:00:00+08:00`)
 
