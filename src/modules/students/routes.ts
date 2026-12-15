@@ -20,7 +20,7 @@ import { LOGIN_ACTIVATION_LIMIT, LoginActivationBody, LoginActivationPreview, Lo
 import { AlumniStatusBody, AlumniStatusResult, applyAlumniStatus } from './alumni.ts'
 import { LunasConfirmed, LunasConfirmedBody, setLunasConfirmed } from './lunas-confirmed.ts'
 import { StudentFilterQuery } from './filter.ts'
-import { SortDir, StudentPage, StudentSort, countMatching, exportStudents, listStudents } from './list.ts'
+import { SortDir, StudentFacets, StudentPage, StudentSort, countMatching, exportStudents, listStudents, studentFacets } from './list.ts'
 import { StudentChangePage, studentChanges } from './changes.ts'
 import { StudentHistory, studentHistory } from './history.ts'
 import { SupervisedStudents, mySupervisedStudents } from './me.ts'
@@ -48,7 +48,7 @@ const listRoute = createRoute({
   request: {
     query: StudentFilterQuery.extend({ ...Sorting, page: PaginationQuery.shape.page, pageSize: z.coerce.number().int().min(1).max(100).default(50) }),
   },
-  responses: { 200: { content: json(StudentPage), description: 'Daftar mahasiswa dengan jumlah per filter dan total' }, ...authErrors, 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(StudentPage), description: 'Satu halaman daftar mahasiswa dan totalnya. Jumlah per filter ada di /students/facets' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 // Registered before /{id}
@@ -69,6 +69,16 @@ const countRoute = createRoute({
   path: '/count',
   request: { query: StudentFilterQuery },
   responses: { 200: { content: json(z.object({ total: z.number().int() }).openapi('StudentCount')), description: 'Jumlah mahasiswa yang cocok dengan pencarian dan filter, sama dengan total daftarnya' }, ...authErrors, 422: errors('Data tidak valid') },
+})
+
+// Registered before /{id}. Its own request, as it doesn't change with the page or the sort
+const facetsRoute = createRoute({
+  ...common,
+  middleware: allow(...STUDENT_READERS),
+  method: 'get',
+  path: '/facets',
+  request: { query: StudentFilterQuery },
+  responses: { 200: { content: json(StudentFacets), description: 'Jumlah per pilihan tiap filter, dan kotak Lunas / Belum lunas, untuk pencarian dan filter ini' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
 // Both registered before /{id}
@@ -446,6 +456,7 @@ const cancelContinueRoute = createRoute({
 
 export const studentRoutes = createRouter()
   .openapi(listRoute, async (c) => c.json(await listStudents(c.req.valid('query')), 200))
+  .openapi(facetsRoute, async (c) => c.json(await studentFacets(c.req.valid('query')), 200))
   .openapi(countRoute, async (c) => c.json({ total: await countMatching(c.req.valid('query')) }, 200))
   .openapi(exportRoute, async (c) => {
     const { file, filename } = await exportStudents(c.req.valid('query'), actorOf(c))

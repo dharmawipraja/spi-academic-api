@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
-import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, studentView } from './helpers.ts'
 
 const app = createApp()
 const fbs = { jurusan: 'FBS', level: 'd1' as const }
@@ -13,8 +13,7 @@ test('the student list filters and counts students with no running magang', asyn
   const dosen = await makeDosen({ name: 'Bu Sari' })
   await makeStudent({ nim: '26FBS1001', ...fbs, status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: dosen.id })
   const none = await makeStudent({ nim: '26FBS1002', ...fbs })
-  const res = await call(app, 'GET', '/api/students?supervisor=none', { cookie: await cookieFor(app) })
-  const page = await res.json()
+  const page = await studentView(app, '?supervisor=none', await cookieFor(app))
   expect(page.items.map((s: { id: string }) => s.id)).toEqual([none.profileId])
   expect(page.facets.supervisor).toEqual([
     { value: 'none', label: 'Tidak sedang magang', count: 1 },

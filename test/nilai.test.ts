@@ -11,7 +11,7 @@ import { studentNilaiOf } from '../src/modules/magang/grades.ts'
 import { NILAI_COLUMNS } from '../src/modules/magang/nilai-import.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { enrollments } from '../src/modules/offerings/schema.ts'
-import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, loginAs, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb, readXlsx, sheetFile, tookCourse, upload } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, loginAs, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb, readXlsx, sheetFile, studentView, tookCourse, upload } from './helpers.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -410,7 +410,7 @@ test('the Nilai filter finds students back from magang with a nilai missing, one
   expect((await gradeExam(app, failed.profileId, 'ujian_laporan', 0)).status).toBe(200)
   expect((await gradeExam(app, passed.profileId, 'ujian_laporan', 30)).status).toBe(200)
   expect((await save(missing.profileId, { role: 'pembimbing', scores: pb(90) })).status).toBe(200)
-  const page = async (query: string) => (await call(app, 'GET', `/api/students?${query}`, { cookie: await cookieFor(app) })).json()
+  const page = async (query: string) => studentView(app, query, await cookieFor(app))
   const ids = async (query: string) => (await page(query)).items.map((i: { id: string }) => i.id)
   expect(await ids('nilai=belum')).toEqual([missing.profileId])
   expect(await ids('nilai=gagal')).toEqual([failed.profileId])

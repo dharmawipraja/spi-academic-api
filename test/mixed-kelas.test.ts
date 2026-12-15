@@ -11,7 +11,7 @@ import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus, studentView } from './helpers.ts'
 
 const app = createApp()
 const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
@@ -662,7 +662,7 @@ test('the student list filters on no kelas (none), alone or with kelas ids', asy
 test('the Kelas facet offers Tanpa kelas with its count', async () => {
   const { cookie } = await mixed()
   await makeStudent({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, nim: '26FBS2001' })
-  const kelas = (await (await call(app, 'GET', '/api/students', { cookie })).json()).facets.kelas as { value: string; label: string; count: number }[]
+  const kelas = (await studentView(app, '', cookie)).facets.kelas as { value: string; label: string; count: number }[]
   expect(kelas.map((k) => [k.label, k.count])).toEqual([['FBS-26A', 2], ['Tanpa kelas', 1]])
   expect(kelas.at(-1)!.value).toBe('none')
 })

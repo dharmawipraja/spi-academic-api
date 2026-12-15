@@ -16,7 +16,7 @@ import { addStep } from '../src/modules/students/periods.ts'
 import { currentPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { wisudaRecords } from '../src/modules/graduation/schema.ts'
-import { aspects, call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, upload, graduateWithNilai } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, graduateWithNilai, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, studentView, upload } from './helpers.ts'
 
 const app = createApp()
 const fbs = { jurusan: 'FBS', level: 'd1' as const }
@@ -217,7 +217,7 @@ test('magang facet ignores Lulus and Naik program entries', async () => {
   const naik = await makeStudent({ nim: '25FBS1002', ...fbs, status: 'naik_program' })
   const afterNaik = await makeStudent({ nim: '25FBS1002', jurusan: 'FBS', level: 'd2', userId: naik.userId })
   const cookie = await cookieFor(app)
-  const list = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()) as { items: { id: string }[]; facets: { magang: unknown } }
+  const list = async (query: string) => (await studentView(app, query, cookie)) as { items: { id: string }[]; facets: { magang: unknown } }
   const ids = async (query: string) => (await list(query)).items.map((s) => s.id)
 
   const belum = [afterLulus.profileId, afterNaik.profileId, fresh.profileId]
@@ -1264,7 +1264,7 @@ test('the supervisor filter ignores ended magang', async () => {
   await back([returned.profileId], '2026-10-20')
   const fresh = await makeStudent({ nim: '26FBS1003', ...fbs })
   const cookie = await cookieFor(app)
-  const list = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()) as { items: { id: string }[]; facets: { supervisor: unknown } }
+  const list = async (query: string) => (await studentView(app, query, cookie)) as { items: { id: string }[]; facets: { supervisor: unknown } }
   expect((await list(`supervisor=${dosen.id}`)).items.map((x) => x.id)).toEqual([running.profileId])
   expect((await list('supervisor=none')).items.map((x) => x.id)).toEqual([returned.profileId, fresh.profileId])
   // The facet counts the same set as the filter
@@ -1281,7 +1281,7 @@ test('each Magang tab counts what it lists when clicked: Dosen pembimbing and la
   await back([returned.profileId], '2026-10-20')
   await makeStudent({ nim: '26FBS1003', ...fbs })
   const cookie = await cookieFor(app)
-  const tabs = async (query: string) => Object.fromEntries(((await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()).facets.magang as { value: string; count: number }[]).map((f) => [f.value, f.count]))
+  const tabs = async (query: string) => Object.fromEntries(((await studentView(app, query, cookie)).facets.magang as { value: string; count: number }[]).map((f) => [f.value, f.count]))
   const all = { belum: 1, sedang: 1, menunggu_laporan: 1, tugas_akhir: 0, menunggu_lunas: 0 }
   // On Sedang magang with a Dosen pembimbing or lama6: the other tabs drop those filters when clicked, so their counts do too
   expect(await tabs(`magang=sedang&supervisor=${dosen.id}`)).toEqual(all)
@@ -1322,7 +1322,7 @@ test('the partner, kelas, angkatan and lama6 filters narrow the list', async () 
   expect(await ids('magang=sedang&lama6=false')).toEqual([long.profileId, recent.profileId, imported.profileId])
   // Each of them lists its options with counts, as the other facets do: every option that exists, counted under the
   // other filters but not its own (ruling R9)
-  const facets = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie })).json()).facets
+  const facets = async (query: string) => (await studentView(app, query, cookie)).facets
   const sedang = await facets(`magang=sedang&partner=${b.id}&angkatan=25`)
   expect(sedang.partner).toEqual([{ value: a.id, label: 'Hotel A', count: 1 }, { value: b.id, label: 'Hotel B', count: 0 }])
   expect(sedang.angkatan).toEqual([{ value: '26', count: 0 }, { value: '25', count: 0 }])

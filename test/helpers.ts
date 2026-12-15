@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { expect } from 'vitest'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { and, eq, sql } from 'drizzle-orm'
 import ExcelJS from 'exceljs'
@@ -316,4 +317,15 @@ export async function passCourses(profileId: string): Promise<void> {
     select ${profileId}::uuid union all select p.previous_profile_id from student_profiles p join chain on p.id = chain.id where p.previous_profile_id is not null)
     update enrollments set score_kehadiran = 80, score_tugas = 80, score_sikap = 80, score_praktik = 80, score_ujian = 80 where student_profile_id in (select id from chain)
     and term_id in (select ${terms.id} from ${terms} where ${termStartedSql})`)
+}
+
+/**
+ * What the Mahasiswa and Magang pages show for a query: the list's page, with the filter counts and the Lunas totals
+ * that they load separately (GET /api/students/facets). `qs` is the query string, with or without its '?'.
+ */
+export async function studentView(app: OpenAPIHono<AppEnv>, qs: string, cookie: string) {
+  const query = !qs || qs.startsWith('?') ? qs : `?${qs}`
+  const [page, counts] = await Promise.all([call(app, 'GET', `/api/students${query}`, { cookie }), call(app, 'GET', `/api/students/facets${query}`, { cookie })])
+  expect([page.status, counts.status]).toEqual([200, 200])
+  return { ...(await page.json()), ...(await counts.json()) }
 }

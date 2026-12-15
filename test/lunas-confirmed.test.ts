@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { students } from '../src/modules/students/schema.ts'
-import { call, cookieFor, makeStudent } from './helpers.ts'
+import { call, cookieFor, makeStudent, studentView } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 
 // Lunas, dikonfirmasi keuangan (SAK-64, SAK-111): Staf Akademik's tick on one program entry, after keuangan confirms
@@ -14,7 +14,7 @@ const app = createApp()
 const tick = async (id: string, confirmed: boolean, role: 'staf_akademik' | 'pimpinan' | 'admin_sistem' = 'staf_akademik') =>
   call(app, 'PUT', `/api/students/${id}/lunas-confirmed`, { cookie: await cookieFor(app, role), json: { confirmed } })
 const detail = async (id: string) => (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()
-const list = async (qs = '') => (await call(app, 'GET', `/api/students${qs}`, { cookie: await cookieFor(app) })).json()
+const list = async (qs = '') => studentView(app, qs, await cookieFor(app))
 const counts = (facet: { value: string; count: number }[]) => Object.fromEntries(facet.map((f) => [f.value, f.count]))
 const wordOf = async (recordId: string) => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, recordId)))[0].word
 

@@ -19,7 +19,7 @@ import { undoStepOf } from '../src/modules/magang/service.ts'
 import { addStep } from '../src/modules/students/periods.ts'
 import { statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { seedGraduate } from '../src/scripts/seed-graduate.ts'
-import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, tookCourse } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, passCourses, profileOf, studentView, tookCourse } from './helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
 import { fakeKasir } from './fake-kasir.ts'
 import { closeAllHadir, gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
@@ -93,7 +93,7 @@ const periods = (profileId: string) => db.select({ status: statusPeriods.status,
 const candidateOf = async (profileId: string) => (await db
   .select({ id: wisudaRecords.id, word: wisudaStatus.word, roundId: wisudaStatus.roundId, feePaidAt: wisudaRecords.feePaidAt, lulusVia: wisudaRecords.lulusVia })
   .from(wisudaRecords).innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id)).where(eq(wisudaRecords.studentProfileId, profileId)))[0]
-const listed = async (query: string) => (await (await call(app, 'GET', `/api/students?${query}`, { cookie: await cookieFor(app) })).json()) as {
+const listed = async (query: string) => (await studentView(app, query, await cookieFor(app))) as {
   items: { id: string; magang: Record<string, unknown> }[]; facets: { magang: { value: string; count: number }[] }
 }
 

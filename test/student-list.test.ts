@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, onTestFinished, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
@@ -10,7 +10,7 @@ import { FACET_CONNECTIONS, facetSlots } from '../src/modules/students/list.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
-import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx } from './helpers.ts'
+import { call, cookieFor, jurusanId, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx, studentView } from './helpers.ts'
 import { gradeAll, makeCandidate, makeRound } from './graduation-helpers.ts'
 
 const app = createApp()
@@ -31,11 +31,7 @@ beforeEach(async () => {
   await s({ nim: '26HK1002', name: 'Eka Sari', jurusan: 'HK', level: 'd1', gender: 'p', intakeYear: 2026, status: 'in_house' })
 })
 
-const list = async (qs = '') => {
-  const res = await call(app, 'GET', `/api/students${qs}`, { cookie })
-  expect(res.status).toBe(200)
-  return res.json()
-}
+const list = (qs = '') => studentView(app, qs, cookie)
 const counts = (facet: { value: string; count: number }[]) => Object.fromEntries(facet.map((f) => [f.value, f.count]))
 const idOf = async (nim: string) => (await db.select({ id: studentProfiles.id }).from(studentProfiles).where(byNim(nim)))[0].id
 // Mulai magang for the In house students holding these NIMs
@@ -178,19 +174,33 @@ test('Jumlah mahasiswa gives the total of the list for the same search and filte
 })
 
 // The 18 filter counts of one list ran at once, so two or three lists took every database connection and the login
-// check of any other request waited about 2 s for one (Sentry, 2026-12-12). They now share a few connections.
-test('the filter counts wait for a free filter-count slot, while other requests go straight through', async () => {
+// check of any other request waited about 2 s for one (Sentry, 2026-12-12). They now share a few connections, and come
+// from their own request, so a page turn or a sort reads only the rows and the total.
+test('the list answers while every filter-count slot is taken; the filter counts wait for a free one', async () => {
   const release: (() => void)[] = []
   const held = Array.from({ length: FACET_CONNECTIONS }, () => facetSlots(() => new Promise<void>((r) => release.push(r))))
+  // The slots are shared by every test of this file: a failure or a timeout here must not leave them taken
+  onTestFinished(() => release.forEach((r) => r()))
   let done = false
-  const listing = list().then((page) => ((done = true), page))
+  const counting = call(app, 'GET', '/api/students/facets?level=d1', { cookie }).then((res) => ((done = true), res))
+  const page = await call(app, 'GET', '/api/students?level=d1&sort=name&page=1', { cookie })
+  expect(page.status).toBe(200)
+  expect(Object.keys(await page.json()).sort()).toEqual(['items', 'page', 'pageSize', 'total'])
   expect((await call(app, 'GET', '/api/students/count', { cookie })).status).toBe(200)
-  expect((await call(app, 'GET', '/api/jurusan', { cookie })).status).toBe(200)
   await new Promise((r) => setTimeout(r, 500))
   expect(done).toBe(false)
   for (const r of release) r()
   await Promise.all(held)
-  expect((await listing).total).toBe(6)
+  const res = await counting
+  expect(res.status).toBe(200)
+  expect(Object.keys(await res.json()).sort()).toEqual(['facets', 'totals'])
+})
+
+test('Staf Akademik and Pimpinan read the filter counts', async () => {
+  expect((await call(app, 'GET', '/api/students/facets?level=d1', { cookie: await cookieFor(app, 'pimpinan') })).status).toBe(200)
+  expect((await call(app, 'GET', '/api/students/facets')).status).toBe(401)
+  for (const role of ['admin_sistem', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/students/facets', { cookie: await cookieFor(app, role) })).status).toBe(403)
+  expect((await call(app, 'GET', '/api/students/facets?level=d9', { cookie })).status).toBe(422)
 })
 
 test('Staf Akademik and Pimpinan read one student', async () => {

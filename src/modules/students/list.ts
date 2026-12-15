@@ -33,10 +33,16 @@ export const StudentPage = z.object({
   page: z.number().int(),
   pageSize: z.number().int(),
   total: z.number().int(),
-  totals: z.object({ lunas: z.number().int(), belumLunas: z.number().int(), belumDiisi: z.number().int(), outstanding: z.number().int() }),
-  facets: z.object(Object.fromEntries(facetKeys.map((k) => [k, z.array(FacetCount)])) as Record<FacetKey, z.ZodArray<typeof FacetCount>>),
 }).openapi('StudentPage')
 export type StudentPage = z.infer<typeof StudentPage>
+
+// The filter counts and the Lunas tiles of a search and filters: they don't change with the page or the sort, so they
+// are their own request, and a page turn or a sort reads only the rows and the total
+export const StudentFacets = z.object({
+  totals: z.object({ lunas: z.number().int(), belumLunas: z.number().int(), belumDiisi: z.number().int(), outstanding: z.number().int() }),
+  facets: z.object(Object.fromEntries(facetKeys.map((k) => [k, z.array(FacetCount)])) as Record<FacetKey, z.ZodArray<typeof FacetCount>>),
+}).openapi('StudentFacets')
+export type StudentFacets = z.infer<typeof StudentFacets>
 
 type Sorting = { sort?: StudentSort; dir?: 'asc' | 'desc' }
 
@@ -104,7 +110,7 @@ async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typ
 const withZeros = (options: readonly string[], found: Map<string, number>) => options.map((value) => ({ value, count: found.get(value) ?? 0 }))
 
 // Tidak sedang magang first, then every dosen who supervises a running magang, by name: the same sets the filter reads
-async function supervisorFacet(f: StudentFilter): Promise<StudentPage['facets']['supervisor']> {
+async function supervisorFacet(f: StudentFilter): Promise<StudentFacets['facets']['supervisor']> {
   const found = await facetCounts(f, 'supervisor', runningSupervisor)
   const none = found.has(NO_SUPERVISOR) ? [{ value: NO_SUPERVISOR, label: 'Tidak sedang magang', count: found.get(NO_SUPERVISOR)! }] : []
   const ids = [...found.keys()].filter((k) => k !== NO_SUPERVISOR)
@@ -125,12 +131,12 @@ async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: Retu
   return [...named, ...empty]
 }
 
-// The 18 filter counts of one list share this many database connections with every other list's, so a few lists at once
-// (the staff Beranda asked five) leave the rest of the pool to everyone else instead of keeping them waiting (Sentry, 2026-12-12)
+// The filter counts of one search share this many database connections with every other search's, so a few at once (the
+// staff Beranda asked five) leave the rest of the pool to everyone else instead of keeping them waiting (Sentry, 2026-12-12)
 export const FACET_CONNECTIONS = 4
 export const facetSlots = createSlots(FACET_CONNECTIONS)
 
-async function facets(f: StudentFilter): Promise<StudentPage['facets']> {
+async function facets(f: StudentFilter): Promise<StudentFacets['facets']> {
   const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, login, magang, nilai, partner, kelas, angkatan, allJurusan] = await Promise.all([
     facetSlots(() => facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`)),
     facetSlots(() => facetCounts(f, 'intakeWave', sql<string>`${studentProfiles.intakeWave}::text`)),
@@ -193,9 +199,17 @@ export async function countMatching(f: StudentFilter): Promise<number> {
 }
 
 export async function listStudents(q: StudentFilter & Sorting & { page: number; pageSize: number }): Promise<StudentPage> {
-  const where = studentWhere(q)
+  const [total, rows] = await Promise.all([
+    countMatching(q),
+    selectSummaries().where(studentWhere(q)).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
+  ])
+  return { items: summaries(rows), page: q.page, pageSize: q.pageSize, total }
+}
+
+/** The Lunas tiles and every filter's counts for this search and these filters, each count in a filter-count slot. */
+export async function studentFacets(f: StudentFilter): Promise<StudentFacets> {
   // The wisuda view is joined only when a wisuda filter reads its word
-  const wisuda = !!q.wisuda?.length
+  const wisuda = !!f.wisuda?.length
   const distinctStudents = db
     .selectDistinctOn([students.id], { totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, lunasConfirmedAt: studentProfiles.lunasConfirmedAt })
     .from(studentProfiles)
@@ -205,23 +219,23 @@ export async function listStudents(q: StudentFilter & Sorting & { page: number; 
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .$dynamic()
-  const [[t], total, rows, facet] = await Promise.all([
+  const [[totals], facet] = await Promise.all([
     // One row per distinct student among the matching rows: payment is one account per student
-    db
-      .select({
-        // A ticked entry with no Total bayar is lunas (paymentOf)
-        lunas: sql<number>`count(*) filter (where m.outstanding_balance <= 0 or (m.total_fee is null and m.lunas_confirmed_at is not null))`.mapWith(Number),
-        belumLunas: sql<number>`count(*) filter (where m.outstanding_balance > 0)`.mapWith(Number),
-        belumDiisi: sql<number>`count(*) filter (where m.total_fee is null and m.lunas_confirmed_at is null)`.mapWith(Number),
-        outstanding: sql<number>`coalesce(sum(greatest(m.outstanding_balance, 0)), 0)`.mapWith(Number),
-      })
-      // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
-      .from((wisuda ? distinctStudents.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : distinctStudents).where(studentWhere(q, 'payment')).as('m')),
-    countMatching(q),
-    selectSummaries().where(where).orderBy(...orderBy(q)).limit(q.pageSize).offset((q.page - 1) * q.pageSize),
-    facets(q),
+    facetSlots(() =>
+      db
+        .select({
+          // A ticked entry with no Total bayar is lunas (paymentOf)
+          lunas: sql<number>`count(*) filter (where m.outstanding_balance <= 0 or (m.total_fee is null and m.lunas_confirmed_at is not null))`.mapWith(Number),
+          belumLunas: sql<number>`count(*) filter (where m.outstanding_balance > 0)`.mapWith(Number),
+          belumDiisi: sql<number>`count(*) filter (where m.total_fee is null and m.lunas_confirmed_at is null)`.mapWith(Number),
+          outstanding: sql<number>`coalesce(sum(greatest(m.outstanding_balance, 0)), 0)`.mapWith(Number),
+        })
+        // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
+        .from((wisuda ? distinctStudents.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : distinctStudents).where(studentWhere(f, 'payment')).as('m')),
+    ),
+    facets(f),
   ])
-  return { items: summaries(rows), page: q.page, pageSize: q.pageSize, total, totals: t, facets: facet }
+  return { totals, facets: facet }
 }
 
 const EXPORT_COLUMNS: Column[] = [
