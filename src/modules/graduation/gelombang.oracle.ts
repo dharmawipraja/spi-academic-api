@@ -403,7 +403,7 @@ oracleProperty<History, Expected, Plan>({
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
-  check: (plan, trace, e): Verdict => differs('opened again', STILL_OPEN, refusalsOf(trace, 'open again'), e.refusals.filter((r) => r.do === 'open again'), 'a second gelombang opened, or something changed') ?? pass,
+  check: (_p, trace, e): Verdict => differs('opened again', STILL_OPEN, refusalsOf(trace, 'open again'), e.refusals.filter((r) => r.do === 'open again'), 'a second gelombang opened, or something changed') ?? pass,
   calibrations: [{
     name: 'a second gelombang opened', law: STILL_OPEN, history: { constructed: 'open again, move the closed' },
     corrupt: (trace) => replace(trace, 'refusals', (r: Refusal[]) => r.map((x) => (x.do === 'open again' ? { ...x, answer: 'joined 0', changed: ['gelombang', 'audit'] } : x))),
@@ -419,7 +419,7 @@ oracleProperty<History, Expected, Plan>({
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
-  check: (plan, trace, e): Verdict => differs('closed moved', CLOSED, refusalsOf(trace, 'move the closed'), e.refusals.filter((r) => r.do === 'move the closed'), 'a closed gelombang\'s day moved, or someone joined it') ?? pass,
+  check: (_p, trace, e): Verdict => differs('closed moved', CLOSED, refusalsOf(trace, 'move the closed'), e.refusals.filter((r) => r.do === 'move the closed'), 'a closed gelombang\'s day moved, or someone joined it') ?? pass,
   calibrations: [{
     name: 'the closed gelombang takes one in', law: CLOSED, history: { constructed: 'open again, move the closed' },
     corrupt: (trace) => replace(trace, 'refusals', (r: Refusal[]) => r.map((x) => (x.do === 'move the closed' ? { ...x, answer: 'joined 1', changed: ['gelombang', 'students', 'audit'] } : x))),
