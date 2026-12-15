@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classMeetings, classOfferings, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, makeCohort, makeCourse, makeTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // The fixed room list a jadwal picks from (the owner, 2026-11-20)
 const app = createApp()
@@ -18,7 +19,7 @@ test('a room name is unique whatever its case, a rename reaches every jadwal, an
 
   // A semester still to come: its meetings are all future, so clearing the jadwal frees the room (past meetings keep theirs)
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: (await makeCohort({})).id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: (await makeCohort({})).id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
   const slot = { day: 1, startsAt: '08:00', endsAt: '10:00' }
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [{ ...slot, roomId: lab.id }] } })).status).toBe(200)
   expect(await code(await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [{ ...slot, roomId: crypto.randomUUID() }] } }))).toEqual([400, 'ROOM_NOT_FOUND'])
@@ -40,8 +41,8 @@ test('a room switched off leaves the pickers and can\'t be chosen again, while t
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
   const course = await makeCourse('MK101')
   const cohort = await makeCohort({})
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: course.id, semester: 1 }).returning()
-  const [other] = await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: (await makeCourse('MK102')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: course.id, semester: 1 }).returning())
+  const other = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: cohort.id, courseId: (await makeCourse('MK102')).id, semester: 1 }).returning())
   const senin = { day: 1, startsAt: '08:00', endsAt: '10:00', roomId: lab.id }
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [senin] } })).status).toBe(200)
 
@@ -56,7 +57,7 @@ test('a room switched off leaves the pickers and can\'t be chosen again, while t
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: both })).status).toBe(200)
   const res = await call(app, 'PUT', `/api/class-offerings/${other.id}/slots`, { cookie, json: { slots: [senin] } })
   expect([res.status, (await res.json()).error]).toEqual([400, { code: 'ROOM_INACTIVE', message: 'Ruang Lab Bar sudah tidak dipakai. Pilih ruang lain.' }])
-  const [m] = await db.select().from(classMeetings).where(eq(classMeetings.offeringId, o.id)).limit(1)
+  const m = firstRow(await db.select().from(classMeetings).where(eq(classMeetings.offeringId, o.id)).limit(1))
   const move = (roomId: string) => call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie, json: { date: m.date, startsAt: '09:00', endsAt: '11:00', roomId, lecturerIds: [] } })
   expect((await move(lab.id)).status).toBe(200)
   expect((await move(kelas.id)).status).toBe(200)

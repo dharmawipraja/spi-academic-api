@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, readXlsx } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // Staff recaps: the Kelas kuliah list by nilai progress (SAK-14), and a kelas's absensi over its classes (SAK-13)
 
@@ -26,7 +27,7 @@ test('the Kelas kuliah list sorts by nilai progress and can hide classes whose n
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A', code: 'FBS26A' })
   const offer = async (code: string, cancelled = false) => {
     const mk = await makeCourse(code, 2)
-    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1, ...(cancelled ? { cancelledAt: new Date() } : {}) }).returning()
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1, ...(cancelled ? { cancelledAt: new Date() } : {}) }).returning())
     return o
   }
   const a = await offer('MK101') // 2 of 2
@@ -65,7 +66,7 @@ async function kelasWithAbsensi() {
   const b = await makeCohort({ intakeYear: 2026, label: 'B', code: 'FBS26B' })
   const offer = async (kelasId: string, code: string, cancelled = false) => {
     const mk = await makeCourse(code, 2)
-    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1, ...(cancelled ? { cancelledAt: new Date() } : {}) }).returning()
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1, ...(cancelled ? { cancelledAt: new Date() } : {}) }).returning())
     if (!cancelled) expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
     return o
   }
@@ -85,7 +86,7 @@ async function kelasWithAbsensi() {
   await db.update(cohortMemberships).set({ endedAt: moved }).where(and(eq(cohortMemberships.studentProfileId, budi.profileId), isNull(cohortMemberships.endedAt)))
   await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
   const mark = async (o: { id: string }, date: string, statuses: { studentProfileId: string; status: string }[]) => {
-    const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date)))
+    const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))
     expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses } })).status).toBe(200)
   }
   await mark(mk201, '2026-10-05', [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }])
@@ -170,7 +171,7 @@ test('a kelas rekap absensi lists a student once over their programs, and only o
   expect((await gen()).status).toBe(200)
   // Budi of kelas B retakes MK101 in kelas A's class, added by hand
   const budi = await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002', name: 'Budi' })
-  const [o101] = await db.select().from(classOfferings).where(and(eq(classOfferings.cohortId, a.id), eq(classOfferings.courseId, mk101.id)))
+  const o101 = firstRow(await db.select().from(classOfferings).where(and(eq(classOfferings.cohortId, a.id), eq(classOfferings.courseId, mk101.id))))
   await db.insert(enrollments).values({ studentProfileId: budi.profileId, offeringId: o101.id, termId: term.id, courseId: mk101.id, source: 'manual' })
 
   const body = await (await rekap(staf, a.id, term.id)).json()

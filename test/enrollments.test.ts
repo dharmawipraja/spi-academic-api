@@ -12,6 +12,8 @@ import { cohortMemberships, priorCourseGrades, studentProfiles } from '../src/mo
 import { courses } from '../src/modules/courses/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, tookCourse } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohortId: string) =>
@@ -54,7 +56,7 @@ test('staff can add a retake student from another kelas, once', async () => {
   expect(again.status).toBe(409)
   expect((await again.json()).error).toEqual({ code: 'ALREADY_ENROLLED', message: 'Mahasiswa sudah terdaftar di kelas kuliah ini' })
   const [created] = await audits('enrollment.created')
-  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, sB.profileId))
+  const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, sB.profileId)))
   expect(created).toMatchObject({ entityType: 'enrollment', entityId: row.id })
   expect(await audits('enrollment.created')).toHaveLength(1)
 })
@@ -87,7 +89,7 @@ test('two adds for one student at once leave a single enrollment', async () => {
 
 test('removing an enrollment needs the matching offering', async () => {
   const { m1, m2, sA, cookie } = await setup()
-  const [e] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, sA.profileId)).limit(1)
+  const e = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, sA.profileId)).limit(1))
   const wrong = await call(app, 'DELETE', `/api/class-offerings/${e.offeringId === m1 ? m2 : m1}/enrollments/${e.id}`, { cookie })
   expect(wrong.status).toBe(404)
   expect((await wrong.json()).error).toEqual({ code: 'ENROLLMENT_NOT_FOUND', message: 'Data KRS tidak ditemukan' })
@@ -171,7 +173,7 @@ test('someone in a second program sees only that program in the KRS', async () =
 
 test('running Buat kelas kuliah again takes in a new member but does not put back a student removed by hand', async () => {
   const { term, a, sA, cookie, m1, m2 } = await setup()
-  const [gone] = await db.select().from(enrollments).where(eq(enrollments.offeringId, m1))
+  const gone = firstRow(await db.select().from(enrollments).where(eq(enrollments.offeringId, m1)))
   expect((await call(app, 'DELETE', `/api/class-offerings/${m1}/enrollments/${gone.id}`, { cookie })).status).toBe(204)
   const joined = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })
   const again = await (await gen(cookie, term.id, a.id)).json()
@@ -180,13 +182,13 @@ test('running Buat kelas kuliah again takes in a new member but does not put bac
   expect(await inClass(m1)).toEqual([joined.profileId])
   expect(await inClass(m2)).toEqual([sA.profileId, joined.profileId].sort())
   // A course added to the package later becomes a new class, and everyone In house goes into it
-  const [pkg] = await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1))
+  const pkg = firstRow(await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1)))
   await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: (await makeCourse('MK103', 2)).id })
   const third = await (await gen(cookie, term.id, a.id)).json()
   expect(third.items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
   expect(await inClass(m1)).toEqual([joined.profileId])
   // The new member, taken out of a class by hand later, stays out as well
-  const [mine] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m2), eq(enrollments.studentProfileId, joined.profileId)))
+  const mine = firstRow(await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m2), eq(enrollments.studentProfileId, joined.profileId))))
   expect((await call(app, 'DELETE', `/api/class-offerings/${m2}/enrollments/${mine.id}`, { cookie })).status).toBe(204)
   expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
   expect(await inClass(m2)).toEqual([sA.profileId])
@@ -216,7 +218,7 @@ test('a student who changes kelas leaves the old kelas classes and joins the new
   expect([n(next.id, a.id), n(next.id, c.id)]).toEqual([0, 2])
   // The term that is over is history
   expect([n(past.id, a.id), n(past.id, c.id)]).toEqual([2, 0])
-  const [log] = await audits('student.updated')
+  const log = firstRow(await audits('student.updated'))
   expect(log.after).toMatchObject({ cohortId: c.id, classesLeft: 4, classesJoined: 4 })
   // Buat kelas kuliah run again has nothing left to do for either kelas
   for (const k of [a, c]) expect((await (await gen(cookie, term.id, k.id)).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
@@ -237,7 +239,7 @@ test('a new In house student joins their kelas classes when saved; one saved on 
   const n = await heldBy(s.id)
   // This term and the one made ahead, as a kelas change would
   expect([n(term.id, a.id), n(next.id, a.id)]).toEqual([2, 2])
-  expect((await audits('student.created'))[0].after).toMatchObject({ cohortId: a.id, classesJoined: 4 })
+  expect(defined((await audits('student.created'))[0]).after).toMatchObject({ cohortId: a.id, classesJoined: 4 })
   // Nothing left for Buat kelas kuliah to add
   expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ enrollmentsCreated: 0 })
 
@@ -255,13 +257,13 @@ test('a kelas change keeps a class the student already retakes with the new kela
   await setStatus(holder.profileId, 'training')
   await gen(cookie, term.id, c.id)
   // MK101 by hand with kelas B: out of A's class, into B's
-  const [own] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m1), eq(enrollments.studentProfileId, sA.profileId)))
+  const own = firstRow(await db.select().from(enrollments).where(and(eq(enrollments.offeringId, m1), eq(enrollments.studentProfileId, sA.profileId))))
   await call(app, 'DELETE', `/api/class-offerings/${m1}/enrollments/${own.id}`, { cookie })
   expect((await enroll(cookie, await offeringOf('MK101', c.id), sA.profileId)).status).toBe(201)
   expect((await move(cookie, sA.profileId, c.id)).status).toBe(200)
   const n = await heldBy(sA.profileId)
   expect([n(term.id, a.id), n(term.id, c.id)]).toEqual([0, 2])
-  expect((await audits('student.updated'))[0].after).toMatchObject({ classesLeft: 1, classesJoined: 1 })
+  expect(defined((await audits('student.updated'))[0]).after).toMatchObject({ classesLeft: 1, classesJoined: 1 })
 
   const cuti = await makeStudent({ cohortId: a.id, nim: '26FBS2005' })
   await gen(cookie, term.id, a.id)
@@ -337,7 +339,7 @@ test('Buat kelas kuliah and a kelas join skip a course the student\'s programs p
 // latest class row has no final; a final of 0 still wins
 test('Buat kelas kuliah skips a course a nilai sebelum sistem passed, unless a later final of it is 0', async () => {
   const { term, b, cookie, m1 } = await setup()
-  const [{ courseId: k1 }] = await db.select({ courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, m1))
+  const { courseId: k1 } = firstRow(await db.select({ courseId: classOfferings.courseId }).from(classOfferings).where(eq(classOfferings.id, m1)))
   const past = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   const prior = async (nim: string, row: number | 'partial' | null) => {
     const s = await makeStudent({ cohortId: b.id, nim })
@@ -359,7 +361,7 @@ test('Buat kelas kuliah skips a course a nilai sebelum sistem passed, unless a l
 
 test('a hand add is refused for a course in no kurikulum of the student\'s programs, unless they already hold it', async () => {
   const { term, a, sA, cookie, m1 } = await setup()
-  const [other] = await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await makeCourse('MK900')).id, semester: 1 }).returning()
+  const other = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await makeCourse('MK900')).id, semester: 1 }).returning())
   const refused = await enroll(cookie, other.id, sA.profileId)
   expect([refused.status, (await refused.json()).error]).toEqual([409, { code: 'COURSE_NOT_IN_KURIKULUM', message: 'Mata kuliah ini tidak ada di kurikulum program mahasiswa ini.' }])
   // Another jurusan's student, into an FBS course
@@ -373,7 +375,7 @@ test('a hand add is refused for a course in no kurikulum of the student\'s progr
   expect((await enroll(cookie, other.id, d2.profileId)).status).toBe(201)
   // A D1 course passed on to D2 counts as the chain's: the D1 kurikulum has it
   await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK901')).id] })
-  const [d1Only] = await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: (await db.select().from(courses).where(eq(courses.code, 'MK901')))[0].id, semester: 1 }).returning()
+  const d1Only = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: a.id, courseId: defined((await db.select().from(courses).where(eq(courses.code, 'MK901')))[0]).id, semester: 1 }).returning())
   expect((await enroll(cookie, d1Only.id, d2.profileId)).status).toBe(201)
 })
 
@@ -383,13 +385,13 @@ test('a class added mid-semester lists a student who joined the kelas after the 
   const late = await (await call(app, 'POST', '/api/students', { cookie, json: { ...body, nim: '26FBS2020' } })).json()
   const joinedAt = new Date('2027-09-01T02:00:00Z')
   await db.update(enrollments).set({ createdAt: joinedAt }).where(eq(enrollments.studentProfileId, late.id))
-  const [pkg] = await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1))
+  const pkg = firstRow(await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1)))
   const added = await makeCourse('MK103', 2)
   await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: added.id })
   expect((await (await gen(cookie, term.id, a.id)).json()).items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 2 })
   const rowOf = async (profileId: string) => (await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.courseId, added.id))))[0]
   expect((await rowOf(sA.profileId)).source).toBe('generated')
-  const lateRow = await rowOf(late.id)
+  const lateRow = defined(await rowOf(late.id))
   expect([lateRow.source, lateRow.createdAt]).toEqual(['kelas', joinedAt])
 })
 
@@ -402,7 +404,7 @@ test('a late joiner with no kelas rows is listed from their membership start; an
   const joinedAt = new Date('2099-01-01T02:00:00Z')
   await db.update(cohortMemberships).set({ startedAt: joinedAt }).where(eq(cohortMemberships.studentProfileId, late.profileId))
   await db.update(cohortMemberships).set({ startedAt: new Date('2020-01-01T02:00:00Z') }).where(eq(cohortMemberships.studentProfileId, early.profileId))
-  const [pkg] = await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1))
+  const pkg = firstRow(await db.select().from(curriculumPackages).where(eq(curriculumPackages.semester, 1)))
   const added = await makeCourse('MK103', 2)
   await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: added.id })
   expect((await gen(cookie, term.id, a.id)).status).toBe(200)
@@ -416,11 +418,11 @@ test('a late joiner with no kelas rows is listed from their membership start; an
 // on the same meetings as before: from the semester's start, not from the day the row was made
 test('a generated row taken out and added back stays generated, so it lists the student from the semester start again', async () => {
   const { m1, sA, cookie, term } = await setup()
-  const [row] = await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, sA.profileId), eq(enrollments.offeringId, m1)))
+  const row = firstRow(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, sA.profileId), eq(enrollments.offeringId, m1))))
   await db.update(enrollments).set({ createdAt: new Date('2027-10-01T02:00:00Z') }).where(eq(enrollments.id, row.id))
   expect((await call(app, 'DELETE', `/api/class-offerings/${m1}/enrollments/${row.id}`, { cookie })).status).toBe(204)
   expect((await enroll(cookie, m1, sA.profileId)).status).toBe(201)
-  const [back] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
-  const [t] = await db.select().from(terms).where(eq(terms.id, term.id))
+  const back = firstRow(await db.select().from(enrollments).where(eq(enrollments.id, row.id)))
+  const t = firstRow(await db.select().from(terms).where(eq(terms.id, term.id)))
   expect([back.source, back.leftAt, listedOn(back, t.startsOn!, t.startsOn)]).toEqual(['generated', null, true])
 })

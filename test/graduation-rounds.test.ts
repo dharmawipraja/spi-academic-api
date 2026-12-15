@@ -9,6 +9,8 @@ import { uploadLaporan, luluskan } from '../src/modules/magang/laporan.ts'
 import { updateRound } from '../src/modules/graduation/rounds.ts'
 import { call, cookieFor, createUser, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const body = { name: 'Gelombang 1 · 2027', registrationClosesOn: '2027-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123-456-7890 a.n. SPI Bali', ceremonyAt: null, location: null }
@@ -21,7 +23,7 @@ test('staff create a round; the date and location can wait', async () => {
   const round = await res.json()
   expect(round).toMatchObject({ ...body, closedAt: null, phase: 'pendaftaran_dibuka', kasirSyncedAt: null,
     counts: { belum_bayar: 0, belum_lunas: 0, terdaftar: 0, tidak_ikut: 0, menunggu: 0, sudah_diwisuda: 0, batal: 0, tidak_hadir: 0 } })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created')))
   expect(log.entityId).toBe(round.id)
 })
 
@@ -69,12 +71,12 @@ test('creating a round brings in everyone waiting, but not those who are Batal w
   const round = await (await create()).json()
   // The tick carried over, and biaya kuliah is lunas: Terdaftar
   expect(round.counts).toMatchObject({ belum_bayar: 0, terdaftar: 1 })
-  const roundOf = async (id: string) => (await db.select({ roundId: wisudaStatus.roundId }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0].roundId
+  const roundOf = async (id: string) => defined((await db.select({ roundId: wisudaStatus.roundId }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0]).roundId
   expect(await roundOf(waiting.id)).toBe(round.id)
   expect(await roundOf(batal.id)).toBeNull()
   expect(await db.select({ joinedAt: wisudaEntries.joinedAt }).from(wisudaEntries)).toEqual([{ joinedAt: expect.any(Date) }])
   // The audit row names who joined (audit 2026-12-09)
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created')))
   expect(log.after).toMatchObject({ joined: 1, joinedNims: ['24FBS1001'] })
 })
 
@@ -84,7 +86,7 @@ test('opening a gelombang whose Pendaftaran tutup has passed takes in only those
   const onTime = await makeCandidate({ profileId: early.profileId, laporanOn: '2026-03-31' })
   const after = await makeCandidate({ profileId: late.profileId, laporanOn: '2026-04-01' })
   const round = await (await create({ ...body, registrationClosesOn: '2026-03-31' })).json()
-  const roundOf = async (id: string) => (await db.select({ roundId: wisudaStatus.roundId }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0].roundId
+  const roundOf = async (id: string) => defined((await db.select({ roundId: wisudaStatus.roundId }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0]).roundId
   expect([await roundOf(onTime.id), await roundOf(after.id)]).toEqual([round.id, null])
 })
 
@@ -123,10 +125,10 @@ test('moving Pendaftaran tutup later brings in students whose laporan came after
   expect((await luluskan({ ids: [s.profileId] }, actor, new Date('2026-04-02T03:00:00Z'))).changed).toBe(1)
   // A new Pendaftaran tutup before the laporan day changes nothing
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-01' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(0)
-  expect((await db.select().from(wisudaStatus))[0].roundId).toBeNull()
+  expect(defined((await db.select().from(wisudaStatus))[0]).roundId).toBeNull()
   // Staff are told how many came in, and the audit row keeps the count
   expect((await updateRound(round.id, { registrationClosesOn: '2026-04-15' }, actor, new Date('2026-04-03T02:00:00Z'))).joined).toBe(1)
-  expect((await db.select().from(wisudaStatus))[0].roundId).toBe(round.id)
+  expect(defined((await db.select().from(wisudaStatus))[0]).roundId).toBe(round.id)
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_updated'))
   expect(logs.map((l) => (l.after as { joined?: number }).joined).sort()).toEqual([0, 1])
 })

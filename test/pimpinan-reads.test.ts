@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
@@ -21,13 +22,13 @@ async function setup() {
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   const mk = await makeCourse('MK101', 3)
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning())
   const sari = await makeDosen({ name: 'Bu Sari' })
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie: staf, json: { userIds: [sari.id] } })).status).toBe(200)
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS1001' })
-  const [e] = await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id }).returning({ id: enrollments.id })
-  const [meeting] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05')))
+  const e = firstRow(await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id }).returning({ id: enrollments.id }))
+  const meeting = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05'))))
   return { staf, term, o, sari, s, enrollmentId: e.id, meetingId: meeting.id }
 }
 

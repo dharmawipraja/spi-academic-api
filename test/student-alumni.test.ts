@@ -6,6 +6,8 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import type { Role } from '../src/types.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -22,7 +24,7 @@ test('staff set Landbase with the workplace and the date, then back to Alumni wh
   expect((await one(s.profileId)).alumni).toEqual({ status: 'alumni', since: '2026-02-01', workplace: null })
   // The earlier job stays in the audit log
   const rows = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.alumni_updated')).orderBy(auditLogs.id)
-  expect(rows[1].before).toEqual({ alumniStatus: 'landbase', workplace: 'The Mulia Resort', alumniSince: '2026-01-05' })
+  expect(defined(rows[1]).before).toEqual({ alumniStatus: 'landbase', workplace: 'The Mulia Resort', alumniSince: '2026-01-05' })
   // Sending the same again changes and audits nothing
   expect((await (await post({ target, alumniStatus: 'alumni', workplace: null, since: '2026-02-01' })).json()).changed).toBe(0)
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.alumni_updated'))).toHaveLength(2)
@@ -77,7 +79,7 @@ test('a Status alumni set by a wrong click can be taken away again, which frees 
   const clear = { target, alumniStatus: null, workplace: null, since: null }
   expect(await (await post(clear)).json()).toEqual({ changed: 1, skipped: [] })
   expect((await one(s.profileId)).alumni).toBeNull()
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.alumni_updated')).orderBy(auditLogs.id).offset(1)
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.alumni_updated')).orderBy(auditLogs.id).offset(1))
   expect([log.before, log.after]).toEqual([{ alumniStatus: 'landbase', workplace: 'Hotel A', alumniSince: '2026-01-05' }, { alumniStatus: null, workplace: null, alumniSince: null }])
   // Nothing left to take away
   expect((await (await post(clear)).json()).changed).toBe(0)

@@ -65,6 +65,8 @@ import { studentProfiles, students } from '../students/schema.ts'
 import { closeRoundIn, fixAttendanceIn } from './attendance.ts'
 import { createRoundIn, lockRounds } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
+import { defined } from '../../lib/test-support.ts'
 
 // ---- Histories --------------------------------------------------------------------------------------------------
 
@@ -199,7 +201,7 @@ function run(plan: Plan): Seen[] {
         // Law 5: Hadir leaves the open gelombang; Tidak hadir waits, and joins it by the final day
         const r = open()
         if (to === 'hadir' && r) entries[r]!.delete(s.i)
-        if (to === 'tidak_hadir' && r === 'G2' && plan.students[s.i].laporanOn <= g2Day!) entries.G2!.set(s.i, { outcome: null, reason: null, auto: false })
+        if (to === 'tidak_hadir' && r === 'G2' && defined(plan.students[s.i]).laporanOn <= g2Day!) entries.G2!.set(s.i, { outcome: null, reason: null, auto: false })
         entries.G1!.set(s.i, { outcome: to, reason: null, auto: false })
       }
     }
@@ -229,7 +231,7 @@ function resolve(h: History): Plan {
     else if (e.k === 2) plan.steps.push({ do: 'tick', i })
     else {
       // Batal wisuda as its action allows it: not one already Batal or Sudah diwisuda
-      const already = students[i].kind === 'batal' || plan.steps.some((s) => s.do === 'batal' && s.i === i)
+      const already = defined(students[i]).kind === 'batal' || plan.steps.some((s) => s.do === 'batal' && s.i === i)
       const hadir = run(plan).at(-1)!.snap.entries.some((x) => x.split(' ')[1] === label(i) && x.split(' ')[2] === 'hadir')
       if (!already && !hadir) plan.steps.push({ do: 'batal', i })
     }
@@ -259,7 +261,7 @@ function states(plan: Plan): string[] {
   const e = expected(plan)
   for (const [k, s] of plan.steps.entries()) {
     const { answer, snap } = e[k]
-    const before = k ? e[k - 1].snap : null
+    const before = k ? defined(e[k - 1]).snap : null
     if (s.do === 'close') {
       if (answer === 'CEREMONY_NOT_PASSED') out.add(s.when === 'noDate' ? 'closed with no ceremony date' : 'closed before the ceremony')
       if (answer === 'HADIR_NOT_ALLOWED') out.add('one not Terdaftar ticked')
@@ -272,7 +274,7 @@ function states(plan: Plan): string[] {
           if (x.includes(BELUM_BAYAR)) out.add('Tidak ikut: belum bayar')
           if (x.endsWith(`${BELUM_LUNAS} | true`)) out.add('Tidak ikut: belum lunas')
           if (x.includes(' tidak_ikut ') && x.endsWith('| false')) out.add('Tidak ikut: own reason')
-          if ((x.includes(' hadir |') || x.includes(' tidak_hadir |')) && plan.students[Number(x.split(' ')[1].slice(1))].noTotal) out.add('lunas by the tick at closing')
+          if ((x.includes(' hadir |') || x.includes(' tidak_hadir |')) && defined(plan.students[Number(x.split(' ')[1].slice(1))]).noTotal) out.add('lunas by the tick at closing')
         }
         if (Number(answer.split(' ')[5]) > 0) out.add('a Batal made Alumni')
         if (snap.alumni.some((a) => a.endsWith(LANDBASE))) out.add('a Status alumni kept')
@@ -294,7 +296,7 @@ function states(plan: Plan): string[] {
       if (answer === 'ok') {
         const inOpen = (x: Snap) => x.entries.some((y) => y.startsWith(`G2 ${label(s.i)} - `))
         if (s.hadir) out.add(was.includes(' tidak_ikut ') ? 'Koreksi Tidak ikut to Hadir' : 'Koreksi Tidak hadir to Hadir')
-        if (s.hadir && was.endsWith(`${BELUM_LUNAS} | true`) && plan.students[s.i].noTotal) out.add('Koreksi to Hadir after the tick')
+        if (s.hadir && was.endsWith(`${BELUM_LUNAS} | true`) && defined(plan.students[s.i]).noTotal) out.add('Koreksi to Hadir after the tick')
         else out.add('Koreksi Hadir to Tidak hadir')
         if (s.hadir && inOpen(before!)) out.add('Koreksi Hadir leaves the open gelombang')
         if (!s.hadir) out.add(inOpen(snap) ? 'Koreksi Tidak hadir joins the open gelombang' : 'Koreksi Tidak hadir waits outside')
@@ -355,21 +357,21 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       await tx.delete(graduationRounds)
       const noDate = plan.steps.some((s) => s.do === 'close' && s.when === 'noDate')
       const rounds: Record<string, Round> = {}
-      const [{ id: g1 }] = await tx.insert(graduationRounds).values({ name: `G1 ${key}`, registrationClosesOn: G1_DAY, paymentInstructions: 'Oracle', ceremonyAt: noDate ? null : G1_CEREMONY }).returning({ id: graduationRounds.id })
+      const { id: g1 } = firstRow(await tx.insert(graduationRounds).values({ name: `G1 ${key}`, registrationClosesOn: G1_DAY, paymentInstructions: 'Oracle', ceremonyAt: noDate ? null : G1_CEREMONY }).returning({ id: graduationRounds.id }))
       rounds[g1] = 'G1'
       const ids: Record<Round, string | null> = { G1: g1, G2: null }
-      const [{ id: jurusanId }] = await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id })
-      const user = async (name: string) => (await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0].id
+      const { id: jurusanId } = firstRow(await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id }))
+      const user = async (name: string) => defined((await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0]).id
       const actor = { id: await user(`${key} Staf`), ip: null }
       const dosen = await user(`${key} Dosen`)
-      const [{ id: partnerId }] = await tx.insert(partners).values({ name: `Hotel ${key}`, type: 'hotel', startDate: '2025-01-01', endDate: '2027-12-31' }).returning({ id: partners.id })
+      const { id: partnerId } = firstRow(await tx.insert(partners).values({ name: `Hotel ${key}`, type: 'hotel', startDate: '2025-01-01', endDate: '2027-12-31' }).returning({ id: partners.id }))
       const profiles: string[] = []
       const studentIds: string[] = []
       const records: string[] = []
       const now = new Date()
       for (const [i, s] of plan.students.entries()) {
-        const [{ id: studentId }] = await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim: `W${key}${i}`, gender: 'l', totalFee: s.noTotal ? null : 1_000_000, paidAmount: s.noTotal ? null : s.kind === 'belum_lunas' ? 500_000 : 1_000_000 }).returning({ id: students.id })
-        const [{ id }] = await tx.insert(studentProfiles).values({ studentId, jurusanId, level: 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id })
+        const { id: studentId } = firstRow(await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim: `W${key}${i}`, gender: 'l', totalFee: s.noTotal ? null : 1_000_000, paidAmount: s.noTotal ? null : s.kind === 'belum_lunas' ? 500_000 : 1_000_000 }).returning({ id: students.id }))
+        const { id } = firstRow(await tx.insert(studentProfiles).values({ studentId, jurusanId, level: 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id }))
         const magangId = await insertMagang(tx, { profileId: id, supervisorId: dosen, partnerId, startedOn: '2025-09-01', endedOn: s.laporanOn, endedAs: 'kembali' })
         await tx.update(magang).set({ laporanDriveId: `d-${key}-${i}`, laporanName: 'laporan.pdf', laporanReceivedOn: s.laporanOn, laporanReceivedAt: new Date(`${s.laporanOn}T10:00:00+08:00`) }).where(eq(magang.id, magangId))
         await firstPeriod(tx, id, studentId, { status: 'lulus', startedOn: '2025-12-01', reason: null, magangId: null })
@@ -378,7 +380,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         // A Status alumni needs Lulus first
         if (s.alumni) await tx.update(studentProfiles).set({ alumniStatus: 'landbase', alumniSince: '2026-01-15', workplace: 'Hotel A' }).where(eq(studentProfiles.id, id))
         const feePaid = s.kind === 'terdaftar' || s.kind === 'belum_lunas' || s.kind === 'tidak_ikut'
-        const [{ id: recordId }] = await tx.insert(wisudaRecords).values({ studentProfileId: id, lulusVia: 'luluskan', feePaidAt: feePaid ? now : null, ...(s.kind === 'batal' && { batalReason: 'Oracle', batalAt: now }) }).returning({ id: wisudaRecords.id })
+        const { id: recordId } = firstRow(await tx.insert(wisudaRecords).values({ studentProfileId: id, lulusVia: 'luluskan', feePaidAt: feePaid ? now : null, ...(s.kind === 'batal' && { batalReason: 'Oracle', batalAt: now }) }).returning({ id: wisudaRecords.id }))
         if (s.kind !== 'batal' && s.kind !== 'outside') await tx.insert(wisudaEntries).values({ roundId: g1, studentProfileId: id, joinedAt: now, tidakIkutReason: s.kind === 'tidak_ikut' ? s.own : null })
         profiles.push(id)
         studentIds.push(studentId)
@@ -424,12 +426,12 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
           }
           // As the actions write them: biaya kuliah paid in full at kasir, or with no Total bayar the tick Lunas, dikonfirmasi
           // keuangan (SAK-111); the fee ticked; Batal wisuda, out of the open gelombang
-          if (s.do === 'pay' && plan.students[s.i].noTotal) await t.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: actor.id }).where(eq(studentProfiles.id, profiles[s.i]))
+          if (s.do === 'pay' && defined(plan.students[s.i]).noTotal) await t.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: actor.id }).where(eq(studentProfiles.id, profiles[s.i]))
           else if (s.do === 'pay') await t.update(students).set({ paidAmount: 1_000_000 }).where(eq(students.id, studentIds[s.i]))
           if (s.do === 'tick') await t.update(wisudaRecords).set({ feePaidAt: new Date() }).where(eq(wisudaRecords.id, records[s.i]))
           if (s.do === 'batal') {
             await t.update(wisudaRecords).set({ batalReason: 'Oracle', batalAt: new Date() }).where(eq(wisudaRecords.id, records[s.i]))
-            const openId = Object.keys(rounds).find((id) => !seen.at(-1)?.snap.closed.includes(rounds[id]))
+            const openId = Object.keys(rounds).find((id) => !seen.at(-1)?.snap.closed.includes(defined(rounds[id])))
             if (openId) await t.delete(wisudaEntries).where(and(eq(wisudaEntries.roundId, openId), eq(wisudaEntries.studentProfileId, profiles[s.i])))
           }
           return 'ok'
@@ -455,12 +457,12 @@ const seenOf = (trace: ReadonlyArray<Observation>) => (value(trace, 'steps') ?? 
 const at = (k: number, f: (s: Seen) => Seen) => (trace: ReadonlyArray<Observation>) => replace(trace, 'steps', (s: Seen[]) => s.map((x, j) => (j === k ? f(x) : x)))
 /** The steps of one kind, with each side's projection; `which` picks the steps by the model's answer */
 const steps = (plan: Plan, e: Seen[], seen: Seen[], kind: Step['do'], which: (answer: string) => boolean, project: (s: Seen, step: Step) => unknown) => {
-  const ks = plan.steps.flatMap((s, k) => (s.do === kind && which(e[k].answer) ? [k] : []))
-  return { seen: ks.map((k) => ({ step: k, ...(seen[k] ? (project(seen[k], plan.steps[k]) as object) : { missing: true }) })), expected: ks.map((k) => ({ step: k, ...(project(e[k], plan.steps[k]) as object) })) }
+  const ks = plan.steps.flatMap((s, k) => (s.do === kind && which(defined(e[k]).answer) ? [k] : []))
+  return { seen: ks.map((k) => ({ step: k, ...(seen[k] ? (project(seen[k], defined(plan.steps[k])) as object) : { missing: true }) })), expected: ks.map((k) => ({ step: k, ...(project(defined(e[k]), defined(plan.steps[k])) as object) })) }
 }
 const closedOk = (a: string) => a.startsWith('closed')
 const roundOf = (s: Step) => (s.do === 'close' ? s.round : 'G1')
-const openEntries = (s: Seen) => s.snap.entries.filter((x) => !s.snap.closed.includes(x.split(' ')[0]))
+const openEntries = (s: Seen) => s.snap.entries.filter((x) => !s.snap.closed.includes(defined(x.split(' ')[0])))
 
 const histories = { arbitrary: history, states: [...STATES], runs: 50, fixedSeeds: [1], bases: 1, constructed }
 const AUTHORITY = 'Spec 2026-11-18 §6.4; attendance.ts closeRound and fixAttendance (the owner, 2026-11-18 and 2026-12-09); test/graduation-attendance.test.ts; decision by dharmawipraja (GitHub dharmawipraja), 2026-12-12, adopting laws 1–5 as proposed.'
@@ -535,7 +537,7 @@ oracleProperty<History, Seen[], Plan>({
   histories, resolve, model: expected, reached: states, driver,
   check: (plan, trace, e): Verdict => {
     // A refusal changes nothing: all of what holds; a correction: its gelombang's entries
-    const refusedAt = new Set(plan.steps.flatMap((s, k) => (s.do === 'fix' && e[k].answer !== 'ok' ? [k] : [])))
+    const refusedAt = new Set(plan.steps.flatMap((s, k) => (s.do === 'fix' && defined(e[k]).answer !== 'ok' ? [k] : [])))
     const d = steps(plan, e, seenOf(trace), 'fix', () => true, (s) => ({ answer: s.answer, entries: s.snap.entries.filter((x) => x.startsWith('G1 ')) }))
     const all = steps(plan, e, seenOf(trace), 'fix', (a) => a !== 'ok', (s) => s)
     return differs('Koreksi', FIX, d.seen, d.expected, 'another answer, or another outcome') ?? (refusedAt.size ? differs('Koreksi refused', FIX, all.seen, all.expected, 'a refusal that changed something') : undefined) ?? pass

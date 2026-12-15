@@ -6,6 +6,8 @@ import { classMeetings, classOfferings, enrollments } from '../src/modules/offer
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Absensi saya (SAK-7): a student's own absensi per mata kuliah, as the dosen's Rekap absensi counts it
 
@@ -34,7 +36,7 @@ async function setup() {
   const sari = await makeDosen({ name: 'Bu Sari' })
   const offer = async (kelasId: string, code: string) => {
     const mk = await makeCourse(code, 2)
-    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1 }).returning()
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1 }).returning())
     expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [monday] } })).status).toBe(200)
     return o
   }
@@ -54,7 +56,7 @@ async function setup() {
   await db.update(cohortMemberships).set({ endedAt: moved }).where(and(eq(cohortMemberships.studentProfileId, budi.profileId), isNull(cohortMemberships.endedAt)))
   await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
   const meetingOn = async (o: { id: string }, date: string) =>
-    (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))[0]
+    firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))
   const mark = async (o: { id: string }, date: string, statuses: { studentProfileId: string; status: string }[], materi?: string) => {
     const m = await meetingOn(o, date)
     expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses, ...(materi ? { materi } : {}) } })).status).toBe(200)
@@ -115,15 +117,15 @@ test('a student sees only their own statuses, and one who moved kelas sees each 
   const { staf, mk201, mk202, mk301, citra, budi } = await setup()
   // Citra is on the same meetings as Ayu but sees only her own status
   const c = (await mine(citra)).items as MyItem[]
-  expect(c[0].meetings.filter((m) => m.status !== null).map((m) => [m.date, m.status])).toEqual([['2026-10-05', 'izin']])
-  expect(c[0].counts).toEqual(await rekapOf(staf, mk201.id, citra.profileId))
+  expect(defined(c[0]).meetings.filter((m) => m.status !== null).map((m) => [m.date, m.status])).toEqual([['2026-10-05', 'izin']])
+  expect(defined(c[0]).counts).toEqual(await rekapOf(staf, mk201.id, citra.profileId))
   // Budi left kelas A on 2026-10-20: its classes show only the Mondays before, MK301 those after
   const b = (await mine(budi)).items as MyItem[]
   expect(b.map((i) => i.course.code)).toEqual(['MK201', 'MK202', 'MK301'])
-  expect(b[0].meetings.map((m) => m.date)).toEqual(await heldDates(mk201.id, '0000-01-01', '2026-10-20'))
-  expect(b[0].meetings.map((m) => m.status)).toEqual(b[0].meetings.map((m) => ({ '2026-10-05': 'alpa', '2026-10-12': 'hadir' })[m.date] ?? null))
-  expect(b[2].meetings.map((m) => m.date)).toEqual(await heldDates(mk301.id, '2026-10-20'))
-  for (const [i, o] of [mk201, mk202, mk301].entries()) expect(b[i].counts).toEqual(await rekapOf(staf, o.id, budi.profileId))
+  expect(defined(b[0]).meetings.map((m) => m.date)).toEqual(await heldDates(mk201.id, '0000-01-01', '2026-10-20'))
+  expect(defined(b[0]).meetings.map((m) => m.status)).toEqual(defined(b[0]).meetings.map((m) => ({ '2026-10-05': 'alpa', '2026-10-12': 'hadir' })[m.date] ?? null))
+  expect(defined(b[2]).meetings.map((m) => m.date)).toEqual(await heldDates(mk301.id, '2026-10-20'))
+  for (const [i, o] of [mk201, mk202, mk301].entries()) expect(defined(b[i]).counts).toEqual(await rekapOf(staf, o.id, budi.profileId))
 })
 
 test('the semester switch lists only semesters with the student\'s classes; another semester shows its own, and staff and dosen can\'t call it (SAK-7)', async () => {
@@ -131,7 +133,7 @@ test('the semester switch lists only semesters with the student\'s classes; anot
   const old = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
   const empty = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
   const mk = await makeCourse('MK101', 2)
-  const [o] = await db.insert(classOfferings).values({ termId: old.id, cohortId: (await makeCohort({ intakeYear: 2025, label: 'A', code: 'FBS25A' })).id, courseId: mk.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: old.id, cohortId: (await makeCohort({ intakeYear: 2025, label: 'A', code: 'FBS25A' })).id, courseId: mk.id, semester: 1 }).returning())
   await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: o.id, termId: old.id, courseId: mk.id, source: 'manual', createdAt: new Date('2026-02-01T00:00:00+08:00') })
   const body = await mine(ayu)
   expect(body.terms.map((t: { name: string }) => t.name)).toEqual(['Ganjil 2026/2027', 'Genap 2025/2026'])
@@ -164,8 +166,8 @@ test('a student who continued to D2 in the same kelas sees each class once, its 
   expect((await gen()).status).toBe(200)
   for (const o of await db.select().from(classOfferings).where(eq(classOfferings.cohortId, a.id)))
     expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [monday] } })).status).toBe(200)
-  const [o101] = await db.select().from(classOfferings).where(and(eq(classOfferings.cohortId, a.id), eq(classOfferings.courseId, mk101.id)))
-  const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o101.id), eq(classMeetings.date, '2026-11-16')))
+  const o101 = firstRow(await db.select().from(classOfferings).where(and(eq(classOfferings.cohortId, a.id), eq(classOfferings.courseId, mk101.id))))
+  const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o101.id), eq(classMeetings.date, '2026-11-16'))))
   expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses: [{ studentProfileId: d1.profileId, status: 'hadir' }] } })).status).toBe(200)
   const items = (await mine(d1)).items as MyItem[]
   expect(items.map((i) => i.course.code)).toEqual(['MK101', 'MK102'])
@@ -174,10 +176,10 @@ test('a student who continued to D2 in the same kelas sees each class once, its 
       .filter((r: { studentProfileId: string }) => [d1.profileId, d2.id].includes(r.studentProfileId))
     return rows.reduce((t: Counts, r: Counts) => ({ hadir: t.hadir + r.hadir, izin: t.izin + r.izin, sakit: t.sakit + r.sakit, alpa: t.alpa + r.alpa, empty: t.empty + r.empty }), { hadir: 0, izin: 0, sakit: 0, alpa: 0, empty: 0 })
   }
-  expect(items[0].counts).toEqual(await sum(o101.id))
-  expect(items[0].counts.hadir).toBe(1)
-  expect(items[0].meetings.find((x) => x.date === '2026-11-16')!.status).toBe('hadir')
-  expect(new Set(items[0].meetings.map((x) => x.id)).size).toBe(items[0].meetings.length)
+  expect(defined(items[0]).counts).toEqual(await sum(o101.id))
+  expect(defined(items[0]).counts.hadir).toBe(1)
+  expect(defined(items[0]).meetings.find((x) => x.date === '2026-11-16')!.status).toBe('hadir')
+  expect(new Set(defined(items[0]).meetings.map((x) => x.id)).size).toBe(defined(items[0]).meetings.length)
 })
 
 test('the semester switch leaves out a semester where the student would see nothing, and an unknown semester shows the usual one (SAK-7)', async () => {
@@ -185,12 +187,12 @@ test('the semester switch leaves out a semester where the student would see noth
   // A later semester whose only class was cancelled (Batalkan keeps the row, marked cancelled)
   const later = await makeTerm({ academicYear: 2026, kind: 'genap' })
   const mk = await makeCourse('MK401', 2)
-  const [o] = await db.insert(classOfferings).values({ termId: later.id, cohortId: a.id, courseId: mk.id, semester: 2, cancelledAt: new Date() }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: later.id, cohortId: a.id, courseId: mk.id, semester: 2, cancelledAt: new Date() }).returning())
   await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: o.id, termId: later.id, courseId: mk.id, source: 'generated', leftAt: new Date(), leftReason: 'cancelled' })
   // An earlier semester Budi left (Cuti) on its first day, before any meeting
   const old = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
-  const [t] = await db.select({ startsOn: terms.startsOn }).from(terms).where(eq(terms.id, old.id))
-  const [p] = await db.insert(classOfferings).values({ termId: old.id, cohortId: a.id, courseId: mk.id, semester: 2 }).returning()
+  const t = firstRow(await db.select({ startsOn: terms.startsOn }).from(terms).where(eq(terms.id, old.id)))
+  const p = firstRow(await db.insert(classOfferings).values({ termId: old.id, cohortId: a.id, courseId: mk.id, semester: 2 }).returning())
   expect((await call(app, 'PUT', `/api/class-offerings/${p.id}/slots`, { cookie: await cookieFor(app), json: { slots: [monday] } })).status).not.toBe(500)
   await db.insert(enrollments).values({ studentProfileId: budi.profileId, offeringId: p.id, termId: old.id, courseId: mk.id, source: 'generated', leftAt: new Date(`${t.startsOn}T07:00:00+08:00`), leftReason: 'status' })
   expect((await mine(ayu)).terms.map((x: { id: string }) => x.id)).toEqual([term.id])
@@ -211,7 +213,7 @@ test('a student in two classes of one mata kuliah (moved kelas mid-semester) see
   const dewi = await makeStudent({ cohortId: a.id, nim: '26FBS2009', name: 'Dewi' })
   const ids: string[] = []
   for (const k of [a, b]) {
-    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: k.id, courseId: mk.id, semester: 1 }).returning()
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: k.id, courseId: mk.id, semester: 1 }).returning())
     expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [monday] } })).status).toBe(200)
     ids.push(o.id)
   }
@@ -226,7 +228,7 @@ test('a student in two classes of one mata kuliah (moved kelas mid-semester) see
 // SAK-79: Absensi saya agrees with the Rekap absensi: a meeting later today isn't listed yet, nor one dated after Tutup
 test('Absensi saya leaves out a meeting later today and those dated after the day of Tutup, as the rekap does', async () => {
   const { staf, term, mk201, ayu } = await setup()
-  const meeting = (await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, mk201.id), eq(classMeetings.date, '2026-11-23'))))[0]
+  const meeting = defined((await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, mk201.id), eq(classMeetings.date, '2026-11-23'))))[0])
   await db.update(classMeetings).set({ date: '2026-11-21', startsAt: '13:00', endsAt: '15:00' }).where(eq(classMeetings.id, meeting.id))
   const dates = async () => ((await mine(ayu)).items as MyItem[]).find((i) => i.course.code === 'MK201')!.meetings.map((m) => m.date)
   expect((await dates())[0]).toBe('2026-11-16')

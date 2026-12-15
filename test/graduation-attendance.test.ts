@@ -16,6 +16,8 @@ import type { AlumniStatus } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent, ownerDb, readXlsx, graduateWithNilai } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -70,7 +72,7 @@ async function lulus(name: string) {
   const res = await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
   expect(res.status, await res.clone().text()).toBe(200)
   await graduateWithNilai(app, s.profileId)
-  const [r] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId))
+  const r = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId)))
   return { ...s, id: r.id, nim: `24FBS${nim}` }
 }
 // Time passes: Pendaftaran tutup two days ago, the ceremony yesterday
@@ -131,13 +133,13 @@ test('closing records hadir, tidak_hadir and the automatic Tidak ikut reasons, a
   const gone = await close(round.id, [crypto.randomUUID()])
   expect(gone.status).toBe(400)
   expect((await errorOf(gone)).message).not.toMatch(/muat ulang/i)
-  expect((await db.select().from(graduationRounds))[0].closedAt).toBeNull()
+  expect(defined((await db.select().from(graduationRounds))[0]).closedAt).toBeNull()
 
   const res = await close(round.id, [ayu.id])
   expect(res.status, await res.clone().text()).toBe(200)
   expect(await res.json()).toMatchObject({ diwisuda: 1, tidakHadir: 1, menunggu: 4, alumni: 5, alumniBatal: 0 })
   const ended = async (s: { profileId: string }) => {
-    const e = await entryOf(round.id, s.profileId)
+    const e = defined(await entryOf(round.id, s.profileId))
     return [e.outcome, e.tidakIkutReason]
   }
   expect([await ended(ayu), await ended(budi), await ended(citra), await ended(dewi), await ended(eka)]).toEqual([
@@ -190,7 +192,7 @@ test('a paid student not lunas at closing becomes Tidak ikut "biaya kuliah belum
   expect(fixed.status, await fixed.clone().text()).toBe(204)
   expect(await entryOf(round.id, dewi.profileId)).toMatchObject({ outcome: 'hadir', tidakIkutReason: null })
   expect((await statusOf(dewi.id)).word).toBe('sudah_diwisuda')
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.attendance_fixed'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.attendance_fixed')))
   expect([log.entityType, log.entityId, log.before, log.after]).toEqual(['wisuda_record', dewi.id,
     { roundId: round.id, outcome: 'tidak_ikut', tidakIkutReason: 'biaya kuliah belum lunas' },
     { roundId: round.id, outcome: 'hadir', tidakIkutReason: null, reason: 'Ia hadir; kasir terlambat mencatat' }])
@@ -273,7 +275,7 @@ test('a no-show flipped by Koreksi joins the open gelombang', async () => {
   expect(await entryOf(first.id, ayu.profileId)).toMatchObject({ outcome: 'tidak_hadir' })
   // Like Ikutkan wisuda lagi: by the laporan day, into the open gelombang, with the tick carried (Terdaftar)
   expect(await statusOf(ayu.id)).toMatchObject({ word: 'terdaftar', roundId: nextId })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.attendance_fixed'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.attendance_fixed')))
   expect(log.after).toMatchObject({ outcome: 'tidak_hadir', joinedRoundId: nextId })
   expect(await brokenRules()).toEqual([])
 
@@ -309,7 +311,7 @@ test('Urungkan of a step from before Koreksi kehadiran made the student Hadir is
   // Its step left no gelombang to compare, so only the word stops it: Urungkan would make a graduate Batal wisuda
   expect(await undo(back.undo)).toMatchObject({ changed: 0, skipped: [{ id: budi.id, reason: 'SUDAH_DIWISUDA' }] })
   expect(await statusOf(budi.id)).toMatchObject({ word: 'sudah_diwisuda', feePaidAt: expect.any(Date) })
-  expect((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, budi.id)))[0].batalAt).toBeNull()
+  expect(defined((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, budi.id)))[0]).batalAt).toBeNull()
   expect(await brokenRules()).toEqual([])
 })
 
@@ -328,7 +330,7 @@ test('Koreksi to Hadir needs the fee tick and no Batal wisuda', async () => {
 })
 
 const alumniOf = async (profileId: string) => {
-  const [p] = await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId))
+  const p = firstRow(await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId)))
   return [p.alumniStatus, p.alumniSince]
 }
 
@@ -360,7 +362,7 @@ test('Hapus gelombang before the ceremony returns everyone to waiting with their
   expect(await db.select().from(graduationRounds)).toEqual([])
   expect(await statusOf(ayu.id)).toMatchObject({ word: 'menunggu', waitingBecause: 'belum_ada_gelombang', feePaidAt: expect.any(Date) })
   expect(await statusOf(budi.id)).toMatchObject({ word: 'menunggu', tidakIkutReason: null })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_deleted'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_deleted')))
   expect([log.entityId, log.before]).toEqual([round.id, expect.objectContaining({ name: round.name, returned: 3, tidakIkutDropped: 1, returnedNims: expect.arrayContaining([expect.any(String)]) })])
   expect((log.before as { returnedNims: string[] }).returnedNims).toHaveLength(3)
 
@@ -377,11 +379,11 @@ test('the phase is upacara_lewat after the ceremony until closed', async () => {
   const round = await makeRound({ registrationClosesOn: '2027-03-31', ceremonyAt: '2027-04-20T01:00:00.000Z' })
   const phases = async (iso: string) => (await listRounds(new Date(iso))).rounds.map((r) => [r.name, r.phase])
   expect(await phases('2027-03-31T15:59:00Z')).toEqual([['Gelombang 1 · 2027', 'pendaftaran_dibuka'], ['Gelombang 2 · 2026', 'selesai']]) // 23:59 WITA
-  expect((await phases('2027-03-31T16:00:00Z'))[0][1]).toBe('pendaftaran_ditutup') // 00:00 WITA the next day
-  expect((await phases('2027-04-20T00:59:00Z'))[0][1]).toBe('pendaftaran_ditutup')
-  expect((await phases('2027-04-20T01:00:00Z'))[0][1]).toBe('upacara_lewat')
+  expect(defined((await phases('2027-03-31T16:00:00Z'))[0])[1]).toBe('pendaftaran_ditutup') // 00:00 WITA the next day
+  expect(defined((await phases('2027-04-20T00:59:00Z'))[0])[1]).toBe('pendaftaran_ditutup')
+  expect(defined((await phases('2027-04-20T01:00:00Z'))[0])[1]).toBe('upacara_lewat')
   await db.update(graduationRounds).set({ closedAt: new Date('2027-04-22T02:00:00Z') }).where(eq(graduationRounds.id, round.id))
-  expect((await phases('2027-04-23T01:00:00Z'))[0][1]).toBe('selesai')
+  expect(defined((await phases('2027-04-23T01:00:00Z'))[0])[1]).toBe('selesai')
 })
 
 test('a ceremony before Pendaftaran tutup is refused', async () => {
@@ -428,7 +430,7 @@ async function cells(res: Response) {
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(await res.arrayBuffer())
   const out: ExcelJS.CellValue[][] = []
-  wb.worksheets[0].eachRow((row) => out.push((row.values as ExcelJS.CellValue[]).slice(1)))
+  defined(wb.worksheets[0]).eachRow((row) => out.push((row.values as ExcelJS.CellValue[]).slice(1)))
   return out
 }
 

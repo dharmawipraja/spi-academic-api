@@ -12,15 +12,16 @@ import { insertMagang } from '../src/modules/magang/service.ts'
 import { witaDate } from '../src/lib/time.ts'
 import type { AppEnv } from '../src/types.ts'
 import { call, makeDosen, makePartner, profileOf, setStatus } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // A round written straight to the database, open unless `closed`. It takes in no waiting student (opening one through the
 // API does).
 export async function makeRound(over: Partial<RoundInput> & { closed?: boolean } = {}) {
   const { closed, ceremonyAt, ...rest } = over
-  const [round] = await db
+  const round = firstRow(await db
     .insert(graduationRounds)
     .values({ name: 'Gelombang 1 · 2027', registrationClosesOn: '2027-03-31', paymentInstructions: 'Rp 1.500.000 ke BCA 123', ...rest, ceremonyAt: ceremonyAt ? new Date(ceremonyAt) : null, closedAt: closed ? new Date() : null })
-    .returning()
+    .returning())
   return round
 }
 
@@ -45,10 +46,10 @@ export async function makeCandidate(opts: {
   }
   if ((await profileOf(opts.profileId)).status !== 'lulus') await setStatus(opts.profileId, 'lulus')
   const now = new Date()
-  const [record] = await db
+  const record = firstRow(await db
     .insert(wisudaRecords)
     .values({ studentProfileId: opts.profileId, lulusVia: opts.via ?? 'luluskan', feePaidAt: opts.feePaid || opts.outcome === 'hadir' ? now : null, batalReason: opts.batal ?? null, batalAt: opts.batal ? now : null })
-    .returning()
+    .returning())
   if (opts.roundId) {
     const tidakIkutReason = opts.tidakIkut ?? (opts.outcome === 'tidak_ikut' ? 'Tidak ikut' : null)
     await db.insert(wisudaEntries).values({ roundId: opts.roundId, studentProfileId: opts.profileId, joinedAt: now, tidakIkutReason, outcome: opts.outcome ?? null })
@@ -74,7 +75,7 @@ export async function gradeAll(profileId: string, exam: Exam, score: number): Pr
   const scores = (role: GraderRole) => ({ role, ...Object.fromEntries(aspectsOf(role).map((a) => [aspectScoreKey(a), String(score)])) })
   const newDosen = async () => (await makeDosen()).id
   if (exam === 'ujian_laporan') {
-    const [{ magangId }] = await db.select({ magangId: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId))
+    const { magangId } = firstRow(await db.select({ magangId: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, profileId)))
     await db.delete(examGrades).where(eq(examGrades.magangId, magangId!))
     await db.update(magang).set(FROZEN_WEIGHTS).where(and(eq(magang.id, magangId!), isNull(magang.weightFormat)))
     await db.insert(examGrades).values([
@@ -83,7 +84,7 @@ export async function gradeAll(profileId: string, exam: Exam, score: number): Pr
       { exam, magangId, ...scores('penguji_2'), dosenId: await newDosen() },
     ])
   } else {
-    const [{ id: tugasAkhirId }] = await db.select({ id: tugasAkhir.id }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId))
+    const { id: tugasAkhirId } = firstRow(await db.select({ id: tugasAkhir.id }).from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, profileId)))
     await db.delete(examGrades).where(eq(examGrades.tugasAkhirId, tugasAkhirId))
     await db.update(tugasAkhir).set(FROZEN_WEIGHTS).where(and(eq(tugasAkhir.id, tugasAkhirId), isNull(tugasAkhir.weightFormat)))
     await db.insert(examGrades).values([

@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest'
 import { createGmail, mimeMessage } from '../src/lib/gmail.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const mail = { to: 'ayu@spi.test', subject: 'Akun SPI Portal Anda sudah dibuat', text: 'Halo Ayu, kata sandi: Kë7-ü', html: '<p>Halo Ayu</p>' }
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 const decodePart = (mime: string, type: string) => {
   const part = mime.split(/--part-[\w-]+/).find((p) => p.includes(`Content-Type: ${type}`))!
-  return Buffer.from(part.split('\r\n\r\n')[1].replace(/\s/g, ''), 'base64').toString('utf8')
+  return Buffer.from(defined(part.split('\r\n\r\n')[1]).replace(/\s/g, ''), 'base64').toString('utf8')
 }
 
 test('the message has a plain-text and an HTML part, both UTF-8', () => {
@@ -30,9 +31,9 @@ test('sending refreshes the token once and posts the raw message to Gmail', asyn
   await gmail.send(mail)
   await gmail.send(mail)
   expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/token', '/gmail/v1/users/me/messages/send', '/gmail/v1/users/me/messages/send'])
-  expect(new URLSearchParams(calls[0].body).get('refresh_token')).toBe('rt')
-  expect(calls[1].headers.get('authorization')).toBe('Bearer at1')
-  const raw = Buffer.from(JSON.parse(calls[1].body).raw, 'base64url').toString('utf8')
+  expect(new URLSearchParams(defined(calls[0]).body).get('refresh_token')).toBe('rt')
+  expect(defined(calls[1]).headers.get('authorization')).toBe('Bearer at1')
+  const raw = Buffer.from(JSON.parse(defined(calls[1]).body).raw, 'base64url').toString('utf8')
   expect(raw).toContain('To: ayu@spi.test')
 })
 

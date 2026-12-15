@@ -11,6 +11,8 @@ import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, jurusanId, makeStudent, makeTerm, setStatus } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const gen = (cookie: string, termId: string, cohorts: { cohortId: string; semester: number }[]) =>
@@ -87,7 +89,7 @@ test('generating creates an offering per package course and enrolls only studyin
 test('running it again adds only what is missing', async () => {
   const { cohort, term, cookie } = await setup()
   await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
-  const [pkg] = await db.select().from(curriculumPackages)
+  const pkg = firstRow(await db.select().from(curriculumPackages))
   await db.insert(curriculumPackageCourses).values({ packageId: pkg.id, courseId: (await makeCourse('MK103')).id })
   await makeStudent({ cohortId: cohort.id, nim: '26FBS2004' })
   const res = await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
@@ -122,7 +124,7 @@ test('after classes in an earlier term the plan proposes the next semester, and 
   await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })
   expect((await call(app, 'POST', `/api/terms/${genap.id}/activate`, { cookie })).status).toBe(200)
   expect(await semesterOf(cookie, cohort.id)).toBe(2)
-  expect((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester).toBe(1)
+  expect(defined((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0]).currentSemester).toBe(1)
 })
 
 test('a term spent on magang is not a semester: the next classes follow the last ones on campus', async () => {
@@ -168,7 +170,7 @@ test('a cohort without a package, or past its last semester, is skipped and keep
   const items = (await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 2 }])).json()).items
   expect(items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0, skipped: 'Kurikulum semester 2 masih kosong' })
   expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 5 }])).json()).items[0].skipped).toBe('Semester melebihi jumlah semester program')
-  expect((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0].currentSemester).toBe(1)
+  expect(defined((await db.select().from(cohorts).where(eq(cohorts.id, cohort.id)))[0]).currentSemester).toBe(1)
 })
 
 test('switching an already generated cohort to another semester in the same term is skipped', async () => {
@@ -217,7 +219,7 @@ test('a semester, kelas or course that classes point at cannot be deleted', asyn
 test('a closed term is history: no run, roster or schedule change there, and it cannot be activated again', async () => {
   const { cohort, term, s1, cookie } = await setup()
   await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   const older = await makeTerm({ academicYear: 2026, kind: 'genap' })
   const genap = await makeTerm({ academicYear: 2027, kind: 'genap' })
   await call(app, 'POST', `/api/terms/${term.id}/close`, { cookie })
@@ -230,7 +232,7 @@ test('a closed term is history: no run, roster or schedule change there, and it 
   expect((await (await cancel(cookie, o.id)).json()).error.message).toMatch(/^Semester .+ sudah lewat, jadi kelas kuliah dan mahasiswanya tidak bisa diubah lagi\.$/)
   expect(await code(await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [] } }))).toEqual([409, 'TERM_CLOSED'])
   expect(await code(await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [] } }))).toEqual([409, 'TERM_CLOSED'])
-  const [row] = await db.select().from(enrollments)
+  const row = firstRow(await db.select().from(enrollments))
   expect(await code(await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${row.id}`, { cookie }))).toEqual([409, 'TERM_CLOSED'])
   expect(await code(await call(app, 'POST', `/api/class-offerings/${o.id}/enrollments`, { cookie, json: { studentProfileId: s1.profileId } }))).toEqual([409, 'TERM_CLOSED'])
   // Mulai of an older one doesn't reopen anything
@@ -254,7 +256,7 @@ test('lecturers and slots are replaced as a whole and show on the list', async (
   const sari = await makeDosen({ name: 'Bu Sari' })
   const andi = await makeDosen({ name: 'Pak Andi' })
   expect((await put(cookie, o1, 'lecturers', { userIds: [sari.id, andi.id] })).status).toBe(200)
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Bar' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Bar' }).returning())
   const slots = [{ day: 3, startsAt: '13:00', endsAt: '15:00', roomId: null }, { day: 1, startsAt: '07:30', endsAt: '09:00', roomId: lab.id }]
   expect((await put(cookie, o1, 'slots', { slots })).status).toBe(200)
   const list = async () => (await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}`, { cookie })).json()).items
@@ -336,10 +338,10 @@ test('cancelling a class keeps it, takes it off every list, and a run never make
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ id: o1, cancelled: true, studentCount: 0 })
   expect((await db.select().from(enrollments).where(eq(enrollments.offeringId, o1))).map((e) => e.leftReason)).toEqual(['cancelled'])
-  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.cancelled'))
+  const audit = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.cancelled')))
   expect((audit.before as { students: { nim: string }[] }).students.map((s) => s.nim)).toEqual(['26FBS2001'])
   expect((await (await gen(cookie, term.id, [{ cohortId: cohort.id, semester: 1 }])).json()).items[0]).toMatchObject({ offeringsCreated: 0, enrollmentsCreated: 0 })
-  const addBack = await call(app, 'POST', `/api/class-offerings/${o1}/enrollments`, { cookie, json: { studentProfileId: (await db.select().from(enrollments))[0].studentProfileId } })
+  const addBack = await call(app, 'POST', `/api/class-offerings/${o1}/enrollments`, { cookie, json: { studentProfileId: defined((await db.select().from(enrollments))[0]).studentProfileId } })
   expect(addBack.status).toBe(409)
   expect((await addBack.json()).error).toEqual({ code: 'CLASS_CANCELLED', message: 'Kelas kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.' })
   const back = await call(app, 'POST', `/api/class-offerings/${o1}/restore`, { cookie })
@@ -410,9 +412,9 @@ test('the plan counts kurikulum courses a generated kelas still lacks, by course
   const plan = async () => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${term.id}`, { cookie })).json()).items[0]
   expect(await plan()).toMatchObject({ jurusanId: await jurusanId('FBS'), missingCourses: 0 })
   const k3 = await makeCourse('MK103')
-  await db.insert(curriculumPackageCourses).values({ packageId: (await db.select().from(curriculumPackages))[0].id, courseId: k3.id })
+  await db.insert(curriculumPackageCourses).values({ packageId: defined((await db.select().from(curriculumPackages))[0]).id, courseId: k3.id })
   expect((await plan()).missingCourses).toBe(1)
-  const [o1] = await db.select().from(classOfferings).where(eq(classOfferings.courseId, k1.id))
+  const o1 = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.courseId, k1.id)))
   expect((await cancel(cookie, o1.id)).status).toBe(200)
   expect((await plan()).missingCourses).toBe(1)
   // An extra class of a course outside the kurikulum must not hide the missing one

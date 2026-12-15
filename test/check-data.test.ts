@@ -7,6 +7,8 @@ import { witaDate } from '../src/lib/time.ts'
 import { runCheck } from '../src/scripts/check-data.ts'
 import { call, cookieFor, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, graduateWithNilai, tookCourse } from './helpers.ts'
 import { gradeAll, makeCandidate, makeRound, passTugasAkhir } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const brokenNames = async () => (await runCheck(db, () => {})).results.filter((r) => r.status === 'broken').map((r) => r.name)
@@ -31,14 +33,14 @@ test('a broken rule fails the run and is reported by name and count, without the
   expect(exitCode).toBe(1)
   expect(results.find((r) => r.status === 'broken')).toMatchObject({ count: 1, sample: [{ nim: '24FBS1001' }] })
   expect(report).toHaveBeenCalledOnce()
-  expect(report.mock.calls[0][0]).toContain('Lulus without a wisuda record')
-  expect(report.mock.calls[0][0]).toContain('(1)')
-  expect(report.mock.calls[0][0]).not.toContain('24FBS1001')
+  expect(defined(report.mock.calls[0])[0]).toContain('Lulus without a wisuda record')
+  expect(defined(report.mock.calls[0])[0]).toContain('(1)')
+  expect(defined(report.mock.calls[0])[0]).not.toContain('24FBS1001')
 })
 
 test('the check itself runs read-only', async () => {
   const writable = { name: 'the transaction is writable', broken: sql`select 'x' as nim where current_setting('transaction_read_only') <> 'on'` }
-  expect((await runCheck(db, () => {}, [writable])).results[0].status).toBe('pass')
+  expect(defined((await runCheck(db, () => {}, [writable])).results[0]).status).toBe('pass')
 })
 
 // The class rule is there for classes a student kept after leaving a kelas (a kelas move that didn't take them along).
@@ -52,7 +54,7 @@ test('a kelas kuliah added by hand from outside the kelas passes; one kept after
   const member = await makeStudent({ nim: '26FBS1001', cohortId: a.id })
   const outsider = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd2' })
   expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: a.id, semester: 1 }] } })).status).toBe(200)
-  const [offering] = [...(await ownerDb.execute(sql`select id from class_offerings where cohort_id = ${a.id}`))] as { id: string }[]
+  const offering = firstRow([...(await ownerDb.execute(sql`select id from class_offerings where cohort_id = ${a.id}`))] as { id: string }[])
 
   expect((await call(app, 'POST', `/api/class-offerings/${offering.id}/enrollments`, { cookie, json: { studentProfileId: outsider.profileId } })).status).toBe(201)
   expect(await brokenNames()).toEqual([])
@@ -266,8 +268,8 @@ test.each(MAGANG_BREAKS)('broken: %s', async (_, name, breakIt) => {
   expect(rule).toHaveLength(1)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
   const other = await makeStudent({ nim: '26FBS1002', jurusan: 'FBS', level: 'd1' })
-  const [m] = [...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[]
-  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+  const m = firstRow([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[])
+  expect(defined((await checkData(ownerDb, rule))[0]).status).toBe('pass')
   await ownerDb.execute(breakIt({ profileId: s.profileId, magangId: m.id, otherId: other.profileId }))
   expect((await checkData(ownerDb, rule))[0]).toMatchObject({ status: 'broken', count: 1 })
 })
@@ -294,7 +296,7 @@ test('the database keeps the laporan whole, on a magang back from Kembali, not b
     [sql`update magang set ended_on = '2026-10-01', ended_as = 'kembali', ended_by_laporan = true where student_profile_id = ${s.profileId}`, 'magang_ended_by_laporan'],
   ]
   for (const [statement, constraint] of cases) await expect(ownerDb.execute(statement), constraint).rejects.toMatchObject({ cause: { code: '23514', constraint_name: constraint } })
-  expect((await checkData(ownerDb, RULES.filter((r) => r.name === 'a laporan akhir on a magang that did not end Kembali')))[0].status).toBe('pass')
+  expect(defined((await checkData(ownerDb, RULES.filter((r) => r.name === 'a laporan akhir on a magang that did not end Kembali')))[0]).status).toBe('pass')
 })
 
 test('a Training profile with no known Sejak and a magang with no known Mulai agree', async () => {
@@ -352,9 +354,9 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const course = await makeCourse('MK101')
     const k = await makeCohort({ intakeYear: 2026 })
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
-    const [d2] = [...(await ownerDb.execute(sql`insert into student_profiles (student_id, level, jurusan_id, intake_year, angkatan, previous_profile_id)
-      select student_id, 'd2', jurusan_id, intake_year, angkatan, id from student_profiles where id = ${s.profileId} returning id`))] as { id: string }[]
-    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[]
+    const d2 = firstRow([...(await ownerDb.execute(sql`insert into student_profiles (student_id, level, jurusan_id, intake_year, angkatan, previous_profile_id)
+      select student_id, 'd2', jurusan_id, intake_year, angkatan, id from student_profiles where id = ${s.profileId} returning id`))] as { id: string }[])
+    const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[])
     await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id, left_reason, left_at) values (${s.profileId}, ${o.id}, 'status', now())`)
     await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${d2.id}, ${o.id})`)
   }],
@@ -381,7 +383,7 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const a = await makeCohort({ intakeYear: 2026, label: 'A' })
     const b = await makeCohort({ intakeYear: 2026, label: 'B' })
     const s = await makeStudent({ nim: '26FBS1001', cohortId: a.id })
-    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${a.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${a.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[])
     await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
     await ownerDb.execute(sql`update cohort_memberships set ended_at = now() where student_profile_id = ${s.profileId}`)
     await ownerDb.execute(sql`insert into cohort_memberships (student_profile_id, cohort_id) values (${s.profileId}, ${b.id})`)
@@ -390,7 +392,7 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
     const k = await makeCohort({ intakeYear: 2026, label: 'A' })
     const s = await makeStudent({ nim: '26FBS1001', cohortId: k.id, status: 'cuti' })
-    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[])
     await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
   }],
   ['an In house member left out of the kelas classes', 'an In house kelas member with no row in any of the kelas\'s classes this term', async () => {
@@ -405,7 +407,7 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
   ['a switched-off dosen still teaching', 'a class of a term that is not over taught by someone who is not an active dosen', async () => {
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
     const k = await makeCohort({ intakeYear: 2026, label: 'A' })
-    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
+    const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[])
     const d = await makeDosen()
     await ownerDb.execute(sql`insert into offering_lecturers (offering_id, user_id) values (${o.id}, ${d.id})`)
     await ownerDb.execute(sql`update users set is_active = false where id = ${d.id}`)
@@ -413,8 +415,8 @@ const OTHER_BREAKS: [string, string, () => Promise<unknown>][] = [
   ['a switched-off dosen pengganti on a meeting to come', 'a future meeting taught by someone who is not an active dosen', async () => {
     const term = await makeTerm({ academicYear: 2026, kind: 'ganjil' })
     const k = await makeCohort({ intakeYear: 2026, label: 'A' })
-    const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[]
-    const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at) values (${o.id}, '2099-09-07', '08:00', '2099-09-07', '08:00', '10:00') returning id`))] as { id: string }[]
+    const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${(await makeCourse('MK101')).id}, 1) returning id`))] as { id: string }[])
+    const m = firstRow([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at) values (${o.id}, '2099-09-07', '08:00', '2099-09-07', '08:00', '10:00') returning id`))] as { id: string }[])
     const d = await makeDosen()
     await ownerDb.execute(sql`insert into meeting_lecturers (meeting_id, user_id) values (${m.id}, ${d.id})`)
     await ownerDb.execute(sql`update users set is_active = false where id = ${d.id}`)
@@ -465,7 +467,7 @@ const HELD: [string, string, string, () => Promise<unknown>][] = [
     const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
     for (const label of ['A', 'B']) {
       const k = await makeCohort({ intakeYear: 2026, label })
-      const [o] = [...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[]
+      const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${term.id}, ${k.id}, ${course.id}, 1) returning id`))] as { id: string }[])
       await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
     }
   }],
@@ -536,7 +538,7 @@ test('the Lulus mata kuliah rule passes a missing final a nilai sebelum sistem c
   await lulus('24FBS1011', [[p1, 'partial']], [p1])
   const otherCourse = await lulus('24FBS1012', [[p1, 'partial']], [p9])
   const zero = await lulus('24FBS1013', [[p3, 0]], [p3])
-  const [result] = await checkData(ownerDb, rule)
+  const result = firstRow(await checkData(ownerDb, rule))
   expect([result.status, result.count]).toEqual(['broken', 2])
   expect(result.sample.map((r) => `${r.student_profile_id} ${r.code}`).sort()).toEqual([`${otherCourse} MKP1`, `${zero} MKP3`].sort())
 })
@@ -552,7 +554,7 @@ test('the class rule passes a member whose every class this term is a course a n
   await ownerDb.execute(sql`insert into prior_course_grades (student_profile_id, course_id, semester, sks, score) values (${s.profileId}, ${mk1}, 1, 2, 80)`)
   const cookie = await cookieFor(app)
   expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: k.id, semester: 1 }] } })).status).toBe(200)
-  expect(Number((await ownerDb.execute(sql`select count(*) from enrollments where student_profile_id = ${s.profileId}`))[0].count)).toBe(0)
+  expect(Number(defined((await ownerDb.execute(sql`select count(*) from enrollments where student_profile_id = ${s.profileId}`))[0]).count)).toBe(0)
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 
@@ -584,7 +586,7 @@ test('the class rule passes a member skipped for a course taken in an earlier te
     for (const courseId of [mk1, mk2]) await tookCourse(m.profileId, { courseId, termId: past.id, score: 75 })
   }
   expect((await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: k2.id, semester: 2 }] } })).status).toBe(200)
-  expect(Number((await ownerDb.execute(sql`select count(*) from class_offerings where cohort_id = ${k2.id} and term_id = ${term.id}`))[0].count)).toBe(2)
+  expect(Number(defined((await ownerDb.execute(sql`select count(*) from class_offerings where cohort_id = ${k2.id} and term_id = ${term.id}`))[0]).count)).toBe(2)
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 
@@ -603,9 +605,9 @@ test.each(OTHER_BREAKS)('broken: %s', async (_, name, breakIt) => {
 test.each(HELD)('held by the database: %s', async (_, name, constraint, breakIt) => {
   const rule = RULES.filter((r) => r.name === name)
   expect(rule).toHaveLength(1)
-  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+  expect(defined((await checkData(ownerDb, rule))[0]).status).toBe('pass')
   await expect(breakIt(), constraint).rejects.toMatchObject({ cause: { constraint_name: constraint } })
-  expect((await checkData(ownerDb, rule))[0].status).toBe('pass')
+  expect(defined((await checkData(ownerDb, rule))[0]).status).toBe('pass')
 })
 
 test('the database keeps a Tidak ikut reason off an entry that ended Hadir or Tidak hadir, and the automatic mark on Tidak ikut', async () => {

@@ -9,6 +9,7 @@ import { partners } from '../src/modules/partners/schema.ts'
 import { mapNameRace } from '../src/modules/partners/service.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent } from './helpers.ts'
 import { fakeDrive, fakeDriveClient } from './fake-drive.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -208,7 +209,7 @@ test('an insert that loses the race to the index becomes 409 PARTNER_NAME_TAKEN 
 
 test('a rename that loses the race to the index becomes 409 PARTNER_NAME_TAKEN naming the existing Mitra', async () => {
   await db.insert(partners).values(hotel('Hotel Kuta'))
-  const [other] = await db.insert(partners).values(hotel('Hotel Sanur')).returning()
+  const other = firstRow(await db.insert(partners).values(hotel('Hotel Sanur')).returning())
   const err = await db.update(partners).set({ name: 'hotel kuta' }).where(eq(partners.id, other.id)).catch((e: unknown) => e)
   expect(await mapNameRace(err, 'hotel kuta')).toMatchObject({ status: 409, code: 'PARTNER_NAME_TAKEN', message: 'Mitra Hotel Kuta sudah ada.' })
 })

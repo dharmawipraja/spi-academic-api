@@ -7,6 +7,8 @@ import { checkData } from '../src/db/invariants.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -17,7 +19,7 @@ test('Pulihkan doesn\'t put back into the class a student who went on Cuti or ch
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS2001' })
   const cookie = await cookieFor(app)
   await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
   expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit' } })).status).toBe(200)
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie })).status).toBe(200)
@@ -47,8 +49,8 @@ test('Pulihkan puts into the class a student who joined the kelas while it was c
   const mover = await makeStudent({ cohortId: other.id, nim: '26FBS2003' })
   const cookie = await cookieFor(app)
   await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
-  const [o] = await db.select().from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).where(eq(courses.code, 'MK101')).then((r) => r.map((x) => x.class_offerings))
-  const [own] = await db.select().from(enrollments).where(and(eq(enrollments.offeringId, o.id), eq(enrollments.studentProfileId, out.profileId)))
+  const o = firstRow(await db.select().from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId)).where(eq(courses.code, 'MK101')).then((r) => r.map((x) => x.class_offerings)))
+  const own = firstRow(await db.select().from(enrollments).where(and(eq(enrollments.offeringId, o.id), eq(enrollments.studentProfileId, out.profileId))))
   expect((await call(app, 'DELETE', `/api/class-offerings/${o.id}/enrollments/${own.id}`, { cookie })).status).toBe(204)
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
   // Into the kelas while MK101 is cancelled: a kelas move and a new student
@@ -67,12 +69,12 @@ test('Batalkan then Pulihkan keeps the day a student left the class, so absensi 
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS2001' })
   const cookie = await cookieFor(app)
   await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   await setStatus(s.profileId, 'cuti')
   const leftAt = new Date('2026-09-01T00:00:00+08:00')
   await ownerDb.update(enrollments).set({ leftAt, leftReason: 'status' }).where(eq(enrollments.studentProfileId, s.profileId))
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
-  expect((await db.select().from(enrollments))[0].leftAt).toEqual(leftAt)
+  expect(defined((await db.select().from(enrollments))[0]).leftAt).toEqual(leftAt)
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie })).status).toBe(200)
   expect((await db.select({ leftAt: enrollments.leftAt, leftReason: enrollments.leftReason }).from(enrollments))).toEqual([{ leftAt, leftReason: 'status' }])
 })
@@ -86,7 +88,7 @@ test('Pulihkan of the new kelas\'s class carries the nilai a student who moved i
   await makeStudent({ cohortId: b.id, nim: '26FBS2002' })
   const cookie = await cookieFor(app)
   for (const k of [a, b]) await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: k.id, semester: 1 }] } })
-  const [inB] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  const inB = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id)))
   await db.update(enrollments).set({ scoreUjian: '75', scoreTugas: '80' }).where(eq(enrollments.studentProfileId, s.profileId))
   expect((await call(app, 'POST', `/api/class-offerings/${inB.id}/cancel`, { cookie })).status).toBe(200)
   expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)

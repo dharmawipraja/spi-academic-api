@@ -10,6 +10,8 @@ import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { witaDate, witaTime } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -19,7 +21,7 @@ async function offering(opts: { isActive?: boolean } = {}) {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: opts.isActive ?? true })
   const kelas = await makeCohort({ intakeYear: 2027, label: 'A' })
   const mk = await makeCourse('MK101', 3)
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning({ id: classOfferings.id })
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning({ id: classOfferings.id }))
   return { term, kelas, mk, id: o.id }
 }
 
@@ -64,9 +66,9 @@ test('saving a weekly jadwal creates one meeting per week from the semester star
   const { id, sari } = await scheduled()
   const rows = await meetings(id)
   expect(rows).toHaveLength(27)
-  expect([rows[0].date, rows[26].date]).toEqual(['2027-08-02', '2028-01-31'])
+  expect([defined(rows[0]).date, defined(rows[26]).date]).toEqual(['2027-08-02', '2028-01-31'])
   expect(rows.every((m) => !m.edited && m.originalDate === m.date && m.startsAt === '08:00:00' && m.endsAt === '10:00:00')).toBe(true)
-  expect(await lecturersOf(rows[5].id)).toEqual([sari.id])
+  expect(await lecturersOf(defined(rows[5]).id)).toEqual([sari.id])
 })
 
 test('saving the same jadwal again changes nothing and keeps meeting ids', async () => {
@@ -79,7 +81,7 @@ test('saving the same jadwal again changes nothing and keeps meeting ids', async
 
 test('changing the jadwal moves future unedited meetings and leaves past, edited and cancelled ones', async () => {
   const { id, actor } = await scheduled()
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   await db.update(classMeetings).set({ edited: true, roomId: lab.id }).where(eq(classMeetings.date, '2027-11-01'))
   await db.update(classMeetings).set({ edited: true, cancelledReason: 'Nyepi' }).where(eq(classMeetings.date, '2027-11-08'))
   await db.update(offeringSlots).set({ startsAt: '09:00', endsAt: '11:00' }).where(eq(offeringSlots.offeringId, id))
@@ -111,7 +113,7 @@ test('a jadwal set for the first time mid-semester still creates the weeks alrea
   const actor = { id: null, ip: null }
   await db.insert(offeringSlots).values({ offeringId: o.id, ...SENIN })
   expect(await syncMeetings(db, o.id, actor, MID)).toMatchObject({ created: 27 })
-  expect((await meetings(o.id))[0].date).toBe('2027-08-02')
+  expect(defined((await meetings(o.id))[0]).date).toBe('2027-08-02')
 })
 
 test('a dosen or jadwal change before today\'s meeting starts reaches it; once it has started, or its absensi is filled, it stays as held', async () => {
@@ -182,7 +184,7 @@ test('changing the mata kuliah dosen updates future unedited meetings only', asy
 // pengganti stays, and so does a meeting already held
 test('a new class dosen takes over meetings to come that were edited only for room or time, or cancelled; a dosen pengganti stays', async () => {
   const { id, cookie, sari, actor } = await scheduled()
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   const andi = await makeDosen({ name: 'Pak Andi' })
   const budi = await makeDosen({ name: 'Pak Budi' })
   const rows = await meetings(id)
@@ -211,13 +213,13 @@ test('PUT lecturers and Isi dosen otomatis reach the meetings', async () => {
   const { id, cookie } = await scheduled()
   const andi = await makeDosen({ name: 'Pak Andi' })
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/lecturers`, { cookie, json: { userIds: [andi.id] } })).status).toBe(200)
-  expect(await lecturersOf((await meetings(id))[0].id)).toEqual([andi.id])
+  expect(await lecturersOf(defined((await meetings(id))[0]).id)).toEqual([andi.id])
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/lecturers`, { cookie, json: { userIds: [] } })).status).toBe(200)
-  expect(await lecturersOf((await meetings(id))[0].id)).toEqual([])
-  const [o] = await db.select().from(classOfferings).where(eq(classOfferings.id, id))
+  expect(await lecturersOf(defined((await meetings(id))[0]).id)).toEqual([])
+  const o = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.id, id)))
   await db.insert(employeeCourses).values({ userId: andi.id, courseId: o.courseId })
   expect((await (await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: o.termId } })).json()).filled).toBe(1)
-  expect(await lecturersOf((await meetings(id))[0].id)).toEqual([andi.id])
+  expect(await lecturersOf(defined((await meetings(id))[0]).id)).toEqual([andi.id])
 })
 
 test('shortening the semester removes later unedited meetings and flags later edited ones', async () => {
@@ -285,10 +287,10 @@ test('the meetings of a mata kuliah are numbered, skipping cancelled ones', asyn
 
 test('changes says what differs from the weekly jadwal, and perlu dicek ones come first', async () => {
   const { id, cookie } = await scheduled()
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   await db.update(classMeetings).set({ edited: true, roomId: lab.id }).where(eq(classMeetings.date, '2027-08-02'))
   await db.update(classMeetings).set({ edited: true, date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' }).where(eq(classMeetings.date, '2027-08-09'))
-  const [m16] = await db.select().from(classMeetings).where(eq(classMeetings.date, '2027-08-16'))
+  const m16 = firstRow(await db.select().from(classMeetings).where(eq(classMeetings.date, '2027-08-16')))
   await db.update(classMeetings).set({ edited: true }).where(eq(classMeetings.id, m16.id))
   await db.delete(meetingLecturers).where(eq(meetingLecturers.meetingId, m16.id))
   await db.insert(meetingLecturers).values({ meetingId: m16.id, userId: (await makeDosen({ name: 'Pak Andi' })).id })
@@ -304,7 +306,7 @@ test('changes says what differs from the weekly jadwal, and perlu dicek ones com
 
 test('the Kalender range lists every live mata kuliah meeting in the week, a moved one at both its dates', async () => {
   const a = await scheduled()
-  const [b] = await db.insert(classOfferings).values({ termId: a.term.id, cohortId: (await makeCohort({ intakeYear: 2027, label: 'B' })).id, courseId: (await makeCourse('MK102', 3)).id, semester: 1 }).returning()
+  const b = firstRow(await db.insert(classOfferings).values({ termId: a.term.id, cohortId: (await makeCohort({ intakeYear: 2027, label: 'B' })).id, courseId: (await makeCourse('MK102', 3)).id, semester: 1 }).returning())
   expect((await call(app, 'PUT', `/api/class-offerings/${b.id}/slots`, { cookie: a.cookie, json: { slots: [{ ...SENIN, startsAt: '10:00', endsAt: '12:00' }] } })).status).toBe(200)
   await db.update(classMeetings).set({ edited: true, date: '2027-08-12' }).where(and(eq(classMeetings.offeringId, a.id), eq(classMeetings.date, '2027-08-02')))
   const week = async (from: string, to: string) => (await (await call(app, 'GET', `/api/class-meetings?termId=${a.term.id}&from=${from}&to=${to}`, { cookie: a.cookie })).json()).items as { date: string; originalDate: string; offering: { id: string; course: { code: string }; cohort: { name: string } } }[]
@@ -312,8 +314,8 @@ test('the Kalender range lists every live mata kuliah meeting in the week, a mov
   expect(second.map((m) => [m.offering.course.code, m.date]).sort()).toEqual([['MK101', '2027-08-09'], ['MK101', '2027-08-12'], ['MK102', '2027-08-09']])
   const first = await week('2027-08-02', '2027-08-08')
   expect(first.map((m) => [m.offering.course.code, m.date, m.originalDate]).sort()).toEqual([['MK101', '2027-08-12', '2027-08-02'], ['MK102', '2027-08-02', '2027-08-02']])
-  expect(first[0].offering.cohort.name).toMatch(/-27/)
-  expect(first[0].offering.course).toHaveProperty('id')
+  expect(defined(first[0]).offering.cohort.name).toMatch(/-27/)
+  expect(defined(first[0]).offering.course).toHaveProperty('id')
 })
 
 test('a range longer than six weeks, or backwards, is refused', async () => {
@@ -327,21 +329,21 @@ test('a range longer than six weeks, or backwards, is refused', async () => {
 const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 async function firstMeeting() {
   const s = await scheduled()
-  const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, s.id), eq(classMeetings.date, '2027-08-09')))
+  const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, s.id), eq(classMeetings.date, '2027-08-09'))))
   const patch = (json: object) => call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: s.cookie, json: { date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [s.sari.id], ...json } })
   return { ...s, m, patch }
 }
 
 test('Ubah pertemuan changes date, time, room and dosen of one meeting only, and is audited', async () => {
   const { id, m, patch, cookie } = await firstMeeting()
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   const andi = await makeDosen({ name: 'Pak Andi' })
   const res = await patch({ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00', roomId: lab.id, lecturerIds: [andi.id] })
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ id: m.id, date: '2027-08-12', originalDate: '2027-08-09', startsAt: '13:00', room: { name: 'Lab Kitchen' }, lecturers: [{ name: 'Pak Andi' }], edited: true, changes: ['tanggal', 'jam', 'ruang', 'dosen'] })
   const others = (await listOf(id, cookie)).filter((x) => x.id !== m.id)
   expect(others.every((x) => x.changes.length === 0)).toBe(true)
-  const [log] = [...(await ownerDb.execute(sql`select before, after from audit_logs where action = 'class_meeting.changed'`))] as { before: { date: string }; after: { date: string } }[]
+  const log = firstRow([...(await ownerDb.execute(sql`select before, after from audit_logs where action = 'class_meeting.changed'`))] as { before: { date: string }; after: { date: string } }[])
   expect([log.before.date, log.after.date]).toEqual(['2027-08-09', '2027-08-12'])
 })
 
@@ -465,13 +467,13 @@ test('a dosen pengganti on a meeting to come can\'t be switched off until replac
   const back = await (await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })).json()
   expect(back.droppedLecturers).toEqual(['Pak Andi'])
   expect(await lecturersOf(m.id)).toEqual([])
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.restored'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.restored')))
   expect(log.after).toMatchObject({ meetingLecturersDropped: ['Pak Andi'] })
 })
 
 test('a room used by a meeting can\'t be deleted', async () => {
   const { patch, cookie } = await firstMeeting()
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   await patch({ roomId: lab.id })
   expect(await code(await call(app, 'DELETE', `/api/rooms/${lab.id}`, { cookie }))).toEqual([409, 'ROOM_IN_USE'])
 })
@@ -479,7 +481,7 @@ test('a room used by a meeting can\'t be deleted', async () => {
 // Final review fixes
 test('two weekly rows on one day pair by their own time: removing one keeps the other\'s meetings', async () => {
   const { id, actor } = await scheduled([SENIN, { ...SENIN, startsAt: '13:00', endsAt: '15:00' }])
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   await db.update(classMeetings).set({ edited: true, roomId: lab.id }).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-01'), eq(classMeetings.originalStartsAt, '08:00')))
   await db.delete(offeringSlots).where(and(eq(offeringSlots.offeringId, id), eq(offeringSlots.startsAt, '08:00')))
   await syncMeetings(db, id, actor, MID)
@@ -489,14 +491,14 @@ test('two weekly rows on one day pair by their own time: removing one keeps the 
 
 test('a meeting saved with Ubah after it was flagged stays as an extra meeting: the next save doesn\'t flag it again', async () => {
   const { id, cookie } = await scheduled()
-  const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-01')))
+  const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-01'))))
   await db.update(classMeetings).set({ edited: true }).where(eq(classMeetings.id, m.id))
   const rabu = { slots: [{ ...SENIN, day: 3 }] }
   await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: rabu })
-  expect((await db.select().from(classMeetings).where(eq(classMeetings.id, m.id)))[0].needsCheck).toBe(true)
+  expect(defined((await db.select().from(classMeetings).where(eq(classMeetings.id, m.id)))[0]).needsCheck).toBe(true)
   expect((await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie, json: { date: '2027-11-01', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [] } })).status).toBe(200)
   await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: rabu })
-  expect((await db.select().from(classMeetings).where(eq(classMeetings.id, m.id)))[0].needsCheck).toBe(false)
+  expect(defined((await db.select().from(classMeetings).where(eq(classMeetings.id, m.id)))[0]).needsCheck).toBe(false)
 })
 
 test('a weekly row added mid-semester gets its past weeks, the way Siapkan semester saves one block at a time', async () => {
@@ -519,7 +521,7 @@ test('moving a cancelled meeting to another date makes it up: it is on again, nu
 test('a past meeting keeps the dosen who taught it when corrected, even after that dosen was switched off', async () => {
   const { m, patch, sari } = await firstMeeting()
   await ownerDb.execute(sql`update users set is_active = false where id = ${sari.id}`)
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   expect((await patch({ roomId: lab.id })).status).toBe(200)
   expect(await lecturersOf(m.id)).toEqual([sari.id])
 })

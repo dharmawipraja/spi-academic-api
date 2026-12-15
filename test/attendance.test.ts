@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classMeetings, classOfferings, enrollments, meetingLecturers } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
@@ -12,9 +13,9 @@ const app = createApp()
 test('a meeting with absensi can\'t be deleted, and materi is at most 1000 characters', async () => {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2027, label: 'A' })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101', 3)).id, semester: 1 }).returning()
-  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-    values (${o.id}, '2027-09-06', '08:00', '2027-09-06', '08:00', '10:00') returning id`))] as { id: string }[]
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101', 3)).id, semester: 1 }).returning())
+  const m = firstRow([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${o.id}, '2027-09-06', '08:00', '2027-09-06', '08:00', '10:00') returning id`))] as { id: string }[])
   const s = await makeStudent({ cohortId: kelas.id, nim: '27FBS1001' })
   await ownerDb.execute(sql`insert into meeting_attendance (meeting_id, student_profile_id, status) values (${m.id}, ${s.profileId}, 'hadir')`)
   await expect(ownerDb.execute(sql`delete from class_meetings where id = ${m.id}`)).rejects.toMatchObject({ cause: { constraint_name: 'meeting_attendance_meeting_id_class_meetings_id_fk' } })
@@ -37,7 +38,7 @@ async function setup() {
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   const mk = await makeCourse('MK101', 3)
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning())
   const sari = await makeDosen({ name: 'Bu Sari' })
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie: staf, json: { userIds: [sari.id] } })).status).toBe(200)
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
@@ -71,7 +72,7 @@ test('Staf Akademik fills a held meeting: statuses, materi, audit', async () => 
   const after = await res.json()
   expect(after.meeting.materi).toBe('Service sequence')
   expect(after.students.map((r: Row) => r.status)).toEqual(['hadir', 'sakit'])
-  const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_meeting.attendance_saved'`))] as { after: { students: unknown[]; materi: unknown } }[]
+  const log = firstRow([...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_meeting.attendance_saved'`))] as { after: { students: unknown[]; materi: unknown } }[])
   expect(log.after.students).toHaveLength(2)
   expect(log.after.materi).toEqual({ before: null, after: 'Service sequence' })
   // Saving the same again writes no audit row
@@ -285,11 +286,11 @@ test('a student whose class row is gone stays listed and counted where they have
 test('a dosen set after the jadwal teaches the past meetings that had no dosen, so they can fill them', async () => {
   const staf = await cookieFor(app)
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: (await makeCohort({ intakeYear: 2026, label: 'B' })).id, courseId: (await makeCourse('MK102', 3)).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: (await makeCohort({ intakeYear: 2026, label: 'B' })).id, courseId: (await makeCourse('MK102', 3)).id, semester: 1 }).returning())
   await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })
   const sari = await makeDosen({ name: 'Bu Sari' })
   await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie: staf, json: { userIds: [sari.id] } })
-  const [early] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-08-03')))
+  const early = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-08-03'))))
   expect((await read(await loginAs(app, sari), early.id)).status).toBe(200)
 })
 

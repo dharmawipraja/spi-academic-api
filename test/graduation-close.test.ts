@@ -10,6 +10,8 @@ import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 // Closing needs a ceremony that has passed
@@ -22,7 +24,7 @@ const candidate = async (opts: { roundId: string; name: string; feePaid?: boolea
   return { ...(await makeCandidate({ profileId: s.profileId, roundId: opts.roundId, feePaid: opts.feePaid, tidakIkut: opts.tidakIkut, laporanOn: '2026-01-02' })), studentId: s.studentId, nim: `24FBS${nim}` }
 }
 const close = async (id: string, hadir: string[]) => call(app, 'POST', `/api/graduation-rounds/${id}/close`, { cookie: await cookieFor(app), json: { hadir } })
-const wordOf = async (id: string) => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0].word
+const wordOf = async (id: string) => defined((await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0]).word
 const entryOf = async (profileId: string, roundId: string) =>
   (await db.select().from(wisudaEntries).where(and(eq(wisudaEntries.studentProfileId, profileId), eq(wisudaEntries.roundId, roundId))))[0]
 
@@ -51,7 +53,7 @@ test('closing moves everyone but the Hadir to waiting, keeping their fee tick, a
   expect(await entryOf(graduate.studentProfileId, round.id)).toMatchObject({ outcome: 'hadir', tidakIkutReason: null })
   expect(await entryOf(skipper.studentProfileId, round.id)).toMatchObject({ outcome: 'tidak_ikut', tidakIkutReason: 'Kerja di luar daerah' })
   expect([await wordOf(graduate.id), await wordOf(skipper.id)]).toEqual(['sudah_diwisuda', 'menunggu'])
-  expect((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, skipper.id)))[0].feePaidAt).not.toBeNull()
+  expect(defined((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, skipper.id)))[0]).feePaidAt).not.toBeNull()
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_closed'))).toHaveLength(1)
 
   // The next round takes the carried student in, still paid: Terdaftar at once
@@ -70,7 +72,7 @@ test('the attendance sheet answers 404 for an unknown round and 409 for a closed
 })
 
 const alumniOf = async (profileId: string) => {
-  const [p] = await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId))
+  const p = firstRow(await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId)))
   return { status: p.alumniStatus, since: p.alumniSince, workplace: p.workplace }
 }
 
@@ -91,7 +93,7 @@ test('a later close leaves an earlier Status alumni alone', async () => {
 test('closing reads kasir first', async () => {
   const round = await makeRound(OPEN)
   const c = await candidate({ roundId: round.id, name: 'Ayu', feePaid: true, owes: 1_000 })
-  const [s] = await db.select({ nim: students.nim }).from(students).where(eq(students.id, c.studentId))
+  const s = firstRow(await db.select({ nim: students.nim }).from(students).where(eq(students.id, c.studentId)))
   fakeKasir.configured = true
   fakeKasir.accounts = [{ nim: s.nim, name: 'Ayu', totalFee: 20_000_000, paidAmount: 20_000_000 }]
   // Biaya kuliah belum lunas in the stored copy, lunas in kasir: Terdaftar, so Hadir
@@ -115,7 +117,7 @@ test('closing from an outdated page is refused when who is Terdaftar changed sin
   expect(err.message).toContain(`Citra (${citra.nim})`)
   expect(err.message).toContain(`Dewi (${dewi.nim})`)
   // Nothing was recorded
-  expect((await db.select().from(graduationRounds).where(eq(graduationRounds.id, round.id)))[0].closedAt).toBeNull()
+  expect(defined((await db.select().from(graduationRounds).where(eq(graduationRounds.id, round.id)))[0]).closedAt).toBeNull()
   expect(await entryOf(citra.studentProfileId, round.id)).toMatchObject({ outcome: null })
 
   // From the page as it is now, in any order, it closes: Citra is Tidak hadir, Dewi waits as belum lunas

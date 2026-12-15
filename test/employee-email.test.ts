@@ -3,6 +3,7 @@ import { createApp } from '../src/app.ts'
 import { env } from '../src/env.ts'
 import { call, cookieFor, loginAs } from './helpers.ts'
 import { fakeMail } from './fake-mail.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 const create = async (body: Record<string, unknown> = {}) =>
@@ -14,7 +15,7 @@ test('creating an employee emails the temporary password to their own address', 
   const { temporaryPassword, emailStatus } = await res.json()
   expect(emailStatus).toBe('sent')
   expect(fakeMail.sent).toHaveLength(1)
-  const [mail] = fakeMail.sent
+  const mail = firstRow(fakeMail.sent)
   expect(mail.to).toBe('budi@spi.test')
   expect(mail.subject).toBe('Akun SPI Portal Anda sudah dibuat')
   for (const part of [mail.text, mail.html]) {

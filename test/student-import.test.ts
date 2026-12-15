@@ -9,6 +9,8 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { call, cookieFor, makeCohort, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf, readXlsx, sheetFile, upload } from './helpers.ts'
 import { fakeKasir, fakeKasirClient } from './fake-kasir.ts'
 import { checkData } from '../src/db/invariants.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -199,7 +201,7 @@ test('imported students cannot log in until Aktifkan akun login emails them a pa
   const res = await login('anything-at-all')
   expect(res.status).toBe(401)
   expect((await res.json()).error.code).toBe('INVALID_CREDENTIALS')
-  const [row] = await db.select({ userId: students.userId }).from(students)
+  const row = firstRow(await db.select({ userId: students.userId }).from(students))
   // The account itself is active and waits for a first password change; only the unknown password keeps them out
   expect(await db.select({ active: users.isActive, mustChange: users.mustChangePassword }).from(users).where(eq(users.id, row.userId))).toEqual([{ active: true, mustChange: true }])
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
@@ -255,7 +257,7 @@ test('Cuti and Keluar rows need their Alasan, and Sejak must be a date', async (
   expect(await db.select().from(studentProfiles)).toEqual([])
   // A reason typed for a status that has none is dropped
   expect(await (await run([row('26FBS1001', 'In house', 'Tidak perlu', '2026-08-01')])).json()).toMatchObject({ imported: 1 })
-  expect(await profileOf((await db.select().from(studentProfiles))[0].id)).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
+  expect(await profileOf(defined((await db.select().from(studentProfiles))[0]).id)).toMatchObject({ statusReason: null, statusSince: '2026-08-01' })
 })
 
 test('a dry run checks every row and says who would go in, writing nothing', async () => {
@@ -280,7 +282,7 @@ test('a dry run checks every row and says who would go in, writing nothing', asy
 test('a Sejak that Excel made a date cell imports; a NIK that Excel made a number is refused', async () => {
   const row = (nim: string, nik: string | number, sejak: string | Date) => [nim, 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'Keluar', '', '', '', '', '', '', '', nik, 'Pindah', sejak]
   expect(await (await run([row('26FBS1001', '', new Date('2026-08-01T00:00:00Z'))])).json()).toMatchObject({ imported: 1 })
-  expect((await profileOf((await db.select().from(studentProfiles))[0].id)).statusSince).toBe('2026-08-01')
+  expect((await profileOf(defined((await db.select().from(studentProfiles))[0]).id)).statusSince).toBe('2026-08-01')
   // Excel keeps 15 digits of a number, so the 16th is already gone by the time the file is saved
   const res = await run([row('26FBS1002', 5171014501070001, '')])
   expect(res.status).toBe(422)
@@ -352,7 +354,7 @@ test('an imported row back from magang offers no Urungkan kembali, and the undo 
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')
   expect(await (await run([inHouseRow('26FBS1001', { 'Tempat magang': 'Hotel Mulia Bali', 'Dosen pembimbing': 'I Made Sudarma', 'Kembali dari tempat magang': '2026-10-20' })])).json()).toMatchObject({ imported: 1 })
-  const [{ id }] = await db.select({ id: studentProfiles.id }).from(studentProfiles)
+  const { id } = firstRow(await db.select({ id: studentProfiles.id }).from(studentProfiles))
   const cookie = await cookieFor(app)
   expect((await (await call(app, 'GET', `/api/students/${id}/history`, { cookie })).json()).magangUndo).toBeNull()
   const res = await call(app, 'POST', '/api/magang/undo', { cookie, json: { ids: [id], step: 'kembali' } })
@@ -499,7 +501,7 @@ test('a kelas code must be a kelas of the row\'s Gelombang masuk', async () => {
 test('a file without the Gelombang masuk column imports as Reguler', async () => {
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   const old = header.filter((h) => h !== 'Gelombang masuk')
-  const row = filled([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'FBS1-26A']])[0]
+  const row = defined(filled([['26FBS1001', 'Ayu', 'P', 2026, '', 'D1', 'FBS', 'In house', 0, 0, '', '', 'FBS1-26A']])[0])
   const res = await upload(app, '/api/students/import', { cookie: await cookieFor(app), file: await sheetFile([old, row]) })
   expect(await res.json()).toMatchObject({ imported: 1 })
   expect((await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()).items[0]).toMatchObject({ intakeWave: 'reguler', cohort: { id: kelas.id } })

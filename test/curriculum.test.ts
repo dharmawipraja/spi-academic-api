@@ -7,6 +7,7 @@ import { curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
 import { priorCourseGrades } from '../src/modules/students/schema.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
@@ -232,7 +233,7 @@ test('a mata kuliah with a class in a semester not yet closed stays in its kurik
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   await makeStudent({ nim: '26FBS4001', cohortId: kelas.id, level: 'd2' })
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: c.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: c.id, semester: 1 }).returning())
   const res = await put('d2', [a.id])
   expect([res.status, (await res.json()).error]).toEqual([409, { code: 'KURIKULUM_DIPAKAI',
     message: 'MK03 masih punya kelas kuliah semester 1 di semester yang belum ditutup (kelas FBS1-26A). Keluarkan dari kurikulum setelah Tutup semester.' }])

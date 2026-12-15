@@ -24,6 +24,7 @@ import { SEMESTER_KINDS } from '../src/types.ts'
 // Each test seeds the whole demo set (about 4 s on a busy laptop, near vitest's 5 s default), so a slow CI runner gets room
 vi.setConfig({ testTimeout: 20_000 })
 import { makeRound } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const NOW = new Date('2026-11-05T00:00:00Z')
 // An entry with its current status and Sejak
@@ -147,17 +148,17 @@ test('refuses next to real students and in production', async () => {
 
 test('reset removes only demo students, class enrollments included', async () => {
   const { created } = await seedDemo(ownerDb, { now: NOW })
-  const [demo] = await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1)
+  const demo = firstRow(await db.select({ id: studentProfiles.id }).from(studentProfiles).limit(1))
   const cohort = await makeCohort({ label: 'Z' }) // the demo has A, B and C
-  const [offering] = await db
+  const offering = firstRow(await db
     .insert(classOfferings)
     .values({ termId: (await makeTerm()).id, cohortId: cohort.id, courseId: (await makeCourse('X1')).id, semester: 1 })
-    .returning({ id: classOfferings.id })
+    .returning({ id: classOfferings.id }))
   await db.insert(enrollments).values({ studentProfileId: demo.id, offeringId: offering.id })
   // A demo student given absensi (staff practising on the demo set) doesn't stop the reset
-  const [meeting] = await db.insert(classMeetings).values({ offeringId: offering.id, originalDate: '2027-08-02', originalStartsAt: '08:00', date: '2027-08-02', startsAt: '08:00', endsAt: '10:00' }).returning({ id: classMeetings.id })
+  const meeting = firstRow(await db.insert(classMeetings).values({ offeringId: offering.id, originalDate: '2027-08-02', originalStartsAt: '08:00', date: '2027-08-02', startsAt: '08:00', endsAt: '10:00' }).returning({ id: classMeetings.id }))
   await db.insert(meetingAttendance).values({ meetingId: meeting.id, studentProfileId: demo.id, status: 'hadir' })
-  const [demoDosen] = await db.select({ id: users.id }).from(users).where(like(users.email, 'dosen%@demo.local')).limit(1)
+  const demoDosen = firstRow(await db.select({ id: users.id }).from(users).where(like(users.email, 'dosen%@demo.local')).limit(1))
   await db.insert(offeringLecturers).values({ offeringId: offering.id, userId: demoDosen.id })
   const real = await makeStudent({ jurusan: 'FBS', level: 'd1', nim: '26FBS9001' })
   const realDosen = await makeDosen()
@@ -224,13 +225,13 @@ test('every Training student gets a demo dosen as pembimbing and a Tempat magang
 test('reset also clears the wisuda records of demo students', async () => {
   const { created } = await seedDemo(db)
   // A laporan is only taken from a Training student whose biaya kuliah is lunas
-  const [demo] = await db.select({ id: studentProfiles.id, studentId: students.id, totalFee: students.totalFee }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(currentPeriods.status, 'training')).limit(1)
+  const demo = firstRow(await db.select({ id: studentProfiles.id, studentId: students.id, totalFee: students.totalFee }).from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(currentPeriods.status, 'training')).limit(1))
   await db.update(students).set({ paidAmount: demo.totalFee }).where(eq(students.id, demo.studentId))
   const staff = await createUser({ roles: ['staf_akademik'] })
   const round = await makeRound({ registrationClosesOn: '2099-03-31' })
   await uploadLaporan({ studentProfileId: demo.id, file: new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'laporan.pdf') }, { id: staff.id, ip: null })
   // A wisuda action's audit row names the record
-  const [record] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords)
+  const record = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords))
   const app = createApp()
   expect((await call(app, 'POST', '/api/graduation-candidates/actions', { cookie: await cookieFor(app), json: { action: 'tidak_ikut', ids: [record.id], reason: 'Kerja di luar daerah' } })).status).toBe(200)
   expect(await resetDemo(ownerDb)).toEqual({ removed: created })
@@ -250,7 +251,7 @@ test('finished demo students are Lulus with a wisuda record and a Status alumni'
   expect(lulus.every((r) => r.c?.word === 'sudah_diwisuda' && r.p.statusSince && r.p.alumniSince)).toBe(true)
   expect(lulus.every((r) => (r.p.alumniStatus === 'alumni') === (r.p.workplace === null))).toBe(true)
   expect(rows.filter((r) => r.p.status !== 'lulus').every((r) => r.c === null && r.p.alumniStatus === null)).toBe(true)
-  const [round] = await db.select().from(graduationRounds)
+  const round = firstRow(await db.select().from(graduationRounds))
   expect(round).toMatchObject({ name: DEMO_ROUND })
   expect(round.closedAt).not.toBeNull()
   expect(await db.select().from(wisudaEntries).where(eq(wisudaEntries.outcome, 'hadir'))).toHaveLength(lulus.length)
@@ -329,7 +330,7 @@ test('a demo student password is kept across a reseed and signs a student in wit
   expect(studentRows.every((u) => !u.must)).toBe(true)
   expect(new Set(studentRows.map((u) => u.hash)).size).toBe(1)
   expect((await demoUsers('dosen')).every((u) => u.must)).toBe(true)
-  const [{ nim }] = await db.select({ nim: students.nim }).from(students).innerJoin(users, eq(users.id, students.userId)).where(like(users.email, `%@${DEMO_EMAIL_DOMAIN}`)).limit(1)
+  const { nim } = firstRow(await db.select({ nim: students.nim }).from(students).innerJoin(users, eq(users.id, students.userId)).where(like(users.email, `%@${DEMO_EMAIL_DOMAIN}`)).limit(1))
   const signedIn = await login({ identifier: nim, password: 'Demo-Mahasiswa-1' }, meta)
   expect(signedIn.user.mustChangePassword).toBe(false)
 

@@ -53,6 +53,8 @@ import { jurusan } from '../jurusan/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { appSettings } from './schema.ts'
 import { assignCertificateNumber, takeBackCertificateIn, updateSettingsIn } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
+import { defined } from '../../lib/test-support.ts'
 
 // ---- Histories --------------------------------------------------------------------------------------------------
 
@@ -110,7 +112,7 @@ function run(start: number, steps: Step[]): Expected {
 
 /** The abstract steps made concrete against the plan's own numbers, so the edges come up often */
 function resolve(h: History): Plan {
-  const start = STARTS[h.start]
+  const start = defined(STARTS[h.start])
   const steps: Step[] = []
   for (const s of h.steps) {
     const before = run(start, steps).at(-1)?.state ?? { count: start, held: {} }
@@ -138,8 +140,8 @@ function states(plan: Plan): string[] {
   const given = new Map<number, string>()
   const takenBack = new Set<number>()
   for (const [k, s] of plan.steps.entries()) {
-    const before = k ? e[k - 1].state : { count: plan.start, held: {} as Record<string, string> }
-    const a = e[k].answer
+    const before = k ? defined(e[k - 1]).state : { count: plan.start, held: {} as Record<string, string> }
+    const a = defined(e[k]).answer
     const highest = Math.max(0, ...Object.values(before.held).map((v) => Number(v.split(' ')[0])))
     if (s.do === 'download' && 'number' in a) {
       if (before.held[label(s.entry)] === undefined) {
@@ -165,7 +167,7 @@ function states(plan: Plan): string[] {
         if (s.to < before.count) out.add('a count lowered')
       }
     }
-    if (Object.keys(e[k].state.held).length > 1) out.add('several entries numbered')
+    if (Object.keys(defined(e[k]).state.held).length > 1) out.add('several entries numbered')
   }
   return [...out]
 }
@@ -205,16 +207,16 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       await tx.select({ id: appSettings.id }).from(appSettings).for('update')
       await tx.update(studentProfiles).set({ certificateNumber: null, certificateLabel: null }).where(or(isNotNull(studentProfiles.certificateNumber), isNotNull(studentProfiles.certificateLabel)))
       await tx.update(appSettings).set({ nextCertificateNumber: plan.start })
-      const [{ id: jurusanId }] = await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id })
-      const user = async (name: string) => (await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0].id
+      const { id: jurusanId } = firstRow(await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id }))
+      const user = async (name: string) => defined((await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0]).id
       const actor = { id: await user(`${key} Admin`), ip: null }
       const ids: string[] = []
       for (let e = 0; e < plan.entries; e++) {
-        const [{ id: studentId }] = await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${e}`), nim: `N${key}${e}`, gender: 'l' }).returning({ id: students.id })
-        ids.push((await tx.insert(studentProfiles).values({ studentId, jurusanId, level: 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id }))[0].id)
+        const { id: studentId } = firstRow(await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${e}`), nim: `N${key}${e}`, gender: 'l' }).returning({ id: students.id }))
+        ids.push(defined((await tx.insert(studentProfiles).values({ studentId, jurusanId, level: 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id }))[0]).id)
       }
       const state = async (): Promise<State> => {
-        const [{ count }] = await tx.select({ count: appSettings.nextCertificateNumber }).from(appSettings)
+        const { count } = firstRow(await tx.select({ count: appSettings.nextCertificateNumber }).from(appSettings))
         // Every entry with a number or a text: a text left behind without its number shows as `null <text>`. One outside this
         // history would be one the clearing missed, or one production put there
         const rows = await tx.select({ id: studentProfiles.id, n: studentProfiles.certificateNumber, text: studentProfiles.certificateLabel }).from(studentProfiles)
@@ -231,7 +233,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       const seen: { answer: Answer; state: State }[] = []
       for (const s of plan.steps) {
         const answer = await at(async (t): Promise<Answer> => {
-          if (s.do === 'download') return assignCertificateNumber(t, ids[s.entry], (n) => `${n}/${s.text}`)
+          if (s.do === 'download') return assignCertificateNumber(t, defined(ids[s.entry]), (n) => `${n}/${s.text}`)
           const r = s.do === 'takeBack' ? await takeBackCertificateIn(t, s.shown, actor) : await updateSettingsIn(t, { ...PENGATURAN, nextCertificateNumber: s.to }, actor)
           return { next: r.nextCertificateNumber, last: r.lastCertificate?.number ?? null }
         })

@@ -11,6 +11,7 @@ import { checkData } from '../src/db/invariants.ts'
 import { examAverageSql } from '../src/modules/magang/exam-sql.ts'
 import { latestMagang, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const SEEDS = Number(process.env.WALK_SEEDS ?? 3)
@@ -56,7 +57,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     await makeTerm({ academicYear: 2024 + 3 * seed, kind: 'ganjil', isActive: true })
     const ahead: { id: string }[] = []
     for (const y of [2024, 2025, 2025, 2026]) ahead.push(await makeTerm({ academicYear: y + 3 * seed, kind: ahead.length % 2 ? 'ganjil' : 'genap' }))
-    const termNext = ahead[0]
+    const termNext = defined(ahead[0])
     // The running semester, and the next one made ahead (Mulai semester starts it); once all ran, none
     const running = async () => (await q(sql`select id from terms where is_active`))[0] as { id: string } | undefined
     const nextTerm = async () => (await q(sql`select id from terms where id in ${ahead.map((t) => t.id)} and started_at is null and closed_at is null order by academic_year, kind`))[0] as { id: string } | undefined

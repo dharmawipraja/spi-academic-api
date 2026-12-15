@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, readXlsx, upload } from './helpers.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // Excel downloads of the Kelas kuliah list, one kelas kuliah's absensi and nilai, and the kurikulum (Staf Akademik only)
 
@@ -24,7 +25,7 @@ async function setup() {
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A', code: 'FBS26A' })
   const mk = await makeCourse('MK101', 3)
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning())
   const [cancelled] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK102', 2)).id, semester: 1, cancelledAt: new Date() }).returning()
   const sari = await makeDosen({ name: 'Bu Sari' })
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie: staf, json: { userIds: [sari.id] } })).status).toBe(200)
@@ -54,15 +55,15 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   const { staf, term, o, mk, kelas } = await setup()
   const enrol = async (name: string, nim: string, left = false) => {
     const s = await makeStudent({ cohortId: kelas.id, nim, name })
-    const [e] = await db.insert(enrollments).values({
+    const e = firstRow(await db.insert(enrollments).values({
       studentProfileId: s.profileId, offeringId: o.id, termId: term.id, courseId: mk.id, source: 'generated',
       ...(left ? { leftAt: new Date('2026-11-01T09:00:00+08:00'), leftReason: 'status' as const } : {}),
-    }).returning()
+    }).returning())
     return { ...s, enrollmentId: e.id }
   }
   const ayu = await enrol('Ayu', '26FBS1001')
   const budi = await enrol('Budi', '26FBS1002', true)
-  const [m] = await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05')))
+  const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05'))))
   expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }] } })).status).toBe(200)
   const all80 = { kehadiran: 80, tugas: 80, sikap: 80, praktik: 80, ujian: 80 }
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/nilai`, { cookie: staf, json: { rows: [{ enrollmentId: ayu.enrollmentId, scores: all80 }, { enrollmentId: budi.enrollmentId, scores: { tugas: 70 } }] } })).status).toBe(200)
@@ -78,7 +79,7 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   expect([...budiRow.slice(0, 7), ...budiRow.slice(8)]).toEqual(['26FBS1002', 'Budi', 'Berhenti ikut', '0', '0', '0', '1', '', '70', '', '', '', ''])
   expect(Number(ayuRow[7])).toBeGreaterThan(0)
 
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.exported'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_offering.exported')))
   expect([log.entityType, log.entityId, log.after]).toEqual(['class_offering', o.id, { count: 2 }])
 })
 

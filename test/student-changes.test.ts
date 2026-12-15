@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { recordAudit } from '../src/modules/audit/service.ts'
 import { call, cookieFor, createUser, jurusanId, kelasFor, lanjutBody, loginAs, makeCohort, makePartner, makeStudent, sheetFile, upload } from './helpers.ts'
 import { makeCandidate } from './graduation-helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -146,7 +147,7 @@ test('paging, an unknown student, and who may read it', async () => {
     await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: s.profileId, before: {}, after: { phone } })
   }
   const second = await (await changes(s.profileId, '?page=2&pageSize=3')).json()
-  expect([second.total, second.items.map((i: { changes: { to: string }[] }) => i.changes[0].to)]).toEqual([4, ['081']])
+  expect([second.total, second.items.map((i: { changes: { to: string }[] }) => defined(i.changes[0]).to)]).toEqual([4, ['081']])
   // A row about someone else is not theirs
   const other = await makeStudent({ nim: '26FBS1009', name: 'Indra', jurusan: 'FBS', level: 'd1' })
   expect((await (await changes(other.profileId)).json()).total).toBe(0)

@@ -3,6 +3,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
@@ -17,8 +18,8 @@ test('history lists every program, and classes only up to the entry viewed', asy
   const res = await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: await cookieFor(app), json: await lanjutBody({ level: 'd2' }) })
   expect(res.status).toBe(201)
   const d2 = await res.json()
-  const [o1] = await db.insert(classOfferings).values({ termId: t1.id, cohortId: kelasD1.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
-  const [o2] = await db.insert(classOfferings).values({ termId: t2.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const o1 = firstRow(await db.insert(classOfferings).values({ termId: t1.id, cohortId: kelasD1.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
+  const o2 = firstRow(await db.insert(classOfferings).values({ termId: t2.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning())
   await db.insert(enrollments).values([{ studentProfileId: s.profileId, offeringId: o1.id }, { studentProfileId: d2.id, offeringId: o2.id }])
   const dosen = await makeDosen({ name: 'I Ketut Wirata' })
   await db.insert(offeringLecturers).values({ offeringId: o2.id, userId: dosen.id })

@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from '../src/lib/passwords.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { sessions, users } from '../src/modules/auth/schema.ts'
 import { call, createUser, loginAs } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // wrap verifyPassword so calls can be counted
 vi.mock('../src/lib/passwords.ts', async (importOriginal) => {
@@ -89,7 +90,7 @@ test('an expired session is rejected and an ageing one is extended', async () =>
   const cookie = await loginAs(app, await createUser())
   await db.update(sessions).set({ expiresAt: new Date(Date.now() + 24 * 3600_000) })
   expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(200)
-  const [s] = await db.select().from(sessions)
+  const s = firstRow(await db.select().from(sessions))
   expect(s.expiresAt.getTime()).toBeGreaterThan(Date.now() + 6 * 24 * 3600_000)
   await db.update(sessions).set({ expiresAt: new Date(Date.now() - 60_000) })
   expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(401)
@@ -101,7 +102,7 @@ test('a session in use ends 30 days after login (owner, 2026-12-08)', async () =
   // Logged in 28 days ago and used since: renewed only up to day 30, not a full week on
   await db.update(sessions).set({ createdAt: new Date(Date.now() - 28 * DAY), expiresAt: new Date(Date.now() + DAY) })
   expect((await call(app, 'GET', '/api/auth/me', { cookie })).status).toBe(200)
-  const [s] = await db.select().from(sessions)
+  const s = firstRow(await db.select().from(sessions))
   expect(Math.abs(s.expiresAt.getTime() - (s.createdAt.getTime() + 30 * DAY))).toBeLessThan(1000)
   // An older session, even one whose expiry was renewed before the cap, is over
   await db.update(sessions).set({ createdAt: new Date(Date.now() - 31 * DAY), expiresAt: new Date(Date.now() + 5 * DAY) })

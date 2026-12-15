@@ -8,6 +8,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { call, cookieFor, makeStudent, ownerDb } from './helpers.ts'
 import { fakeMail } from './fake-mail.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // While set, runs each time a temporary password is made, so a test can look at the database at that moment
 const probe = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }))
@@ -72,7 +73,7 @@ test('skips, by name, no email, already aktif, left SPI, pegawai, and waiting un
   const waiting = await fresh('31FBS1005')
   expect((await send([waiting.profileId])).status).toBe(200)
   fakeMail.reset()
-  const [aktifHash] = await db.select({ h: users.passwordHash }).from(users).where(eq(users.id, aktif.userId))
+  const aktifHash = firstRow(await db.select({ h: users.passwordHash }).from(users).where(eq(users.id, aktif.userId)))
   const ids = [noEmail, aktif, left, pegawai, waiting].map((s) => s.profileId)
   const p = await preview(ids)
   expect(p.sending).toBe(0)
@@ -80,7 +81,7 @@ test('skips, by name, no email, already aktif, left SPI, pegawai, and waiting un
   expect(p.skipped.find((s: { reason: string }) => s.reason === 'NO_EMAIL')).toMatchObject({ nim: '31FBS1001' })
   expect(await (await send(ids)).json()).toMatchObject({ sent: 0 })
   expect(fakeMail.sent).toEqual([])
-  const [after] = await db.select({ h: users.passwordHash }).from(users).where(eq(users.id, aktif.userId))
+  const after = firstRow(await db.select({ h: users.passwordHash }).from(users).where(eq(users.id, aktif.userId)))
   expect(after.h).toBe(aktifHash.h)
 })
 

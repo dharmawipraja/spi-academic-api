@@ -12,6 +12,8 @@ import { users } from '../src/modules/auth/schema.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
 import { call, cookieFor, lanjutBody, makeDosen, makePartner, makeStudent, readXlsx, studentView } from './helpers.ts'
 import { gradeAll, makeCandidate, makeRound } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 // The profiles of the students holding these NIMs
@@ -33,7 +35,7 @@ beforeEach(async () => {
 
 const list = (qs = '') => studentView(app, qs, cookie)
 const counts = (facet: { value: string; count: number }[]) => Object.fromEntries(facet.map((f) => [f.value, f.count]))
-const idOf = async (nim: string) => (await db.select({ id: studentProfiles.id }).from(studentProfiles).where(byNim(nim)))[0].id
+const idOf = async (nim: string) => defined((await db.select({ id: studentProfiles.id }).from(studentProfiles).where(byNim(nim)))[0]).id
 // Mulai magang for the In house students holding these NIMs
 const mulai = async (supervisorId: string, ojtPartnerId: string, ...nims: string[]) => {
   const ids = await Promise.all(nims.map(idOf))
@@ -204,7 +206,7 @@ test('Staf Akademik and Pimpinan read the filter counts', async () => {
 })
 
 test('Staf Akademik and Pimpinan read one student', async () => {
-  const id = (await db.select().from(studentProfiles).where(byNim('26FBS1001')))[0].id
+  const id = defined((await db.select().from(studentProfiles).where(byNim('26FBS1001')))[0]).id
   expect((await call(app, 'GET', `/api/students/${id}`)).status).toBe(401)
   expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, 'pimpinan') })).status).toBe(200)
   for (const role of ['admin_sistem', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app, role) })).status).toBe(403)
@@ -247,8 +249,8 @@ test('sorting by Tempat magang or Dosen pembimbing keeps students without one la
   // The list and the download name the partner
   expect((await list('?sort=ojtPartner')).items[0].ojtPartner).toEqual({ id: kuta.id, name: 'Kuta Harbour Hotel' })
   const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?sort=ojtPartner', { cookie }))
-  const at = sheet[0].indexOf('Tempat magang')
-  expect(sheet[1].slice(at, at + 2)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
+  const at = defined(sheet[0]).indexOf('Tempat magang')
+  expect(defined(sheet[1]).slice(at, at + 2)).toEqual(['Kuta Harbour Hotel', 'I Made Sudarma'])
 })
 
 test('the Wisuda and Alumni filters combine, each with its counts', async () => {
@@ -299,7 +301,7 @@ test('downloading the student list leaves an audit row with who, how many and wh
   const res = await call(app, 'GET', '/api/students/export?level=d1&search=Ayu', { cookie })
   expect(res.status).toBe(200)
   const rows = (await readXlsx(res)).length - 1
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported')))
   expect(log).toMatchObject({ entityType: 'student', after: { count: rows, filter: { level: ['d1'], search: 'Ayu' } } })
   expect(log.actorId).toBeTruthy()
 })
@@ -455,7 +457,7 @@ test('the Belum magang and Menunggu lunas exports have their own columns', async
   // Citra's three dosen are done (average 76.5); two of Ayu's three; none of Eka's
   await gradeAll(await idOf('25HK2001'), 'ujian_laporan', 76.5)
   await gradeAll(await idOf('26FBS1001'), 'ujian_laporan', 80)
-  const [ayu] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, await idOf('26FBS1001')))
+  const ayu = firstRow(await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, await idOf('26FBS1001'))))
   await db.update(examGrades).set({ scoreMateri: null }).where(and(eq(examGrades.magangId, ayu.id), eq(examGrades.role, 'penguji_2')))
   const lunas = await call(app, 'GET', '/api/students/export?magang=menunggu_lunas', { cookie })
   expect(lunas.headers.get('content-disposition')).toContain('magang-menunggu_lunas.xlsx')
@@ -475,7 +477,7 @@ test('filters, sorts and downloads by gelombang masuk', async () => {
   expect((await list('?sort=intakeWave&dir=desc')).items[0].nim).toBe('26HK1002')
   const [head, ...rows] = await readXlsx(await call(app, 'GET', '/api/students/export?search=26HK1002', { cookie }))
   expect(head.indexOf('Gelombang masuk')).toBe(head.indexOf('Tahun masuk') + 1)
-  expect(rows[0][head.indexOf('Gelombang masuk')]).toBe('Non-reguler')
+  expect(defined(rows[0])[head.indexOf('Gelombang masuk')]).toBe('Non-reguler')
 })
 
 test('a page past the end is empty with the true total, and % and _ in the search are plain characters', async () => {

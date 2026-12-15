@@ -9,6 +9,8 @@ import { assignCertificateNumber, certificateLabel } from '../src/modules/settin
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import type { Role } from '../src/types.ts'
 import { call, cookieFor, makeStudent, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Pengaturan dokumen kelulusan and the running No Sertifikat (template SPI design §5)
 const app = createApp()
@@ -100,7 +102,7 @@ test('lowering the counter below a number in use is refused', async () => {
     await untilBlocked()
   })
   expect(await code(await res)).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
-  expect((await db.select().from(appSettings))[0].nextCertificateNumber).toBe(7)
+  expect(defined((await db.select().from(appSettings))[0]).nextCertificateNumber).toBe(7)
 })
 
 test('concurrent assignment gives different numbers; a second call keeps the first', async () => {
@@ -116,13 +118,13 @@ test('concurrent assignment gives different numbers; a second call keeps the fir
   })
   const [na, nb] = await Promise.all([first, first.then(() => second)])
   expect(new Set([na, nb])).toEqual(new Set([1, 2]))
-  const [row] = await db.select().from(appSettings)
+  const row = firstRow(await db.select().from(appSettings))
   expect(row.nextCertificateNumber).toBe(3)
 
   expect(await db.transaction((tx) => assignCertificateNumber(tx, a.profileId, String).then((g) => g.number))).toBe(na)
-  const [after] = await db.select().from(appSettings)
+  const after = firstRow(await db.select().from(appSettings))
   expect(after.nextCertificateNumber).toBe(3)
-  const [stored] = await db.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, a.profileId))
+  const stored = firstRow(await db.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, a.profileId)))
   expect(stored.n).toBe(na)
 })
 
@@ -133,12 +135,12 @@ test('a settings row re-created by the seed goes on after the highest number giv
   // Only the owner can remove the row (db-roles.test.ts)
   await ownerDb.delete(appSettings)
   await seedReferenceData(db)
-  const [row] = await db.select().from(appSettings)
+  const row = firstRow(await db.select().from(appSettings))
   expect([row.nextCertificateNumber, row.confirmedAt, row.directorName]).toEqual([42, null, 'Hadi Suyatno, SE'])
   // A row still there is left alone
   await db.update(appSettings).set({ nextCertificateNumber: 50 })
   await seedReferenceData(db)
-  expect((await db.select().from(appSettings))[0].nextCertificateNumber).toBe(50)
+  expect(defined((await db.select().from(appSettings))[0]).nextCertificateNumber).toBe(50)
 })
 
 test('certificateLabel formats as SPI', () => {
@@ -170,7 +172,7 @@ test('Tarik kembali nomor takes the highest number back and steps the count back
   expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 150 } })).status).toBe(200)
   expect(await db.transaction((tx) => assignCertificateNumber(tx, b.profileId, (n) => `${n}/B`))).toEqual({ number: 150, label: '150/B' })
 
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.certificate_taken_back'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.certificate_taken_back')))
   expect([log.entityType, log.entityId, log.before, log.after]).toEqual(['student', b.profileId,
     { certificateNumber: 1500, certificateLabel: '1500/B', nextCertificateNumber: 1501 }, { certificateNumber: null, certificateLabel: null, nextCertificateNumber: 1500 }])
 })

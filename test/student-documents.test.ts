@@ -14,6 +14,8 @@ import { terms } from '../src/modules/terms/schema.ts'
 import { aspectColumns, call, cookieFor, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, tookCourse, upload } from './helpers.ts'
 import { transkripOf } from '../src/modules/students/transkrip.ts'
 import { gradeAll, makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Dokumen kelulusan of a Lulus program: transkrip nilai (SPI's template) and sertifikat kelulusan, as .docx or .pdf
 
@@ -53,7 +55,7 @@ async function savePengaturan(over: Record<string, unknown> = {}) {
   expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...current, ...over } })).status).toBe(200)
 }
 const nextNumber = async () => (await (await call(app, 'GET', '/api/settings', { cookie: await cookieFor(app, 'staf_akademik') })).json()).nextCertificateNumber
-const numberOf = async (profileId: string) => (await db.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, profileId)))[0].n
+const numberOf = async (profileId: string) => defined((await db.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(eq(studentProfiles.id, profileId)))[0]).n
 // Each text found after the one before it
 const inOrder = (xml: string, texts: string[]) => {
   let from = 0
@@ -173,7 +175,7 @@ test('a transkrip with a nilai missing is refused and takes no number', async ()
   await savePengaturan()
   const s = await lulus()
   // A Lulus from before the nilai ujian laporan magang (the old laporan upload): its exam has no average
-  const [m] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId))
+  const m = firstRow(await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId)))
   await ownerDb.delete(examGrades).where(eq(examGrades.magangId, m.id))
   expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
   expect(await numberOf(s.profileId)).toBeNull()
@@ -240,7 +242,7 @@ test('the transkrip lists the counted nilai in one list, the magang last with it
   await savePengaturan()
   const s = await lulus()
   // Three dosen with results 80, 82 and 83 (makeCandidate graded all three 80): the line shows their average 81.67 as 81.7
-  const [m] = await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId))
+  const m = firstRow(await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId)))
   for (const [role, v] of [['penguji_1', '82'], ['penguji_2', '83']] as const) {
     await db.update(examGrades).set(aspectColumns(role, v)).where(and(eq(examGrades.magangId, m.id), eq(examGrades.role, role)))
   }

@@ -11,6 +11,8 @@ import type { Level } from '../src/types.ts'
 import { syncKasir } from '../src/modules/kasir/service.ts'
 import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, setStatus } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -33,7 +35,7 @@ test('staff add a student with every field and no login is handed out', async ()
   expect(s).not.toHaveProperty('temporaryPassword')
   const [u] = await db.select().from(users).where(eq(users.id, s.userId))
   expect(u).toMatchObject({ isActive: true, mustChangePassword: true })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created')))
   expect(log.after).toMatchObject({ nim: '26FBS1001', gender: 'p' })
 })
 
@@ -76,7 +78,7 @@ test('Data diri of a student without birth data asks for both on its first save'
 })
 
 const account = (nim: string, totalFee: number, paidAmount: number) => ({ nim, name: `Nama ${nim}`, totalFee, paidAmount })
-const studentRow = async (id: string) => (await db.select().from(students).innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, id)))[0].students
+const studentRow = async (id: string) => defined((await db.select().from(students).innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, id)))[0]).students
 const NIM_LOCKED = 'NIM ini sudah cocok dengan data kasir, jadi hanya bisa diganti ke NIM lain yang ada di kasir.'
 const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
 const KASIR_MINUS = 'Kasir mencatat angka minus untuk NIM ini, jadi angka pembayarannya belum bisa dipakai. Minta kasir membetulkannya dulu.'
@@ -368,7 +370,7 @@ test.each([
   const cookie = await cookieFor(app)
   let res!: Promise<Response>
   await db.transaction(async (tx) => {
-    const [u] = await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', phone: '081234567890', passwordHash: 'x' }).returning({ id: users.id })
+    const u = firstRow(await tx.insert(users).values({ name: 'Lain', email: 'ayu@mail.test', phone: '081234567890', passwordHash: 'x' }).returning({ id: users.id }))
     await tx.insert(students).values({ userId: u.id, nim: '26FBS2005', gender: 'l' })
     res = post(cookie, { nim: '26FBS9999', ...json })
     // Commit once the request waits on this transaction, so its pre-check has already passed
@@ -411,7 +413,7 @@ test('the database holds Angkatan and No HP as the form and the API do', async (
   const staff = await createUser({ roles: ['staf_akademik'] })
   await db.update(users).set({ phone: '+6281234567890' }).where(eq(users.id, staff.id))
   await db.update(users).set({ phone: null }).where(eq(users.id, staff.id))
-  expect((await db.select({ phone: users.phone }).from(users).where(eq(users.id, staff.id)))[0].phone).toBeNull()
+  expect(defined((await db.select({ phone: users.phone }).from(users).where(eq(users.id, staff.id)))[0]).phone).toBeNull()
 })
 
 // Training is entered only by Mulai magang and the import (M-30, L-24): the form takes no Tempat magang or dosen pembimbing
@@ -468,7 +470,7 @@ test('Cuti and Keluar need a reason, kept with the status and dropped when the s
   // The reason alone can be corrected, and other edits keep it
   expect((await (await patch(cookie, id, { statusReason: 'Pindah ke luar kota' })).json()).statusReason).toBe('Pindah ke luar kota')
   expect((await (await patch(cookie, id, { name: 'Ayu L' })).json()).statusReason).toBe('Pindah ke luar kota')
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).offset(1).limit(1)
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).offset(1).limit(1))
   expect([log.before, log.after]).toEqual([{ statusReason: 'Pindah kampus' }, { statusReason: 'Pindah ke luar kota' }])
   // Back In house the reason goes, even if one is sent
   expect(await (await patch(cookie, id, { status: 'in_house', statusReason: 'Kembali' })).json()).toMatchObject({ status: 'in_house', statusReason: null })
@@ -487,7 +489,7 @@ test('the day a status began can be given with the change and corrected later, b
   expect((await patch(cookie, id, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-08-31' })).status).toBe(400)
   expect((await (await patch(cookie, id, { status: 'keluar', statusReason: 'Pindah', statusSince: '2026-10-01' })).json()).statusSince).toBe('2026-10-01')
   expect((await (await patch(cookie, id, { statusSince: '2026-09-15' })).json()).statusSince).toBe('2026-09-15')
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).limit(1)
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated')).orderBy(desc(auditLogs.id)).limit(1))
   expect([log.before, log.after]).toEqual([{ statusSince: '2026-10-01' }, { statusSince: '2026-09-15' }])
   for (const statusSince of ['15-09-2026', '2026-02-30', null]) expect((await patch(cookie, id, { statusSince })).status).toBe(422)
 
@@ -596,7 +598,7 @@ test('two programs of one person share one student row and one NIM', async () =>
   const d1 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2026-01-05' })
   const d2 = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
   expect(d2.studentId).toBe(d1.studentId)
-  expect((await ownerDb.execute(sql`select count(*)::int as n from students`))[0].n).toBe(1)
+  expect(defined((await ownerDb.execute(sql`select count(*)::int as n from students`))[0]).n).toBe(1)
 })
 
 test('payment belongs to the student: kasir\'s figures show on every program', async () => {
@@ -643,7 +645,7 @@ test('Asal on the edit form', async () => {
   const d3 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: { level: 'd3', jurusanId: await jurusanId('FBS'), intakeYear: 2027, angkatan: 27, cohortId: await kelasFor({ jurusanId: await jurusanId('FBS'), level: 'd3', intakeYear: 2027 }) } })).json()
   const continued = await patch(cookie, d3.id, { cameFromLevel: 'd1' })
   expect([continued.status, (await continued.json()).error.code]).toEqual([400, 'CAME_FROM_CONTINUED'])
-  expect((await db.select({ cameFromLevel: studentProfiles.cameFromLevel }).from(studentProfiles).where(eq(studentProfiles.id, d3.id)))[0].cameFromLevel).toBeNull()
+  expect(defined((await db.select({ cameFromLevel: studentProfiles.cameFromLevel }).from(studentProfiles).where(eq(studentProfiles.id, d3.id)))[0]).cameFromLevel).toBeNull()
 })
 
 test('program can be corrected while its classes are untouched (owner, 2026-12-08)', async () => {
@@ -652,13 +654,13 @@ test('program can be corrected while its classes are untouched (owner, 2026-12-0
   expect((await patch(cookie, free.profileId, { level: 'd2' })).status).toBe(200)
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
   const term = await makeTerm({ isActive: true })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
   // Entered as D1 by mistake: joined the kelas's class at once, nothing entered yet
   const wrong = await makeStudent({ nim: '26FBS3003', cohortId: kelas.id })
   await db.insert(enrollments).values({ studentProfileId: wrong.profileId, offeringId: o.id, source: 'kelas' })
   expect((await patch(cookie, wrong.profileId, { level: 'd2' })).status).toBe(200)
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, wrong.profileId))).toEqual([])
-  const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.updated'), eq(auditLogs.entityId, wrong.profileId)))
+  const log = firstRow(await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.updated'), eq(auditLogs.entityId, wrong.profileId))))
   expect(log.after).toMatchObject({ level: 'd2', classesDropped: 1 })
   // A row with a nilai, or one added by hand, keeps the program
   for (const [nim, row] of [['26FBS3002', { source: 'kelas' as const, scoreUjian: '70' }], ['26FBS3004', { source: 'manual' as const }]] as const) {
@@ -673,13 +675,13 @@ test('program can be corrected while its classes are untouched (owner, 2026-12-0
 test('program and jurusan stay while nilai sebelum sistem exist, and change once they are deleted', async () => {
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
-  const [g] = await db.insert(priorCourseGrades).values({ studentProfileId: s.profileId, courseId: (await makeCourse('MK501')).id, semester: 5, sks: 3, score: '80' }).returning()
+  const g = firstRow(await db.insert(priorCourseGrades).values({ studentProfileId: s.profileId, courseId: (await makeCourse('MK501')).id, semester: 5, sks: 3, score: '80' }).returning())
   const MSG = 'Program dan jurusan tidak bisa diubah selama mahasiswa ini punya nilai sebelum sistem. Hapus dulu nilai sebelum sistemnya, lalu ubah program atau jurusannya.'
   for (const change of [{ level: 'd1' }, { jurusanId: await jurusanId('HK') }]) {
     const res = await patch(cookie, s.profileId, change)
     expect([res.status, (await res.json()).error]).toEqual([409, { code: 'PROGRAM_HAS_PRIOR_GRADES', message: MSG }])
   }
-  expect((await db.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0].level).toBe('d3')
+  expect(defined((await db.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, s.profileId)))[0]).level).toBe('d3')
   await db.delete(priorCourseGrades).where(eq(priorCourseGrades.id, g.id))
   expect((await patch(cookie, s.profileId, { level: 'd1' })).status).toBe(200)
 })
@@ -690,7 +692,7 @@ test('a program fix keeps a class staff took the student out of, so the new kuri
   const term = await makeTerm({ isActive: true })
   const mk = await makeCourse('MK101')
   for (const level of ['d1', 'd2'] as const) await makePackage({ jurusan: 'FBS', level, semester: 1, courseIds: [mk.id] })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning())
   const s = await makeStudent({ nim: '26FBS3005', cohortId: kelas.id })
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas', leftReason: 'removed', leftAt: new Date() })
   expect((await patch(cookie, s.profileId, { level: 'd2' })).status).toBe(200)

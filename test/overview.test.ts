@@ -5,6 +5,7 @@ import { witaDate } from '../src/lib/time.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
@@ -52,14 +53,14 @@ test('overview says how teaching is going in the active semester', async () => {
   await db.insert(offeringLecturers).values({ offeringId: full.id, userId: (await makeDosen()).id })
   await db.insert(offeringSlots).values({ offeringId: full.id, day: 1, startsAt: '08:00', endsAt: '10:00' })
   const meeting = (offeringId: string, date: string, cancelledReason?: string) => ({ offeringId, originalDate: date, originalStartsAt: '08:00', date, startsAt: '08:00', endsAt: '10:00', cancelledReason })
-  const [filled] = await db.insert(classMeetings).values([
+  const filled = firstRow(await db.insert(classMeetings).values([
     meeting(full.id, '2026-09-07'),
     meeting(full.id, '2026-09-14'), // held, absensi not filled
     meeting(full.id, '2026-09-21', 'Nyepi'), // cancelled: not held
     meeting(full.id, '2099-01-05'), // still to come
     meeting(cancelled.id, '2026-09-07'), // a cancelled class doesn't count
     meeting(bare.id, '2026-09-08'), // held, but its one row was added later and lists nobody that day: no absensi to ask for (SAK-101)
-  ]).returning({ id: classMeetings.id })
+  ]).returning({ id: classMeetings.id }))
   await db.insert(meetingAttendance).values([{ meetingId: filled.id, studentProfileId: a.profileId, status: 'hadir' }, { meetingId: filled.id, studentProfileId: b.profileId, status: 'alpa' }])
   // Nilai: the full class has every final (one of them 0, which fails); the bare one has a row with nothing entered
   const scores = (v: string) => ({ scoreKehadiran: v, scoreTugas: v, scoreSikap: v, scorePraktik: v, scoreUjian: v })
@@ -99,7 +100,7 @@ test('overview says who finished: Lulus this year, the open wisuda gelombang and
   const now = await makeStudent({ nim: '24FBS0301', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: today, alumniStatus: 'on_board', alumniSince: today })
   await makeStudent({ nim: '24FBS0302', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-06-01', alumniStatus: 'landbase', alumniSince: '2025-07-01' })
   await makeStudent({ nim: '24FBS0303', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-06-01' })
-  const [round] = await db.insert(graduationRounds).values({ name: 'Gelombang I 2027', registrationClosesOn: '2027-03-01', paymentInstructions: 'Transfer' }).returning({ id: graduationRounds.id })
+  const round = firstRow(await db.insert(graduationRounds).values({ name: 'Gelombang I 2027', registrationClosesOn: '2027-03-01', paymentInstructions: 'Transfer' }).returning({ id: graduationRounds.id }))
   await db.insert(wisudaRecords).values({ studentProfileId: now.profileId, lulusVia: 'luluskan' })
   await db.insert(wisudaEntries).values({ roundId: round.id, studentProfileId: now.profileId, joinedAt: new Date() })
 

@@ -63,6 +63,8 @@ import { firstPeriod } from '../students/periods.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { createRoundIn, lockRounds, updateRoundIn } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
+import { defined } from '../../lib/test-support.ts'
 
 // ---- Histories --------------------------------------------------------------------------------------------------
 
@@ -160,7 +162,7 @@ const STATES = [
 function states(plan: Plan): string[] {
   const out = new Set<string>()
   const { steps: e } = expected(plan)
-  const opened = e[0].audit!.nims
+  const opened = defined(e[0]).audit!.nims
   if (!opened.length) out.add('nobody joins on opening')
   if (opened.length > 1) out.add('several join at once')
   for (const [i, s] of plan.students.entries()) {
@@ -177,10 +179,10 @@ function states(plan: Plan): string[] {
   }
   let current = plan.open
   for (const [k, on] of plan.moves.entries()) {
-    const step = e[k + 1]
+    const step = defined(e[k + 1])
     if (on === current) out.add('a move to the same day')
     else if (step.joined) out.add('a later day takes in')
-    else if (on < current && e[k].inside.length) out.add('an earlier day keeps everyone')
+    else if (on < current && defined(e[k]).inside.length) out.add('an earlier day keeps everyone')
     current = on
   }
   if (plan.again) out.add('opening while one is open')
@@ -231,18 +233,18 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
   await tx.delete(wisudaEntries)
   await tx.delete(wisudaRecords)
   await tx.delete(graduationRounds)
-  const [{ id: closedId }] = await tx.insert(graduationRounds).values({ name: `Gelombang ${key} lalu`, registrationClosesOn: '2025-12-31', paymentInstructions: 'Oracle', closedAt: new Date() }).returning({ id: graduationRounds.id })
-  const [{ id: jurusanId }] = await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id })
-  const user = async (name: string) => (await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0].id
+  const { id: closedId } = firstRow(await tx.insert(graduationRounds).values({ name: `Gelombang ${key} lalu`, registrationClosesOn: '2025-12-31', paymentInstructions: 'Oracle', closedAt: new Date() }).returning({ id: graduationRounds.id }))
+  const { id: jurusanId } = firstRow(await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id }))
+  const user = async (name: string) => defined((await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0]).id
   const actor = await user(`${key} Staf`)
   const dosen = await user(`${key} Dosen`)
-  const [{ id: partnerId }] = await tx.insert(partners).values({ name: `Hotel ${key}`, type: 'hotel', startDate: '2025-01-01', endDate: '2027-12-31' }).returning({ id: partners.id })
+  const { id: partnerId } = firstRow(await tx.insert(partners).values({ name: `Hotel ${key}`, type: 'hotel', startDate: '2025-01-01', endDate: '2027-12-31' }).returning({ id: partners.id }))
   const nims: Record<string, string> = {}
   for (const [i, s] of plan.students.entries()) {
     const nim = `G${key}${i}`
     nims[nim] = label(i)
-    const [{ id: studentId }] = await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim, gender: 'l', totalFee: 1_000_000, paidAmount: 1_000_000 }).returning({ id: students.id })
-    const [{ id }] = await tx.insert(studentProfiles).values({ studentId, jurusanId, level: s.d3 ? 'd3' : 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id })
+    const { id: studentId } = firstRow(await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim, gender: 'l', totalFee: 1_000_000, paidAmount: 1_000_000 }).returning({ id: students.id }))
+    const { id } = firstRow(await tx.insert(studentProfiles).values({ studentId, jurusanId, level: s.d3 ? 'd3' : 'd2', intakeYear: 2024, intakeWave: 'reguler', angkatan: 24 }).returning({ id: studentProfiles.id }))
     const magangId = await insertMagang(tx, { profileId: id, supervisorId: dosen, partnerId, startedOn: '2025-09-01', endedOn: s.laporanOn, endedAs: 'kembali' })
     await tx.update(magang).set({ laporanDriveId: `d-${key}-${i}`, laporanName: 'laporan.pdf', laporanReceivedOn: s.laporanOn, laporanReceivedAt: new Date(`${s.laporanOn}T10:00:00+08:00`) }).where(eq(magang.id, magangId))
     if (s.taOn) await tx.insert(tugasAkhir).values({ studentProfileId: id, driveId: `t-${key}-${i}`, name: 'tugas-akhir.pdf', receivedOn: s.taOn, receivedAt: new Date(`${s.taOn}T10:00:00+08:00`) })
@@ -309,7 +311,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         students: (await tx.select({ round: wisudaEntries.roundId, nim: students.nim }).from(wisudaEntries)
           .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaEntries.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)))
           .map((r) => `${name(r.round)} ${who(r.nim)}`).sort(),
-        audit: (await tx.select({ n: sql<number>`count(*)::int` }).from(auditLogs).where(eq(auditLogs.entityType, 'graduation_round')))[0].n,
+        audit: defined((await tx.select({ n: sql<number>`count(*)::int` }).from(auditLogs).where(eq(auditLogs.entityType, 'graduation_round')))[0]).n,
       })
       const refusals: Refusal[] = []
       const nothingElse = async (what: Refusal['do'], f: (s: DbOrTx) => Promise<{ joined: number | string[] }>) => {
@@ -355,7 +357,7 @@ oracleProperty<History, Expected, Plan>({
     limits: LIMITS,
   },
   histories, resolve, model: expected, reached: states, driver,
-  check: (_p, trace, e): Verdict => differs('opened', OPENING, steps(trace)[0]?.error ?? steps(trace)[0]?.inside, e.steps[0].inside, 'other students in the gelombang it opened') ?? pass,
+  check: (_p, trace, e): Verdict => differs('opened', OPENING, steps(trace)[0]?.error ?? steps(trace)[0]?.inside, defined(e.steps[0]).inside, 'other students in the gelombang it opened') ?? pass,
   calibrations: [{
     name: 'a D3 joins by its laporan day', law: OPENING, history: { constructed: 'open, later, earlier' },
     corrupt: (trace) => replace(trace, 'steps', (s: Seen[]) => [{ ...s[0], inside: ['S0', 'S2', 'S3'] }, ...s.slice(1)]),

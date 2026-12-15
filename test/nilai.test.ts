@@ -12,6 +12,8 @@ import { NILAI_COLUMNS } from '../src/modules/magang/nilai-import.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
 import { enrollments } from '../src/modules/offerings/schema.ts'
 import { aspects, call, cookieFor, createUser, gradeExam, graduateWithNilai, lanjutBody, loginAs, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, ownerDb, readXlsx, sheetFile, studentView, tookCourse, upload } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -38,7 +40,7 @@ async function returned(nim: string, supervisorId?: string) {
 }
 const save = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'ujian_laporan', ...json } })
 const error = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
-const magangOf = async (profileId: string) => (await db.select().from(magang).where(eq(magang.studentProfileId, profileId)))[0]
+const magangOf = async (profileId: string) => firstRow(await db.select().from(magang).where(eq(magang.studentProfileId, profileId)))
 const gradesOf = async (magangId: string) => db.select().from(examGrades).where(eq(examGrades.magangId, magangId)).orderBy(examGrades.role)
 const nilaiLogs = () => db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.nilai_saved')).orderBy(auditLogs.id)
 
@@ -117,7 +119,7 @@ test('a new dosen for a grader clears their parts in the same save; removing one
   const m = await magangOf(s.profileId)
   const changed = await save(s.profileId, { role: 'penguji_1', dosenId: b.id })
   expect((await changed.json()).ujianLaporan.graders[1]).toEqual({ role: 'penguji_1', dosen: { id: b.id, name: 'Pak Made' }, scores: pg(null), result: null })
-  const [row] = await gradesOf(m.id)
+  const row = firstRow(await gradesOf(m.id))
   expect([row.dosenId, row.scorePendahuluan, row.scoredById, row.scoredAt]).toEqual([b.id, null, null, null])
   // One audit row for the change, with the parts it cleared
   const log = (await nilaiLogs()).at(-1)!
@@ -209,7 +211,7 @@ test('one save is one audit row naming the exam, the role and only what changed;
   const res = await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { format: 80, bimbingan: 76.25 } } })
   expect(res.status).toBe(200)
   const m = await magangOf(s.profileId)
-  const [row] = await gradesOf(m.id)
+  const row = firstRow(await gradesOf(m.id))
   expect([row.scoredById, row.scoredAt]).toEqual([staf.id, expect.any(Date)])
   expect((await call(app, 'PATCH', '/api/magang/nilai', { cookie, json: { studentProfileId: s.profileId, exam: 'ujian_laporan', role: 'pembimbing', scores: { format: 80, bimbingan: 76.25 } } })).status).toBe(200)
   const logs = await nilaiLogs()
@@ -364,7 +366,7 @@ test('a dosen sees one item per exam they grade, with their own role and parts, 
   const taItem = mine.find((i) => i.exam === 'tugas_akhir')!
   expect(taItem).toMatchObject({ scores: { ...pg(null), pendahuluan: 50 }, result: null, average: null, done: 0, document: { url: `/api/me/nilai-students/${s.profileId}/tugas-akhir` } })
   // The one still missing parts first
-  expect(mine[0].exam).toBe('tugas_akhir')
+  expect(defined(mine[0]).exam).toBe('tugas_akhir')
   expect((await list(asY)).items.map((i: { exam: string; role: string }) => [i.exam, i.role])).toEqual([['tugas_akhir', 'pembimbing'], ['ujian_laporan', 'penguji_1']])
   expect((await list(asX)).total).toBe(2)
   expect((await list(asX)).toGrade).toBe(1)
@@ -597,7 +599,7 @@ test('a D3 entry grades the magang carried from its D2 entry, and both entries r
   const m = await magangOf(d2)
   expect((await gradesOf(m.id)).map((g) => [g.role, g.dosenId, lastPart(g)])).toEqual([['pembimbing', null, '70.00'], ['penguji_1', p1.id, '80.00']])
   expect(await db.select().from(magang).where(eq(magang.studentProfileId, d3))).toEqual([])
-  const [log] = await nilaiLogs()
+  const log = firstRow(await nilaiLogs())
   expect([log.entityId, log.after]).toEqual([d3, { exam: 'ujian_laporan', role: 'penguji_1', magangId: m.id, dosenId: p1.id, ...pg(80) }])
   const onD3 = await studentNilaiOf(db, d3)
   expect(onD3.ujianLaporan).toMatchObject({ done: 2, average: null, graders: [{ result: 70 }, { dosen: { id: p1.id }, result: 80 }, { dosen: null, result: null }] })

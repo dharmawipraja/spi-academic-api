@@ -8,6 +8,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
 import { transkripOf } from '../src/modules/students/transkrip.ts'
 import { call, cookieFor, readXlsx, graduateWithNilai, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, sheetFile, tookCourse, upload } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 const HEADER = ['NIM', 'Program', 'Kode mata kuliah', 'Semester', 'Nilai']
@@ -137,7 +138,7 @@ test('Hapus locked once Lulus; the import stays open until a No Sertifikat', asy
   expect((await call(app, 'POST', '/api/magang/lulus/undo', { cookie: await cookieFor(app), json: { ids: [s.profileId] } })).status).toBe(200)
   const res = await remove(s.profileId, grade.id)
   expect([res.status, await res.json()]).toEqual([200, { items: [] }])
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grade_deleted'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.prior_grade_deleted')))
   expect([log.entityType, log.entityId]).toEqual(['student', s.profileId])
   // after has the same keys, empty, so Riwayat's diff has something to walk
   expect(log.after).toEqual({ code: null, semester: null, sks: null, score: null })

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // exam_grades and the exam weights: the database's own rules (spec 2026-12-05-nilai-tiga-dosen)
 
@@ -9,8 +10,8 @@ async function setup() {
   const dosen = await makeDosen()
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   const s = await makeStudent({ nim: '26FBS9001', cohortId: kelas.id, status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: supervisor.id })
-  const [m] = [...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[]
-  const [ta] = [...(await ownerDb.execute(sql`insert into tugas_akhir (student_profile_id) values (${s.profileId}) returning id`))] as { id: string }[]
+  const m = firstRow([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[])
+  const ta = firstRow([...(await ownerDb.execute(sql`insert into tugas_akhir (student_profile_id) values (${s.profileId}) returning id`))] as { id: string }[])
   return { magangId: m.id, taId: ta.id, dosenId: dosen.id }
 }
 const rejects = (p: Promise<unknown>, code: string, constraint?: string) =>

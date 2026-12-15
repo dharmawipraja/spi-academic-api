@@ -17,6 +17,8 @@ import { syncKasir } from '../src/modules/kasir/service.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, setStatus } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -45,7 +47,7 @@ test('before Lulus: D1 closes as Naik program and D2 starts In house', async () 
   expect(await periods(s.profileId)).toEqual([['naik_program', today(), null], ['in_house', '2025-08-01', null]])
   expect(await openKelas(s.profileId)).toHaveLength(0)
   expect((await profile(d2.id)).previousProfileId).toBe(s.profileId)
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued')))
   expect([log.entityId, log.before]).toEqual([d2.id, { profileId: s.profileId, level: 'd1', jurusanId: fbs, status: 'in_house', statusSince: '2025-08-01', statusReason: null, cohortId: kelasA.id }])
   expect(log.after).toEqual({ nim: '25FBS1001', level: 'd2', jurusanId: fbs, intakeYear: 2027, intakeWave: 'reguler', angkatan: 27, cohortId: null })
 })
@@ -137,8 +139,8 @@ test('upgrade leaves the D1 kelas and its classes from the active term on', asyn
   const gen = await call(app, 'POST', '/api/class-offerings/generate', { cookie: await cookieFor(app), json: { termId: term.id, cohorts: [{ cohortId: kelasA.id, semester: 1 }, { cohortId: kelasD2.id, semester: 1 }] } })
   expect(gen.status).toBe(200)
   // A class added by hand from another kelas this term, and one from a term that is over
-  const [handAdded] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasB.id, courseId: mk3.id, semester: 1 }).returning()
-  const [old] = await db.insert(classOfferings).values({ termId: past.id, cohortId: kelasA.id, courseId: mk1.id, semester: 1 }).returning()
+  const handAdded = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasB.id, courseId: mk3.id, semester: 1 }).returning())
+  const old = firstRow(await db.insert(classOfferings).values({ termId: past.id, cohortId: kelasA.id, courseId: mk1.id, semester: 1 }).returning())
   await db.insert(enrollments).values([{ studentProfileId: s.profileId, offeringId: handAdded.id }, { studentProfileId: s.profileId, offeringId: old.id }])
 
   const res = await lanjut(s.profileId, { cohortId: kelasD2.id })
@@ -160,7 +162,7 @@ test('upgrade with classes and no active term is refused', async () => {
   const term = await makeTerm({ isActive: false })
   const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025 })
   const s = await d1({ cohortId: kelasA.id })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasA.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasA.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id })
   await refused(await lanjut(s.profileId), 409, 'NO_ACTIVE_TERM')
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))).toHaveLength(0)
@@ -175,7 +177,7 @@ test('Lanjut program leaves the payment account as it is, and refuses one in the
   const res = await lanjut(s.profileId)
   expect(res.status).toBe(201)
   expect(await res.json()).toMatchObject({ totalFee: 1000, paidAmount: 600, outstandingBalance: 400 })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued')))
   expect(log.before).not.toHaveProperty('totalFee')
   expect(log.after).not.toHaveProperty('totalFee')
 })
@@ -274,7 +276,7 @@ test('a Total bayar raised for the next program does not hold back the finished 
   expect(await syncKasir()).toBe(true)
   // The student owes 2000 now, so they stay Terdaftar only because the program is finished
   expect((await db.select().from(students).where(eq(students.id, s.studentId)))[0]).toMatchObject({ totalFee: 3000, outstandingBalance: 2000 })
-  const wordOf = async () => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, c.id)))[0].word
+  const wordOf = async () => defined((await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, c.id)))[0]).word
   expect(await wordOf()).toBe('terdaftar')
   const close = await call(app, 'POST', `/api/graduation-rounds/${round.id}/close`, { cookie, json: { hadir: [c.id] } })
   expect([close.status, (await close.json()).diwisuda]).toEqual([200, 1])
@@ -321,10 +323,10 @@ test('cancel after an upgrade from In house restores D1', async () => {
   expect(await classesOf(s.profileId)).toEqual(classes)
   expect(await profile(d2.id)).toBeUndefined()
   expect(await periods(s.profileId)).toEqual([['in_house', '2025-08-01', null]])
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled')))
   expect([log.entityId, log.before, log.after]).toEqual([s.profileId, { profileId: d2.id, level: 'd2' }, { status: 'in_house', statusSince: '2025-08-01' }])
   // The Naik program step marks the class left (student.classes_followed); Lanjut program itself moves nothing more
-  const [up] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued'))
+  const up = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continued')))
   expect(up.after).not.toHaveProperty('classesLeft')
   const followed = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.classes_followed'), eq(auditLogs.entityId, s.profileId)))
   expect(followed.map((l) => l.after)).toContainEqual(expect.objectContaining({ from: 'in_house', to: 'naik_program', classesLeft: expect.arrayContaining([expect.any(String)]) }))
@@ -356,7 +358,7 @@ test('cancel after an upgrade from Cuti in a kelas gives the kelas back, without
   expect(res.status).toBe(200)
   expect(await res.json()).toMatchObject({ status: 'cuti', statusSince: '2026-02-01', statusReason: 'Sakit', cohort: { id: kelasA.id } })
   expect(await classesOf(s.profileId)).toEqual([])
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.continue_cancelled')))
   expect(log.after).toEqual({ status: 'cuti', statusSince: '2026-02-01' })
 })
 
@@ -408,7 +410,7 @@ test('cancel after Lulus leaves D1 untouched', async () => {
 test('cancel refused once the new program is in use', async () => {
   const term = await makeTerm({ isActive: true })
   const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027 })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning())
   const a = await d1()
   const withClass = await (await lanjut(a.profileId)).json()
   // Added by hand: staff chose it, so it isn't undone with the program
@@ -434,7 +436,7 @@ test('cancel refused once the new program is in use', async () => {
 test('cancel after Lulus refused once the new program has a row in a closed semester (audit 2026-12-08)', async () => {
   const term = await makeTerm({ closed: true })
   const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027 })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning())
   const s = await d1({ status: 'lulus', statusSince: '2026-10-01' })
   const d2 = await (await lanjut(s.profileId)).json()
   // Joined by its kelas, no nilai yet, but the semester is closed (its nilai days may still run)
@@ -446,10 +448,10 @@ test('cancel after Lulus refused once the new program has a row in a closed seme
 test('a nilai saved while the cancel runs is seen, not deleted (audit 2026-12-08)', async () => {
   const term = await makeTerm({ isActive: true })
   const kelasD2 = await makeCohort({ level: 'd2', intakeYear: 2027 })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasD2.id, courseId: (await makeCourse('MK201')).id, semester: 1 }).returning())
   const s = await d1({ status: 'lulus', statusSince: '2026-10-01' })
   const d2 = await (await lanjut(s.profileId)).json()
-  const [row] = await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: o.id, source: 'kelas' }).returning()
+  const row = firstRow(await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: o.id, source: 'kelas' }).returning())
   // The save holds the row until the cancel waits on it, then commits its nilai
   let res!: Promise<Response>
   await db.transaction(async (tx) => {
@@ -458,7 +460,7 @@ test('a nilai saved while the cancel runs is seen, not deleted (audit 2026-12-08
     while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
   })
   await refused(await res, 409, 'CONTINUE_IN_USE')
-  expect((await db.select().from(enrollments).where(eq(enrollments.id, row.id)))[0].scoreUjian).toBe('80.00')
+  expect(defined((await db.select().from(enrollments).where(eq(enrollments.id, row.id)))[0]).scoreUjian).toBe('80.00')
 })
 
 test('cancel refused on a first entry, an older entry and an unknown id', async () => {

@@ -15,6 +15,7 @@ import { transkripOf } from '../src/modules/students/transkrip.ts'
 import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
 import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -205,7 +206,7 @@ test('D3 joins the gelombang by its tugas akhir day', async () => {
   expect(await entries()).toEqual(['d1'])
   expect(await broken()).toEqual([])
   // Batal wisuda and Ikutkan wisuda lagi: it waits again, by the tugas akhir day
-  const [record] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, d3.profileId))
+  const record = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, d3.profileId)))
   const act = async (json: object) => expect((await post('/api/graduation-candidates/actions', json)).status).toBe(200)
   await act({ action: 'batal', ids: [record.id], reason: 'Sakit' })
   await act({ action: 'ikutkan_wisuda', ids: [record.id] })

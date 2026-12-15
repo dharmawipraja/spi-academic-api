@@ -5,6 +5,7 @@ import { db } from '../src/db/client.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, jurusanId, kelasFor, loginAs, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
 import type { Level } from '../src/types.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // SAK-63: Alamat is optional for now. One free-text field per student, trimmed, blank is none, at most 500 characters.
 const app = createApp()
@@ -14,7 +15,7 @@ const body = async (over: Record<string, unknown> = {}) => {
   const b = { nim: '26FBS1001', name: 'Ayu Lestari', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: await jurusanId('FBS'), phone: '081234567890', ...over }
   return { ...b, cohortId: await kelasFor(b as { jurusanId: string; level: Level; intakeYear: number }) }
 }
-const addressOf = async (nim: string) => (await db.select({ a: students.address }).from(students).where(eq(students.nim, nim)))[0].a
+const addressOf = async (nim: string) => defined((await db.select({ a: students.address }).from(students).where(eq(students.nim, nim)))[0]).a
 
 test('a student is added with or without an address; blank is none', async () => {
   const cookie = await cookieFor(app)
@@ -94,13 +95,13 @@ test('the import reads an optional Alamat column', async () => {
 
 test('the template has Alamat after No HP, and the download after Akun login', async () => {
   const cookie = await cookieFor(app)
-  const template = (await readXlsx(await call(app, 'GET', '/api/students/import-template', { cookie })))[0]
+  const template = defined((await readXlsx(await call(app, 'GET', '/api/students/import-template', { cookie })))[0])
   expect(template[template.indexOf('No HP') + 1]).toBe('Alamat')
 
   await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   await db.update(students).set({ address: 'Jl. Kenanga 3' }).where(eq(students.nim, '26FBS1001'))
   const rows = await readXlsx(await call(app, 'GET', '/api/students/export', { cookie }))
-  const at = rows[0].indexOf('Alamat')
-  expect(rows[0][at - 1]).toBe('Akun login')
-  expect(rows[1][at]).toBe('Jl. Kenanga 3')
+  const at = defined(rows[0]).indexOf('Alamat')
+  expect(defined(rows[0])[at - 1]).toBe('Akun login')
+  expect(defined(rows[1])[at]).toBe('Jl. Kenanga 3')
 })

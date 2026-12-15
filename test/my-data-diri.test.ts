@@ -6,6 +6,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeStudent, readXlsx } from './helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Data diri (SAK-10): a student keeps their own No HP, Alamat and kontak darurat; the rest is Bagian Akademik's (SAK-9)
 
@@ -58,7 +59,7 @@ test('a student can\'t change what is Bagian Akademik\'s, nor leave No HP empty 
   expect((await half.json()).error.code).toBe('KONTAK_DARURAT_TIDAK_LENGKAP')
   expect((await save(cookie, { ...KONTAK, emergencyPhone: '12', version })).status).toBe(422)
   expect(await row('26FBS3001')).toMatchObject({ emergencyName: null })
-  expect((await db.select({ phone: users.phone }).from(users).innerJoin(students, eq(students.userId, users.id)).where(eq(students.nim, '26FBS3001')))[0].phone).toBe('081234567890')
+  expect(defined((await db.select({ phone: users.phone }).from(users).innerJoin(students, eq(students.userId, users.id)).where(eq(students.nim, '26FBS3001')))[0]).phone).toBe('081234567890')
 })
 
 test('a save over a staff change made since the page opened is refused; a student made before birth fields were required can still save (SAK-10)', async () => {
@@ -79,9 +80,9 @@ test('staff edit kontak darurat on the student (optional, all or none) and get i
   expect((await patch(KONTAK)).status).toBe(200)
   expect((await patch({ emergencyRelation: null })).status).toBe(422)
   const rows = await readXlsx(await call(app, 'GET', '/api/students/export', { cookie: staf }))
-  const at = rows[0].indexOf('Kontak darurat')
-  expect(rows[0].slice(at, at + 3)).toEqual(['Kontak darurat', 'Hubungan kontak darurat', 'No HP kontak darurat'])
-  expect(rows[1].slice(at, at + 3)).toEqual(['Made Sari', 'Ibu', '081333334444'])
+  const at = defined(rows[0]).indexOf('Kontak darurat')
+  expect(defined(rows[0]).slice(at, at + 3)).toEqual(['Kontak darurat', 'Hubungan kontak darurat', 'No HP kontak darurat'])
+  expect(defined(rows[1]).slice(at, at + 3)).toEqual(['Made Sari', 'Ibu', '081333334444'])
   for (const cookie of [staf, await cookieFor(app, 'dosen'), await cookieFor(app, 'pimpinan')]) {
     expect((await call(app, 'GET', '/api/me/data-diri', { cookie })).status).toBe(403)
     expect((await call(app, 'PATCH', '/api/me/data-diri', { cookie, json: { phone: '081200001111' } })).status).toBe(403)

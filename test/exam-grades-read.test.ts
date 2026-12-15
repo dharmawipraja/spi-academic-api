@@ -3,6 +3,8 @@ import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { examAverageSql, examDoneSql, examNilaiOf, studentNilaiOf } from '../src/modules/magang/grades.ts'
 import { makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 let n = 0
 async function setup() {
@@ -10,7 +12,7 @@ async function setup() {
   const dosen = [await makeDosen(), await makeDosen()]
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
   const s = await makeStudent({ nim: `26FBR${String(9000 + n++)}`, cohortId: kelas.id, status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: supervisor.id })
-  const [m] = [...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[]
+  const m = firstRow([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[])
   return { magangId: m.id, supervisor, dosen, profileId: s.profileId }
 }
 // Scores in the order of the role's aspects: the pembimbing's three, a penguji's five
@@ -22,28 +24,28 @@ async function grade(magangId: string, role: string, dosenId: string | null, p: 
     values ('ujian_laporan', ${magangId}, ${role}, ${dosenId}, ${sql.join(p.map((v) => sql`${v}`), sql`, `)})`)
 }
 const three = async (s: Awaited<ReturnType<typeof setup>>, a: P, b: P, c: P) => {
-  await grade(s.magangId, 'pembimbing', null, a); await grade(s.magangId, 'penguji_1', s.dosen[0].id, b); await grade(s.magangId, 'penguji_2', s.dosen[1].id, c)
+  await grade(s.magangId, 'pembimbing', null, a); await grade(s.magangId, 'penguji_1', defined(s.dosen[0]).id, b); await grade(s.magangId, 'penguji_2', defined(s.dosen[1]).id, c)
 }
 const T = (magangId: string) => ({ exam: 'ujian_laporan' as const, magangId })
 
 test("a grader's result weighs their role's aspects, and their scores hold only those", async () => {
   const s = await setup()
   await grade(s.magangId, 'pembimbing', null, [90, 80, 70])
-  await grade(s.magangId, 'penguji_1', s.dosen[0].id, [80, 85, 90, 75, 70])
+  await grade(s.magangId, 'penguji_1', defined(s.dosen[0]).id, [80, 85, 90, 75, 70])
   const r = await examNilaiOf(db, T(s.magangId))
   expect(r.graders[0]).toMatchObject({ result: 81, scores: { format: 90, bimbingan: 80, ketepatan: 70 } })
-  expect(Object.keys(r.graders[0].scores)).toEqual(['format', 'bimbingan', 'ketepatan'])
+  expect(Object.keys(defined(r.graders[0]).scores)).toEqual(['format', 'bimbingan', 'ketepatan'])
   expect(r.graders[1]).toMatchObject({ result: 80, scores: { pendahuluan: 80, teori: 85, pembahasan: 90, presentasi: 75, materi: 70 } })
-  expect(Object.keys(r.graders[2].scores)).toEqual(['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'])
+  expect(Object.keys(defined(r.graders[2]).scores)).toEqual(['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'])
 })
 
 test('the average needs all three results', async () => {
   const s = await setup()
   await grade(s.magangId, 'pembimbing', null, [80, 80, 80])
-  await grade(s.magangId, 'penguji_1', s.dosen[0].id, [70, 70, 70, 70, 70])
+  await grade(s.magangId, 'penguji_1', defined(s.dosen[0]).id, [70, 70, 70, 70, 70])
   let r = await examNilaiOf(db, T(s.magangId))
   expect(r).toMatchObject({ average: null, done: 2 })
-  await grade(s.magangId, 'penguji_2', s.dosen[1].id, [91, 91, 91, 91, 91])
+  await grade(s.magangId, 'penguji_2', defined(s.dosen[1]).id, [91, 91, 91, 91, 91])
   r = await examNilaiOf(db, T(s.magangId))
   expect(r).toMatchObject({ average: 80.33, done: 3 })
 })
@@ -60,7 +62,7 @@ test('all zeros is a result of 0, not empty', async () => {
   const s = await setup()
   await three(s, [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0])
   const r = await examNilaiOf(db, T(s.magangId))
-  expect(r.graders[0].result).toBe(0)
+  expect(defined(r.graders[0]).result).toBe(0)
   expect(r).toMatchObject({ average: 0, done: 3 })
 })
 
@@ -71,9 +73,9 @@ test('frozen weights win over EXAM_WEIGHTS, and an aspect weighted 0 still has t
   await grade(s.magangId, 'pembimbing', null, [50, null, null])
   let r = await examNilaiOf(db, T(s.magangId))
   expect(r.weights).toEqual({ pembimbing: { format: 100, bimbingan: 0, ketepatan: 0 }, penguji: { pendahuluan: 60, teori: 10, pembahasan: 10, presentasi: 10, materi: 10 } })
-  expect(r.graders[0].result).toBeNull()
+  expect(defined(r.graders[0]).result).toBeNull()
   await ownerDb.execute(sql`update exam_grades set score_bimbingan = 10, score_ketepatan = 10 where magang_id = ${s.magangId}`)
-  await grade(s.magangId, 'penguji_1', s.dosen[0].id, [100, 50, 50, 50, 50])
+  await grade(s.magangId, 'penguji_1', defined(s.dosen[0]).id, [100, 50, 50, 50, 50])
   r = await examNilaiOf(db, T(s.magangId))
   expect(r.graders.map((g) => g.result)).toEqual([50, 80, null])
 })
@@ -82,8 +84,8 @@ test("examNilaiOf names the magang's supervisor as pembimbing, and lists 3 grade
   const s = await setup()
   const r = await examNilaiOf(db, T(s.magangId))
   expect(r.graders.map((g) => g.role)).toEqual(['pembimbing', 'penguji_1', 'penguji_2'])
-  expect(r.graders[0].dosen?.id).toBe(s.supervisor.id)
-  expect(r.graders[1].dosen).toBeNull()
+  expect(defined(r.graders[0]).dosen?.id).toBe(s.supervisor.id)
+  expect(defined(r.graders[1]).dosen).toBeNull()
   expect(r).toMatchObject({ average: null, done: 0, weights: { pembimbing: { format: 40, bimbingan: 30, ketepatan: 30 }, penguji: { pendahuluan: 20, materi: 20 } } })
   expect(r.graders.map((g) => g.scores)).toEqual([
     { format: null, bimbingan: null, ketepatan: null },
@@ -100,7 +102,7 @@ test('examAverageSql equals examNilaiOf().average', async () => {
   const s = await setup()
   await three(s, [80, 70, 90], [81, 71, 91, 61, 99], [79, 70, 88, 65, 97])
   const r = await examNilaiOf(db, T(s.magangId))
-  const [row] = [...(await db.execute(sql`select ${examAverageSql('ujian_laporan', sql`${s.magangId}::uuid`)} as a, ${examDoneSql('ujian_laporan', sql`${s.magangId}::uuid`)} as d`))] as { a: string; d: number }[]
+  const row = firstRow([...(await db.execute(sql`select ${examAverageSql('ujian_laporan', sql`${s.magangId}::uuid`)} as a, ${examDoneSql('ujian_laporan', sql`${s.magangId}::uuid`)} as d`))] as { a: string; d: number }[])
   expect(Number(row.a)).toBe(r.average)
   expect(r.average).toBe(80.13)
   expect(row.d).toBe(3)

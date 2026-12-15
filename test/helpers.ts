@@ -24,13 +24,15 @@ import { witaDate } from '../src/lib/time.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
 import { hasTugasAkhir } from '../src/types.ts'
 import type { AppEnv, IntakeWave, Level, Role } from '../src/types.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 export { ownerDb } from './owner-db.ts'
 
 export async function createUser(opts: { name?: string; email?: string; password?: string; roles?: Role[]; mustChangePassword?: boolean; isActive?: boolean } = {}) {
   const email = opts.email ?? `${randomUUID()}@test.local`
   const password = opts.password ?? 'rahasia-123'
-  const [u] = await db
+  const u = firstRow(await db
     .insert(users)
     .values({
       name: opts.name ?? 'Test User',
@@ -39,7 +41,7 @@ export async function createUser(opts: { name?: string; email?: string; password
       mustChangePassword: opts.mustChangePassword ?? false,
       isActive: opts.isActive ?? true,
     })
-    .returning({ id: users.id })
+    .returning({ id: users.id }))
   const roles = opts.roles ?? []
   if (roles.length) await db.insert(userRoles).values(roles.map((role) => ({ userId: u.id, role })))
   return { id: u.id, email, password }
@@ -89,14 +91,14 @@ export async function readXlsx(res: Response): Promise<string[][]> {
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(await res.arrayBuffer())
   const out: string[][] = []
-  wb.worksheets[0].eachRow({ includeEmpty: false }, (row) => {
+  defined(wb.worksheets[0]).eachRow({ includeEmpty: false }, (row) => {
     out.push(Array.from({ length: row.cellCount }, (_, i) => row.getCell(i + 1).text))
   })
   return out
 }
 
 export async function jurusanId(code: string): Promise<string> {
-  const [row] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, code))
+  const row = firstRow(await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, code)))
   return row.id
 }
 
@@ -117,10 +119,10 @@ const kelasLevel = new Map<string, Level>()
 // `label` is the kelas letter within its group, turned into a system-wide code (FBS2-26A); `code` is used as typed
 export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; intakeWave?: IntakeWave; label?: string; code?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
   const g = { jurusanCode: opts.jurusan ?? 'FBS', level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, intakeWave: opts.intakeWave ?? 'reguler' } as const
-  const [row] = await db
+  const row = firstRow(await db
     .insert(cohorts)
     .values({ jurusanId: await jurusanId(g.jurusanCode), intakeYear: g.intakeYear, intakeWave: g.intakeWave, label: opts.code ?? kelasCode({ ...g, letter: opts.label ?? 'A' }), currentSemester: opts.currentSemester ?? 1 })
-    .returning({ id: cohorts.id })
+    .returning({ id: cohorts.id }))
   kelasLevel.set(row.id, g.level)
   return row
 }
@@ -134,7 +136,7 @@ export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear:
   const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.intakeWave, s.intakeWave ?? 'reguler'), eq(cohorts.label, label))
   const [found] = await db.select({ id: cohorts.id }).from(cohorts).where(where)
   if (found) return found.id
-  const [{ id }] = await db.insert(cohorts).values({ jurusanId: s.jurusanId, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id })
+  const { id } = firstRow(await db.insert(cohorts).values({ jurusanId: s.jurusanId, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id }))
   kelasLevel.set(id, s.level)
   return id
 }
@@ -183,11 +185,11 @@ export async function makeStudent(opts: {
   const [student] = (opts.userId ? await db.select({ id: students.id, nim: students.nim }).from(students).where(eq(students.userId, opts.userId)) : [])
   // One NIM per person: a test that passes another would pass for the wrong reason
   if (student && student.nim !== opts.nim) throw new Error(`makeStudent: user ${opts.userId} already has NIM ${student.nim}, not ${opts.nim}`)
-  const studentId = student?.id ?? (await db
+  const studentId = student?.id ?? defined((await db
     .insert(students)
     .values({ userId: user.id, nim: opts.nim, gender: opts.gender ?? 'l', birthPlace: opts.birthPlace === undefined ? 'Denpasar' : opts.birthPlace, birthDate: opts.birthDate === undefined ? '2005-07-16' : opts.birthDate, ...paymentOf(opts) })
-    .returning({ id: students.id }))[0].id
-  const [profile] = await db
+    .returning({ id: students.id }))[0]).id
+  const profile = firstRow(await db
     .insert(studentProfiles)
     .values({
       studentId,
@@ -201,7 +203,7 @@ export async function makeStudent(opts: {
       // No statusSince is an unknown Sejak, which only an entry the import made may have
       fromImport: opts.statusSince === undefined,
     })
-    .returning({ id: studentProfiles.id })
+    .returning({ id: studentProfiles.id }))
   const status = opts.status ?? 'in_house'
   // Lulus ends the kelas membership (students/classes.ts followStatus): a Lulus entry made here was in the kelas, and left it
   if (opts.cohortId) await db.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId: opts.cohortId, ...(status === 'lulus' && { endedAt: new Date() }) })
@@ -236,7 +238,7 @@ export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 
 }
 
 export async function makePackage(opts: { jurusan?: string; level?: Level; semester: number; courseIds: string[] }): Promise<{ id: string }> {
-  const [row] = await db.insert(curriculumPackages).values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', semester: opts.semester }).returning({ id: curriculumPackages.id })
+  const row = firstRow(await db.insert(curriculumPackages).values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', semester: opts.semester }).returning({ id: curriculumPackages.id }))
   if (opts.courseIds.length) await db.insert(curriculumPackageCourses).values(opts.courseIds.map((courseId) => ({ packageId: row.id, courseId })))
   return row
 }
@@ -310,12 +312,12 @@ export async function graduateWithNilai(app: OpenAPIHono<AppEnv>, profileId: str
  */
 export async function tookCourse(profileId: string, o: { courseId: string; termId: string; score: number | null; left?: 'status' | 'moved' | 'removed' | 'cancelled'; cohortId?: string; semester?: number }): Promise<{ enrollmentId: string; offeringId: string }> {
   const cohortId = o.cohortId ?? (await makeCohort({ code: `K${randomUUID().slice(0, 8).toUpperCase()}` })).id
-  const [offering] = await db.insert(classOfferings).values({ termId: o.termId, cohortId, courseId: o.courseId, semester: o.semester ?? 1 }).returning({ id: classOfferings.id })
+  const offering = firstRow(await db.insert(classOfferings).values({ termId: o.termId, cohortId, courseId: o.courseId, semester: o.semester ?? 1 }).returning({ id: classOfferings.id }))
   const s = o.score === null ? null : String(o.score)
-  const [row] = await db.insert(enrollments).values({
+  const row = firstRow(await db.insert(enrollments).values({
     studentProfileId: profileId, offeringId: offering.id, scoreKehadiran: s, scoreTugas: s, scoreSikap: s, scorePraktik: s, scoreUjian: s,
     ...(o.left && { leftAt: new Date(), leftReason: o.left }),
-  }).returning({ id: enrollments.id })
+  }).returning({ id: enrollments.id }))
   return { enrollmentId: row.id, offeringId: offering.id }
 }
 

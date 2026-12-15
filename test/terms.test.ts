@@ -9,6 +9,8 @@ import { classMeetings, classOfferings, enrollments, meetingAttendance } from '.
 import { usualTermDates } from '../src/modules/terms/service.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, makeCohort, makeCourse, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const body = (academicYear: number, kind: 'ganjil' | 'genap') => ({ academicYear, kind, ...usualTermDates(academicYear, kind) })
@@ -76,7 +78,7 @@ test('a term needs its dates in order, and activating one closes every earlier t
 
 test('only Staf Akademik manages terms', async () => {
   const cookie = await cookieFor(app, 'pimpinan')
-  const [t] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil' }).returning()
+  const t = firstRow(await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil' }).returning())
   expect((await call(app, 'POST', '/api/terms', { cookie, json: body(2027, 'ganjil') })).status).toBe(403)
   expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(403)
   expect((await db.select().from(terms).where(eq(terms.isActive, true))).length).toBe(0)
@@ -92,7 +94,7 @@ test('Ubah tanggal changes an open term and audits it', async () => {
   expect(await res.json()).toMatchObject({ id: t.id, startsOn: '2027-02-03', endsOn: '2027-07-30' })
   const audits = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.dates_changed'))
   expect(audits.length).toBe(1)
-  expect(audits[0].entityId).toBe(t.id)
+  expect(defined(audits[0]).entityId).toBe(t.id)
 })
 
 test('Ubah tanggal is refused on a closed term and for dates in the wrong order', async () => {
@@ -143,9 +145,9 @@ test('close marks the active term closed and keeps it active', async () => {
   const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const res = await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie })
   expect([res.status, await res.json()]).toMatchObject([200, { id: t.id, isActive: true, closed: true }])
-  const [row] = await db.select().from(terms).where(eq(terms.id, t.id))
+  const row = firstRow(await db.select().from(terms).where(eq(terms.id, t.id)))
   expect([row.isActive, row.closedAt !== null]).toEqual([true, true])
-  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.closed'))
+  const audit = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.closed')))
   expect(audit).toMatchObject({ entityId: t.id, before: { closedAt: null } })
   expect((audit.after as { closedAt: string }).closedAt).toBeTruthy()
   // Closing again changes nothing and writes no second audit row
@@ -188,7 +190,7 @@ test('activate after close works and still closes a skipped earlier term', async
 test('Mulai semester marks the term started once, and Tutup semester keeps it', async () => {
   const cookie = await cookieFor(app)
   const t = await makeTerm({ academicYear: 2027, kind: 'ganjil' })
-  const startedAt = async () => (await db.select({ at: terms.startedAt }).from(terms).where(eq(terms.id, t.id)))[0].at
+  const startedAt = async () => defined((await db.select({ at: terms.startedAt }).from(terms).where(eq(terms.id, t.id)))[0]).at
   expect(await startedAt()).toBeNull()
   expect((await call(app, 'POST', `/api/terms/${t.id}/activate`, { cookie })).status).toBe(200)
   const first = await startedAt()
@@ -230,7 +232,7 @@ test('a semester starts in its own year and never shares a day with another; mee
   expect(await post({ academicYear: 2027, kind: 'ganjil', startsOn: '2027-07-31', endsOn: '2028-01-31' }))
     .toEqual([400, { code: 'TERM_DATES', message: 'Tanggalnya bertumpuk dengan semester Genap 2026/2027 (1 Feb 2027 sampai 31 Jul 2027).' }])
   // Ubah tanggal checks the same against the other terms
-  const [ganjil] = await db.select().from(terms).where(eq(terms.kind, 'ganjil'))
+  const ganjil = firstRow(await db.select().from(terms).where(eq(terms.kind, 'ganjil')))
   const patch = await call(app, 'PATCH', `/api/terms/${ganjil.id}`, { cookie, json: { startsOn: '2026-08-01', endsOn: '2027-02-15' } })
   expect([patch.status, (await patch.json()).error.code]).toEqual([400, 'TERM_DATES'])
   const year = await call(app, 'PATCH', `/api/terms/${ganjil.id}`, { cookie, json: { startsOn: '2025-08-01', endsOn: '2026-01-31' } })
@@ -244,13 +246,13 @@ test('Ubah tanggal on dates stored before the rule: the year is checked only whe
   await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
   await makeTerm({ academicYear: 2027, kind: 'ganjil' })
   // Stored before the rule: it shares a week with the closed Ganjil 2026/2027
-  const [genap] = await db.insert(terms).values({ academicYear: 2026, kind: 'genap', startsOn: '2027-01-25', endsOn: '2027-07-31' }).returning()
+  const genap = firstRow(await db.insert(terms).values({ academicYear: 2026, kind: 'genap', startsOn: '2027-01-25', endsOn: '2027-07-31' }).returning())
   expect(await patch(genap.id, { startsOn: '2027-01-25', endsOn: '2027-07-20' })).toEqual([200, 'ok'])
   expect(await patch(genap.id, { startsOn: '2027-01-20', endsOn: '2027-07-20' })).toEqual([200, 'ok'])
   expect(await patch(genap.id, { startsOn: '2027-01-20', endsOn: '2027-08-05' }))
     .toEqual([400, { code: 'TERM_DATES', message: 'Tanggalnya bertumpuk dengan semester Ganjil 2027/2028 (1 Agu 2027 sampai 31 Jan 2028).' }])
   // Stored in the wrong year: its end can still change, its start only into the right year
-  const [late] = await db.insert(terms).values({ academicYear: 2028, kind: 'genap', startsOn: '2028-02-01', endsOn: '2028-07-31' }).returning()
+  const late = firstRow(await db.insert(terms).values({ academicYear: 2028, kind: 'genap', startsOn: '2028-02-01', endsOn: '2028-07-31' }).returning())
   expect(await patch(late.id, { startsOn: '2028-02-01', endsOn: '2028-07-15' })).toEqual([200, 'ok'])
   expect((await patch(late.id, { startsOn: '2028-02-05', endsOn: '2028-07-15' }))[1]).toMatchObject({ code: 'TERM_DATES', message: 'Semester Genap 2028/2029 mulai di tahun 2029. Periksa tahun tanggal mulai.' })
 })
@@ -283,7 +285,7 @@ test('Hapus semester takes a never-started semester whose classes were all cance
   const kelas = await makeCohort({ intakeYear: 2027, label: 'A' })
   const mk = await makeCourse('MK101', 3)
   const s = await makeStudent({ nim: '27FBS1001', jurusan: 'FBS', level: 'd2' })
-  const classIn = async (termId: string, cancelled: boolean) => (await db.insert(classOfferings).values({ termId, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: cancelled ? new Date() : null }).returning({ id: classOfferings.id }))[0].id
+  const classIn = async (termId: string, cancelled: boolean) => defined((await db.insert(classOfferings).values({ termId, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: cancelled ? new Date() : null }).returning({ id: classOfferings.id }))[0]).id
   const del = async (id: string) => { const r = await call(app, 'DELETE', `/api/terms/${id}`, { cookie }); return [r.status, r.status === 204 ? null : (await r.json()).error.code] }
   const why = async (id: string) => (await (await call(app, 'DELETE', `/api/terms/${id}`, { cookie })).json()).error.message
 
@@ -293,7 +295,7 @@ test('Hapus semester takes a never-started semester whose classes were all cance
   await db.insert(classMeetings).values({ offeringId: o, originalDate: '2030-08-05', originalStartsAt: '08:00', date: '2030-08-05', startsAt: '08:00', endsAt: '10:00' })
   expect(await del(typo.id)).toEqual([204, null])
   expect(await db.select().from(classOfferings).where(eq(classOfferings.id, o))).toHaveLength(0)
-  const [audit] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.deleted'))
+  const audit = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'term.deleted')))
   expect(audit.after).toEqual({ classesDeleted: 1 })
 
   // A live class keeps it
@@ -304,7 +306,7 @@ test('Hapus semester takes a never-started semester whose classes were all cance
   // So does absensi on a cancelled one
   const held = await makeTerm({ academicYear: 2032, kind: 'ganjil' })
   const h = await classIn(held.id, true)
-  const [m] = await db.insert(classMeetings).values({ offeringId: h, originalDate: '2032-08-02', originalStartsAt: '08:00', date: '2032-08-02', startsAt: '08:00', endsAt: '10:00' }).returning()
+  const m = firstRow(await db.insert(classMeetings).values({ offeringId: h, originalDate: '2032-08-02', originalStartsAt: '08:00', date: '2032-08-02', startsAt: '08:00', endsAt: '10:00' }).returning())
   await db.insert(meetingAttendance).values({ meetingId: m.id, studentProfileId: s.profileId, status: 'hadir' })
   expect(await del(held.id)).toEqual([409, 'TERM_IN_USE'])
   expect(await why(held.id)).toBe('Kelas kuliah semester ini sudah ada absensinya, jadi semester ini tidak bisa dihapus.')
@@ -329,7 +331,7 @@ test('Buka lagi (Admin Sistem) undoes an early Tutup and catches up what changed
   const admin = await cookieFor(app, 'admin_sistem')
   const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
-  const [o] = await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
   const s = await makeStudent({ nim: '26FBS4001', cohortId: kelas.id })
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas' })
   expect((await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })).status).toBe(200)
@@ -351,7 +353,7 @@ test('Buka lagi dates a row marked for a status change while closed to the day t
   const admin = await cookieFor(app, 'admin_sistem')
   const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
-  const [o] = await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
   const s = await makeStudent({ nim: '26FBS4003', cohortId: kelas.id })
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas', createdAt: new Date('2026-08-01T00:00:00Z') })
   await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })
@@ -369,7 +371,7 @@ test('Buka lagi refuses a semester a later Mulai ended, and one where a student 
   const t = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const a = await makeCohort({ intakeYear: 2026, label: 'A' })
   const b = await makeCohort({ intakeYear: 2026, label: 'B' })
-  const [o] = await db.insert(classOfferings).values({ termId: t.id, cohortId: a.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: t.id, cohortId: a.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning())
   const s = await makeStudent({ nim: '26FBS4002', cohortId: a.id })
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas' })
   await call(app, 'POST', `/api/terms/${t.id}/close`, { cookie: staf })

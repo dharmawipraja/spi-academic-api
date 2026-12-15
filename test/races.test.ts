@@ -16,6 +16,8 @@ import { fakeDrive } from './fake-drive.ts'
 import { fakeMail } from './fake-mail.ts'
 import { users } from '../src/modules/auth/schema.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../src/lib/passwords.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const N = Number(process.env.RACE_N ?? 4)
@@ -238,8 +240,8 @@ test(`Tutup semester at the same moment as a kelas move freezes the roster or le
 async function dosenClass(i: number, term: { id: string }) {
   const kelas = await makeCohort({ intakeYear: 2026, label: `T${i}` })
   const s = await makeStudent({ cohortId: kelas.id, nim: `26FBS8${String(i).padStart(3, '0')}` })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse(`TS${i}`)).id, semester: 1 }).returning({ id: classOfferings.id })
-  const [e] = await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id }).returning({ id: enrollments.id })
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse(`TS${i}`)).id, semester: 1 }).returning({ id: classOfferings.id }))
+  const e = firstRow(await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id }).returning({ id: enrollments.id }))
   const d = await makeDosen({ name: `Dosen T${i}` })
   await db.insert(offeringLecturers).values({ offeringId: o.id, userId: d.id })
   const dosen = await loginAs(app, d)
@@ -262,7 +264,7 @@ test('Simpan nilai waits while Tutup semester holds the class rows, then reads t
   })
   const res = await pending!
   expect([res.status, (await res.json()).error?.code]).toEqual([409, 'NILAI_DITUTUP'])
-  expect((await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0].ujian).toBeNull()
+  expect(defined((await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0]).ujian).toBeNull()
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
 
@@ -283,7 +285,7 @@ test('a class change waits while Tutup semester holds the class rows, then reads
   })
   const res = await pending!
   expect([res.status, (await res.json()).error?.code]).toEqual([409, 'TERM_CLOSED'])
-  expect((await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0].leftReason).toBeNull()
+  expect(defined((await db.select({ leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.id, enrollmentId)))[0]).leftReason).toBeNull()
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
 
@@ -315,7 +317,7 @@ test(`Tutup semester and a dosen's Simpan nilai at once: both go through, in eit
     const [closed, saved] = await Promise.all(i % 2 ? [after(i, close), save()] : [close(), after(i, save)])
     const answers = `${await closed.clone().text()} ${await saved.clone().text()}`
     expect([closed.status, saved.status], answers).toEqual([200, 200])
-    const [e] = await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId))
+    const e = firstRow(await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.id, enrollmentId)))
     expect(e.ujian, answers).toBe('70.00')
     await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
   }
@@ -438,9 +440,9 @@ test(`Luluskan and an untick of Lunas, dikonfirmasi keuangan on one student: Lul
     expect([lulus.status, off.status], answers).toEqual([200, 200])
     const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
     // The audit rows are written in commit order under the gelombang lock both take: the untick's id after the Lulus when Luluskan went first
-    const [{ lulusId, untickId }] = [...await ownerDb.execute(sql`select
+    const { lulusId, untickId } = firstRow([...await ownerDb.execute(sql`select
       (select max(id) from audit_logs where action = 'student.lulus' and entity_id = ${s.profileId}) as "lulusId",
-      (select max(id) from audit_logs where action = 'student.lunas_confirmed' and entity_id = ${s.profileId}) as "untickId"`)] as { lulusId: number | null; untickId: number }[]
+      (select max(id) from audit_logs where action = 'student.lunas_confirmed' and entity_id = ${s.profileId}) as "untickId"`)] as { lulusId: number | null; untickId: number }[])
     if (changed === 1) {
       order.add('luluskan')
       expect(Number(lulusId) < Number(untickId), answers).toBe(true)
@@ -660,7 +662,7 @@ test(`Buat kelas kuliah with a new semester number and Pulihkan of one of the ke
     await makeStudent({ cohortId: kelas.id, nim: `26FBS5${String(i).padStart(4, '0')}` })
     const generate = (semester: number) => call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester }] } })
     await generate(1)
-    const [x] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelas.id))
+    const x = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelas.id)))
     await call(app, 'POST', `/api/class-offerings/${x.id}/cancel`, { cookie: one })
     const restore = () => call(app, 'POST', `/api/class-offerings/${x.id}/restore`, { cookie: two })
     const [made, restored] = await Promise.all(i % 2 ? [after(i, () => generate(2)), restore()] : [generate(2), after(i, restore)])
@@ -708,7 +710,7 @@ test(`a kelas move into a kelas while one of its classes is cancelled never leav
     const b = await makeCohort({ intakeYear: 2026, code: kelasCode('RC', i) })
     await makeStudent({ cohortId: b.id, nim: `26FBS3${String(i).padStart(4, '0')}` })
     await call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: b.id, semester: 1 }] } })
-    const [x] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+    const x = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id)))
     const s = await makeStudent({ jurusan: 'FBS', level: 'd2', nim: `26FBS2${String(i).padStart(4, '0')}`, statusSince: '2027-08-01' })
     const move = () => call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie: two, json: { cohortId: b.id } })
     const cancel = () => call(app, 'POST', `/api/class-offerings/${x.id}/cancel`, { cookie: one })
@@ -725,7 +727,7 @@ test(`Hapus semester of a never-started semester and Pulihkan of its one cancell
   const kelas = await makeCohort({ intakeYear: 2026, code: 'HS1' })
   for (let i = 0; i < N; i++) {
     const term = await makeTerm({ academicYear: 2060 + i, kind: 'ganjil' })
-    const [x] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: new Date() }).returning()
+    const x = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1, cancelledAt: new Date() }).returning())
     const del = () => call(app, 'DELETE', `/api/terms/${term.id}`, { cookie: one })
     const restore = () => call(app, 'POST', `/api/class-offerings/${x.id}/restore`, { cookie: two })
     const [deleted, restored] = await Promise.all(i % 2 ? [after(i, del), restore()] : [del(), after(i, restore)])
@@ -751,13 +753,13 @@ test(`Buat kelas kuliah for two kelas and Isi dosen otomatis on the same semeste
       const kelas = await makeCohort({ intakeYear: 2026, code: kelasCode(`D${k}`, i) })
       await makeStudent({ cohortId: kelas.id, nim: `26FBS6${k}${String(i).padStart(3, '0')}` })
       await call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
-      pair.push({ kelas: kelas.id, classId: (await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelas.id)))[0].id })
+      pair.push({ kelas: kelas.id, classId: defined((await db.select().from(classOfferings).where(eq(classOfferings.cohortId, kelas.id)))[0]).id })
     }
     pair.sort((a, b) => b.classId.localeCompare(a.classId))
     let made: Promise<Response> | undefined
     let filled: Promise<Response> | undefined
     await ownerDb.transaction(async (tx) => {
-      await tx.execute(sql`select 1 from class_offerings where id = ${pair[0].classId} for update`)
+      await tx.execute(sql`select 1 from class_offerings where id = ${defined(pair[0]).classId} for update`)
       // Another semester number while the classes are live: each kelas is skipped once its classes are locked and read
       made = call(app, 'POST', '/api/class-offerings/generate', { cookie: one, json: { termId: term.id, cohorts: pair.map((p) => ({ cohortId: p.kelas, semester: 2 })) } })
       await new Promise((done) => setTimeout(done, 150))
@@ -818,11 +820,11 @@ test('a program fix waits for an absensi save in flight and then refuses', async
   const mk = await makeCourse('AB101')
   await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [mk.id] })
   const kelas = await makeCohort({ level: 'd1', intakeYear: 2027, code: 'AB001' })
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: mk.id, semester: 1 }).returning())
   const s = await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '27FBS8001' })
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, source: 'kelas' })
-  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-    values (${o.id}, current_date - 1, '08:00', current_date - 1, '08:00', '10:00') returning id`))] as { id: string }[]
+  const m = firstRow([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${o.id}, current_date - 1, '08:00', current_date - 1, '08:00', '10:00') returning id`))] as { id: string }[])
   let fix: Promise<Response> | undefined
   await ownerDb.transaction(async (tx) => {
     await tx.execute(sql`select 1 from class_offerings where id = ${o.id} for update`)
@@ -861,7 +863,7 @@ test(`Buat kelas kuliah and a hand add of the same student to the same course in
     const other = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: `B${i}`, currentSemester: 1 })
     await makeStudent({ cohortId: other.id, nim: `26FBS30${String(i).padStart(2, '0')}` })
     await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: other.id, semester: 1 }] } })
-    const [otherClass] = await db.select({ id: classOfferings.id }).from(classOfferings).where(and(eq(classOfferings.cohortId, other.id), eq(classOfferings.courseId, course.id)))
+    const otherClass = firstRow(await db.select({ id: classOfferings.id }).from(classOfferings).where(and(eq(classOfferings.cohortId, other.id), eq(classOfferings.courseId, course.id))))
     const s = await makeStudent({ cohortId: own.id, nim: `26FBS40${String(i).padStart(2, '0')}` })
     const [run, add] = await Promise.all([
       call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: own.id, semester: 1 }] } }),
@@ -904,7 +906,7 @@ test(`two Aktifkan akun login at once send one password per account (x${N})`, as
     for (const r of results) expect(r.status, await r.clone().text()).toBe(200)
     const mails = fakeMail.sent.filter((m) => m.to === email)
     expect(mails.length).toBe(1)
-    const password = mails[0].text.match(/Kata sandi sementara: (\S+)/)![1]
+    const password = defined(mails[0]).text.match(/Kata sandi sementara: (\S+)/)![1]
     expect((await call(app, 'POST', '/api/auth/login', { json: { identifier: email, password } })).status).toBe(200)
   }
 }, TIMEOUT)
@@ -976,7 +978,7 @@ test('Isi dosen otomatis while the listed dosen loses the dosen role leaves the 
   const term = await makeTerm({ academicYear: 2043, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2026, label: 'T96' })
   const course = await makeCourse('TS96')
-  const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: course.id, semester: 1 }).returning({ id: classOfferings.id })
+  const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: course.id, semester: 1 }).returning({ id: classOfferings.id }))
   const budi = await makeDosen({ name: 'Pak Budi' })
   await db.insert(employeeCourses).values({ userId: budi.id, courseId: course.id })
   const cookie = await cookieFor(app)

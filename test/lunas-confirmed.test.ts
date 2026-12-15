@@ -7,6 +7,7 @@ import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeStudent, studentView } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Lunas, dikonfirmasi keuangan (SAK-64, SAK-111): Staf Akademik's tick on one program entry, after keuangan confirms
 // the payment. It counts only while kasir has no Total bayar for the student.
@@ -16,7 +17,7 @@ const tick = async (id: string, confirmed: boolean, role: 'staf_akademik' | 'pim
 const detail = async (id: string) => (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()
 const list = async (qs = '') => studentView(app, qs, await cookieFor(app))
 const counts = (facet: { value: string; count: number }[]) => Object.fromEntries(facet.map((f) => [f.value, f.count]))
-const wordOf = async (recordId: string) => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, recordId)))[0].word
+const wordOf = async (recordId: string) => defined((await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, recordId)))[0]).word
 
 test('Staf Akademik ticks an entry with no Total bayar as lunas; the student page shows who and when, and the audit log has it', async () => {
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1', totalFee: null })

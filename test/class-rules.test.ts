@@ -8,6 +8,7 @@ import { classOfferings, enrollments, offeringLecturers } from '../src/modules/o
 import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
 const app = createApp()
@@ -27,7 +28,7 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
   const { cookie, gen, kelas } = await setup()
   await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
   expect((await gen()).status).toBe(200)
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   const dosen = await makeDosen({ name: 'Bu Sari' })
   await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
   const admin = await cookieFor(app, 'admin_sistem')
@@ -49,7 +50,7 @@ test('Staf Akademik switching off a dosen who still teaches is told to replace t
   const { cookie, gen, kelas } = await setup()
   await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
   await gen()
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   const dosen = await makeDosen({ name: 'Bu Sari' })
   await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
   const off = await call(app, 'PATCH', `/api/employees/${dosen.id}/status`, { cookie, json: { isActive: false } })
@@ -71,7 +72,7 @@ test('a class keeps the SKS it was made with; semester ke-N follows the classes 
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
   expect((await gen()).status).toBe(200)
   await db.update(courses).set({ sks: 4 }).where(eq(courses.id, mk.id))
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   expect(o.sks).toBe(3)
   expect((await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()).course.sks).toBe(3)
   expect((await (await call(app, 'GET', `/api/students/${s.profileId}/history`, { cookie })).json()).classes).toHaveLength(1)
@@ -95,7 +96,7 @@ test('a status change audits the classes it marks or brings back, under who made
   const { kelas, cookie, gen } = await setup()
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
   expect((await gen()).status).toBe(200)
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   for (const json of [{ status: 'cuti', statusReason: 'Sakit' }, { status: 'in_house' }]) {
     expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json })).status).toBe(200)
   }
@@ -119,7 +120,7 @@ test('activating a term brings the class lists in step with changes made while n
   const rows = await db.select({ who: enrollments.studentProfileId, left: enrollments.leftReason }).from(enrollments)
   expect(rows.find((r) => r.who === leaving.profileId)?.left).toBe('status')
   expect(rows.find((r) => r.who === joining.profileId)?.left).toBeNull()
-  const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'term.activated' order by id desc limit 1`))] as { after: object }[]
+  const log = firstRow([...(await ownerDb.execute(sql`select after from audit_logs where action = 'term.activated' order by id desc limit 1`))] as { after: object }[])
   expect(log.after).toMatchObject({ classesLeft: 1, classesJoined: 1 })
 })
 
@@ -132,7 +133,7 @@ test('two staff at once: Buat kelas kuliah while a Cuti student comes back, and 
   expect([run.status, ret.status]).toEqual([200, 200])
   expect(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, back.profileId), sql`${enrollments.leftAt} is null`))).toHaveLength(1)
 
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   const dosen = await makeDosen({ name: 'Pak Andi' })
   const admin = await cookieFor(app, 'admin_sistem')
   const [assign, off] = await Promise.all([
@@ -174,7 +175,7 @@ test('Aktifkan semester at the same moment as a status change or a kelas move le
 // Isi dosen otomatis (Siapkan semester)
 async function klass(termId: string, courseId: string, label: string, opts: { dosen?: string[]; cancelled?: boolean } = {}) {
   const k = await makeCohort({ intakeYear: 2026, label })
-  const [o] = await db.insert(classOfferings).values({ termId, cohortId: k.id, courseId, semester: 1, cancelledAt: opts.cancelled ? new Date() : null }).returning({ id: classOfferings.id })
+  const o = firstRow(await db.insert(classOfferings).values({ termId, cohortId: k.id, courseId, semester: 1, cancelledAt: opts.cancelled ? new Date() : null }).returning({ id: classOfferings.id }))
   if (opts.dosen?.length) await db.insert(offeringLecturers).values(opts.dosen.map((userId) => ({ offeringId: o.id, userId })))
   return o.id
 }
@@ -199,7 +200,7 @@ test('Isi dosen otomatis copies the latest earlier class of the same course and 
   expect([res.status, await res.json()]).toEqual([200, { filled: 1, notFound: 0, several: 0 }])
   expect(await lecturersOf(c)).toEqual([andi.id])
   expect(await lecturersOf(d)).toEqual([sari.id])
-  const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.lecturers_filled'`))]
+  const log = firstRow([...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.lecturers_filled'`))])
   expect(log.after).toEqual({ termId: t27.id, filled: [{ offeringId: c, userIds: [andi.id] }] })
 })
 
@@ -351,7 +352,7 @@ test('Pulihkan drops a dosen switched off while the class was cancelled, and say
   expect(body.droppedLecturers).toEqual(['Bu Sari'])
   expect(await lecturersOf(id)).toEqual([andi.id])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
-  const [log] = [...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.restored'`))]
+  const log = firstRow([...(await ownerDb.execute(sql`select after from audit_logs where action = 'class_offering.restored'`))])
   expect(log.after).toEqual({ studentsBack: 0, lecturersDropped: [sari.id] })
 })
 
@@ -362,7 +363,7 @@ test('closed active term is frozen for status changes', async () => {
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS3001' })
   expect((await gen()).status).toBe(200)
   // The next term's classes are made ahead for both kelas, and the student sits in the first
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   const ahead = await db.insert(classOfferings).values([kelas.id, other.id].map((cohortId) => ({ termId: later.id, cohortId, courseId: o.courseId, semester: 1 }))).returning()
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: ahead.find((a) => a.cohortId === kelas.id)!.id, source: 'kelas' })
   // A course the kelas has no class for yet: staff are told to run Buat kelas kuliah again, until the term is closed
@@ -391,7 +392,7 @@ test('a cancelled class\'s dosen and jadwal can\'t be changed until it is restor
   const { cookie, gen, kelas } = await setup()
   await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
   expect((await gen()).status).toBe(200)
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
   const dosen = await makeDosen({ name: 'Bu Sari' })
   const lecturers = await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
@@ -404,7 +405,7 @@ test('a jadwal or dosen save started from a list someone else changed since is r
   const { cookie, gen, kelas } = await setup()
   await makeStudent({ cohortId: kelas.id, nim: '26FBS3009' })
   expect((await gen()).status).toBe(200)
-  const [o] = await db.select().from(classOfferings)
+  const o = firstRow(await db.select().from(classOfferings))
   const put = (what: 'slots' | 'lecturers', json: object) => call(app, 'PUT', `/api/class-offerings/${o.id}/${what}`, { cookie, json })
   const senin = { day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }
   const rabu = { day: 3, startsAt: '08:00', endsAt: '10:00', roomId: null }

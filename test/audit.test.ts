@@ -2,9 +2,10 @@ import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
 import { auditLogs, users } from '../src/db/schema.ts'
 import { recordAudit, recordAudits } from '../src/modules/audit/service.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 test('recordAudit stores every field', async () => {
-  const [u] = await db.insert(users).values({ name: 'A', email: 'a@spi.test', passwordHash: 'x' }).returning()
+  const u = firstRow(await db.insert(users).values({ name: 'A', email: 'a@spi.test', passwordHash: 'x' }).returning())
   await recordAudit({ actorId: u.id, action: 'user.roles_changed', entityType: 'user', entityId: u.id,
     before: { roles: [] }, after: { roles: ['dosen'] }, ip: '10.0.0.1' })
   const [row] = await db.select().from(auditLogs)

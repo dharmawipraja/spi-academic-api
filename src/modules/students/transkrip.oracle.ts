@@ -77,6 +77,8 @@ import { priorCourseGrades, studentProfiles, students } from './schema.ts'
 import { z } from '@hono/zod-openapi'
 import { Transkrip as TranskripSchema, TranskripRow as TranskripRowSchema, transkripOf } from './transkrip.ts'
 import type { Transkrip } from './transkrip.ts'
+import { firstRow } from '../../lib/rows.ts'
+import { defined } from '../../lib/test-support.ts'
 
 // Before any term starts, whatever the clocks of Node and Postgres say: a semester filled after the chain went past it
 // is not owed (SAK-94), and no history here has one
@@ -190,8 +192,8 @@ type Line = { semester: number; code: string; nameIndonesian: string | null; nam
 const half = (n: number, d: number) => Math.floor((2 * n + d) / (2 * d)) // n ÷ d rounded half-up, n ≥ 0
 /** A class row's final in hundredths: empty while a weighed component is empty */
 function finalOf(a: PlanAttempt): number | null {
-  if (a.scores.some((s, i) => s === null && a.weights[i] > 0)) return null
-  return half(a.scores.reduce((t: number, s, i) => t + (s ?? 0) * a.weights[i], 0), 100)
+  if (a.scores.some((s, i) => s === null && defined(a.weights[i]) > 0)) return null
+  return half(a.scores.reduce((t: number, s, i) => t + (s ?? 0) * defined(a.weights[i]), 0), 100)
 }
 const noNilai = (a: PlanAttempt) => a.scores.every((s) => s === null)
 /** The rows that count at all for the asked entry: in its chain, a started semester, not left but for a status */
@@ -213,7 +215,7 @@ function graderResults(e: PlanExam): (number | null)[] {
   return e.graders.map((g, i) => {
     if (!g || g.some((s) => s === null)) return null
     const w = i === 0 ? e.weights.pembimbing : e.weights.penguji
-    return half(g.reduce((t: number, s, j) => t + s! * w[j], 0), 100)
+    return half(g.reduce((t: number, s, j) => t + s! * defined(w[j]), 0), 100)
   })
 }
 function examNilai(e: PlanExam | null): number | null {
@@ -388,7 +390,7 @@ const constructed: { name: string; enters: string[]; build: () => History }[] = 
 // ---- Driver ------------------------------------------------------------------------------------------------------
 
 const ROLLBACK = Symbol('rollback')
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+const cap = (s: string) => defined(s[0]).toUpperCase() + s.slice(1)
 const text = (s: Score) => (s === null ? null : (s / 100).toFixed(2))
 const letters = (n: number) => Array.from({ length: n }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('')
 
@@ -399,22 +401,22 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
   // Three academic years no term holds yet (the suite leaves its last test's terms behind)
   const taken = new Set((await tx.select({ year: terms.academicYear }).from(terms)).map((t) => t.year))
   const free = Array.from({ length: 96 }, (_, i) => 2002 + i).filter((y) => !taken.has(y) && !taken.has(y + 1) && !taken.has(y + 2))
-  const year = free[Math.floor(Math.random() * free.length)]
-  const [{ id: jurusanId }] = await tx.insert(jurusan).values({ code: letters(5), name: `Oracle ${key}` }).returning({ id: jurusan.id })
+  const year = defined(free[Math.floor(Math.random() * free.length)])
+  const { id: jurusanId } = firstRow(await tx.insert(jurusan).values({ code: letters(5), name: `Oracle ${key}` }).returning({ id: jurusan.id }))
   const termIds: string[] = []
   for (let r = 0; r < TERMS; r++) {
     const academicYear = year + Math.floor(r / 2)
     const kind = r % 2 ? 'genap' : 'ganjil'
     const started = r < STARTED ? new Date() : null
-    termIds.push((await tx.insert(terms).values({ academicYear, kind, ...usualTermDates(academicYear, kind), closedAt: started, startedAt: started }).returning({ id: terms.id }))[0].id)
+    termIds.push(defined((await tx.insert(terms).values({ academicYear, kind, ...usualTermDates(academicYear, kind), closedAt: started, startedAt: started }).returning({ id: terms.id }))[0]).id)
   }
-  const user = async (name: string) => (await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0].id
+  const user = async (name: string) => defined((await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0]).id
   const student = async (nim: string, levels: Level[]): Promise<string[]> => {
-    const [{ id: studentId }] = await tx.insert(students).values({ userId: await user(`Mahasiswa ${nim}`), nim, gender: 'l', birthPlace: 'Denpasar', birthDate: '2005-07-16', totalFee: 0, paidAmount: 0 }).returning({ id: students.id })
+    const { id: studentId } = firstRow(await tx.insert(students).values({ userId: await user(`Mahasiswa ${nim}`), nim, gender: 'l', birthPlace: 'Denpasar', birthDate: '2005-07-16', totalFee: 0, paidAmount: 0 }).returning({ id: students.id }))
     const ids: string[] = []
     for (const [i, level] of levels.entries()) {
       const intakeYear = 2023 + 2 * i
-      const [{ id }] = await tx.insert(studentProfiles).values({ studentId, jurusanId, level, intakeYear, angkatan: intakeYear % 100, previousProfileId: ids[i - 1] ?? null }).returning({ id: studentProfiles.id })
+      const { id } = firstRow(await tx.insert(studentProfiles).values({ studentId, jurusanId, level, intakeYear, angkatan: intakeYear % 100, previousProfileId: ids[i - 1] ?? null }).returning({ id: studentProfiles.id }))
       await firstPeriod(tx, id, studentId, { status: i < levels.length - 1 ? 'lulus' : 'in_house', startedOn: '2025-08-01' })
       ids.push(id)
     }
@@ -425,33 +427,33 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
   const entries = await student(`OR${key}`, plan.levels)
   let kelas = 0
   const take = async (profileId: string, courseId: string, a: Omit<PlanAttempt, 'entry'>) => {
-    const [{ id: cohortId }] = await tx.insert(cohorts).values({ jurusanId, intakeYear: 2023, label: `K${kelas++}`, currentSemester: a.semester }).returning({ id: cohorts.id })
-    const [{ id: offeringId }] = await tx.insert(classOfferings).values({
+    const { id: cohortId } = firstRow(await tx.insert(cohorts).values({ jurusanId, intakeYear: 2023, label: `K${kelas++}`, currentSemester: a.semester }).returning({ id: cohorts.id }))
+    const { id: offeringId } = firstRow(await tx.insert(classOfferings).values({
       termId: termIds[a.term], cohortId, courseId, semester: a.semester, sks: a.sks,
       weightKehadiran: a.weights[0], weightTugas: a.weights[1], weightSikap: a.weights[2], weightPraktik: a.weights[3], weightUjian: a.weights[4],
-    }).returning({ id: classOfferings.id })
+    }).returning({ id: classOfferings.id }))
     await tx.insert(enrollments).values({
-      studentProfileId: profileId, offeringId, scoreKehadiran: text(a.scores[0]), scoreTugas: text(a.scores[1]), scoreSikap: text(a.scores[2]), scorePraktik: text(a.scores[3]), scoreUjian: text(a.scores[4]),
+      studentProfileId: profileId, offeringId, scoreKehadiran: text(defined(a.scores[0])), scoreTugas: text(defined(a.scores[1])), scoreSikap: text(defined(a.scores[2])), scorePraktik: text(defined(a.scores[3])), scoreUjian: text(defined(a.scores[4])),
       ...(a.left && { leftAt: new Date(), leftReason: a.left }),
     })
   }
   const kurikulum = new Map<number, string[]>()
   for (const c of plan.courses) {
-    const [{ id: courseId }] = await tx.insert(courses).values({ code: `${key}${c.code}`, name: `Mata Kuliah ${c.code}`, nameIndonesian: c.nameIndonesian, sks: c.sks, weightKehadiran: 20, weightTugas: 10, weightSikap: 10, weightPraktik: 35, weightUjian: 25 }).returning({ id: courses.id })
+    const { id: courseId } = firstRow(await tx.insert(courses).values({ code: `${key}${c.code}`, name: `Mata Kuliah ${c.code}`, nameIndonesian: c.nameIndonesian, sks: c.sks, weightKehadiran: 20, weightTugas: 10, weightSikap: 10, weightPraktik: 35, weightUjian: 25 }).returning({ id: courses.id }))
     if (neighbour) {
       // In the latest started term, a 55 and a prior 45, in semester 1 with 3 SKS of its own
       await take(neighbour, courseId, { term: STARTED - 1, semester: 1, sks: 3, weights: WEIGHTS[0], scores: [5500, 5500, 5500, 5500, 5500], left: null })
       await tx.insert(priorCourseGrades).values({ studentProfileId: neighbour, courseId, semester: 1, sks: 3, score: '45.00' })
     }
     for (const a of c.attempts) {
-      await take(entries[a.entry], courseId, a)
+      await take(defined(entries[a.entry]), courseId, a)
     }
     for (const p of c.prior) await tx.insert(priorCourseGrades).values({ studentProfileId: entries[p.entry], courseId, semester: p.semester, sks: p.sks, score: text(p.score)! })
     if (c.kurikulum !== null) kurikulum.set(c.kurikulum, [...(kurikulum.get(c.kurikulum) ?? []), courseId])
   }
   // The asked entry's program kurikulum, of this history's own jurusan
   for (const [semester, ids] of kurikulum) {
-    const [{ id: packageId }] = await tx.insert(curriculumPackages).values({ jurusanId, level: plan.levels[plan.asked], semester, createdAt: KURIKULUM_MADE }).returning({ id: curriculumPackages.id })
+    const { id: packageId } = firstRow(await tx.insert(curriculumPackages).values({ jurusanId, level: plan.levels[plan.asked], semester, createdAt: KURIKULUM_MADE }).returning({ id: curriculumPackages.id }))
     await tx.insert(curriculumPackageCourses).values(ids.map((courseId) => ({ packageId, courseId })))
   }
   const dosen = await user(`Dosen ${key}`)
@@ -460,15 +462,15 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
     if (!g) return []
     const role = (['pembimbing', 'penguji_1', 'penguji_2'] as const)[i]
     const aspects = i === 0 ? PEMBIMBING : PENGUJI
-    return [{ ...target, role, dosenId: target.exam === 'ujian_laporan' && i === 0 ? null : dosen, ...Object.fromEntries(aspects.map((a, j) => [`score${cap(a)}`, text(g[j])])) }]
+    return [{ ...target, role, dosenId: target.exam === 'ujian_laporan' && i === 0 ? null : dosen, ...Object.fromEntries(aspects.map((a, j) => [`score${cap(a)}`, text(defined(g[j]))])) }]
   })
-  const [{ id: partnerId }] = await tx.insert(partners).values({ name: `Hotel ${key}`, type: 'hotel', startDate: '2026-01-01', endDate: '2027-12-31' }).returning({ id: partners.id })
+  const { id: partnerId } = firstRow(await tx.insert(partners).values({ name: `Hotel ${key}`, type: 'hotel', startDate: '2026-01-01', endDate: '2027-12-31' }).returning({ id: partners.id }))
   if (neighbour) {
     // Its magang graded 60 and its tugas akhir 70 by every grader, the tugas akhir over the frozen weights
     const magangId = await insertMagang(tx, { profileId: neighbour, supervisorId: dosen, partnerId, startedOn: '2026-01-05' })
     await tx.insert(examGrades).values(grades({ weights: DEFAULT_WEIGHTS, frozen: false, graders: [[6000, 6000, 6000], [6000, 6000, 6000, 6000, 6000], [6000, 6000, 6000, 6000, 6000]] }, { exam: 'ujian_laporan', magangId }))
     const ta: PlanExam = { weights: FROZEN, frozen: true, graders: [[7000, 7000, 7000], [7000, 7000, 7000, 7000, 7000], [7000, 7000, 7000, 7000, 7000]] }
-    const [{ id: tugasAkhirId }] = await tx.insert(tugasAkhir).values({ studentProfileId: neighbour, ...frozen(ta) }).returning({ id: tugasAkhir.id })
+    const { id: tugasAkhirId } = firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: neighbour, ...frozen(ta) }).returning({ id: tugasAkhir.id }))
     await tx.insert(examGrades).values(grades(ta, { exam: 'tugas_akhir', tugasAkhirId }))
   }
   if (plan.magang) {
@@ -478,7 +480,7 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
     if (rows.length) await tx.insert(examGrades).values(rows)
   }
   if (plan.ta) {
-    const [{ id: tugasAkhirId }] = await tx.insert(tugasAkhir).values({ studentProfileId: entries[plan.asked], ...frozen(plan.ta) }).returning({ id: tugasAkhir.id })
+    const { id: tugasAkhirId } = firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: entries[plan.asked], ...frozen(plan.ta) }).returning({ id: tugasAkhir.id }))
     const rows = grades(plan.ta, { exam: 'tugas_akhir', tugasAkhirId })
     if (rows.length) await tx.insert(examGrades).values(rows)
   }

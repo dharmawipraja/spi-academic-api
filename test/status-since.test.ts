@@ -9,6 +9,7 @@ import { auditLogs } from '../src/modules/audit/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/service.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent, profileOf, sheetFile, upload } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 const today = witaDate(new Date())
@@ -89,7 +90,7 @@ test('Mulai magang keeps the day it started in the audit row, next to the status
   const dosen = await makeDosen()
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-07-01' })
   await call(app, 'POST', '/api/magang/start', { cookie, json: { target: { ids: [s.profileId] }, ojtPartnerId: partner.id, supervisorId: dosen.id, since: '2026-08-03' } })
-  const [row] = await db.select().from(auditLogs).where(and(eq(auditLogs.entityId, s.profileId), eq(auditLogs.action, 'magang.started')))
+  const row = firstRow(await db.select().from(auditLogs).where(and(eq(auditLogs.entityId, s.profileId), eq(auditLogs.action, 'magang.started'))))
   expect(row.before).toMatchObject({ status: 'in_house', statusSince: '2026-07-01' })
   expect(row.after).toMatchObject({ status: 'training', statusSince: '2026-08-03' })
 })

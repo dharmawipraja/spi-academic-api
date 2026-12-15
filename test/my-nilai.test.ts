@@ -9,6 +9,7 @@ import { insertMagang } from '../src/modules/magang/service.ts'
 import { priorCourseGrades } from '../src/modules/students/schema.ts'
 import { gradeAll } from './graduation-helpers.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm, tookCourse } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 // Nilai saya (SAK-6): a student's own nilai, as the staff student page's Nilai section shows them; never the component scores
 
@@ -112,7 +113,7 @@ test('each nilai carries when it was last saved, so the Beranda can show the new
   const { ayu, budi } = await setup()
   // MK102's nilai saved on 1 Dec; the magang's three graders on 2, 3 and 4 Dec
   await db.update(enrollments).set({ scoredAt: new Date('2026-12-01T10:00:00+08:00') }).where(and(eq(enrollments.studentProfileId, ayu.profileId), eq(enrollments.courseId, (await courseOf('MK102')).id)))
-  const [m] = await db.select({ id: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, ayu.profileId))
+  const m = firstRow(await db.select({ id: latestMagang.magangId }).from(latestMagang).where(eq(latestMagang.studentProfileId, ayu.profileId)))
   const graders = await db.select({ id: examGrades.id }).from(examGrades).where(eq(examGrades.magangId, m.id!))
   for (const [i, g] of graders.entries()) await db.update(examGrades).set({ scoredAt: new Date(`2026-12-0${i + 2}T10:00:00+08:00`) }).where(eq(examGrades.id, g.id))
   const body = await mine(ayu)

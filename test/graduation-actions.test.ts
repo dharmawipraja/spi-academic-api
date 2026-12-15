@@ -6,6 +6,8 @@ import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { call, cookieFor, makeDosen, makePartner, makeStudent, profileOf, graduateWithNilai } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // The words and each action's Urungkan are in wisuda-words.test.ts; these are the actions' other edges
 const app = createApp()
@@ -19,7 +21,7 @@ const candidate = async (opts: { roundId: string | null; name?: string; totalFee
 }
 const act = async (json: object, role: 'staf_akademik' | 'pimpinan' = 'staf_akademik') =>
   call(app, 'POST', '/api/graduation-candidates/actions', { cookie: await cookieFor(app, role), json })
-const wordOf = async (id: string) => (await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0].word
+const wordOf = async (id: string) => defined((await db.select({ word: wisudaStatus.word }).from(wisudaStatus).where(eq(wisudaStatus.recordId, id)))[0]).word
 
 test('an empty Total bayar is not lunas; a full scholarship is', async () => {
   const round = await makeRound(OPEN)
@@ -45,7 +47,7 @@ test('the fee tick stays through Tidak ikut and Status perkuliahan never changes
   const c = await candidate({ roundId: round.id })
   await act({ action: 'tandai_bayar', ids: [c.id] })
   await act({ action: 'tidak_ikut', ids: [c.id], reason: 'Tidak ada biaya' })
-  expect((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, c.id)))[0].feePaidAt).not.toBeNull()
+  expect(defined((await db.select().from(wisudaRecords).where(eq(wisudaRecords.id, c.id)))[0]).feePaidAt).not.toBeNull()
   expect((await profileOf(c.studentProfileId)).status).toBe('lulus')
   // Hapus tanda bayar fits any state before Sudah diwisuda (G-8), Tidak ikut too
   expect((await (await act({ action: 'hapus_tanda_bayar', ids: [c.id] })).json()).changed).toBe(1)
@@ -60,7 +62,7 @@ test('Ikutkan wisuda lagi waits when the laporan came after the open gelombang\'
   body.set('file', new File([PDF], 'laporan.pdf'))
   expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
   await graduateWithNilai(app, s.profileId)
-  const [r] = await db.select().from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId))
+  const r = firstRow(await db.select().from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId)))
   expect(await wordOf(r.id)).toBe('menunggu')
   await act({ action: 'batal', ids: [r.id], reason: 'Salah klik' })
   expect((await (await act({ action: 'ikutkan_wisuda', ids: [r.id] })).json()).changed).toBe(1)

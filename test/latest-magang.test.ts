@@ -11,6 +11,7 @@ import { insertMagang } from '../src/modules/magang/service.ts'
 import { LEVELS, PROGRAM_STRUCTURE, hasTugasAkhir } from '../src/types.ts'
 import type { Level } from '../src/types.ts'
 import { call, cookieFor, lanjutBody, makeDosen, makePartner, makeStudent } from './helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -34,7 +35,7 @@ const rowOf = async (profileId: string) => (await db.select().from(latestMagang)
 
 test('d2 magang carries to its d3 entry', async () => {
   const d2 = await withLaporan('24FBS1001', 'd2')
-  const own = await rowOf(d2.profileId)
+  const own = defined(await rowOf(d2.profileId))
   const d3 = await lanjut(d2.profileId, 'd3')
   expect(await rowOf(d3)).toMatchObject({ magangId: own.magangId, studentProfileId: d3, carried: true, laporanReceivedOn: own.laporanReceivedOn, finalReceivedOn: null })
   // The D2 entry keeps its own row
@@ -62,7 +63,7 @@ test('own magang wins', async () => {
 
 test('final_received_on is the laporan day, or for a program with a tugas akhir the tugas akhir day', async () => {
   const d1 = await withLaporan('24FBS1001', 'd1')
-  const one = await rowOf(d1.profileId)
+  const one = defined(await rowOf(d1.profileId))
   expect(one.laporanReceivedOn).not.toBeNull()
   expect(one.finalReceivedOn).toBe(one.laporanReceivedOn)
 
@@ -71,7 +72,7 @@ test('final_received_on is the laporan day, or for a program with a tugas akhir 
   await db.insert(tugasAkhir).values({ studentProfileId: d3.profileId, driveId: 'drive-ta', name: 'ta.pdf', receivedOn: '2026-11-30', receivedAt: new Date('2026-11-30T03:00:00Z') })
   expect(await rowOf(d3.profileId)).toMatchObject({ finalReceivedOn: '2026-11-30' })
   // The magang row itself is untouched
-  expect((await db.select({ on: magang.laporanReceivedOn }).from(magang).where(eq(magang.studentProfileId, d3.profileId)))[0].on).toBe((await rowOf(d3.profileId)).laporanReceivedOn)
+  expect(defined((await db.select({ on: magang.laporanReceivedOn }).from(magang).where(eq(magang.studentProfileId, d3.profileId)))[0]).on).toBe((await rowOf(d3.profileId)).laporanReceivedOn)
 })
 
 // The view writes its levels as literals; they must say what PROGRAM_STRUCTURE says

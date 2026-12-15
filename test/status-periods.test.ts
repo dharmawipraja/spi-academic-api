@@ -10,6 +10,8 @@ import { magang } from '../src/modules/magang/schema.ts'
 import { addStep, periodsOf, removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { cohortMemberships, statusPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { call, cookieFor, createUser, jurusanId, kelasFor, lanjutBody, loginAs, makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const today = witaDate(new Date())
@@ -78,7 +80,7 @@ test('Perbaiki a Cuti date moves only between its neighbours', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
   await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-04-01' })
   await patch(cookie, s.profileId, { status: 'in_house', statusSince: '2026-05-01' })
-  const cuti = (await periods(s.profileId))[1]
+  const cuti = defined((await periods(s.profileId))[1])
   for (const startedOn of ['2026-02-28', '2026-05-02']) {
     const res = await fixPeriod(cookie, s.profileId, cuti.id, { startedOn })
     expect(res.status, startedOn).toBe(400)
@@ -108,11 +110,11 @@ test('a Training period\'s date is fixed through the magang', async () => {
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
   const started = await call(app, 'POST', '/api/magang/start', { cookie, json: { target: { ids: [s.profileId] }, ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id, since: '2026-04-01' } })
   expect((await started.json()).changed).toBe(1)
-  const [training] = await periods(s.profileId)
+  const training = firstRow(await periods(s.profileId))
   const res = await fixPeriod(cookie, s.profileId, training.id, { startedOn: '2026-04-02' })
   expect(res.status).toBe(400)
   expect((await res.json()).error).toEqual({ code: 'PERIOD_FROM_MAGANG', message: 'Tanggal ini dicatat lewat magang. Ubah lewat Perbaiki di bagian Magang mahasiswa.' })
-  expect((await periods(s.profileId))[0].startedOn).toBe('2026-04-01')
+  expect(defined((await periods(s.profileId))[0]).startedOn).toBe('2026-04-01')
 })
 
 test('history lists periods newest first with who recorded them', async () => {
@@ -190,13 +192,13 @@ test('the database keeps a Status alumni only on an entry whose current period i
   // Nor turned into another status in place
   await expect(db.update(statusPeriods).set({ status: 'in_house' }).where(and(eq(statusPeriods.studentProfileId, s.profileId), eq(statusPeriods.current, true))))
     .rejects.toMatchObject({ cause: { code: '23514', constraint_name: 'student_profiles_alumni_needs_lulus' } })
-  expect((await periods(s.profileId))[0].status).toBe('lulus')
+  expect(defined((await periods(s.profileId))[0]).status).toBe('lulus')
 })
 
 test('Perbaiki refuses a reason for a status that keeps none', async () => {
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
-  const [first] = await periods(s.profileId)
+  const first = firstRow(await periods(s.profileId))
   const res = await fixPeriod(cookie, s.profileId, first.id, { startedOn: '2026-03-02', reason: 'Sakit' })
   expect(res.status).toBe(400)
   expect((await res.json()).error).toEqual({ code: 'PERIOD_REASON', message: 'Alasan hanya untuk Cuti dan Keluar. Kosongkan alasannya, lalu simpan lagi.' })
@@ -206,7 +208,7 @@ test('Perbaiki refuses a reason for a status that keeps none', async () => {
 test('bulk Cuti from Training ends the magang on that day and ties the Cuti period to it', async () => {
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-09-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
-  const [m] = await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId))
+  const m = firstRow(await db.select().from(magang).where(eq(magang.studentProfileId, s.profileId)))
   const res = await call(app, 'POST', '/api/students/bulk-status', { cookie, json: { target: { ids: [s.profileId] }, status: 'cuti', reason: 'Sakit', since: '2026-10-05' } })
   expect(await res.json()).toMatchObject({ changed: 1, skipped: [] })
   expect((await rows(s.profileId)).sort((a, b) => a.seq - b.seq)).toMatchObject([{ status: 'training', magangId: m.id }, { seq: 2, status: 'cuti', startedOn: '2026-10-05', reason: 'Sakit', magangId: m.id, current: true }])
@@ -230,7 +232,7 @@ test('Perbaiki takes the reason alone or the day alone, leaving the other as a c
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1', statusSince: '2026-03-01' })
   await patch(cookie, s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-04-01' })
-  const cuti = (await periods(s.profileId))[0]
+  const cuti = defined((await periods(s.profileId))[0])
   // A colleague moved the day; this save fixes only the reason
   expect((await fixPeriod(cookie, s.profileId, cuti.id, { startedOn: '2026-04-05' })).status).toBe(200)
   expect((await fixPeriod(cookie, s.profileId, cuti.id, { reason: 'Sakit tifus' })).status).toBe(200)
@@ -243,8 +245,8 @@ test('Perbaiki can\'t move a Lanjut program entry\'s first day to before the ear
   const kelas = await makeCohort({ level: 'd1', intakeYear: 2025 })
   const s = await makeStudent({ nim: '25FBS1001', cohortId: kelas.id, statusSince: '2025-08-01' })
   const d2 = await (await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie, json: await lanjutBody({ level: 'd2' }) })).json()
-  const [first] = await periods(d2.id)
+  const first = firstRow(await periods(d2.id))
   const res = await fixPeriod(cookie, d2.id, first.id, { startedOn: '2026-01-15' })
   expect([res.status, (await res.json()).error?.code]).toEqual([400, 'PERIOD_DATE'])
-  expect((await periods(d2.id))[0].startedOn).toBe(today)
+  expect(defined((await periods(d2.id))[0]).startedOn).toBe(today)
 })

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
 import { MAX_IMPORT_ROWS, importFailed, parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
 import { sheetFile } from './helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const COLS = [
   { key: 'code', header: 'Kode', example: 'MK01' },
@@ -23,7 +24,7 @@ test('reads xlsx columns by header, ignoring case, spacing, order and blank rows
 
 test('an email typed as a link reads as its text', async () => {
   const file = await sheetFile([['Kode', 'Nama', 'No HP'], ['MK01', { text: 'a@spi.test', hyperlink: 'mailto:a@spi.test' }, '']])
-  expect((await readSheet(file, COLS))[0].values.name).toBe('a@spi.test')
+  expect(defined((await readSheet(file, COLS))[0]).values.name).toBe('a@spi.test')
 })
 
 test('reads a semicolon CSV with a BOM and keeps leading zeros', async () => {
@@ -33,7 +34,7 @@ test('reads a semicolon CSV with a BOM and keeps leading zeros', async () => {
 
 test('reads a comma CSV with quoted cells', async () => {
   const file = new File(['Kode,Nama,No HP\nMK01,"Budi, S.Pd",0812\n'], 'data.csv')
-  expect((await readSheet(file, COLS))[0].values.name).toBe('Budi, S.Pd')
+  expect(defined((await readSheet(file, COLS))[0]).values.name).toBe('Budi, S.Pd')
 })
 
 test.each([
@@ -270,7 +271,7 @@ const crafted = async (change: (zip: JSZip, sheetXml: string) => unknown) => {
 }
 const within = async (ms: number, file: File) => {
   const started = performance.now()
-  const outcome = await readSheet(file, COLS).then((rows) => rows.map((r) => r.values.code), (e: { details: { errors: { message: string }[] } }) => e.details.errors[0].message)
+  const outcome = await readSheet(file, COLS).then((rows) => rows.map((r) => r.values.code), (e: { details: { errors: { message: string }[] } }) => defined(e.details.errors[0]).message)
   expect(performance.now() - started).toBeLessThan(ms)
   return outcome
 }

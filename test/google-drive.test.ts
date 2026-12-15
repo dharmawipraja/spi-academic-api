@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { AppError } from '../src/lib/errors.ts'
 import { createGoogleDrive, driveFromEnv, keepInDrive, type Drive } from '../src/lib/google-drive.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const config = { clientId: 'cid', clientSecret: 'secret', refreshToken: 'rt', folderPath: 'Akademik/Laporan-Mahasiswa' }
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31])
@@ -66,8 +67,8 @@ test('the first upload makes the folder path, then sends the file in two steps',
     'POST /upload/drive/v3/files', // start: the name and folder
     'PUT session', // the bytes
   ])
-  expect(JSON.parse(g.calls[2].body)).toEqual({ name: 'Akademik', mimeType: 'application/vnd.google-apps.folder', parents: ['root'] })
-  expect(JSON.parse(g.calls[4].body)).toEqual({ name: 'Laporan-Mahasiswa', mimeType: 'application/vnd.google-apps.folder', parents: ['folder1'] })
+  expect(JSON.parse(defined(g.calls[2]).body)).toEqual({ name: 'Akademik', mimeType: 'application/vnd.google-apps.folder', parents: ['root'] })
+  expect(JSON.parse(defined(g.calls[4]).body)).toEqual({ name: 'Laporan-Mahasiswa', mimeType: 'application/vnd.google-apps.folder', parents: ['folder1'] })
   const [start, put] = g.calls.slice(5)
   expect(JSON.parse(start.body)).toEqual({ name: '24FBS1001 - Ayu - Laporan akhir.pdf', parents: ['folder2'] })
   expect([start.headers.get('authorization'), start.headers.get('x-upload-content-type'), start.headers.get('x-upload-content-length')]).toEqual(['Bearer at1', 'application/pdf', String(PDF.length)])
@@ -109,7 +110,7 @@ test('the access token is refreshed before it runs out', async () => {
   // A 30-second token is inside the one-minute margin, so every Drive request gets a fresh one
   const driveRequests = g.calls.filter((c) => !c.url.includes('oauth2')).length
   expect(g.count.token).toBe(driveRequests)
-  expect(g.calls[0].body).toContain('grant_type=refresh_token')
+  expect(defined(g.calls[0]).body).toContain('grant_type=refresh_token')
 })
 
 test('a 401 from Drive gets one retry with a fresh token', async () => {

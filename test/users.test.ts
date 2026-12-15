@@ -10,6 +10,7 @@ import { seedAdmin } from '../src/scripts/seed-admin.ts'
 import { magang } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { call, createUser, loginAs, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -208,7 +209,7 @@ test('a dosen who still supervises students in magang cannot be deactivated or l
       details: { students: [{ nim: '26FBS1001', name: 'Test User' }, { nim: '26FBS1002', name: 'Test User' }] },
     })
   }
-  expect((await db.select().from(users).where(eq(users.id, dosen.id)))[0].isActive).toBe(true)
+  expect(defined((await db.select().from(users).where(eq(users.id, dosen.id)))[0]).isActive).toBe(true)
   // Other edits, and adding a role, still go through
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { name: 'Bu Sari Dewi' } })).status).toBe(200)
   expect((await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['dosen', 'staf_akademik'] } })).status).toBe(200)

@@ -14,6 +14,8 @@ import { paymentOf } from '../src/modules/students/filter.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, lanjutBody, loginAs, makeDosen, makePartner, makeStudent, ownerDb, graduateWithNilai } from './helpers.ts'
 import { closeAllHadir, makeCandidate, makeRound } from './graduation-helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
@@ -36,7 +38,7 @@ async function lulus(o: { name?: string } = {}) {
   const res = await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })
   expect(res.status, await res.clone().text()).toBe(200)
   await graduateWithNilai(app, s.profileId)
-  const [r] = await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId))
+  const r = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, s.profileId)))
   return { ...s, id: r.id, nim: `24FBS${nim}` }
 }
 const post = async (path: string, json?: unknown) => call(app, 'POST', path, { cookie: await cookieFor(app), json })
@@ -102,7 +104,7 @@ test('ticked and lunas is terdaftar', async () => {
   const res = await ok(await act({ action: 'tandai_bayar', ids: [s.id] }))
   expect(await statusOf(s.profileId)).toMatchObject({ word: 'terdaftar', feePaidAt: expect.any(Date), lunas: true })
   // One audit row per student, with the field it changed and the gelombang it applies to
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.id, Number(res.undo[0])))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.id, Number(res.undo[0]))))
   expect([log.action, log.entityType, log.entityId, log.before, log.after]).toEqual([
     'graduation.tandai_bayar', 'wisuda_record', s.id,
     { roundId: (await statusOf(s.profileId)).roundId, feePaidAt: null },
@@ -213,7 +215,7 @@ test('the view\'s lunas is tuitionLunas, including a program the student went on
   for (const c of cases) {
     const s = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', ...c })
     await makeCandidate({ profileId: s.profileId })
-    const [row] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance }).from(students).where(eq(students.id, s.studentId))
+    const row = firstRow(await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance }).from(students).where(eq(students.id, s.studentId)))
     expect((await statusOf(s.profileId)).lunas, JSON.stringify(c)).toBe(tuitionLunas(row))
   }
   // Owing for D2 doesn't hold back the finished D1 (Review Focus 4)
@@ -240,16 +242,16 @@ test('tuitionLunas, the view\'s lunas and paymentOf agree; a later program is lu
     await makeCandidate({ profileId: s.profileId })
     if (ticked) await db.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: s.userId }).where(eq(studentProfiles.id, s.profileId))
     // paymentOf reads the entry's tick, so it is read from the entry, as the list and its filter do
-    const [row] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, lunasConfirmedAt: studentProfiles.lunasConfirmedAt, payment: paymentOf })
-      .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, s.profileId))
+    const row = firstRow(await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, lunasConfirmedAt: studentProfiles.lunasConfirmedAt, payment: paymentOf })
+      .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, s.profileId)))
     expect([tuitionLunas(row), (await statusOf(s.profileId)).lunas, row.payment === 'lunas'], label).toEqual([lunas, lunas, lunas])
     expect(row.payment, label).toBe(payment)
   }
   const d1 = await makeStudent({ nim: `24FBS${++nim}`, jurusan: 'FBS', level: 'd1', totalFee: 1_000, outstandingBalance: 500 })
   await makeCandidate({ profileId: d1.profileId })
   expect((await post(`/api/students/${d1.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
-  const [acct] = await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf })
-    .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, d1.profileId))
+  const acct = firstRow(await db.select({ totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, payment: paymentOf })
+    .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, d1.profileId)))
   expect([tuitionLunas({ ...acct, hasLaterProgram: true }), (await statusOf(d1.profileId)).lunas, acct.payment]).toEqual([true, true, 'belum'])
 })
 
@@ -261,13 +263,13 @@ test('Urungkan of Hapus tanda bayar restores the same date', async () => {
   const removed = await ok(await act({ action: 'hapus_tanda_bayar', ids: [s.id] }))
   expect(removed).toEqual({ changed: 1, changedIds: [s.id], undo: [expect.any(String)], skipped: [] })
   expect((await recordOf(s.id)).feePaidAt).toBeNull()
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.id, Number(removed.undo[0])))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.id, Number(removed.undo[0]))))
   expect([log.action, log.before, log.after]).toEqual(['graduation.hapus_tanda_bayar', { roundId: round.id, feePaidAt: ticked.toISOString() }, { roundId: round.id, feePaidAt: null }])
 
   expect(await ok(await undo(removed.undo))).toEqual({ changed: 1, changedIds: [s.id], undo: [], skipped: [] })
   expect((await recordOf(s.id)).feePaidAt!.getTime()).toBe(ticked.getTime())
   expect((await statusOf(s.profileId)).word).toBe('terdaftar')
-  const [undone] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.urungkan'))
+  const undone = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.urungkan')))
   expect([undone.entityId, undone.before, undone.after]).toEqual([s.id, { roundId: round.id, feePaidAt: null }, { roundId: round.id, feePaidAt: ticked.toISOString(), undoes: removed.undo[0] }])
 
   // Again: the row no longer equals what the step left, so nothing is restored
@@ -275,7 +277,7 @@ test('Urungkan of Hapus tanda bayar restores the same date', async () => {
   expect(again).toEqual({ changed: 0, changedIds: [], undo: [], skipped: [{ id: s.id, nim: s.nim, name: 'Eka', reason: 'LANGKAH_BERUBAH', message: BERUBAH }] })
   // Only a wisuda action's own row is undone: an id that names no wisuda step (the Lulus row, an unknown id) names no
   // student either, so the whole request is refused and nothing changes
-  const [lulusRow] = await db.select({ id: auditLogs.id }).from(auditLogs).where(eq(auditLogs.action, 'student.lulus'))
+  const lulusRow = firstRow(await db.select({ id: auditLogs.id }).from(auditLogs).where(eq(auditLogs.action, 'student.lulus')))
   for (const ids of [[String(lulusRow.id)], ['999999', removed.undo[0]]]) {
     const res = await undo(ids)
     expect([res.status, (await res.json()).error.code]).toEqual([404, 'LANGKAH_TIDAK_DITEMUKAN'])
@@ -315,7 +317,7 @@ test('Urungkan of Tidak ikut keeps nothing stale and Ikutkan gelombang ini is it
   expect(back).toMatchObject({ changed: 1, changedIds: [s.id] })
   expect(await entry()).toEqual(start)
   // The reason it took away stays in its audit row
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.id, Number(back.undo[0])))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.id, Number(back.undo[0]))))
   expect([log.action, log.before, log.after]).toEqual(['graduation.ikutkan_gelombang', { roundId: round.id, tidakIkutReason: 'Kerja' }, { roundId: round.id, tidakIkutReason: null }])
   // And its own Urungkan puts the reason back
   await ok(await undo(back.undo))
@@ -349,7 +351,7 @@ test('Urungkan of Batal wisuda for a waiting student joins the gelombang that pa
   expect((await statusOf(s.profileId)).word).toBe('batal')
   expect(await ok(await undo(out.undo))).toEqual({ changed: 1, changedIds: [s.id], undo: [], skipped: [] })
   expect(await statusOf(s.profileId)).toMatchObject({ word: 'belum_bayar', roundId: g.id })
-  const [log] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.urungkan'))
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.urungkan')))
   expect(log.after).toEqual({ roundId: g.id, batalReason: null, batalAt: null, joinedAt: expect.any(String), undoes: out.undo[0] })
 
   // Waiting because the laporan came after Pendaftaran tutup, then Batal; Pendaftaran tutup moves past the laporan day
@@ -420,7 +422,7 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   const wisuda = new Map<string, string>()
   for (const path of lists) for (const c of (await get(path)) as Item[]) wisuda.set(c.studentProfileId, c.word)
   expect(wisuda).toEqual(want)
-  const inG2 = (await get(lists[0])) as Item[]
+  const inG2 = (await get(defined(lists[0]))) as Item[]
   expect(Object.fromEntries(inG2.map((c) => [c.word, c.missing]))).toEqual({
     belum_bayar: ['Biaya wisuda'], belum_lunas: ['Biaya kuliah · sisa Rp 500.000'], terdaftar: [], tidak_ikut: ['Biaya wisuda'],
   })

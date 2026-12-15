@@ -5,6 +5,7 @@ import { cohorts } from '../src/modules/cohorts/schema.ts'
 import { eq } from 'drizzle-orm'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -165,7 +166,7 @@ test('a kelas file without the Gelombang masuk column imports as Reguler', async
   const cookie = await cookieFor(app)
   const file = await sheetFile([['Jurusan', 'Program', 'Tahun masuk', 'Kelas', 'Semester sekarang'], ['FBS', 'D2', 2026, 'A', 1]])
   expect(await (await upload(app, '/api/cohorts/import', { cookie, file })).json()).toEqual({ imported: 1 })
-  expect((await db.select().from(cohorts))[0].intakeWave).toBe('reguler')
+  expect(defined((await db.select().from(cohorts))[0]).intakeWave).toBe('reguler')
 })
 
 test('deleting an unknown kelas is a 404, and the kelas template has the import columns', async () => {

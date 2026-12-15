@@ -8,6 +8,7 @@ import { addStep } from '../src/modules/students/periods.ts'
 import { studentProfiles, students } from '../src/modules/students/schema.ts'
 import { call, cookieFor, loginAs, makeDosen, makePartner, makeStudent, ownerDb, profileOf } from './helpers.ts'
 import { makeCandidate } from './graduation-helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 let cookie: string
@@ -53,9 +54,9 @@ test('selected ids change only those students, and unchanged rows are not audite
   expect(await statusOf(c.profileId)).toBe('in_house')
   const rows = await audits()
   expect(rows).toHaveLength(1)
-  expect(rows[0].entityId).toBe(a.profileId)
-  expect(rows[0].before).toEqual({ status: 'in_house', statusSince: null })
-  expect(rows[0].after).toEqual({ status: 'keluar', statusSince: witaDate(new Date()), statusReason: 'Pindah kampus' })
+  expect(defined(rows[0]).entityId).toBe(a.profileId)
+  expect(defined(rows[0]).before).toEqual({ status: 'in_house', statusSince: null })
+  expect(defined(rows[0]).after).toEqual({ status: 'keluar', statusSince: witaDate(new Date()), statusReason: 'Pindah kampus' })
 })
 
 test('a change that would give one person two current profiles skips that entry and changes the rest', async () => {

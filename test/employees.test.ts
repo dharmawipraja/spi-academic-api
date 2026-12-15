@@ -5,6 +5,8 @@ import { users } from '../src/modules/auth/schema.ts'
 import { and, eq, sql } from 'drizzle-orm'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeCourse, makeDosen, makePartner, makeStudent, readXlsx, sheetFile, upload } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -211,9 +213,9 @@ test('search matches a mata kuliah code or name, still dosen only for Staf Akade
   expect(await names('hk101')).toEqual(['Ketut'])
   expect(await names('Mata%20Kuliah%20HK')).toEqual(['Ketut'])
   const sheet = await readXlsx(await call(app, 'GET', '/api/employees/export', { cookie: staf }))
-  const col = sheet[0].indexOf('Mata Kuliah')
+  const col = defined(sheet[0]).indexOf('Mata Kuliah')
   expect(col).toBe(3)
-  expect(sheet[1][col]).toBe('HK101')
+  expect(defined(sheet[1])[col]).toBe('HK101')
 })
 
 test('Staf Akademik switches a dosen-only account off and on', async () => {
@@ -323,7 +325,7 @@ test('correcting a pegawai email ends a temporary password not yet used, from Pe
     expect([path, edited.status, edited.status === 200 ? '' : await edited.text()]).toEqual([path, 200, ''])
     expect((await login(`budi${n}@spi.test`, temporaryPassword)).status).toBe(401)
     expect((await call(app, 'GET', '/api/auth/me', { cookie: session })).status).toBe(401)
-    const [log] = await db.select().from(auditLogs).where(and(eq(auditLogs.entityId, employee.userId), sql`${auditLogs.action} in ('employee.updated', 'user.updated')`))
+    const log = firstRow(await db.select().from(auditLogs).where(and(eq(auditLogs.entityId, employee.userId), sql`${auditLogs.action} in ('employee.updated', 'user.updated')`)))
     expect(log.after).toMatchObject({ email: `budi${n}@spi.test`, temporaryPasswordEnded: true })
   }
   const chose = await createUser({ roles: ['dosen'], email: 'pilih@spi.test', password: 'milik-sendiri-1' })

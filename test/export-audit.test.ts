@@ -5,6 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { call, cookieFor, createUser, loginAs, makeDosen, makeStudent } from './helpers.ts'
 import { makeCandidate, makeRound } from './graduation-helpers.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
@@ -21,5 +22,5 @@ test('the Pegawai and Wisuda downloads are audited too', async () => {
     ['employee.exported', 'employee', null, { count: 1, filter: { role: ['dosen'] } }],
     ['graduation.exported', 'graduation_round', round.id, { count: 1, filter: { word: 'belum_bayar' } }],
   ])
-  expect(logs[0].actorId).toBe(admin.id)
+  expect(defined(logs[0]).actorId).toBe(admin.id)
 })

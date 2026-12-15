@@ -12,6 +12,8 @@ import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus, studentView } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
@@ -166,19 +168,19 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
   await gen(cookie, term.id, kelas.id, 1)
-  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
+  const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   // The D1 row stays on the sheet marked and counts for D2 (latestCourseNilai follows the chain), so D2 takes no second one,
   // not on a re-run of Buat kelas kuliah nor by hand either
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
-  expect((await db.select().from(enrollments).where(eq(enrollments.id, row.id)))[0].leftReason).toBe('status')
+  expect(defined((await db.select().from(enrollments).where(eq(enrollments.id, row.id)))[0]).leftReason).toBe('status')
   await gen(cookie, term.id, kelas.id, 1)
   const byHand = await call(app, 'POST', `/api/class-offerings/${row.offeringId}/enrollments`, { cookie, json: { studentProfileId: d2.id } })
   expect([byHand.status, (await byHand.json()).error.code]).toEqual([409, 'COURSE_ALREADY_TAKEN'])
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
   expect(await broken()).toEqual([])
   // The second row the old code made is what the data check now names
-  const [twice] = await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: row.offeringId, source: 'kelas' }).returning()
+  const twice = firstRow(await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: row.offeringId, source: 'kelas' }).returning())
   expect(await broken()).toEqual(['a class held by a program and by an earlier program of the same student'])
   await db.delete(enrollments).where(eq(enrollments.id, twice.id))
   const [marked] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
@@ -200,10 +202,10 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
   await gen(cookie, term.id, kelas.id, 1)
-  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
+  const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
   const today = witaDate(new Date())
-  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-    values (${row.offeringId}, ${today}, '08:00', ${today}, '08:00', '10:00') returning id`))] as { id: string }[]
+  const m = firstRow([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${row.offeringId}, ${today}, '08:00', ${today}, '08:00', '10:00') returning id`))] as { id: string }[])
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   // Absensi keys on the row's own entry (D1), where its nilai sits too
   const read = await call(app, 'GET', `/api/class-meetings/${m.id}/attendance`, { cookie })
@@ -241,8 +243,8 @@ async function twoKelas() {
   await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002' })
   await gen(cookie, term.id, kelas.id, 1)
   await gen(cookie, term.id, b.id, 1)
-  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
-  const [inB] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
+  const inB = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id)))
   return { kelas, b, term, d1, cookie, row, inB }
 }
 const rowsOf = (profileId: string) => db.select({ offeringId: enrollments.offeringId, leftReason: enrollments.leftReason, scoreUjian: enrollments.scoreUjian }).from(enrollments).where(eq(enrollments.studentProfileId, profileId))
@@ -253,8 +255,8 @@ const scored = { scoreKehadiran: '80', scoreTugas: '80', scoreSikap: '80', score
 test('Lanjut program into another kelas of the intake: the D2 entry takes that kelas\'s class with a row of its own, on its absensi and sheet', async () => {
   const { b, d1, cookie, row, inB } = await twoKelas()
   const today = witaDate(new Date())
-  const [m] = [...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-    values (${inB.id}, ${today}, '08:00', ${today}, '08:00', '10:00') returning id`))] as { id: string }[]
+  const m = firstRow([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${inB.id}, ${today}, '08:00', ${today}, '08:00', '10:00') returning id`))] as { id: string }[])
   const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
   expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: null }])
   // The D1 row stays in A's class as history, marked: no seat there, as the student sits in B
@@ -344,11 +346,11 @@ async function seatMeetings() {
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
   await ownerDb.execute(sql`update terms set starts_on = ${dayFrom(-40)} where id = ${term.id}`)
   await gen(cookie, term.id, kelas.id, 1)
-  const [row] = await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))
+  const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
   const meetings: string[] = []
   for (const n of [-20, -10, 0]) {
-    meetings.push(([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-      values (${row.offeringId}, ${dayFrom(n)}, '08:00', ${dayFrom(n)}, '08:00', '10:00') returning id`))] as { id: string }[])[0].id)
+    meetings.push(defined(([...(await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+      values (${row.offeringId}, ${dayFrom(n)}, '08:00', ${dayFrom(n)}, '08:00', '10:00') returning id`))] as { id: string }[])[0]).id)
   }
   const listed = async () => {
     const out: boolean[] = []
@@ -381,7 +383,7 @@ test.each([[true], [false]])('a kelas move some days after Lanjut program keeps 
   const b = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
   if (hasCourse) {
     await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002' })
-    await gen(cookie, (await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0].termId, b.id, 1)
+    await gen(cookie, defined((await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0]).termId, b.id, 1)
   }
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   // The Lanjut was 15 days ago
@@ -400,9 +402,9 @@ async function seatToMove() {
   const { kelas, d1, cookie, row, listed } = await seatMeetings()
   const b = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
   await makeStudent({ cohortId: b.id, level: 'd1', nim: '26FBS1002' })
-  const term = (await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0].termId
+  const term = defined((await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0]).termId
   await gen(cookie, term, b.id, 1)
-  const [inB] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id))
+  const inB = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, b.id)))
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   // The Lanjut was 15 days ago, and the dosen gave the nilai on the D1 row, D2's seat
   await db.update(enrollments).set({ leftAt: nineOn(-15), ...scored }).where(eq(enrollments.id, row.id))
@@ -444,7 +446,7 @@ test('a move in two saves after a Lanjut program into another kelas leaves the e
   const c = await makeCohort({ code: 'FBS-26C', intakeYear: 2026 })
   await makeStudent({ cohortId: c.id, level: 'd1', nim: '26FBS1003' })
   await gen(cookie, term.id, c.id, 1)
-  const [inC] = await db.select().from(classOfferings).where(eq(classOfferings.cohortId, c.id))
+  const inC = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, c.id)))
   for (const cohortId of [null, c.id]) expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId } })).status).toBe(200)
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: '80.00' }])
   expect((await rowsOf(d2.id)).sort((x, y) => x.offeringId === inB.id ? -1 : y.offeringId === inB.id ? 1 : 0))
@@ -458,7 +460,7 @@ test('a Cuti recorded with an earlier Sejak takes the student off the absensi fr
   const cuti = await call(app, 'PATCH', `/api/students/${d1.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-15) } })
   expect(cuti.status, await cuti.clone().text()).toBe(200)
   expect(await listed()).toEqual([true, false, false])
-  const [period] = await db.select().from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, d1.profileId), eq(statusPeriods.current, true)))
+  const period = firstRow(await db.select().from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, d1.profileId), eq(statusPeriods.current, true))))
   expect((await call(app, 'PATCH', `/api/students/${d1.profileId}/periods/${period.id}`, { cookie, json: { startedOn: dayFrom(-5) } })).status).toBe(200)
   expect(await listed()).toEqual([true, true, false])
   // A row added later (kelas) never leaves before it was made
@@ -466,7 +468,7 @@ test('a Cuti recorded with an earlier Sejak takes the student off the absensi fr
   expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { cohortId: null } })).status).toBe(200)
   expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { cohortId: kelas.id } })).status).toBe(200)
   expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-15) } })).status).toBe(200)
-  const [row] = await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, late.profileId), eq(enrollments.leftReason, 'status')))
+  const row = firstRow(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, late.profileId), eq(enrollments.leftReason, 'status'))))
   expect([row.source, row.leftAt!.getTime() >= row.createdAt.getTime()]).toEqual(['kelas', true])
   expect(await broken()).toEqual([])
 })
@@ -478,7 +480,7 @@ test('Keluarkan of a continued seat, then Tambah mahasiswa of the later program,
   const d2 = await (await lanjutD2(cookie, d1.profileId, kelas.id)).json()
   expect((await call(app, 'DELETE', `/api/class-offerings/${row.offeringId}/enrollments/${row.id}`, { cookie })).status).toBe(204)
   // Taken out by hand: a re-run of Buat kelas kuliah doesn't put the D2 entry in with a row of its own
-  const term = (await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0].termId
+  const term = defined((await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0]).termId
   await gen(cookie, term, kelas.id, 1)
   expect(await rowsOf(d2.id)).toEqual([])
   expect(await broken()).toEqual([])
@@ -646,7 +648,7 @@ test('Riwayat kelas ends a kelas on the day of the Lulus or Naik program that en
   expect(history.map((k) => [k.cohort.name, k.endedBy, k.endedOn])).toEqual([
     ['FBS-26A', 'lulus', today],
     ['FBS-26B', 'naik_program', today],
-    ['FBS-26A', 'moved', witaDate(moved[0].endedAt!)],
+    ['FBS-26A', 'moved', witaDate(defined(moved[0]).endedAt!)],
   ])
 })
 
@@ -671,7 +673,7 @@ test('a row from a semester that ended before the Lanjut program is history, not
   const { kelas, d1, cookie } = await mixed()
   // Last semester the D1 went Cuti for good: its row there was marked, and that semester is over
   const past = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
-  const [o] = await db.insert(classOfferings).values({ termId: past.id, cohortId: kelas.id, courseId: (await makeCourse('MK100')).id, semester: 1 }).returning()
+  const o = firstRow(await db.insert(classOfferings).values({ termId: past.id, cohortId: kelas.id, courseId: (await makeCourse('MK100')).id, semester: 1 }).returning())
   await db.insert(enrollments).values({ studentProfileId: d1.profileId, offeringId: o.id, leftAt: new Date('2026-05-01T00:00:00Z'), leftReason: 'status' })
   expect((await lanjutD2(cookie, d1.profileId, kelas.id)).status).toBe(201)
   const detail = await (await call(app, 'GET', `/api/class-offerings/${o.id}`, { cookie })).json()
@@ -755,7 +757,7 @@ test('Nilai mata kuliah heads a semester with the student\'s own kelas\'s semest
   const junior = await makeCohort({ code: 'FBS-27A', intakeYear: 2027 })
   const other = await makeCohort({ code: 'FBS-25A', intakeYear: 2025 })
   const offer = async (termId: string, cohortId: string, code: string, semester: number) =>
-    (await db.insert(classOfferings).values({ termId, cohortId, courseId: (await makeCourse(code)).id, semester }).returning())[0].id
+    defined((await db.insert(classOfferings).values({ termId, cohortId, courseId: (await makeCourse(code)).id, semester }).returning())[0]).id
   const own = [await offer(term.id, kelas.id, 'MK301', 3), await offer(term.id, kelas.id, 'MK302', 3)]
   const retake = await offer(term.id, junior.id, 'AA101', 1)
   await db.insert(enrollments).values([...own.map((offeringId) => ({ studentProfileId: d3.profileId, offeringId })), { studentProfileId: d3.profileId, offeringId: retake, source: 'manual' as const }])
@@ -767,7 +769,7 @@ test('Nilai mata kuliah heads a semester with the student\'s own kelas\'s semest
   ])
   const t = (await (await call(app, 'GET', `/api/students/${d3.profileId}/course-nilai`, { cookie })).json()).terms as { termId: string; semester: number; courses: { code: string; level: string }[] }[]
   expect(t.map((x) => [x.termId, x.semester])).toEqual([[past.id, 2], [term.id, 3]])
-  expect(t[1].courses.map((c) => [c.code, c.level])).toEqual([['AA101', 'd3'], ['MK301', 'd3'], ['MK302', 'd3']])
+  expect(defined(t[1]).courses.map((c) => [c.code, c.level])).toEqual([['AA101', 'd3'], ['MK301', 'd3'], ['MK302', 'd3']])
 })
 
 test('Nilai mata kuliah lists two programs\' rows of one course in one semester in the order they were made, each with its program', async () => {

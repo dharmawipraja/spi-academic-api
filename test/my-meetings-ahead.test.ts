@@ -7,6 +7,8 @@ import { rooms } from '../src/modules/rooms/schema.ts'
 import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 // Beranda mahasiswa (SAK-8): a student's meetings of today and of their next class day, as the Pertemuan list has them
 
@@ -29,10 +31,10 @@ async function setup(now = '2026-11-23T06:00:00+08:00', year = 2026) {
   const a = await makeCohort({ intakeYear: 2026, label: 'A', code: 'FBS26A' })
   const b = await makeCohort({ intakeYear: 2026, label: 'B', code: 'FBS26B' })
   const sari = await makeDosen({ name: 'Bu Sari' })
-  const [lab] = await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning()
+  const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   const offer = async (kelasId: string, code: string, slot: { day: number; startsAt: string; endsAt: string; roomId: string | null }) => {
     const mk = await makeCourse(code, 2)
-    const [o] = await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1 }).returning()
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelasId, courseId: mk.id, semester: 1 }).returning())
     expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [slot] } })).status).toBe(200)
     return o
   }
@@ -79,7 +81,7 @@ test('a student sees today\'s meetings, cancelled ones with their reason, then t
     ['2026-11-25', '08:00', 'MK201', null, ['tanggal']],
   ])
   expect(monday.items[0]).toMatchObject({ course: { code: 'MK201', name: 'Mata Kuliah MK201' }, kelas: 'FBS26A', room: 'Lab Kitchen', lecturers: ['Bu Sari'], endsAt: '10:00' })
-  expect(monday.items[2].originalDate).toBe('2026-11-30')
+  expect(defined(monday.items[2]).originalDate).toBe('2026-11-30')
   // Thursday: nothing today; 30 Nov has only a cancelled meeting, so the next class day is 7 Dec, and 30 Nov shows before it
   // (SAK-77)
   at('2026-11-26T06:00:00+08:00')
@@ -108,14 +110,14 @@ test('only the active semester\'s classes count, until it is closed: a prepared 
   const { term, a, ayu } = await setup('2026-01-27T06:00:00+08:00', 2025)
   // Genap 2025/2026 is prepared but not started: its Monday class from 2 Feb 2026 already has meetings
   const genap = await makeTerm({ academicYear: 2025, kind: 'genap' })
-  const [mk401] = await db.insert(classOfferings).values({ termId: genap.id, cohortId: a.id, courseId: (await makeCourse('MK401', 2)).id, semester: 2 }).returning()
+  const mk401 = firstRow(await db.insert(classOfferings).values({ termId: genap.id, cohortId: a.id, courseId: (await makeCourse('MK401', 2)).id, semester: 2 }).returning())
   expect((await call(app, 'PUT', `/api/class-offerings/${mk401.id}/slots`, { cookie: await cookieFor(app), json: { slots: [{ day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })).status).toBe(200)
   await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: mk401.id, termId: genap.id, courseId: mk401.courseId, source: 'generated' })
   expect((await db.select().from(classMeetings).where(eq(classMeetings.offeringId, mk401.id))).length).toBeGreaterThan(0)
   expect(await ahead(ayu)).toEqual({ today: '2026-01-27', items: [], movedAway: [] })
   // A ganjil meeting moved to Thursday 29 Jan comes, until Tutup semester
-  const [last] = await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
-    .where(and(eq(classOfferings.termId, term.id), eq(classOfferings.cohortId, a.id), eq(classMeetings.date, '2026-01-26'), isNull(classMeetings.cancelledReason)))
+  const last = firstRow(await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+    .where(and(eq(classOfferings.termId, term.id), eq(classOfferings.cohortId, a.id), eq(classMeetings.date, '2026-01-26'), isNull(classMeetings.cancelledReason))))
   await db.update(classMeetings).set({ date: '2026-01-29', edited: true }).where(eq(classMeetings.id, last.class_meetings.id))
   expect((await ahead(ayu)).items.map((m) => m.date)).toEqual(['2026-01-29'])
   await db.update(terms).set({ closedAt: new Date() }).where(eq(terms.id, term.id))
@@ -130,8 +132,8 @@ const movedBrief = (a: Ahead & { movedAway?: Moved[] }) => a.movedAway?.map((m) 
 test('a meeting moved off today, or off a day up to the next class day, shows there as moved; a day of only cancelled meetings shows too (SAK-77)', async () => {
   const { ayu } = await setup()
   // On Monday morning staff move today's MK201 to Thursday 26 Nov
-  const [today201] = await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
-    .where(and(eq(classMeetings.date, '2026-11-23'), eq(classMeetings.startsAt, '08:00')))
+  const today201 = firstRow(await db.select().from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+    .where(and(eq(classMeetings.date, '2026-11-23'), eq(classMeetings.startsAt, '08:00'))))
   await db.update(classMeetings).set({ date: '2026-11-26', edited: true }).where(eq(classMeetings.id, today201.class_meetings.id))
   const monday = await ahead(ayu)
   // Today has only the cancelled MK202; the next class day is Wednesday's MK201 (moved from 30 Nov)

@@ -7,6 +7,7 @@ import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { logger } from '../src/lib/logger.ts'
 import { call, cookieFor, makeStudent } from './helpers.ts'
 import { fakeKasir } from './fake-kasir.ts'
+import { defined } from '../src/lib/test-support.ts'
 
 const KASIR_TWICE = 'NIM ini tercatat lebih dari sekali di kasir, jadi angka pembayarannya belum bisa dipakai. Minta kasir merapikan datanya dulu.'
 
@@ -83,9 +84,9 @@ test('an unchanged student is not written', async () => {
   fakeKasir.configured = true
   fakeKasir.accounts = [account('26FBS1001', 1000, 500)]
   await syncKasir()
-  const first = await row(s.studentId)
+  const first = defined(await row(s.studentId))
   await syncKasir()
-  const second = await row(s.studentId)
+  const second = defined(await row(s.studentId))
   expect(second.balanceUpdatedAt).toEqual(first.balanceUpdatedAt)
 })
 
@@ -232,5 +233,5 @@ test('students a short answer left out are marked kept', async () => {
   vi.restoreAllMocks()
   const cookie = await cookieFor(app)
   const skipped = async (profileId: string) => (await (await call(app, 'GET', `/api/students/${profileId}`, { cookie })).json()).kasirSkipped
-  expect([await skipped(kept[0].profileId), await skipped(listed.profileId)]).toEqual(['kept', null])
+  expect([await skipped(defined(kept[0]).profileId), await skipped(listed.profileId)]).toEqual(['kept', null])
 })

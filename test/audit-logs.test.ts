@@ -6,6 +6,7 @@ import { recordAudit } from '../src/modules/audit/service.ts'
 import { eq } from 'drizzle-orm'
 import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { call, cookieFor, createUser, loginAs } from './helpers.ts'
+import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
@@ -57,7 +58,7 @@ test('student rows in the listing leave out any payment amount, the NIK, the pho
   const admin = await createUser({ roles: ['admin_sistem'] })
   const adminCookie = await loginAs(app, admin)
   const staff = await cookieFor(app)
-  const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
+  const fbs = firstRow(await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS')))
   const created = await (await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', birthPlace: 'Denpasar', birthDate: '2005-07-16', intakeYear: 2026, angkatan: 26, level: 'd1', jurusanId: fbs.id, nik: '5171014501070001', phone: '081234567890' } })).json()
   await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { status: 'cuti', statusReason: 'Sakit' } })
   expect((await call(app, 'PATCH', `/api/students/${created.id}`, { cookie: staff, json: { address: 'Jl. Kenanga 3', emergencyName: 'Made Sari', emergencyRelation: 'Ibu', emergencyPhone: '081333334444' } })).status).toBe(200)
@@ -74,7 +75,7 @@ test('student rows in the listing leave out any payment amount, the NIK, the pho
     }
   }
   expect(page.items.find((i: { action: string }) => i.action === 'student.created').after).toMatchObject({ nim: '26FBS1001' })
-  const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created'))
+  const stored = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.created')))
   expect(stored.after).toMatchObject({ nik: '5171014501070001', phone: '081234567890', birthPlace: 'Denpasar', birthDate: '2005-07-16' })
   // What stays visible is enough to follow the change
   expect(page.items.filter((i: { action: string }) => i.action === 'student.updated').map((i: { after: unknown }) => i.after)).toContainEqual(expect.objectContaining({ status: 'cuti' }))
@@ -82,7 +83,7 @@ test('student rows in the listing leave out any payment amount, the NIK, the pho
 
 test('a download row in the listing leaves out the payment and wisuda filters, which next to a NIM would tell who still owes', async () => {
   const staff = await cookieFor(app)
-  const [fbs] = await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS'))
+  const fbs = firstRow(await db.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.code, 'FBS')))
   await call(app, 'POST', '/api/students', { cookie: staff, json: { nim: '26FBS1001', name: 'Ayu', gender: 'p', intakeYear: 2026, level: 'd1', jurusanId: fbs.id } })
   // Terdaftar means the wisuda fee is paid, so that filter says as much about payment as the other
   expect((await call(app, 'GET', '/api/students/export?payment=belum&wisuda=terdaftar&search=26FBS1001', { cookie: staff })).status).toBe(200)
@@ -90,7 +91,7 @@ test('a download row in the listing leaves out the payment and wisuda filters, w
   const page = await (await call(app, 'GET', '/api/audit-logs?action=student.exported', { cookie: admin })).json()
   expect(page.items).toHaveLength(1)
   expect(page.items[0].after).toEqual({ count: 0, filter: { search: '26FBS1001' } })
-  const [stored] = await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported'))
+  const stored = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.exported')))
   expect(stored.after).toEqual({ count: 0, filter: { search: '26FBS1001', payment: ['belum'], wisuda: ['terdaftar'] } })
 })
 
