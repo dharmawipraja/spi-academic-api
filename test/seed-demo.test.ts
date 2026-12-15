@@ -12,6 +12,7 @@ import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles, students } from '../src/modules/students/schema.ts'
 import { cohorts } from '../src/modules/cohorts/schema.ts'
+import { kelasCode } from '../src/modules/cohorts/service.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { examAverageSql } from '../src/modules/magang/exam-sql.ts'
@@ -87,13 +88,15 @@ test('the demo set is the same every run and covers every option', { timeout: 30
 
 test('every demo student has a Kelas of their program, an Angkatan and a No HP, in kelas A, B and C of every program and year', { timeout: 30_000 }, async () => {
   await seedDemo(ownerDb, { now: NOW })
-  const rows = await db.select({ p: P, phone: users.phone, kelas: cohorts })
-    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+  const rows = await db.select({ p: P, phone: users.phone, kelas: cohorts, jurusanCode: jurusan.code })
+    .from(studentProfiles).innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId)).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
     .leftJoin(cohortMemberships, and(eq(cohortMemberships.studentProfileId, studentProfiles.id), isNull(cohortMemberships.endedAt)))
     .leftJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
   // A Naik program entry has left its kelas for the next program's, and a Lulus one has left it (SPI, 2026-11-27)
   for (const r of rows.filter((r) => r.p.status !== 'naik_program' && r.p.status !== 'lulus')) {
-    expect(r.kelas, r.p.id).toMatchObject({ jurusanId: r.p.jurusanId, level: r.p.level, intakeYear: r.p.intakeYear })
+    expect(r.kelas, r.p.id).toMatchObject({ jurusanId: r.p.jurusanId, intakeYear: r.p.intakeYear })
+    // A kelas has no program of its own any more; the demo's code names the one it was made for (FBS2-26A)
+    expect(r.kelas!.label, r.p.id).toMatch(new RegExp(`^${kelasCode({ jurusanCode: r.jurusanCode, level: r.p.level, intakeYear: r.p.intakeYear, intakeWave: r.p.intakeWave, letter: '' })}[A-Z]$`))
   }
   expect(rows.filter((r) => r.p.status === 'naik_program' || r.p.status === 'lulus').every((r) => r.kelas === null)).toBe(true)
   expect(rows.every((r) => r.p.angkatan === r.p.intakeYear - 2000 && /^0812\d{8}$/.test(r.phone ?? ''))).toBe(true)

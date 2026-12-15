@@ -616,7 +616,7 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
       else await tx.insert(examGrades).values({ exam: 'tugas_akhir', tugasAkhirId, role: 'pembimbing', dosenId: dosen })
     }
     for (const r of s.rows) {
-      const [{ id: cohortId }] = await tx.insert(cohorts).values({ jurusanId, level: s.levels[r.entry], intakeYear: 2002, label: `K${kelas++}`, currentSemester: r.semester }).returning({ id: cohorts.id })
+      const [{ id: cohortId }] = await tx.insert(cohorts).values({ jurusanId, intakeYear: 2002, label: `K${kelas++}`, currentSemester: r.semester }).returning({ id: cohorts.id })
       // A row left for a cancellation sits in a cancelled class, as Batalkan kelas kuliah leaves it
       const [{ id: offeringId }] = await tx.insert(classOfferings).values({ termId: termIds[r.term], cohortId, courseId: courseIds[r.course], semester: r.semester, ...(r.left === 'cancelled' && { cancelledAt: new Date() }) }).returning({ id: classOfferings.id })
       const value = (j: number) => (r.nilai === null ? null : r.nilai === 'partial' ? (j === 0 ? '70.00' : null) : text(r.nilai))

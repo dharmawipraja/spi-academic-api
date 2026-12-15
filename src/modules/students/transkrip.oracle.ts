@@ -424,8 +424,8 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
   const neighbour = plan.neighbour ? (await student(`ON${key}`, ['d3']))[0] : null
   const entries = await student(`OR${key}`, plan.levels)
   let kelas = 0
-  const take = async (profileId: string, level: Level, courseId: string, a: Omit<PlanAttempt, 'entry'>) => {
-    const [{ id: cohortId }] = await tx.insert(cohorts).values({ jurusanId, level, intakeYear: 2023, label: `K${kelas++}`, currentSemester: a.semester }).returning({ id: cohorts.id })
+  const take = async (profileId: string, courseId: string, a: Omit<PlanAttempt, 'entry'>) => {
+    const [{ id: cohortId }] = await tx.insert(cohorts).values({ jurusanId, intakeYear: 2023, label: `K${kelas++}`, currentSemester: a.semester }).returning({ id: cohorts.id })
     const [{ id: offeringId }] = await tx.insert(classOfferings).values({
       termId: termIds[a.term], cohortId, courseId, semester: a.semester, sks: a.sks,
       weightKehadiran: a.weights[0], weightTugas: a.weights[1], weightSikap: a.weights[2], weightPraktik: a.weights[3], weightUjian: a.weights[4],
@@ -440,11 +440,11 @@ async function write(tx: DbOrTx, plan: Plan): Promise<string> {
     const [{ id: courseId }] = await tx.insert(courses).values({ code: `${key}${c.code}`, name: `Mata Kuliah ${c.code}`, nameIndonesian: c.nameIndonesian, sks: c.sks, weightKehadiran: 20, weightTugas: 10, weightSikap: 10, weightPraktik: 35, weightUjian: 25 }).returning({ id: courses.id })
     if (neighbour) {
       // In the latest started term, a 55 and a prior 45, in semester 1 with 3 SKS of its own
-      await take(neighbour, 'd3', courseId, { term: STARTED - 1, semester: 1, sks: 3, weights: WEIGHTS[0], scores: [5500, 5500, 5500, 5500, 5500], left: null })
+      await take(neighbour, courseId, { term: STARTED - 1, semester: 1, sks: 3, weights: WEIGHTS[0], scores: [5500, 5500, 5500, 5500, 5500], left: null })
       await tx.insert(priorCourseGrades).values({ studentProfileId: neighbour, courseId, semester: 1, sks: 3, score: '45.00' })
     }
     for (const a of c.attempts) {
-      await take(entries[a.entry], plan.levels[a.entry], courseId, a)
+      await take(entries[a.entry], courseId, a)
     }
     for (const p of c.prior) await tx.insert(priorCourseGrades).values({ studentProfileId: entries[p.entry], courseId, semester: p.semester, sks: p.sks, score: text(p.score)! })
     if (c.kurikulum !== null) kurikulum.set(c.kurikulum, [...(kurikulum.get(c.kurikulum) ?? []), courseId])

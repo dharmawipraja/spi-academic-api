@@ -137,14 +137,14 @@ async function seedScenario(db: Db) {
     await db.insert(curriculumPackageCourses).values(mk.map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
   const kelas = Object.fromEntries(await Promise.all(([['FBS', 'A'], ['FBS', 'B'], ['FBP', 'A'], ['HK', 'A']] as const).map(async ([code, label]) =>
-    [`${code}${label}`, (await db.insert(cohorts).values({ jurusanId: j[code], level: 'd1', intakeYear: 2026, label: kelasCode({ jurusanCode: code, level: 'd1', intakeYear: 2026, intakeWave: 'reguler', letter: label }), currentSemester: 1 }).returning({ id: cohorts.id }))[0].id])))
+    [`${code}${label}`, (await db.insert(cohorts).values({ jurusanId: j[code], intakeYear: 2026, label: kelasCode({ jurusanCode: code, level: 'd1', intakeYear: 2026, intakeWave: 'reguler', letter: label }), currentSemester: 1 }).returning({ id: cohorts.id }))[0].id])))
 
   // Every student sits in a kelas: those of other years in kelas A of their year, which has no classes this semester.
   // Tugas 12 needs a D2 kelas for Gede's Lanjut program.
   const lama = new Map<string, string>()
   const kelasLama = async (code: string, year: number, level: 'd1' | 'd2' | 'd3' = 'd1') => {
     const key = `${code} ${level} ${year}`
-    if (!lama.has(key)) lama.set(key, (await db.insert(cohorts).values({ jurusanId: j[code], level, intakeYear: year, label: kelasCode({ jurusanCode: code, level, intakeYear: year, intakeWave: 'reguler', letter: 'A' }), currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id }))[0].id)
+    if (!lama.has(key)) lama.set(key, (await db.insert(cohorts).values({ jurusanId: j[code], intakeYear: year, label: kelasCode({ jurusanCode: code, level, intakeYear: year, intakeWave: 'reguler', letter: 'A' }), currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id }))[0].id)
     return lama.get(key)!
   }
   await kelasLama('FBS', 2026, 'd2')
@@ -199,7 +199,7 @@ async function seedScenario(db: Db) {
   for (const [nim, name, gender, k, level] of inHouse) inHouseIds.push([await student({ nim, name, gender, code: k.slice(0, -1), year: 2026, level: level ?? 'd1', kelas: k, paid: nim.startsWith('1005.') ? 12_000_000 : 20_000_000 }), k])
   // Gelombang masuk: last year's Non-reguler intake (joined in Genap 2025/2026), now in its semester 2 with no classes here.
   // D1's semester 2 is magang, so Siapkan Genap gives this kelas no classes
-  const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, level: 'd1', intakeYear: 2025, intakeWave: 'non_reguler', label: 'HK1-25NA', currentSemester: 2 }).returning({ id: cohorts.id })
+  const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, intakeYear: 2025, intakeWave: 'non_reguler', label: 'HK1-25NA', currentSemester: 2 }).returning({ id: cohorts.id })
   for (const [nim, name, gender] of [['1001.25.02.2025', 'Ni Kadek Ayu Lestari', 'p'], ['1002.25.02.2025', 'I Gede Arya Wiguna', 'l'], ['1003.25.02.2025', 'Putu Eka Pradnyani', 'p']] as const) {
     await student({ nim, name, gender, code: 'HK', year: 2025, kelasId: nrKelas.id, wave: 'non_reguler', since: '2026-03-02' })
   }

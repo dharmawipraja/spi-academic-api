@@ -1,16 +1,16 @@
 import { sql } from 'drizzle-orm'
 import { check, integer, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 import { INTAKE_WAVES } from '../../types.ts'
-import { jurusan, levelEnum } from '../jurusan/schema.ts'
+import { jurusan } from '../jurusan/schema.ts'
 
 export const intakeWaveEnum = pgEnum('intake_wave', INTAKE_WAVES)
 
+// The database still has a level column (NOT NULL DEFAULT 'd3') and the cohorts_jurusan_level_year_wave_label_key unique on it,
+// for v1.6.3, which selects whole cohorts rows, after a rollback. The release after the next one drops both (ARCHITECTURE 4),
+// so the next pnpm db:generate emits that drop: it needs a rollback-safe line and must not ship in the next release.
 export const cohorts = pgTable('cohorts', {
   id: uuid().primaryKey().defaultRandom(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),
-  // shortcut: unused since a kelas mixes programs (SPI, 2026-11-27); kept with a default only so the previous release still
-  // reads a value after a rollback. Drop it, and the unique key below, in the release after this one.
-  level: levelEnum().notNull().default('d3'),
   intakeYear: integer().notNull(),
   intakeWave: intakeWaveEnum().notNull().default('reguler'),
   label: text().notNull(),
@@ -18,7 +18,6 @@ export const cohorts = pgTable('cohorts', {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  unique('cohorts_jurusan_level_year_wave_label_key').on(t.jurusanId, t.level, t.intakeYear, t.intakeWave, t.label),
   // The label is staff's own kelas code, shown as typed, so one code names one kelas (owner, 2026-11-26)
   unique('cohorts_label_key').on(t.label),
   check('cohorts_intake_year_range', sql`${t.intakeYear} between 2000 and 2100`),

@@ -19,7 +19,7 @@ test('a kelas code is shown as typed and is unique across every jurusan, program
 
 test('a kelas code is 1 to 12 letters, numbers, spaces or hyphens, starting with a letter or number', async () => {
   const cookie = await cookieFor(app)
-  const body = { jurusanId: await jurusanId('FBS'), level: 'd2' as const, intakeYear: 2026, currentSemester: 1 }
+  const body = { jurusanId: await jurusanId('FBS'), intakeYear: 2026, currentSemester: 1 }
   for (const label of ['', '-A', 'A_B', 'A/B', 'ABCDEFGHIJKLM']) {
     expect((await call(app, 'POST', '/api/cohorts', { cookie, json: { ...body, label } })).status, label).toBe(422)
   }

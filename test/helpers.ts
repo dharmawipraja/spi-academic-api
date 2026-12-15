@@ -109,13 +109,19 @@ export async function makeCourse(code: string, sks = 3): Promise<{ id: string }>
   return row
 }
 
+// The program each kelas made here was made for, which makeStudent gives a member when the test names none. cohorts has
+// no level any more (a kelas mixes programs); a kelas made another way, such as through the API, counts as D3, as its
+// level column's default used to give it.
+const kelasLevel = new Map<string, Level>()
+
 // `label` is the kelas letter within its group, turned into a system-wide code (FBS2-26A); `code` is used as typed
 export async function makeCohort(opts: { jurusan?: string; level?: Level; intakeYear?: number; intakeWave?: IntakeWave; label?: string; code?: string; currentSemester?: number } = {}): Promise<{ id: string }> {
   const g = { jurusanCode: opts.jurusan ?? 'FBS', level: opts.level ?? 'd2', intakeYear: opts.intakeYear ?? 2026, intakeWave: opts.intakeWave ?? 'reguler' } as const
   const [row] = await db
     .insert(cohorts)
-    .values({ jurusanId: await jurusanId(g.jurusanCode), level: g.level, intakeYear: g.intakeYear, intakeWave: g.intakeWave, label: opts.code ?? kelasCode({ ...g, letter: opts.label ?? 'A' }), currentSemester: opts.currentSemester ?? 1 })
+    .values({ jurusanId: await jurusanId(g.jurusanCode), intakeYear: g.intakeYear, intakeWave: g.intakeWave, label: opts.code ?? kelasCode({ ...g, letter: opts.label ?? 'A' }), currentSemester: opts.currentSemester ?? 1 })
     .returning({ id: cohorts.id })
+  kelasLevel.set(row.id, g.level)
   return row
 }
 
@@ -127,7 +133,10 @@ export async function kelasFor(s: { jurusanId: string; level: Level; intakeYear:
   const label = kelasCode({ jurusanCode: j.code, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', letter })
   const where = and(eq(cohorts.jurusanId, s.jurusanId), eq(cohorts.intakeYear, s.intakeYear), eq(cohorts.intakeWave, s.intakeWave ?? 'reguler'), eq(cohorts.label, label))
   const [found] = await db.select({ id: cohorts.id }).from(cohorts).where(where)
-  return found?.id ?? (await db.insert(cohorts).values({ jurusanId: s.jurusanId, level: s.level, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id }))[0].id
+  if (found) return found.id
+  const [{ id }] = await db.insert(cohorts).values({ jurusanId: s.jurusanId, intakeYear: s.intakeYear, intakeWave: s.intakeWave ?? 'reguler', label, currentSemester: 1 }).returning({ id: cohorts.id })
+  kelasLevel.set(id, s.level)
+  return id
 }
 
 // A Lanjut program body, with the new program's Angkatan, which the API requires
@@ -151,8 +160,8 @@ export async function makePartner(name = 'Hotel A', type: 'hotel' | 'restaurant'
 }
 
 // A mahasiswa user with a known password, unless userId is given (then email and password are empty).
-// With a cohortId the student joins that kelas and takes its jurusan and intake year, and its stored level unless one is
-// given; without one, jurusan and level are required.
+// With a cohortId the student joins that kelas and takes its jurusan and intake year, and the program the kelas was made
+// for (kelasLevel) unless one is given; without one, jurusan and level are required.
 // With userId, the user's student row is reused when it exists (another program of the same person, so its NIM, gender and
 // payment stay as they are), and made from these options the first time. Birth place and date are Denpasar, 2005-07-16
 // unless given; null makes a student from before they were required.
@@ -184,7 +193,7 @@ export async function makeStudent(opts: {
       studentId,
       jurusanId: cohort?.jurusanId ?? (await jurusanId(opts.jurusan!)),
       // A kelas mixes programs: a level passed in wins over the one the kelas was made with
-      level: opts.level ?? cohort?.level!,
+      level: opts.level ?? (cohort ? kelasLevel.get(cohort.id) ?? 'd3' : undefined)!,
       intakeYear: opts.intakeYear ?? cohort?.intakeYear ?? 2026,
       // A kelas member shares its gelombang (the nightly check's rule)
       intakeWave: opts.intakeWave ?? cohort?.intakeWave ?? 'reguler',
