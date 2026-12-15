@@ -310,7 +310,8 @@ test('a Non-reguler intake starts the February after its tahun masuk, in its own
 
 // DEMO_STUDENT_PASSWORD in .env: every demo student keeps one known password across reseeds, already changed, so it
 // never expires after 7 days; demo dosen keep a temporary one. Without it, students get a temporary one too.
-test('a demo student password is kept across a reseed and signs a student in without asking to change it', { timeout: 30_000 }, async () => {
+// About 4.5 s alone, but it went past 30 s twice with four test files running side by side (2026-12-15)
+test('a demo student password is kept across a reseed and signs a student in without asking to change it', { timeout: 60_000 }, async () => {
   const { login } = await import('../src/modules/auth/service.ts')
   const demoUsers = (role: 'mahasiswa' | 'dosen') => db
     .select({ id: users.id, must: users.mustChangePassword, hash: users.passwordHash })
