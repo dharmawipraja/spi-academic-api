@@ -22,6 +22,7 @@ import type { StatusRefusal } from './periods.ts'
 import { CURRENT_STATUSES, MANUAL_STATUSES, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import { beforePlaceStart, isAway, mapPgError, useMulaiMagang } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const Status = z.enum(MANUAL_STATUSES)
 
@@ -163,7 +164,7 @@ async function studyingOf(tx: DbOrTx, rows: Target[]): Promise<Map<string, strin
  * when none does. The caller holds the entry's lock.
  */
 export async function statusRefusalOf(tx: DbOrTx, id: string, to: StudentStatus, on: string): Promise<{ rule: StatusRefusal; row: Target } | null> {
-  const [row] = await targets({ ids: [id] }, tx, false)
+  const row = firstRow(await targets({ ids: [id] }, tx, false))
   const held = (await studyingOf(tx, [row])).get(row.studentId)
   const rule = statusRefusal(row, to, on, !!held && held !== id)
   return rule && { rule, row }

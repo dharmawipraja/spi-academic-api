@@ -14,6 +14,8 @@ import { getStudent } from './service.ts'
 import type { StudentSummary } from './service.ts'
 import { transkripOf } from './transkrip.ts'
 import type { Transkrip, TranskripRow } from './transkrip.ts'
+import { firstRow } from '../../lib/rows.ts'
+import { dayParts } from '../../lib/time.ts'
 
 // Dokumen kelulusan of one Lulus program entry: the transkrip on SPI's template (spec 2026-12-06-template-spi §3), and the
 // sertifikat kelulusan still plain (owner, 2026-12-01)
@@ -46,7 +48,7 @@ function certificate(s: StudentSummary, title: string): Doc {
 
 /** The academic year of a day no started term reaches: July to December is Y/Y+1, January to June Y-1/Y */
 export const fallbackAcademicYear = (day: string): number => {
-  const [year, month] = day.split('-').map(Number)
+  const [year, month] = dayParts(day)
   return month >= 7 ? year : year - 1
 }
 
@@ -119,7 +121,7 @@ async function transkripSnapshot(profileId: string, format: DocumentFormat, acto
     if (transkrip.missing + transkrip.failed > 0) throw belumLengkap(transkrip.missing + transkrip.failed)
     const settings = await getSettings(tx)
     const { number, label } = await assignCertificateNumber(tx, profileId, (n) => certificateLabel(n, settings, { angkatan: s.angkatan, level: s.level, graduatedOn }))
-    const [{ nameIndonesian }] = await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id))
+    const { nameIndonesian } = firstRow(await tx.select({ nameIndonesian: jurusan.nameIndonesian }).from(jurusan).where(eq(jurusan.id, s.jurusan.id)))
     const [term] = await tx.select({ year: terms.academicYear }).from(terms).where(lt(terms.startedAt, witaNextDayStart(graduatedOn))).orderBy(desc(terms.startedAt)).limit(1)
     await recordAudit({ actorId: actor.id, action: 'student.document_downloaded', entityType: 'student', entityId: profileId, after: { document: 'transkrip', format, certificateNumber: number }, ip: actor.ip }, tx)
     return { s: { ...s, statusSince: graduatedOn }, settings, label, transkrip, bidangStudi: nameIndonesian ?? s.jurusan.name, academicYear: term?.year ?? fallbackAcademicYear(graduatedOn) }

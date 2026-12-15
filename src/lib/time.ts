@@ -13,6 +13,9 @@ const WITA_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar', y
 /** The WITA calendar day of an instant, as `YYYY-MM-DD`. */
 export const witaDate = (d: Date): string => WITA_DAY.format(d)
 
+/** Year, month (1 to 12) and day of a YYYY-MM-DD day */
+export const dayParts = (day: string): [number, number, number] => [Number(day.slice(0, 4)), Number(day.slice(5, 7)), Number(day.slice(8, 10))]
+
 const WITA_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /** The WITA time of day of an instant, as `HH:MM`. */

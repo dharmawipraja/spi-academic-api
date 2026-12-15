@@ -18,6 +18,7 @@ import {
 import type { Aspect, Exam, GraderRole } from './exam-sql.ts'
 import { Score, countedMagang } from './nilai.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // The exams, their average and the nilai schemas: exam-sql.ts, which state.ts, invariants.ts and the student schema read
 // without this module's imports
@@ -48,7 +49,7 @@ export async function examNilaiOf(tx: DbOrTx, target: ExamTarget): Promise<ExamN
   const supervisor = isUjian
     ? (await tx.select({ id: users.id, name: users.name }).from(magang).innerJoin(users, eq(users.id, magang.supervisorId)).where(eq(magang.id, id)))[0] ?? null
     : null
-  const [agg] = await tx.execute<{ average: string | null; done: number }>(sql`select ${examAverageSql(target.exam, sql`${id}::uuid`)} as average, ${examDoneSql(target.exam, sql`${id}::uuid`)} as done`)
+  const agg = firstRow(await tx.execute<{ average: string | null; done: number }>(sql`select ${examAverageSql(target.exam, sql`${id}::uuid`)} as average, ${examDoneSql(target.exam, sql`${id}::uuid`)} as done`))
   const graders = GRADER_ROLES.map((role): Grader => {
     const r = rows.find((x) => x.role === role)
     return {
@@ -72,7 +73,7 @@ async function ujianLaporanLock(tx: DbOrTx, profileId: string, m: { studentProfi
   if (status === 'naik_program') return 'Sudah Naik program. Isi nilai di data programnya yang baru.'
   if (m && m.studentProfileId !== profileId) {
     const q = tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, m.studentProfileId))
-    const [owner] = lock ? await q.for('no key update') : await q
+    const owner = firstRow(lock ? await q.for('no key update') : await q)
     if ((await currentPeriod(tx, m.studentProfileId)).status === 'lulus') return `Nilai ujian laporan magang ini milik program ${owner.level.toUpperCase()} yang sudah Lulus, jadi tidak diubah lagi.`
   }
   return null
@@ -93,9 +94,9 @@ export async function studentNilaiOf(tx: DbOrTx, profileId: string): Promise<Stu
  * tugas akhir on its own row; null with no such magang or row, or no average yet (examAverageSql). One query.
  */
 export async function examAveragesOf(tx: DbOrTx, profileId: string): Promise<{ ujianLaporan: number | null; tugasAkhir: number | null }> {
-  const [r] = await tx.execute<{ ujian_laporan: string | null; tugas_akhir: string | null }>(sql`select
+  const r = firstRow(await tx.execute<{ ujian_laporan: string | null; tugas_akhir: string | null }>(sql`select
     ${examAverageSql('ujian_laporan', sql`(select ${latestMagang.magangId} from ${latestMagang} where ${latestMagang.studentProfileId} = ${profileId})`)} as ujian_laporan,
-    ${examAverageSql('tugas_akhir', sql`(select ${tugasAkhir.id} from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${profileId})`)} as tugas_akhir`)
+    ${examAverageSql('tugas_akhir', sql`(select ${tugasAkhir.id} from ${tugasAkhir} where ${tugasAkhir.studentProfileId} = ${profileId})`)} as tugas_akhir`))
   return { ujianLaporan: num(r.ujian_laporan), tugasAkhir: num(r.tugas_akhir) }
 }
 
@@ -211,7 +212,7 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
   const parts: PartValues = { ...kept, ...Object.fromEntries(own.filter((a) => input.scores?.[a] !== undefined).map((a) => [a, input.scores![a]])) }
   const emptied = dosenId !== before.dosenId && before.dosenId ? own.filter((a) => before[a] !== null && parts[a] === null) : []
   if (opts.keepFilled && emptied.length) {
-    const [last] = await tx.select({ name: users.name }).from(users).where(eq(users.id, before.dosenId!))
+    const last = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, before.dosenId!)))
     throw conflict('NILAI_DIKOSONGKAN', `${ROLE_LABELS[role]} ${EXAM_NAMES[exam]} sekarang ${last.name} dan nilainya sudah diisi. Dosen baru mengisi nilainya sendiri, jadi nilai ${last.name} dikosongkan: ${emptied.map((a) => ASPECT_LABELS[a]).join(', ')}. Isi semua nilai ${ROLE_LABELS[role]} di baris ini, atau ganti dosennya lewat Isi nilai.`)
   }
   const hasParts = own.some((a) => parts[a] !== null)
@@ -232,7 +233,7 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
   if (!keys.length) return studentNilaiOf(tx, id)
   const now = new Date()
   // A grader picked before the document is in needs the tugas akhir row; the entry lock keeps it from coming or going
-  if (!parent) parent = { tugasAkhirId: (await tx.insert(tugasAkhir).values({ studentProfileId: id }).returning({ id: tugasAkhir.id }))[0].id }
+  if (!parent) parent = { tugasAkhirId: firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: id }).returning({ id: tugasAkhir.id })).id }
   const target = parent
   if (changed.some((a) => parts[a] !== null)) {
     // The exam's weights, all eight, frozen at its first saved aspect

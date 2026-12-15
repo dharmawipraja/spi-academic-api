@@ -22,7 +22,7 @@ export const ASPECT_LABELS: Record<Aspect, string> = {
 }
 export const aspectsOf = (role: GraderRole): readonly Aspect[] => (role === 'pembimbing' ? PEMBIMBING_ASPECTS : PENGUJI_ASPECTS)
 
-const cap = (a: Aspect) => a[0].toUpperCase() + a.slice(1)
+const cap = (a: Aspect) => a.charAt(0).toUpperCase() + a.slice(1)
 export const aspectScoreKey = (a: Aspect) => `score${cap(a)}` as `score${Capitalize<Aspect>}`
 export const aspectWeightKey = (a: Aspect) => `weight${cap(a)}` as `weight${Capitalize<Aspect>}`
 

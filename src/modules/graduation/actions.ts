@@ -15,6 +15,7 @@ import { joinableRound } from './join.ts'
 import { currentRound, joinDaySql, lockRounds } from './rounds.ts'
 import { wisudaEntries, wisudaRecords, wisudaStatus } from './schema.ts'
 import { laporanDayOf } from './words.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length
 const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Mahasiswa yang sama dipilih dua kali.')
@@ -241,7 +242,7 @@ export async function undoActions(body: z.infer<typeof UndoBody>, actor: Actor):
       await recordAudit({ actorId: actor.id, action: 'graduation.urungkan', entityType: 'wisuda_record', entityId: r.id, before, after: { ...restored, undoes: String(auditId) }, ip: actor.ip }, tx)
       changed.add(r.id)
       // Read again: another of the ids may be an earlier step on the same student
-      const [again] = await load(tx, [r.id])
+      const again = firstRow(await load(tx, [r.id]))
       rows.set(r.id, again)
     }
     // A student whose newer step was undone and whose older step then was stale is changed, not skipped

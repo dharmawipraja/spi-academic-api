@@ -24,6 +24,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { classMeetings, classOfferings, meetingLecturers, offeringLecturers } from '../offerings/schema.ts'
 import { stillToCome } from '../offerings/meetings.ts'
 import { terms } from '../terms/schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const UserSummary = z
   .object({
@@ -80,10 +81,10 @@ export async function insertAccount(
   actor: Actor,
 ): Promise<string> {
   if (input.email && (await emailInUse(tx, input.email))) throw emailTaken()
-  const [row] = await tx
+  const row = firstRow(await tx
     .insert(users)
     .values({ name: input.name, email: input.email, phone: input.phone ?? null, passwordHash: input.passwordHash, mustChangePassword: true })
-    .returning({ id: users.id })
+    .returning({ id: users.id }))
   if (input.roles.length) await tx.insert(userRoles).values(input.roles.map((role) => ({ userId: row.id, role })))
   await recordAudit({ actorId: actor.id, action: 'user.created', entityType: 'user', entityId: row.id, after: { email: input.email, roles: input.roles }, ip: actor.ip }, tx)
   return row.id
@@ -99,8 +100,8 @@ export async function createUserAccount(
   try {
     const user = await db.transaction(async (tx) => {
       const id = await insertAccount(tx, { name: input.name, email, roles, passwordHash }, actor)
-      const [row] = await tx.select().from(users).where(eq(users.id, id))
-      return (await summaries([row], tx))[0]
+      const row = firstRow(await tx.select().from(users).where(eq(users.id, id)))
+      return firstRow(await summaries([row], tx))
     })
     return { user, temporaryPassword }
   } catch (err) {
@@ -121,7 +122,7 @@ export async function listUsers(q: { search?: string; role?: Role; isActive?: bo
     q.role ? exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, q.role)))) : undefined,
     q.isActive === undefined ? undefined : eq(users.isActive, q.isActive),
   )
-  const [{ total }] = await db.select({ total: count() }).from(users).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(users).where(where))
   const rows = await db.select().from(users).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(users.name), asc(users.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: await summaries(rows), page: q.page, pageSize: q.pageSize, total }
 }
@@ -174,7 +175,7 @@ const lockAdmins = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(h
 async function assertNotLastAdmin(tx: DbOrTx, id: string) {
   const admins = await tx.select({ id: users.id }).from(users).innerJoin(userRoles, eq(userRoles.userId, users.id))
     .where(and(eq(userRoles.role, 'admin_sistem'), eq(users.isActive, true)))
-  if (admins.length === 1 && admins[0].id === id) throw new AppError(400, 'LAST_ADMIN', 'Akun ini satu-satunya Admin Sistem yang aktif. Jadikan akun lain Admin Sistem dulu.')
+  if (admins.length === 1 && admins[0]?.id === id) throw new AppError(400, 'LAST_ADMIN', 'Akun ini satu-satunya Admin Sistem yang aktif. Jadikan akun lain Admin Sistem dulu.')
 }
 
 export async function updateUser(
@@ -202,14 +203,14 @@ export async function updateUser(
       const keys = (Object.keys(changes) as (keyof typeof changes)[]).filter((k) => changes[k] !== undefined)
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = Object.fromEntries(keys.map((k) => [k, changes[k]]))
-      const [row] = await tx.update(users).set({ ...after, updatedAt: new Date() }).where(eq(users.id, id)).returning()
+      const row = firstRow(await tx.update(users).set({ ...after, updatedAt: new Date() }).where(eq(users.id, id)).returning())
       if (patch.isActive === false) await revokeUserSessions(id, {}, tx)
       if (email !== undefined && email !== current.email) {
         if (await endTemporaryPassword(tx, id)) Object.assign(after, { temporaryPasswordEnded: true })
         notice = await oldAddressNotice(tx, id, current.email)
       }
       await recordAudit({ actorId: actor.id, action: 'user.updated', entityType: 'user', entityId: id, before, after, ip: actor.ip }, tx)
-      return (await summaries([row], tx))[0]
+      return firstRow(await summaries([row], tx))
     })
     if (notice) void noticeOldAddress(notice)
     return updated
@@ -242,7 +243,7 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
     await tx.delete(userRoles).where(eq(userRoles.userId, id))
     await tx.insert(userRoles).values(next.map((role) => ({ userId: id, role })))
     await recordAudit({ actorId: actor.id, action: 'user.roles_changed', entityType: 'user', entityId: id, before: { roles: before }, after: { roles: next }, ip: actor.ip }, tx)
-    return (await summaries([current], tx))[0]
+    return firstRow(await summaries([current], tx))
   })
 }
 

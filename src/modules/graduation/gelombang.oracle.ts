@@ -101,11 +101,12 @@ type Plan = { students: Student[]; open: string; moves: string[]; again: boolean
 const CLOSED_ON = '2025-12-31'
 
 function resolve(h: History): Plan {
+  const day = (i: number) => defined(DAYS[i], 'day')
   return {
     // Only a Lulus has a wisuda record, so only a Lulus has a past in wisuda; only a D3 has a tugas akhir
-    students: h.students.map((s) => ({ d3: s.d3, lulus: s.lulus, laporanOn: DAYS[s.laporan], taOn: s.d3 && s.ta ? DAYS[s.ta - 1] : null, past: s.lulus ? PASTS[s.past] : 'none' })),
-    open: DAYS[h.open], moves: h.moves.map((m) => DAYS[m]),
-    again: h.again, closedMove: h.closedMove === null ? null : h.closedMove === 0 ? CLOSED_ON : DAYS[h.closedMove - 1],
+    students: h.students.map((s) => ({ d3: s.d3, lulus: s.lulus, laporanOn: day(s.laporan), taOn: s.d3 && s.ta ? day(s.ta - 1) : null, past: s.lulus ? defined(PASTS[s.past], 'past') : 'none' })),
+    open: day(h.open), moves: h.moves.map(day),
+    again: h.again, closedMove: h.closedMove === null ? null : h.closedMove === 0 ? CLOSED_ON : day(h.closedMove - 1),
   }
 }
 

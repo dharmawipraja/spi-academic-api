@@ -11,6 +11,7 @@ import type { ImportOutcome } from '../../lib/import-routes.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { DEFAULT_COURSE_WEIGHTS, courses } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const SUM_MESSAGE = 'Jumlah bobot harus 100'
 
@@ -32,11 +33,11 @@ const inUse = (places = ['kurikulum atau di kelas kuliah']) => new AppError(409,
 
 // What still holds a mata kuliah, named so staff can find it: a nilai sebelum sistem or a cancelled kelas kuliah too (SAK-100)
 async function holders(tx: DbOrTx, id: string): Promise<string[]> {
-  const [r] = [...(await tx.execute(sql`select
+  const r = firstRow([...(await tx.execute(sql`select
     exists (select 1 from curriculum_package_courses where course_id = ${id}) as kurikulum,
     exists (select 1 from class_offerings where course_id = ${id} and cancelled_at is null) as live,
     exists (select 1 from class_offerings where course_id = ${id} and cancelled_at is not null) as cancelled,
-    exists (select 1 from prior_course_grades where course_id = ${id}) as prior`))]
+    exists (select 1 from prior_course_grades where course_id = ${id}) as prior`))])
   return [r.kurikulum && 'kurikulum', r.live && 'kelas kuliah', r.cancelled && 'kelas kuliah yang dibatalkan', r.prior && 'nilai sebelum sistem'].filter((p): p is string => !!p)
 }
 
@@ -63,7 +64,7 @@ const SORT_COLUMNS = { code: courses.code, name: courses.name, sks: courses.sks 
 export async function listCourses(q: { page: number; pageSize: number; search?: string; sort?: (typeof COURSE_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const like = q.search ? `%${q.search.replace(/[\\%_]/g, '\\$&')}%` : undefined
   const where = like ? or(ilike(courses.code, like), ilike(courses.name, like), ilike(courses.nameIndonesian, like)) : undefined
-  const [{ total }] = await db.select({ total: count() }).from(courses).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(courses).where(where))
   const rows = await db.select().from(courses).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(courses.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
@@ -74,7 +75,7 @@ export async function createCourse(input: { code: string; name: string; nameIndo
     return await db.transaction(async (tx) => {
       const [taken] = await tx.select({ id: courses.id }).from(courses).where(eq(courses.code, input.code))
       if (taken) throw codeTaken()
-      const [row] = await tx.insert(courses).values(values).returning()
+      const row = firstRow(await tx.insert(courses).values(values).returning())
       await recordAudit({ actorId: actor.id, action: 'course.created', entityType: 'course', entityId: row.id, after: view(row), ip: actor.ip }, tx)
       return view(row)
     })
@@ -98,7 +99,7 @@ export async function updateCourse(id: string, patch: { code?: string; name?: st
       if (!keys.length) return view(current)
       const before = Object.fromEntries(keys.map((k) => [k, current[k as keyof typeof current]]))
       const after = Object.fromEntries(keys.map((k) => [k, wanted[k]]))
-      const [row] = await tx.update(courses).set({ ...after, updatedAt: new Date() }).where(eq(courses.id, id)).returning()
+      const row = firstRow(await tx.update(courses).set({ ...after, updatedAt: new Date() }).where(eq(courses.id, id)).returning())
       await recordAudit({ actorId: actor.id, action: 'course.updated', entityType: 'course', entityId: id, before, after, ip: actor.ip }, tx)
       return view(row)
     })
@@ -167,7 +168,8 @@ export async function importCourses(rows: SheetRow[], actor: Actor, dryRun = fal
   const seen = new Set<string>()
   const repeats = new Set<number>()
   for (const { row, values } of rows) {
-    const code = values.code.trim().toUpperCase()
+    // readSheet gives every column, '' when empty
+    const code = (values.code ?? '').trim().toUpperCase()
     if (!code) continue
     if (seen.has(code)) {
       extra.push({ row, column: header('code'), message: `Kode ${code} muncul lebih dari sekali` })

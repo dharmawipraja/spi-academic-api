@@ -34,6 +34,7 @@ import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import { countedMagang, passed } from './nilai.ts'
 import { clearPembimbingGrade, examAverageSql, examDoneSql, hasGradeParts, pembimbingClash } from './grades.ts'
 import { MagangBulkResult } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
 // makes Lulus, owner), or a laporan already in is replaced (a revised one, or a Lulus student's file)
@@ -93,7 +94,7 @@ type Look = Awaited<ReturnType<typeof lookAt>>
 // locks its nilai). The earlier entry is locked after this one, the order applyGrade takes.
 async function assertCarriedOpen(tx: DbOrTx, profileId: string, l: Look) {
   if (!l.latest || l.latest.studentProfileId === profileId) return
-  const [owner] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, l.latest.studentProfileId)).for('no key update')
+  const owner = firstRow(await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, l.latest.studentProfileId)).for('no key update'))
   if ((await currentPeriod(tx, l.latest.studentProfileId)).status !== 'lulus') return
   const level = owner.level.toUpperCase()
   throw new AppError(409, 'LAPORAN_TERKUNCI', `Laporan akhir ini milik program ${level} yang sudah Lulus, jadi tidak diubah lewat program ini. Bila filenya salah, ganti di data program ${level}.`)
@@ -309,7 +310,7 @@ export async function luluskanIn(tx: DbOrTx, target: BulkTarget, actor: Actor, t
       continue
     }
     // The day that decides the gelombang: the tugas akhir's for D3, else the laporan's (latest_magang)
-    const [final] = await tx.select({ on: latestMagang.finalReceivedOn }).from(latestMagang).where(eq(latestMagang.studentProfileId, r.id))
+    const final = firstRow(await tx.select({ on: latestMagang.finalReceivedOn }).from(latestMagang).where(eq(latestMagang.studentProfileId, r.id)))
     await becomeLulus(tx, r.id, today, final.on!, 'luluskan', actor)
     changed.push(r.id)
   }
@@ -382,7 +383,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       let reopened: { magangId: string; supervisorId: string; replacement?: string } | null = null
       if (current.status === 'training') {
         if (!removed?.magangId) throw new Error(`entry ${entry.id}: the ${STUDENT_STATUS_LABELS[removed?.status ?? 'lulus']} period above Training names no magang to reopen`)
-        const [r] = await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, removed.magangId))
+        const r = firstRow(await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, removed.magangId)))
         reopened = { magangId: removed.magangId, supervisorId: r.supervisorId }
         // Training needs an active dosen pembimbing. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.
         try {
@@ -390,7 +391,7 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
         } catch (err) {
           if (!(err instanceof AppError && err.code === 'NOT_A_LECTURER')) throw err
           if (!input.supervisorId) {
-            const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, r.supervisorId))
+            const dosen = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, r.supervisorId)))
             throw new AppError(409, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`)
           }
           // A Lulus being undone locks the nilai, so Isi nilai can't free the dosen (SAK-84)

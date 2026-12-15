@@ -33,6 +33,8 @@ import { getSettings, updateSettings } from '../modules/settings/service.ts'
 import { usualTermDates } from '../modules/terms/service.ts'
 import { transkripOf } from '../modules/students/transkrip.ts'
 import type { Role } from '../types.ts'
+import { firstRow } from '../lib/rows.ts'
+import { defined } from '../lib/test-support.ts'
 
 export const LATIHAN_PASSWORD = 'Latihan-SPI-2026'
 // Made up, for the fake kasir the practice API talks to (port 3199)
@@ -60,7 +62,7 @@ async function reset() {
   const client = postgres(u.owner, { onnotice: () => {} })
   const db = drizzle(client, { schema, casing: 'snake_case' })
   try {
-    const [{ name }] = await client`select current_database() as name`
+    const { name } = firstRow(await client`select current_database() as name`)
     assertPracticeDatabase(String(name))
     await migrate(db, { migrationsFolder: './drizzle' })
     await setupAppRole(db, u.app)
@@ -85,7 +87,7 @@ async function scenario() {
   const client = postgres(u.owner, { onnotice: () => {} })
   const db = drizzle(client, { schema, casing: 'snake_case' })
   try {
-    assertPracticeDatabase(String((await client`select current_database() as name`)[0].name))
+    assertPracticeDatabase(String(firstRow(await client`select current_database() as name`).name))
     // The magang service writes where DATABASE_URL points
     assertPracticeDatabase(new URL(env.DATABASE_URL).pathname.slice(1))
     await seedScenario(db)
@@ -101,7 +103,7 @@ async function seedScenario(db: Db) {
   const { users, userRoles, students, studentProfiles, cohortMemberships, cohorts, partners, terms, courses, curriculumPackages, curriculumPackageCourses, classOfferings, enrollments, graduationRounds, jurusan, wisudaRecords, rooms, offeringLecturers, offeringSlots, employeeCourses, priorCourseGrades } = schema
   const staffHash = await hashPassword(LATIHAN_PASSWORD)
   const account = async (name: string, email: string, roles: Role[]) => {
-    const [u] = await db.insert(users).values({ name, email, passwordHash: staffHash, mustChangePassword: false }).returning({ id: users.id })
+    const u = firstRow(await db.insert(users).values({ name, email, passwordHash: staffHash, mustChangePassword: false }).returning({ id: users.id }))
     await db.insert(userRoles).values(roles.map((role) => ({ userId: u.id, role })))
     return u.id
   }
@@ -123,28 +125,32 @@ async function seedScenario(db: Db) {
   ]).returning({ id: partners.id })
 
   await db.insert(terms).values({ academicYear: 2025, kind: 'genap', ...usualTermDates(2025, 'genap'), closedAt: new Date(), startedAt: new Date() })
-  const [term] = await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil', isActive: true, ...usualTermDates(2026, 'ganjil'), startedAt: new Date() }).returning({ id: terms.id })
+  const term = firstRow(await db.insert(terms).values({ academicYear: 2026, kind: 'ganjil', isActive: true, ...usualTermDates(2026, 'ganjil'), startedAt: new Date() }).returning({ id: terms.id }))
   const j = Object.fromEntries((await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan)).map((r) => [r.code, r.id]))
+  const jurusanOf = (code: string) => defined(j[code], `jurusan ${code}`)
+  const dosenAt = (i: number) => defined(dosen[i], `dosen ${i}`)
+  const mitraAt = (i: number) => defined(mitra[i], `mitra ${i}`)
   const mk = await db.insert(courses).values([
     // Each has its Indonesian name too, as Ubah mata kuliah asks for one
     { code: 'MK101', name: 'Pengantar Hospitality', nameIndonesian: 'Pengantar Perhotelan', sks: 2 },
     { code: 'MK102', name: 'Bahasa Inggris Hotel', nameIndonesian: 'Bahasa Inggris Perhotelan', sks: 2 },
     { code: 'MK103', name: 'Dasar Food & Beverage', nameIndonesian: 'Dasar Makanan dan Minuman', sks: 3 },
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
+  const mkAt = (i: number) => defined(mk[i], `mata kuliah ${i}`)
   // Semester 1 is the same for D1, D2 and D3; the D2 students in the 2026 kelas carry Tugas 13 (D1's semester 2 is magang)
   for (const code of ['FBS', 'FBP', 'HK']) for (const level of ['d1', 'd2', 'd3'] as const) {
-    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level, semester: 1 }).returning({ id: curriculumPackages.id })
+    const pkg = firstRow(await db.insert(curriculumPackages).values({ jurusanId: jurusanOf(code), level, semester: 1 }).returning({ id: curriculumPackages.id }))
     await db.insert(curriculumPackageCourses).values(mk.map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
   const kelas = Object.fromEntries(await Promise.all(([['FBS', 'A'], ['FBS', 'B'], ['FBP', 'A'], ['HK', 'A']] as const).map(async ([code, label]) =>
-    [`${code}${label}`, (await db.insert(cohorts).values({ jurusanId: j[code], intakeYear: 2026, label: kelasCode({ jurusanCode: code, level: 'd1', intakeYear: 2026, intakeWave: 'reguler', letter: label }), currentSemester: 1 }).returning({ id: cohorts.id }))[0].id])))
+    [`${code}${label}`, firstRow(await db.insert(cohorts).values({ jurusanId: jurusanOf(code), intakeYear: 2026, label: kelasCode({ jurusanCode: code, level: 'd1', intakeYear: 2026, intakeWave: 'reguler', letter: label }), currentSemester: 1 }).returning({ id: cohorts.id })).id])))
 
   // Every student sits in a kelas: those of other years in kelas A of their year, which has no classes this semester.
   // Tugas 12 needs a D2 kelas for Gede's Lanjut program.
   const lama = new Map<string, string>()
   const kelasLama = async (code: string, year: number, level: 'd1' | 'd2' | 'd3' = 'd1') => {
     const key = `${code} ${level} ${year}`
-    if (!lama.has(key)) lama.set(key, (await db.insert(cohorts).values({ jurusanId: j[code], intakeYear: year, label: kelasCode({ jurusanCode: code, level, intakeYear: year, intakeWave: 'reguler', letter: 'A' }), currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id }))[0].id)
+    if (!lama.has(key)) lama.set(key, firstRow(await db.insert(cohorts).values({ jurusanId: jurusanOf(code), intakeYear: year, label: kelasCode({ jurusanCode: code, level, intakeYear: year, intakeWave: 'reguler', letter: 'A' }), currentSemester: year === 2026 ? 1 : 2 }).returning({ id: cohorts.id })).id)
     return lama.get(key)!
   }
   await kelasLama('FBS', 2026, 'd2')
@@ -161,15 +167,15 @@ async function seedScenario(db: Db) {
   // Every student starts In house (or Cuti); magang and graduation go through the services below
   const student = async (s: S, imported?: { place: number; dosen: number }) => {
     // Made-up numbers, one per student
-    const [u] = await db.insert(users).values({ name: s.name, email: null, phone: `0812000${String(++phones).padStart(5, '0')}`, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id })
+    const u = firstRow(await db.insert(users).values({ name: s.name, email: null, phone: `0812000${String(++phones).padStart(5, '0')}`, passwordHash: UNUSABLE_PASSWORD_HASH }).returning({ id: users.id }))
     await db.insert(userRoles).values({ userId: u.id, role: 'mahasiswa' })
-    const [st] = await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, birthPlace: BIRTH_PLACES[phones % BIRTH_PLACES.length], birthDate: `${s.year - 17 - (phones % 6)}-${String(1 + (phones % 12)).padStart(2, '0')}-${String(1 + ((phones * 7) % 28)).padStart(2, '0')}`, totalFee: s.total === null ? null : 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id })
-    const [p] = await db.insert(studentProfiles).values({
-      studentId: st.id, jurusanId: j[s.code], level: s.level ?? 'd1', intakeYear: s.year, intakeWave: s.wave ?? 'reguler', angkatan: s.year - 2000, fromImport: !!imported,
-    }).returning({ id: studentProfiles.id })
+    const st = firstRow(await db.insert(students).values({ userId: u.id, nim: s.nim, gender: s.gender, birthPlace: BIRTH_PLACES[phones % BIRTH_PLACES.length], birthDate: `${s.year - 17 - (phones % 6)}-${String(1 + (phones % 12)).padStart(2, '0')}-${String(1 + ((phones * 7) % 28)).padStart(2, '0')}`, totalFee: s.total === null ? null : 20_000_000, paidAmount: s.paid ?? 20_000_000 }).returning({ id: students.id }))
+    const p = firstRow(await db.insert(studentProfiles).values({
+      studentId: st.id, jurusanId: jurusanOf(s.code), level: s.level ?? 'd1', intakeYear: s.year, intakeWave: s.wave ?? 'reguler', angkatan: s.year - 2000, fromImport: !!imported,
+    }).returning({ id: studentProfiles.id }))
     // The one entry the Excel import made mid-magang: Training from its first status, with a first place and no Mulai known
     if (imported) {
-      const magangId = await insertMagang(db, { profileId: p.id, supervisorId: dosen[imported.dosen], partnerId: mitra[imported.place].id, startedOn: null, fromImport: true })
+      const magangId = await insertMagang(db, { profileId: p.id, supervisorId: dosenAt(imported.dosen), partnerId: mitraAt(imported.place).id, startedOn: null, fromImport: true })
       await firstPeriod(db, p.id, st.id, { status: 'training', startedOn: null, magangId })
     } else await firstPeriod(db, p.id, st.id, { status: s.status ?? 'in_house', startedOn: s.since ?? intakeDay(s.year), reason: s.reason ?? null })
     await db.insert(cohortMemberships).values({ studentProfileId: p.id, cohortId: s.kelasId ?? (s.kelas ? kelas[s.kelas] : await kelasLama(s.code, s.year)) })
@@ -180,8 +186,8 @@ async function seedScenario(db: Db) {
     const r = await done
     if (r.changed !== 1) throw new Error(`Latihan magang step skipped: ${JSON.stringify(r.skipped)}`)
   }
-  const mulai = (id: string, place: number, daysAgo: number) => once(startMagang({ ids: [id] }, { ojtPartnerId: mitra[place].id, supervisorId: dosen[place % dosen.length], since: ago(daysAgo) }, actor))
-  const pindah = (id: string, place: number, daysAgo: number) => once(moveMagang({ ids: [id] }, { ojtPartnerId: mitra[place].id, on: ago(daysAgo) }, actor))
+  const mulai = (id: string, place: number, daysAgo: number) => once(startMagang({ ids: [id] }, { ojtPartnerId: mitraAt(place).id, supervisorId: dosenAt(place % dosen.length), since: ago(daysAgo) }, actor))
+  const pindah = (id: string, place: number, daysAgo: number) => once(moveMagang({ ids: [id] }, { ojtPartnerId: mitraAt(place).id, on: ago(daysAgo) }, actor))
   const kembali = (id: string, daysAgo: number) => once(returnMagang({ ids: [id] }, { on: ago(daysAgo) }, actor))
 
   // In house, this year's intake, in kelas: start magang, Cuti or Keluar, kelas moves
@@ -199,7 +205,7 @@ async function seedScenario(db: Db) {
   for (const [nim, name, gender, k, level] of inHouse) inHouseIds.push([await student({ nim, name, gender, code: k.slice(0, -1), year: 2026, level: level ?? 'd1', kelas: k, paid: nim.startsWith('1005.') ? 12_000_000 : 20_000_000 }), k])
   // Gelombang masuk: last year's Non-reguler intake (joined in Genap 2025/2026), now in its semester 2 with no classes here.
   // D1's semester 2 is magang, so Siapkan Genap gives this kelas no classes
-  const [nrKelas] = await db.insert(cohorts).values({ jurusanId: j.HK, intakeYear: 2025, intakeWave: 'non_reguler', label: 'HK1-25NA', currentSemester: 2 }).returning({ id: cohorts.id })
+  const nrKelas = firstRow(await db.insert(cohorts).values({ jurusanId: jurusanOf('HK'), intakeYear: 2025, intakeWave: 'non_reguler', label: 'HK1-25NA', currentSemester: 2 }).returning({ id: cohorts.id }))
   for (const [nim, name, gender] of [['1001.25.02.2025', 'Ni Kadek Ayu Lestari', 'p'], ['1002.25.02.2025', 'I Gede Arya Wiguna', 'l'], ['1003.25.02.2025', 'Putu Eka Pradnyani', 'p']] as const) {
     await student({ nim, name, gender, code: 'HK', year: 2025, kelasId: nrKelas.id, wave: 'non_reguler', since: '2026-03-02' })
   }
@@ -223,10 +229,10 @@ async function seedScenario(db: Db) {
     ['HKA', 0, 1, '13:00', '15:00', 'Ruang 101', 0], ['HKA', 1, 2, '13:00', '15:00', 'Ruang 102', 1], ['HKA', 2, 3, '13:00', '15:00', 'Front Office Lab', 2],
   ]
   for (const [k, c, day, startsAt, endsAt, name, d] of week) {
-    const [o] = await db.select({ id: classOfferings.id }).from(classOfferings).where(sql`${classOfferings.cohortId} = ${kelas[k]} and ${classOfferings.courseId} = ${mk[c].id}`)
-    await db.insert(offeringLecturers).values({ offeringId: o.id, userId: dosen[d] })
+    const o = firstRow(await db.select({ id: classOfferings.id }).from(classOfferings).where(sql`${classOfferings.cohortId} = ${kelas[k]} and ${classOfferings.courseId} = ${mkAt(c).id}`))
+    await db.insert(offeringLecturers).values({ offeringId: o.id, userId: dosenAt(d) })
     // What a dosen teaches is on their mata kuliah list too, which Isi dosen otomatis reads
-    await db.insert(employeeCourses).values({ userId: dosen[d], courseId: mk[c].id }).onConflictDoNothing()
+    await db.insert(employeeCourses).values({ userId: dosenAt(d), courseId: mkAt(c).id }).onConflictDoNothing()
     await db.insert(offeringSlots).values({ offeringId: o.id, day, startsAt, endsAt, room: name, roomId: room[name] })
   }
   // Every class with a jadwal gets its meetings (pertemuan), as saving a jadwal in the app does
@@ -237,9 +243,9 @@ async function seedScenario(db: Db) {
     { code: 'MK202', name: 'Restaurant Service', nameIndonesian: 'Pelayanan Restoran', sks: 3 },
   ].map((c) => ({ ...c, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }))).returning({ id: courses.id })
   for (const code of ['FBS', 'FBP']) for (const level of ['d2', 'd3'] as const) {
-    const [pkg] = await db.insert(curriculumPackages).values({ jurusanId: j[code], level, semester: 2 }).returning({ id: curriculumPackages.id })
+    const pkg = firstRow(await db.insert(curriculumPackages).values({ jurusanId: jurusanOf(code), level, semester: 2 }).returning({ id: curriculumPackages.id }))
     // MK103 (Dasar Food & Beverage) is in semester 2 too, already taught by a dosen who has it on their list: "Isi dosen otomatis" has something to fill
-    await db.insert(curriculumPackageCourses).values([...mk2, mk[2]].map((c) => ({ packageId: pkg.id, courseId: c.id })))
+    await db.insert(curriculumPackageCourses).values([...mk2, mkAt(2)].map((c) => ({ packageId: pkg.id, courseId: c.id })))
   }
 
   // Training, last year's intake: the laporan akhir (one still owes biaya kuliah)
@@ -282,7 +288,7 @@ async function seedScenario(db: Db) {
   const graduate = async (s: S, g: G) => {
     const id = await student(s)
     const n = graduates++
-    await db.insert(priorCourseGrades).values(mk.map((c, i) => ({ studentProfileId: id, courseId: c.id, semester: 1, sks: [2, 2, 3][i], score: String(78 + ((n * 5 + i * 7) % 15)) })))
+    await db.insert(priorCourseGrades).values(mk.map((c, i) => ({ studentProfileId: id, courseId: c.id, semester: 1, sks: defined([2, 2, 3][i], 'sks'), score: String(78 + ((n * 5 + i * 7) % 15)) })))
     await mulai(id, 0, g.uploadedAgo + 120)
     await seedGraduate(db, {
       profileId: id, uploadedOn: ago(g.uploadedAgo), round: g.round, laporanName: `${s.nim} - ${s.name} - D1 ${s.code} - Laporan akhir.pdf`,
@@ -291,17 +297,17 @@ async function seedScenario(db: Db) {
     })
     return id
   }
-  const recordOf = async (profileId: string) => (await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)))[0].id
+  const recordOf = async (profileId: string) => firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))).id
 
   // A D3 in its second year with one nilai sebelum sistem (MK101, semester 1), which no kelas kuliah here has graded
   const priorStudent = await student({ nim: '1003.24.09.2024', name: 'Made Darma Yasa', gender: 'l', code: 'FBS', year: 2024, level: 'd3' })
-  await db.insert(priorCourseGrades).values({ studentProfileId: priorStudent, courseId: mk[0].id, semester: 1, sks: 2, score: '84.5' })
+  await db.insert(priorCourseGrades).values({ studentProfileId: priorStudent, courseId: mkAt(0).id, semester: 1, sks: 2, score: '84.5' })
   // Pengaturan dokumen saved as it is, so the practice app can print a transkrip (the other seeds leave it unconfirmed)
   await updateSettings(await getSettings(), actor)
 
   // Last year's graduates, already Alumni
   const oldDeadline = ago(377)
-  const [old] = await db.insert(graduationRounds).values({ name: 'Gelombang 2025', registrationClosesOn: oldDeadline, paymentInstructions: 'Transfer ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 342 * 86_400_000), location: 'Aula SPI', closedAt: new Date(Date.now() - 341 * 86_400_000) }).returning({ id: graduationRounds.id })
+  const old = firstRow(await db.insert(graduationRounds).values({ name: 'Gelombang 2025', registrationClosesOn: oldDeadline, paymentInstructions: 'Transfer ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 342 * 86_400_000), location: 'Aula SPI', closedAt: new Date(Date.now() - 341 * 86_400_000) }).returning({ id: graduationRounds.id }))
   const closed = { round: { id: old.id, registrationClosesOn: oldDeadline }, uploadedAgo: 398, alumniSince: ago(341) }
   await graduate({ nim: '1001.24.09.2024', name: 'Sari Wulandari', gender: 'p', code: 'FBS', year: 2024 }, closed)
   await graduate({ nim: '1002.24.09.2024', name: 'Bayu Nugraha', gender: 'l', code: 'HK', year: 2024 }, closed)
@@ -309,7 +315,7 @@ async function seedScenario(db: Db) {
   // A gelombang closed by Catat kehadiran dan tutup, through the service: one student came (Sudah diwisuda), the other
   // was Terdaftar and did not (Tidak hadir, waiting for the next gelombang, which takes them in below)
   const earlyDeadline = ago(80)
-  const [early] = await db.insert(graduationRounds).values({ name: 'Gelombang Latihan Awal', registrationClosesOn: earlyDeadline, paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 70 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id })
+  const early = firstRow(await db.insert(graduationRounds).values({ name: 'Gelombang Latihan Awal', registrationClosesOn: earlyDeadline, paymentInstructions: 'Transfer Rp 1.500.000 ke rekening BCA SPI', ceremonyAt: new Date(Date.now() - 70 * 86_400_000), location: 'Aula SPI' }).returning({ id: graduationRounds.id }))
   const earlyRound = { round: { id: early.id, registrationClosesOn: earlyDeadline }, uploadedAgo: 100, feeAgo: 75 }
   const came = await graduate({ nim: '1010.25.09.2025', name: 'Rama Wijaya', gender: 'l', code: 'FBP', year: 2025 }, earlyRound)
   await graduate({ nim: '1011.25.09.2025', name: 'Sinta Dewi', gender: 'p', code: 'FBP', year: 2025 }, earlyRound)
@@ -348,7 +354,7 @@ async function seedScenario(db: Db) {
     const listed = await db.select({ id: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.offeringId, o.id), isNull(enrollments.leftAt)))
     for (const [n, m] of held.entries()) {
       await db.update(schema.classMeetings).set({ materi: `Materi pertemuan ${n + 1}` }).where(eq(schema.classMeetings.id, m.id))
-      if (listed.length) await db.insert(schema.meetingAttendance).values(listed.map((s, i) => ({ meetingId: m.id, studentProfileId: s.id, status: PATTERN[(i + n) % PATTERN.length] })))
+      if (listed.length) await db.insert(schema.meetingAttendance).values(listed.map((s, i) => ({ meetingId: m.id, studentProfileId: s.id, status: defined(PATTERN[(i + n) % PATTERN.length], 'status') })))
     }
   }
 }

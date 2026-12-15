@@ -101,14 +101,15 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
     if (data.dosen && !isPembimbingUjian(data)) {
       const found = dosen.filter((d) => nameKey(d.name) === nameKey(data.dosen!))
       const active = found.filter((d) => d.isActive)
-      if (active.length !== 1) {
+      const [only] = active
+      if (!only || active.length > 1) {
         extra.push({ row, column: header('dosen'), message: active.length > 1
           ? `Ada dua dosen bernama ${data.dosen}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
           : found.length ? `Dosen ${data.dosen} tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen lain, lalu impor lagi.`
             : `Tidak ada dosen bernama ${data.dosen} di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.` })
         continue
       }
-      dosenId = active[0].id
+      dosenId = only.id
     }
     const scores = Object.fromEntries(ASPECTS.filter((a) => data[a] !== undefined).map((a) => [a, data[a]]))
     planned.push({ row, input: { studentProfileId: id, exam: data.exam, role: data.role, ...(dosenId && { dosenId }), scores }, ...(isPembimbingUjian(data) && data.dosen && { pembimbingName: data.dosen }) })

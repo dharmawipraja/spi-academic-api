@@ -9,6 +9,7 @@ import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { studentProfiles, students } from './schema.ts'
 import { mapPgError } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Lunas, dikonfirmasi keuangan (owner 2026-12-13, SAK-64, SAK-111). Until kasir is connected no student has a Total bayar,
 // so none is lunas and nobody could be made Lulus or Terdaftar. Staf Akademik ticks one program entry after keuangan
@@ -52,11 +53,11 @@ export async function setLunasConfirmed(profileId: string, { confirmed }: LunasC
           before: { lunasConfirmed: !confirmed }, after: { lunasConfirmed: confirmed }, ip: actor.ip,
         }, tx)
       }
-      const [now] = await tx
+      const now = firstRow(await tx
         .select({ at: studentProfiles.lunasConfirmedAt, by: users.name })
         .from(studentProfiles)
         .leftJoin(users, eq(users.id, studentProfiles.lunasConfirmedBy))
-        .where(eq(studentProfiles.id, profileId))
+        .where(eq(studentProfiles.id, profileId)))
       return { lunasConfirmedAt: now.at?.toISOString() ?? null, lunasConfirmedBy: now.by }
     })
   } catch (err) {

@@ -13,6 +13,7 @@ import type { StudentStatus } from './schema.ts'
 import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries } from './service.ts'
 import type { StudentSummary } from './service.ts'
 import { followStatus, moveLeftDay } from './classes.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export type Period = { id: string; seq: number; status: StudentStatus; startedOn: string | null; reason: string | null; magangId: string | null }
 
@@ -60,7 +61,7 @@ const endOf = (to: StudentStatus): 'kembali' | 'berhenti' => {
  */
 // `actor` is who made the step, for the audit row of the classes that follow it
 export async function addStep(tx: DbOrTx, profileId: string, p: { status: StudentStatus; startedOn: string; reason?: string | null; magang?: { supervisorId: string; partnerId: string }; actor?: Actor }, today = witaDate(new Date())): Promise<Period> {
-  const [cur] = await tx.select({ ...columns, studentId: statusPeriods.studentId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
+  const cur = firstRow(await tx.select({ ...columns, studentId: statusPeriods.studentId }).from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true))))
   const running = cur.status === 'training' ? (await runningOf(tx, [profileId])).get(profileId) : undefined
   // The place first: it began on or after the period, so this names the later day
   if (running?.place.startedOn && p.startedOn < running.place.startedOn) throw beforePlaceStart({ ...running.place, startedOn: running.place.startedOn }, 'sekarang')
@@ -75,9 +76,9 @@ export async function addStep(tx: DbOrTx, profileId: string, p: { status: Studen
   }
   // The old one first: one current period per entry, and one studying entry per student
   await tx.update(statusPeriods).set({ current: false }).where(eq(statusPeriods.id, cur.id))
-  const [row] = await tx.insert(statusPeriods)
+  const row = firstRow(await tx.insert(statusPeriods)
     .values({ studentProfileId: profileId, studentId: cur.studentId, seq: cur.seq + 1, status: p.status, startedOn: p.startedOn, reason: p.reason ?? null, current: true, magangId })
-    .returning(columns)
+    .returning(columns))
   await followStatus(tx, profileId, cur.status, p.status, p.actor)
   return row
 }
@@ -103,9 +104,10 @@ export function statusRefusal(e: { status: StudentStatus; statusSince: string | 
 /** Urungkan: the latest period goes and the one before it is current again. Callers make sure there is one before it. */
 export async function removeLatestPeriod(tx: DbOrTx, profileId: string, actor?: Actor): Promise<{ removed: Period; current: Period }> {
   const [removed, current] = await periodsOf(tx, profileId)
+  if (!removed) throw new Error(`entry ${profileId} has no status period`)
   if (!current) throw new Error(`entry ${profileId} has only one status period`)
   // When a Lulus was made: the kelas membership it ended is the one ended since (followStatus)
-  const [{ createdAt }] = await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id)).returning({ createdAt: statusPeriods.createdAt })
+  const { createdAt } = firstRow(await tx.delete(statusPeriods).where(eq(statusPeriods.id, removed.id)).returning({ createdAt: statusPeriods.createdAt }))
   await tx.update(statusPeriods).set({ current: true }).where(eq(statusPeriods.id, current.id))
   await followStatus(tx, profileId, removed.status, current.status, actor, createdAt)
   return { removed, current }
@@ -121,7 +123,7 @@ async function earlierEntryEnd(tx: DbOrTx, profileId: string): Promise<string | 
 
 /** Moves a period's day, between its neighbours' days (either may be the same day) and not after today */
 async function fixPeriodStart(tx: DbOrTx, periodId: string, startedOn: string): Promise<void> {
-  const [p] = await tx.select({ profileId: statusPeriods.studentProfileId, seq: statusPeriods.seq }).from(statusPeriods).where(eq(statusPeriods.id, periodId))
+  const p = firstRow(await tx.select({ profileId: statusPeriods.studentProfileId, seq: statusPeriods.seq }).from(statusPeriods).where(eq(statusPeriods.id, periodId)))
   const near = await tx.select({ seq: statusPeriods.seq, startedOn: statusPeriods.startedOn }).from(statusPeriods)
     .where(and(eq(statusPeriods.studentProfileId, p.profileId), inArray(statusPeriods.seq, [p.seq - 1, p.seq + 1])))
   // An entry's first period starts on or after the day its earlier entry ended (Naik program or Lulus), as Lanjut program
@@ -147,11 +149,11 @@ export async function moveMagangDay(tx: DbOrTx, magangId: string, which: 'mulai'
   if (which === 'end') {
     const [last] = await places.orderBy(sql`${magangPlaces.startedOn} desc nulls last`).limit(1)
     if (last?.startedOn && to < last.startedOn) throw beforePlaceStart({ name: last.name, startedOn: last.startedOn }, 'yang terakhir')
-    const [m] = await tx.select({ laporanReceivedOn: magang.laporanReceivedOn }).from(magang).where(eq(magang.id, magangId))
+    const m = firstRow(await tx.select({ laporanReceivedOn: magang.laporanReceivedOn }).from(magang).where(eq(magang.id, magangId)))
     if (m.laporanReceivedOn && to > m.laporanReceivedOn) throw laporanBeforeEnd(m.laporanReceivedOn)
     await tx.update(magang).set({ endedOn: to, updatedAt: new Date() }).where(eq(magang.id, magangId))
   } else {
-    const [first] = await places.orderBy(sql`${magangPlaces.startedOn} asc nulls first`).limit(1)
+    const first = firstRow(await places.orderBy(sql`${magangPlaces.startedOn} asc nulls first`).limit(1))
     await tx.update(magangPlaces).set({ startedOn: to }).where(eq(magangPlaces.id, first.id))
   }
   const [period] = await tx.select({ id: statusPeriods.id, startedOn: statusPeriods.startedOn }).from(statusPeriods)
@@ -215,7 +217,7 @@ export async function fixStudentPeriod(profileId: string, periodId: string, fix:
       if (changed) {
         await recordAudit({ actorId: actor.id, action: 'student.period_fixed', entityType: 'student', entityId: profileId, before: { periodId, ...changed.before }, after: { periodId, ...changed.after }, ip: actor.ip }, tx)
       }
-      return summaries(await selectSummaries(tx).where(eq(studentProfiles.id, profileId)))[0]
+      return firstRow(summaries(await selectSummaries(tx).where(eq(studentProfiles.id, profileId))))
     })
   } catch (err) {
     throw mapPgError(err)

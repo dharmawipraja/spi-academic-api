@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { findUserForLogin, normalizeEmail } from './identifier.ts'
 import { users } from './schema.ts'
 import { createSession, getSessionUser, revokeUserSessions } from './sessions.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const Me = z
   .object({
@@ -36,9 +37,9 @@ type Meta = { ip: string | null; userAgent: string | null }
 // The try variant fails fast instead of holding pool connections while waiting.
 // Login and change-password failures share one budget per account.
 async function attemptBlocked(tx: Tx, key: { entityType: string; entityId: string }): Promise<'busy' | 'limited' | null> {
-  const [lock] = await tx.execute<{ locked: boolean }>(sql`select pg_try_advisory_xact_lock(hashtext(${`${key.entityType}:${key.entityId}`})) as locked`)
+  const lock = firstRow(await tx.execute<{ locked: boolean }>(sql`select pg_try_advisory_xact_lock(hashtext(${`${key.entityType}:${key.entityId}`})) as locked`))
   if (!lock.locked) return 'busy'
-  const [{ n }] = await tx
+  const { n } = firstRow(await tx
     .select({ n: count() })
     .from(auditLogs)
     .where(and(
@@ -46,7 +47,7 @@ async function attemptBlocked(tx: Tx, key: { entityType: string; entityId: strin
       eq(auditLogs.entityType, key.entityType),
       eq(auditLogs.entityId, key.entityId),
       gte(auditLogs.createdAt, new Date(Date.now() - WINDOW_MS)),
-    ))
+    )))
   return n >= MAX_FAILURES ? 'limited' : null
 }
 

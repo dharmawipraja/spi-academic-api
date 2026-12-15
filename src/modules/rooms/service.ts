@@ -7,6 +7,7 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { offeringSlots } from '../offerings/schema.ts'
 import { rooms } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const Room = z.object({ id: z.string(), name: z.string(), isActive: z.boolean() }).openapi('Room')
 export type Room = z.infer<typeof Room>
@@ -25,7 +26,7 @@ const mapPgError = (err: unknown): unknown => {
 // active: only rooms still in use, for the pickers; without it every room, as the rooms page lists them
 export async function listRooms(q: { page: number; pageSize: number; active?: '1' }) {
   const where = q.active ? eq(rooms.isActive, true) : undefined
-  const [{ total }] = await db.select({ total: count() }).from(rooms).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(rooms).where(where))
   const rows = await db.select().from(rooms).where(where).orderBy(asc(rooms.name)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
@@ -33,7 +34,7 @@ export async function listRooms(q: { page: number; pageSize: number; active?: '1
 export async function createRoom(input: { name: string }, actor: Actor): Promise<Room> {
   try {
     return await db.transaction(async (tx) => {
-      const [row] = await tx.insert(rooms).values(input).returning()
+      const row = firstRow(await tx.insert(rooms).values(input).returning())
       await recordAudit({ actorId: actor.id, action: 'room.created', entityType: 'room', entityId: row.id, after: input, ip: actor.ip }, tx)
       return view(row)
     })
@@ -54,7 +55,7 @@ export async function updateRoom(id: string, input: { name?: string; isActive?: 
       if (!current) throw notFound()
       const next = { name: input.name ?? current.name, isActive: input.isActive ?? current.isActive }
       if (next.name === current.name && next.isActive === current.isActive) return view(current)
-      const [row] = await tx.update(rooms).set({ ...next, updatedAt: new Date() }).where(eq(rooms.id, id)).returning()
+      const row = firstRow(await tx.update(rooms).set({ ...next, updatedAt: new Date() }).where(eq(rooms.id, id)).returning())
       if (next.name !== current.name) await tx.update(offeringSlots).set({ room: next.name }).where(eq(offeringSlots.roomId, id))
       await recordAudit({ actorId: actor.id, action: 'room.updated', entityType: 'room', entityId: id, before: { name: current.name, isActive: current.isActive }, after: next, ip: actor.ip }, tx)
       return view(row)

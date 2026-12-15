@@ -18,6 +18,8 @@ import { activateTerm, usualTermDates } from '../modules/terms/service.ts'
 import { insertAccount } from '../modules/users/service.ts'
 import { LEVEL_SEMESTERS, semesterKind } from '../types.ts'
 import type { Level } from '../types.ts'
+import { firstRow } from '../lib/rows.ts'
+import { defined } from '../lib/test-support.ts'
 
 // Made-up catalog in the shape of a hospitality and cruise-ship school: shared courses plus each jurusan's practice
 // courses, semester by semester. D1 takes semesters 1-2, D2 1-4, D3 1-6, so a D2 or D3 reuses the D1 courses.
@@ -124,7 +126,7 @@ export function buildTimetable(offerings: Offering[], lecturers: { id: string; f
       let placed: Plan | undefined
       // Start on a different day per kelas and course, so a kelas's week is spread out
       for (let n = 0; n < DAYS.length && !placed; n++) {
-        const day = DAYS[(k + i * 2 + n) % DAYS.length]
+        const day = defined(DAYS[(k + i * 2 + n) % DAYS.length], 'day')
         for (const p of starts) {
           const cells = Array.from({ length: span }, (_, j) => `${day}.${p + j}`)
           if (!free(`kelas ${cohortId}`, cells)) continue
@@ -136,7 +138,7 @@ export function buildTimetable(offerings: Offering[], lecturers: { id: string; f
           take(`kelas ${cohortId}`, cells)
           take(`room ${room}`, cells)
           chosen.forEach((l) => take(`dosen ${l.id}`, cells))
-          placed = { offeringId: o.id, lecturerIds: chosen.map((l) => l.id), slots: [{ day, startsAt: PERIODS[p][0], endsAt: PERIODS[p + span - 1][1], room }] }
+          placed = { offeringId: o.id, lecturerIds: chosen.map((l) => l.id), slots: [{ day, startsAt: defined(PERIODS[p], 'period')[0], endsAt: defined(PERIODS[p + span - 1], 'period')[1], room }] }
           break
         }
       }
@@ -177,7 +179,7 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
   let packages = 0
   for (const j of jurusanRows) for (const level of ['d1', 'd2', 'd3'] as Level[]) for (let s = 1; s <= LEVEL_SEMESTERS[level]; s++) {
     if (semesterKind(level, s) !== 'kuliah') continue
-    const list = [...COMMON[s - 1], ...MAJOR[j.code][s - 1]]
+    const list = [...defined(COMMON[s - 1], `semester ${s}`), ...defined(MAJOR[j.code]?.[s - 1], `${j.code} semester ${s}`)]
     await savePackage({ jurusanId: j.id, level, semester: s, courseIds: list.map((d) => courseIds.get(d.code)!) }, actor)
     packages++
   }
@@ -187,7 +189,7 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
   await db.insert(terms).values({ ...wanted, ...usualTermDates(wanted.academicYear, wanted.kind) }).onConflictDoNothing()
   let [term] = await db.select().from(terms).where(eq(terms.isActive, true))
   if (!term) {
-    const [made] = await db.select().from(terms).where(and(eq(terms.academicYear, wanted.academicYear), eq(terms.kind, wanted.kind)))
+    const made = firstRow(await db.select().from(terms).where(and(eq(terms.academicYear, wanted.academicYear), eq(terms.kind, wanted.kind))))
     await activateTerm(made.id, actor)
     term = { ...made, isActive: true }
   }

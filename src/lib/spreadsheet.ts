@@ -152,7 +152,7 @@ async function loadSheet(file: File, checkMark?: (mark: FileMark) => void): Prom
   let lines = 0
   while (breaks.exec(text) && ++lines <= MAX_SHEET_ROWS);
   if (lines > MAX_SHEET_ROWS) throw tooManyRows()
-  const firstLine = text.split(/\r?\n/, 1)[0]
+  const [firstLine = ''] = text.split(/\r?\n/, 1)
   const count = (ch: string) => firstLine.split(ch).length - 1
   // The default map would turn 0812... into a number and dates into Date objects
   return wb.csv.read(Readable.from([text]), { map: (v: string) => v, parserOptions: { delimiter: count(';') > count(',') ? ';' : ',' } })
@@ -248,7 +248,10 @@ export function parseRows<T>(
       continue
     }
     const issues = result.error.issues.map((i) => ({ i, at: order(i.path[0]) })).sort((a, b) => a.at - b.at)
-    for (const { i, at } of issues) errors.push({ row, ...(at >= 0 ? { column: columns[at].header } : {}), message: i.message })
+    for (const { i, at } of issues) {
+      const column = columns[at]?.header
+      errors.push({ row, ...(column !== undefined ? { column } : {}), message: i.message })
+    }
   }
   return { valid, errors }
 }

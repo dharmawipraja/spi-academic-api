@@ -18,6 +18,7 @@ import { termKindEnum, termStartedSql, terms } from '../terms/schema.ts'
 import { continuedAsSql, heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const Level = z.enum(LEVELS)
 
@@ -170,7 +171,8 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     : []
   const withPlaces = records.map(({ id, endedAs, endedOn, supervisor }) => {
     const own = places.filter((p) => p.magangId === id)
-    return { id, endedAs, startedOn: own[0].startedOn, endedOn, supervisor, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.startedOn, to: own[i + 1]?.startedOn ?? endedOn, movedBy: p.movedByName ? { name: p.movedByName } : null })) }
+    // Every magang starts with a place
+    return { id, endedAs, startedOn: firstRow(own, 'magang place').startedOn, endedOn, supervisor, places: own.map((p, i) => ({ id: p.id, partner: p.partner, from: p.startedOn, to: own[i + 1]?.startedOn ?? endedOn, movedBy: p.movedByName ? { name: p.movedByName } : null })) }
   })
 
   // A period and the audit row of the step that made it are written in one transaction, so they share its now()
@@ -183,6 +185,8 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     .from(statusPeriods)
     .where(eq(statusPeriods.studentProfileId, id))
     .orderBy(desc(statusPeriods.seq))
+  // Newest first: the current period leads
+  const [current] = periods
 
   return {
     programs: chain.map(({ previousProfileId: _, ...p }) => p),
@@ -190,6 +194,9 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
     kelas,
     magang: withPlaces,
     magangUndo: await undoStepOf(db, id),
-    periods: periods.map(({ seq: _, magangId: __, ...p }, i) => ({ ...p, editable: !fixRefusal(periods[i], periods[i + 1], periods[0]) })),
+    periods: current ? periods.map((period, i) => {
+      const { seq: _, magangId: __, ...p } = period
+      return { ...p, editable: !fixRefusal(period, periods[i + 1], current) }
+    }) : [],
   }
 }

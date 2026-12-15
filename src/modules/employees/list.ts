@@ -12,6 +12,7 @@ import { userRoles, users } from '../auth/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses, employeeProfiles } from './schema.ts'
 import { EmployeeSummary, ROLE_LABELS, hasEmployeeRole, isAdmin, summaries } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const STATUSES = ['aktif', 'nonaktif'] as const
 
@@ -105,11 +106,12 @@ const scoped = <T extends Filter>(q: T, viewer: Role[]): T => (isAdmin({ roles: 
 export async function listEmployees(query: Filter & Sorting & { page: number; pageSize: number }, viewer: Role[]): Promise<EmployeePage> {
   const q = scoped(query, viewer)
   const where = employeeWhere(q)
-  const [[{ total }], items, facet] = await Promise.all([
+  const [counted, items, facet] = await Promise.all([
     db.select({ total: count() }).from(users).leftJoin(employeeProfiles, eq(employeeProfiles.userId, users.id)).where(where),
     summaries(where, db, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize }, orderBy(q)),
     facets(q),
   ])
+  const { total } = firstRow(counted)
   return { items, page: q.page, pageSize: q.pageSize, total, facets: facet }
 }
 

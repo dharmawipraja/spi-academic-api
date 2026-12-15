@@ -16,6 +16,7 @@ import { classOfferings } from '../offerings/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { cohorts } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const Cohort = z.object({
   id: z.string(),
@@ -102,7 +103,7 @@ export async function listCohorts(q: { page: number; pageSize: number; jurusanId
     q.intakeYear ? eq(cohorts.intakeYear, q.intakeYear) : undefined,
     q.intakeWave ? eq(cohorts.intakeWave, q.intakeWave) : undefined,
   )
-  const [{ total }] = await db.select({ total: count() }).from(cohorts).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(cohorts).where(where))
   const rows = await db
     .select(columns)
     .from(cohorts)
@@ -122,7 +123,7 @@ export async function createCohort(input: { jurusanId: string; intakeYear: numbe
       if (!j) throw new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
       const [taken] = await tx.select({ id: cohorts.id }).from(cohorts).where(eq(cohorts.label, input.label))
       if (taken) throw exists()
-      const [row] = await tx.insert(cohorts).values(input).returning({ id: cohorts.id })
+      const row = firstRow(await tx.insert(cohorts).values(input).returning({ id: cohorts.id }))
       const created = (await load(row.id, tx))!
       await recordAudit({ actorId: actor.id, action: 'cohort.created', entityType: 'cohort', entityId: row.id, after: created, ip: actor.ip }, tx)
       return created

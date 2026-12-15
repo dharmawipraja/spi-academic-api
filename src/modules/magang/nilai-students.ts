@@ -13,6 +13,7 @@ import type { Exam } from './exam-sql.ts'
 import { GRADER_ROLES, Grader, examNilaiOf } from './grades.ts'
 import type { GraderRole } from './grades.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const Document = z.object({ name: z.string(), url: z.string(), receivedOn: IsoDay })
 
@@ -88,7 +89,7 @@ const gradedBy = (dosenId: string) => {
 export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSize: number }) {
   const g = gradedBy(dosenId)
   // toGrade: rows still missing this dosen's parts whose document is in, as the list marks them (the Beranda's count)
-  const [{ total, toGrade }] = await db.select({ total: count(), toGrade: sql<number>`count(*) filter (where ${g.missing} and ${g.hasDocument})`.mapWith(Number) }).from(g)
+  const { total, toGrade } = firstRow(await db.select({ total: count(), toGrade: sql<number>`count(*) filter (where ${g.missing} and ${g.hasDocument})`.mapWith(Number) }).from(g))
   const rows = await db
     .select({
       id: studentProfiles.id, nim: students.nim, name: users.name, jurusan: { code: jurusan.code, name: jurusan.name }, level: studentProfiles.level,

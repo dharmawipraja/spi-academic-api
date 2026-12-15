@@ -197,6 +197,7 @@ export async function setEmployeeCourses(userId: string, courseIds: string[], ac
     const [user] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, userId), hasEmployeeRole(users.id))).for('update')
     if (!user) throw notFound()
     const before = await load(userId, tx)
+    if (!before) throw notFound()
     if (!before.roles.includes('dosen')) throw isAdmin(actor) ? notALecturer() : notFound()
     await writeCourses(tx, userId, courseIds)
     const after = (await load(userId, tx))!
@@ -289,15 +290,16 @@ export async function importEmployees(rows: SheetRow[], actor: Actor, dryRun = f
   const extra: ImportError[] = []
 
   // NIP and email are checked on every row, even one with other errors, so one upload lists them all (readSheet trims cells)
-  const emailOf = (values: Record<string, string>) => normalizeEmail(values.email)
-  const nips = rows.map((r) => r.values.employeeNumber).filter(Boolean)
+  // readSheet gives every column, '' when empty
+  const emailOf = (values: Record<string, string>) => normalizeEmail(values.email ?? '')
+  const nips = rows.flatMap((r) => r.values.employeeNumber || [])
   const emails = rows.map((r) => emailOf(r.values)).filter(Boolean)
   const takenNips = new Set(nips.length ? (await db.select({ n: employeeProfiles.employeeNumber }).from(employeeProfiles).where(inArray(employeeProfiles.employeeNumber, nips))).map((r) => r.n) : [])
   const takenEmails = new Set(emails.length ? (await db.select({ email: users.email }).from(users).where(inArray(users.email, emails))).map((r) => r.email) : [])
   const seenNips = new Set<string>()
   const seenEmails = new Set<string>()
   for (const { row, values } of rows) {
-    const nip = values.employeeNumber
+    const nip = values.employeeNumber ?? ''
     const email = emailOf(values)
     if (email && seenEmails.has(email)) extra.push({ row, column: header('email'), message: `Email ${email} muncul lebih dari sekali` })
     else if (email && takenEmails.has(email)) extra.push({ row, column: header('email'), message: 'Email sudah digunakan' })
@@ -312,20 +314,20 @@ export async function importEmployees(rows: SheetRow[], actor: Actor, dryRun = f
   if (dryRun) return { imported: targets.length }
   // Hashing is slow, so it runs before the transaction opens, one at a time so the rest of the API (logins, files) keeps
   // the worker threads argon2 shares with them
-  const passwords: Awaited<ReturnType<typeof newTemporaryPassword>>[] = []
-  for (const _ of targets) passwords.push(await newTemporaryPassword())
+  const accounts: { t: (typeof targets)[number]; password: Awaited<ReturnType<typeof newTemporaryPassword>> }[] = []
+  for (const t of targets) accounts.push({ t, password: await newTemporaryPassword() })
   const file = await db.transaction(async (tx) => {
-    for (const [i, t] of targets.entries()) {
-      const id = await insertAccount(tx, { name: t.name, email: t.email, phone: t.phone, roles: t.roles, passwordHash: passwords[i].passwordHash }, actor)
+    for (const { t, password } of accounts) {
+      const id = await insertAccount(tx, { name: t.name, email: t.email, phone: t.phone, roles: t.roles, passwordHash: password.passwordHash }, actor)
       if (t.employeeNumber || t.position) await tx.insert(employeeProfiles).values({ userId: id, employeeNumber: t.employeeNumber || null, position: t.position || null })
     }
     await recordAudit({ actorId: actor.id, action: 'employee.imported', entityType: 'employee', after: { count: targets.length }, ip: actor.ip }, tx)
     // Built before commit: the file is the only copy of the passwords, so if it can't be made, no account is kept
-    return writeSheet(ACCOUNT_COLUMNS, targets.map((t, i) => ({
+    return writeSheet(ACCOUNT_COLUMNS, accounts.map(({ t, password }) => ({
       name: t.name,
       email: t.email,
       roles: t.roles.map((r) => ROLE_LABELS[r]).join(', '),
-      temporaryPassword: passwords[i].temporaryPassword,
+      temporaryPassword: password.temporaryPassword,
     })))
   })
   return { imported: targets.length, file, filename: 'akun-pegawai.xlsx' }

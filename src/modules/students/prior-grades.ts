@@ -18,6 +18,7 @@ import { ScoreCell } from '../magang/nilai.ts'
 import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { lockedByLulus } from '../offerings/nilai.ts'
 import { priorCourseGrades, studentProfiles, students } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Nilai sebelum sistem (spec 2026-12-06-template-spi §6): one row per program entry and mata kuliah, from Excel. Found by
 // NIM and Program, as the nilai import does. A row for an entry and course already there updates it.
@@ -183,7 +184,7 @@ async function deletePriorGrade(id: string, gradeId: string, actor: Actor): Prom
     if (!g) throw new AppError(404, 'NILAI_NOT_FOUND', 'Nilai sebelum sistem ini tidak ditemukan')
     await lockEntries(tx, [g.student_profile_id])
     if ((await lockedByLulus(tx, [g.student_profile_id])).size) {
-      const [e] = await tx.select({ nim: students.nim, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, g.student_profile_id))
+      const e = firstRow(await tx.select({ nim: students.nim, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(studentProfiles.id, g.student_profile_id)))
       throw locked(e.nim, e.level)
     }
     await tx.delete(priorCourseGrades).where(eq(priorCourseGrades.id, gradeId))

@@ -16,6 +16,7 @@ import type { TermKind } from './schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
 import { COMPONENTS, score } from '../offerings/nilai-math.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Which semesters are over is read from the active one, so what depends on it waits while none is active
 export const noActiveTerm = (message: string) => new AppError(409, 'NO_ACTIVE_TERM', message)
@@ -76,7 +77,7 @@ export const TERM_SORTS = ['name', 'startsOn'] as const
 const SORT_COLUMNS = { name: [terms.academicYear, terms.kind], startsOn: terms.startsOn }
 
 export async function listTerms(q: { page: number; pageSize: number; sort?: (typeof TERM_SORTS)[number]; dir?: 'asc' | 'desc' }) {
-  const [{ total }] = await db.select({ total: count() }).from(terms)
+  const { total } = firstRow(await db.select({ total: count() }).from(terms))
   const rows = await db.select().from(terms).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(terms.academicYear), desc(terms.kind)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
@@ -112,7 +113,7 @@ export async function createTerm(input: { academicYear: number; kind: TermKind; 
       if (all.some((t) => termStarted(t) && termRank(t) > termRank(input))) {
         throw new AppError(409, 'TERM_OLDER', `Semester ${nameOf(input)} lebih lama dari semester yang sudah berjalan, jadi tidak bisa dibuat.`)
       }
-      const [row] = await tx.insert(terms).values(input).returning()
+      const row = firstRow(await tx.insert(terms).values(input).returning())
       await recordAudit({ actorId: actor.id, action: 'term.created', entityType: 'term', entityId: row.id, after: input, ip: actor.ip }, tx)
       return termView(row)
     })
@@ -152,7 +153,7 @@ export async function updateTermDates(id: string, input: { startsOn: string; end
         .innerJoin(meetingAttendance, eq(meetingAttendance.meetingId, classMeetings.id)).where(eq(classOfferings.termId, id))
       if (last?.date && input.endsOn < last.date) throw new AppError(400, 'TERM_STARTED', `Sudah ada absensi pertemuan ${formatTanggal(last.date)}, jadi tanggal selesai semester paling awal hari itu.`)
     }
-    const [updated] = await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    const updated = firstRow(await tx.update(terms).set({ ...input, updatedAt: new Date() }).where(eq(terms.id, id)).returning())
     await recordAudit({ actorId: actor.id, action: 'term.dates_changed', entityType: 'term', entityId: id, before: { startsOn: row.startsOn, endsOn: row.endsOn }, after: input, ip: actor.ip }, tx)
     // Every live mata kuliah's meetings follow the new dates; locked in id order, as the class writes lock one row each
     const live = await tx.select({ id: classOfferings.id }).from(classOfferings).where(and(eq(classOfferings.termId, id), isNull(classOfferings.cancelledAt))).orderBy(classOfferings.id).for('update')
@@ -187,7 +188,7 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     const dropped = skipped.length ? (await tx.delete(enrollments).where(and(inArray(enrollments.termId, skipped), deletable)).returning({ id: enrollments.id })).length : 0
     for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
     // started_at: the first Mulai only (a started term may hold nilai)
-    const [row] = await tx.update(terms).set({ isActive: true, startedAt: target.startedAt ?? new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    const row = firstRow(await tx.update(terms).set({ isActive: true, startedAt: target.startedAt ?? new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning())
     // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
     const synced = await syncActiveTerm(tx)
     await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }), ...(dropped && { classesDropped: dropped }) }, ip: actor.ip }, tx)
@@ -204,7 +205,7 @@ export async function closeTerm(id: string, actor: Actor): Promise<Term> {
     if (!target) throw notFound()
     if (!target.isActive) throw new AppError(409, 'TERM_NOT_ACTIVE', 'Hanya semester yang sedang berjalan yang bisa ditutup.')
     if (target.closedAt) return termView(target)
-    const [row] = await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    const row = firstRow(await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning())
     await recordAudit({ actorId: actor.id, action: 'term.closed', entityType: 'term', entityId: id, before: { closedAt: null }, after: { closedAt: row.closedAt }, ip: actor.ip }, tx)
     return termView(row)
   })
@@ -237,7 +238,7 @@ export async function reopenTerm(id: string, actor: Actor): Promise<Term> {
     if (moved.length) {
       throw new AppError(409, 'KELAS_BERUBAH', `Kelas ${moved.length} mahasiswa berubah sejak semester ditutup (${moved.join(', ')}), jadi semester ini tidak bisa dibuka lagi. Kembalikan mereka ke kelas sebelumnya dulu, buka lagi, lalu pindahkan lagi.`, { nims: moved })
     }
-    const [row] = await tx.update(terms).set({ closedAt: null, updatedAt: new Date() }).where(eq(terms.id, id)).returning()
+    const row = firstRow(await tx.update(terms).set({ closedAt: null, updatedAt: new Date() }).where(eq(terms.id, id)).returning())
     const synced = await syncActiveTerm(tx)
     await recordAudit({ actorId: actor.id, action: 'term.reopened', entityType: 'term', entityId: id, before: { closedAt: target.closedAt }, after: { closedAt: null, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }) }, ip: actor.ip }, tx)
     return termView(row)

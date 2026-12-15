@@ -12,6 +12,7 @@ import { logger } from '../../lib/logger.ts'
 import type { SessionUser } from '../../types.ts'
 import { files } from './schema.ts'
 import type { FileRecord } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
 
@@ -70,11 +71,10 @@ export async function saveUpload(
   await mkdir(dirname(fullPath), { recursive: true })
   await writeFile(fullPath, new Uint8Array(await file.arrayBuffer()))
   try {
-    const [row] = await tx
+    return firstRow(await tx
       .insert(files)
       .values({ ownerId: input.ownerId, purpose: input.purpose, originalName: file.name, mimeType: allowed.mime, sizeBytes: file.size, storagePath })
-      .returning()
-    return row
+      .returning())
   } catch (err) {
     await rm(fullPath, { force: true })
     throw err

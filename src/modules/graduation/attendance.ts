@@ -16,6 +16,7 @@ import { joinDaySql, lockRounds } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
 import type { wisudaOutcomeEnum } from './schema.ts'
 import { WisudaWord, laporanDayOf, rupiah, wisudaStatus } from './words.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Tutup gelombang = attendance (spec 2026-11-18 §6.4): the attendance sheet, closing with who came, and Koreksi kehadiran.
 
@@ -279,13 +280,13 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
   const [record] = await tx.select({ id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(eq(wisudaRecords.id, body.id)).for('update')
   const [entry] = record ? await tx.select().from(wisudaEntries).where(and(eq(wisudaEntries.roundId, roundId), eq(wisudaEntries.studentProfileId, record.profileId))) : []
   if (!record || !entry) throw new AppError(404, 'STUDENT_NOT_IN_ROUND', `Mahasiswa ini tidak tercatat di ${round.name}. Muat ulang halaman, lalu coba lagi.`)
-  const [state] = await tx
+  const state = firstRow(await tx
     .select({ word: wisudaStatus.word, feePaidAt: wisudaStatus.feePaidAt, lunas: wisudaStatus.lunas, openRoundId: wisudaStatus.roundId, totalFee: students.totalFee, outstandingBalance: students.outstandingBalance, finalReceivedOn: joinDaySql })
     .from(wisudaStatus)
     .innerJoin(studentProfiles, eq(studentProfiles.id, wisudaStatus.studentProfileId))
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, wisudaStatus.studentProfileId))
-    .where(eq(wisudaStatus.recordId, record.id))
+    .where(eq(wisudaStatus.recordId, record.id)))
   const from = entry.outcome!
   const to: Outcome = body.hadir ? 'hadir' : 'tidak_hadir'
   if (from === to) throw new AppError(400, 'FIX_NOT_ALLOWED', `Kehadirannya sudah tercatat ${OUTCOME_WORDS[to]} di ${round.name}. Tidak ada yang diubah.`)
@@ -321,8 +322,8 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
     }
   } else {
     // Waiting again: in the open gelombang if its Pendaftaran tutup takes the laporan day, as Ikutkan wisuda lagi does
-    const [who] = await tx.select({ nim: students.nim, name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId))
-      .innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, record.profileId))
+    const who = firstRow(await tx.select({ nim: students.nim, name: users.name }).from(students).innerJoin(users, eq(users.id, students.userId))
+      .innerJoin(studentProfiles, eq(studentProfiles.studentId, students.id)).where(eq(studentProfiles.id, record.profileId)))
     const joined = await joinableRound(tx, laporanDayOf(state.finalReceivedOn, who))
     if (joined) {
       await tx.insert(wisudaEntries).values({ roundId: joined.id, studentProfileId: record.profileId, joinedAt: at })

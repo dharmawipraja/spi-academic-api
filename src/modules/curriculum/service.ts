@@ -13,6 +13,7 @@ import { recordAudit } from '../audit/service.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { curriculumPackageCourses, curriculumPackages } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const CurriculumPackage = z.object({
   id: z.string(),
@@ -58,7 +59,7 @@ const packageColumns = {
 
 export async function listPackages(q: { page: number; pageSize: number; jurusanId?: string; level?: Level }) {
   const where = and(q.jurusanId ? eq(curriculumPackages.jurusanId, q.jurusanId) : undefined, q.level ? eq(curriculumPackages.level, q.level) : undefined)
-  const [{ total }] = await db.select({ total: count() }).from(curriculumPackages).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(curriculumPackages).where(where))
   const rows = await db
     .select(packageColumns)
     .from(curriculumPackages)
@@ -114,7 +115,7 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
 
     const key = { jurusanId: input.jurusanId, level: input.level, semester: input.semester }
     // An upsert locks the row, and makes it again if a save emptying it deleted it while this one waited
-    const [pkg] = await tx.insert(curriculumPackages).values(key).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning({ id: curriculumPackages.id })
+    const pkg = firstRow(await tx.insert(curriculumPackages).values(key).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning({ id: curriculumPackages.id }))
     // Read under the row lock the upsert took, so a save that waited sees the one before it
     if (input.before) {
       const now = (await tx.select({ id: curriculumPackageCourses.courseId }).from(curriculumPackageCourses).where(eq(curriculumPackageCourses.packageId, pkg.id))).map((r) => r.id)
@@ -131,8 +132,8 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     const after = await codesOf(tx, pkg.id)
     await recordAudit({ actorId: actor.id, action: 'curriculum_package.updated', entityType: 'curriculum_package', entityId: pkg.id, before: { courses: before }, after: { courses: after }, ip: actor.ip }, tx)
 
-    const [row] = await tx.select(packageColumns).from(curriculumPackages).innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId)).where(eq(curriculumPackages.id, pkg.id))
-    const saved = (await withCourses([row], tx))[0]
+    const row = firstRow(await tx.select(packageColumns).from(curriculumPackages).innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId)).where(eq(curriculumPackages.id, pkg.id)))
+    const saved = firstRow(await withCourses([row], tx))
     // An emptied package is no package: its row would keep the jurusan from ever being deleted
     if (!input.courseIds.length) await tx.delete(curriculumPackages).where(eq(curriculumPackages.id, pkg.id))
     return saved

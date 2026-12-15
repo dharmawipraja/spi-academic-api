@@ -15,6 +15,7 @@ import { termView } from '../terms/service.ts'
 import { attendanceSummary } from './attendance.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { termNotFound } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Rekap absensi of a kelas (SAK-13): each of its classes' own rekap side by side, so the numbers are that rekap's
 
@@ -81,8 +82,8 @@ const STATUSES = [['hadir', 'Hadir'], ['izin', 'Izin'], ['sakit', 'Sakit'], ['al
 /** The same table as .xlsx, audited: the file leaves with names */
 export async function exportKelasAbsensi(cohortId: string, termId: string, actor: Actor): Promise<{ file: Uint8Array; filename: string }> {
   const { classes, rows } = await kelasAbsensi(cohortId, termId)
-  const [k] = await db.select({ label: cohorts.label }).from(cohorts).where(eq(cohorts.id, cohortId))
-  const [t] = await db.select().from(terms).where(eq(terms.id, termId))
+  const k = firstRow(await db.select({ label: cohorts.label }).from(cohorts).where(eq(cohorts.id, cohortId)))
+  const t = firstRow(await db.select().from(terms).where(eq(terms.id, termId)))
   const columns: Column[] = [
     { key: 'nim', header: 'NIM', example: '', text: true },
     { key: 'name', header: 'Nama', example: '' },

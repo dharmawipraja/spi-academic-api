@@ -16,6 +16,7 @@ import { studentProfiles, students } from '../students/schema.ts'
 import { graduationRounds, wisudaEntries, wisudaStatus } from './schema.ts'
 import { WISUDA_WORDS, laporanDayOf } from './words.ts'
 import type { WisudaWord } from './words.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // The ceremony and its place may wait until staff know them (left out or null)
 export const RoundInput = z.object({
@@ -146,10 +147,11 @@ const summaryOf = async (id: string, tx: DbOrTx = db, now = new Date()) => (awai
 
 /** Open round first, then the rest newest first, plus how many students wait for the next round */
 export async function listRounds(now = new Date()): Promise<z.infer<typeof RoundList>> {
-  const [rounds, [{ waiting }]] = await Promise.all([
+  const [rounds, counted] = await Promise.all([
     summaries(undefined, now, db),
     db.select({ waiting: sql<number>`count(*)`.mapWith(Number) }).from(wisudaStatus).where(eq(wisudaStatus.word, 'menunggu')),
   ])
+  const { waiting } = firstRow(counted)
   return { rounds, waiting }
 }
 
@@ -174,10 +176,10 @@ export async function createRoundIn(tx: DbOrTx, input: RoundInput, actor: Actor)
   await lockRounds(tx)
   const open = await currentRound(tx)
   if (open) throw stillOpen(open.name)
-  const [round] = await tx
+  const round = firstRow(await tx
     .insert(graduationRounds)
     .values({ ...input, ceremonyAt: input.ceremonyAt ? new Date(input.ceremonyAt) : null, location: input.location ?? null })
-    .returning({ id: graduationRounds.id })
+    .returning({ id: graduationRounds.id }))
   const joined = await takeWaiting(tx, round.id, new Date(), input.registrationClosesOn)
   await recordAudit({ actorId: actor.id, action: 'graduation.round_created', entityType: 'graduation_round', entityId: round.id, after: { ...input, joined: joined.length, ...(joined.length && { joinedNims: joined }) }, ip: actor.ip }, tx)
   return { id: round.id, joined }

@@ -21,6 +21,7 @@ import type { LaporanResult } from './laporan.ts'
 import { examAverageSql, hasGradeParts } from './grades.ts'
 import { countedMagang, passed } from './nilai.ts'
 import { examGrades, magang, tugasAkhir } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // D3's tugas akhir (SPI 2026-12-01): after the magang's ujian laporan passed, Staf Akademik uploads the document to Drive;
 // its three dosen grade it (grades.ts), and Luluskan reads their average (passed above 0).
@@ -64,8 +65,8 @@ async function outcomeOf(tx: DbOrTx, profileId: string, l: Look): Promise<Lapora
   if (status === 'lulus' && l.ta?.driveId) return 'ganti_file'
   if (status !== 'in_house') throw notStudying(status)
   const m = await countedMagang(tx, profileId)
-  const [ujian] = m ? await tx.select({ average: examAverageSql('ujian_laporan', magang.id) }).from(magang).where(eq(magang.id, m.id)) : []
-  if (!(m?.endedAs === 'kembali' && m.laporanDriveId && passed(score(ujian.average)))) {
+  const ujian = m && firstRow(await tx.select({ average: examAverageSql('ujian_laporan', magang.id) }).from(magang).where(eq(magang.id, m.id)))
+  if (!(m?.endedAs === 'kembali' && m.laporanDriveId && ujian && passed(score(ujian.average)))) {
     throw conflict('MAGANG_BELUM_LULUS', 'Magangnya belum lulus. Tugas akhir diunggah setelah laporan akhir diterima dan nilai ujian laporan magang dari ketiga dosen lulus (lebih dari 0).')
   }
   return l.ta?.driveId ? 'ganti_file' : 'diterima'

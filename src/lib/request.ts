@@ -31,10 +31,11 @@ export const actorOf = (c: Context<AppEnv>): Actor => ({ id: c.get('user').id, i
  * holds a whole /64 and could use a new address for every guess. Caddy sends addresses in canonical form.
  */
 export function networkOf(ip: string): string {
-  const addr = ip.split('%')[0].toLowerCase()
+  // Without its zone (fe80::1%eth0)
+  const addr = ip.replace(/%.*/, '').toLowerCase()
   if (!addr.includes(':')) return addr
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(addr)
-  if (mapped) return mapped[1]
+  if (mapped?.[1]) return mapped[1]
   const [head, tail] = addr.split('::')
   const left = head ? head.split(':') : []
   const right = tail ? tail.split(':') : []

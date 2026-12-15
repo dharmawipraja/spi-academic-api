@@ -11,6 +11,7 @@ import { graduationRounds, wisudaRecords } from '../graduation/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const Value = z.union([z.string(), z.number(), z.boolean()]).nullable()
 
@@ -96,7 +97,7 @@ export async function studentChanges(id: string, q: { page: number; pageSize: nu
 
   const about = (type: string, ids: string[]) => (ids.length ? and(eq(auditLogs.entityType, type), inArray(auditLogs.entityId, ids)) : undefined)
   const where = or(about('student', entryIds), about('wisuda_record', records.map((r) => r.id)))
-  const [{ total }] = await db.select({ total: count() }).from(auditLogs).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(auditLogs).where(where))
   const rows = await db
     .select({ id: auditLogs.id, action: auditLogs.action, entityType: auditLogs.entityType, entityId: auditLogs.entityId, before: auditLogs.before, after: auditLogs.after, at: auditLogs.createdAt, by: users.name })
     .from(auditLogs)
@@ -113,20 +114,20 @@ export async function studentChanges(id: string, q: { page: number; pageSize: nu
     .orderBy(asc(auditLogs.createdAt), asc(auditLogs.id))
     .limit(1)
 
-  const diffs = rows.map((r) => diff(r.action, r.before, r.after))
+  const withDiffs = rows.map((r) => ({ r, diffs: diff(r.action, r.before, r.after) }))
   const ids = Object.fromEntries(NAMED.map((k) => [k, new Set<string>()])) as Record<Named, Set<string>>
-  for (const c of diffs.flat()) if (isNamed(c.field)) for (const v of [c.from, c.to]) if (isUuid(v)) ids[c.field].add(v)
+  for (const c of withDiffs.flatMap((x) => x.diffs)) if (isNamed(c.field)) for (const v of [c.from, c.to]) if (isUuid(v)) ids[c.field].add(v)
   const names = await namesFor(ids)
   const named = (field: string, v: Scalar) => (isNamed(field) && isUuid(v) ? (names[field].get(v) ?? null) : v)
 
   return {
-    items: rows.map((r, i) => ({
+    items: withDiffs.map(({ r, diffs }) => ({
       id: String(r.id),
       action: r.action,
       at: r.at.toISOString(),
       by: r.by,
       level: levelOf.get(`${r.entityType}:${r.entityId}`)!,
-      changes: diffs[i].map((c) => ({ field: c.field, from: named(c.field, c.from), to: named(c.field, c.to) })),
+      changes: diffs.map((c) => ({ field: c.field, from: named(c.field, c.from), to: named(c.field, c.to) })),
     })),
     page: q.page,
     pageSize: q.pageSize,

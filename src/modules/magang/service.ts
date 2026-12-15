@@ -21,6 +21,7 @@ import { assertLecturer, isAway, isFinal, mapPgError } from '../students/service
 import { clearPembimbingGrade, deleteEmptyGraders, hasGradeParts, pembimbingClash } from './grades.ts'
 import { magang, magangPlaces, tugasAkhir } from './schema.ts'
 import type { MagangUndoStep } from './state.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // changedIds: the program entries changed, so Urungkan reaches them after a "select all matching" action too. Each
 // skip names its student and says what to do (lib/skip.ts).
@@ -65,9 +66,9 @@ export async function insertMagang(tx: DbOrTx, m: {
   profileId: string; supervisorId: string; partnerId: string; startedOn: string | null
   endedOn?: string; endedAs?: 'kembali' | 'berhenti'; fromImport?: boolean
 }): Promise<string> {
-  const [row] = await tx.insert(magang).values({
+  const row = firstRow(await tx.insert(magang).values({
     studentProfileId: m.profileId, supervisorId: m.supervisorId, endedOn: m.endedOn, endedAs: m.endedAs, fromImport: m.fromImport ?? false,
-  }).returning({ id: magang.id })
+  }).returning({ id: magang.id }))
   await tx.insert(magangPlaces).values({ magangId: row.id, partnerId: m.partnerId, startedOn: m.startedOn })
   return row.id
 }
@@ -261,7 +262,7 @@ async function lastStep(tx: DbOrTx, profileId: string) {
   if (!m) return null
   let step: MagangUndoStep | null
   if (!m.endedAs) {
-    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(magangPlaces).where(eq(magangPlaces.magangId, m.id))
+    const { n } = firstRow(await tx.select({ n: sql<number>`count(*)::int` }).from(magangPlaces).where(eq(magangPlaces.magangId, m.id)))
     // Mulai began the current period; an imported magang's Training is its entry's first period, with none to go back to
     step = n > 1 ? 'pindah' : p.magangId === m.id && p.seq > 1 ? 'mulai' : null
   // An ended magang's end is the last step only while the current period is the one that end began, and not an entry's
@@ -322,7 +323,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
           } catch (err) {
             if (!(err instanceof AppError && err.code === 'NOT_A_LECTURER')) throw err
             if (!input.supervisorId) {
-              const [dosen] = await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId))
+              const dosen = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId)))
               skipped.push(skipOf(r, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`))
               continue
             }
@@ -411,9 +412,9 @@ export async function fixMagangPlace(placeId: string, patch: { partnerId?: strin
       const [found] = await tx.select({ magangId: magangPlaces.magangId }).from(magangPlaces).where(eq(magangPlaces.id, placeId))
       const locked = found && (await lockMagang(tx, found.magangId))
       const i = locked ? locked.places.findIndex((x) => x.id === placeId) : -1
-      if (!locked || i < 0) throw placeNotFound()
+      const place = locked?.places[i]
+      if (!locked || !place) throw placeNotFound()
       const { m, places } = locked
-      const place = places[i]
       // Only what differs counts, so a form sent back as it was writes nothing
       const was = { partnerId: place.partnerId, startedOn: place.startedOn }
       const keys = (['partnerId', 'startedOn'] as const).filter((k) => patch[k] !== undefined && patch[k] !== was[k])

@@ -22,6 +22,8 @@ import { witaDate } from '../lib/time.ts'
 import { INTAKE_WAVES, SEMESTER_KINDS, semesterKind } from '../types.ts'
 import type { IntakeWave, Level } from '../types.ts'
 import { seedGraduate, seedLaporan } from './seed-graduate.ts'
+import { firstRow } from '../lib/rows.ts'
+import { defined } from '../lib/test-support.ts'
 
 export const DEMO_EMAIL_DOMAIN = 'demo.local'
 export const DEMO_ROUND = 'Gelombang Demo'
@@ -142,7 +144,7 @@ const DEMO_YEARS = [2022, 2023, 2024, 2025, 2026]
 async function demoKelas(tx: DbOrTx, jurusanId: string, level: Level, intakeYear: number, now: number, intakeWave: IntakeWave = 'reguler'): Promise<string[]> {
   // The semester the kelas is in now, counted from its intake's start, within the program's length
   const currentSemester = semesterAt(level, Math.floor((now - entryOf(intakeYear, intakeWave).getTime()) / MONTH))
-  const [{ code }] = await tx.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, jurusanId))
+  const { code } = firstRow(await tx.select({ code: jurusan.code }).from(jurusan).where(eq(jurusan.id, jurusanId)))
   const labels = (intakeWave === 'reguler' ? KELAS_LABELS : ['A']).map((letter) => kelasCode({ jurusanCode: code, level, intakeYear, intakeWave, letter }))
   await tx.insert(cohorts).values(labels.map((label) => ({ jurusanId, intakeYear, intakeWave, label, currentSemester }))).onConflictDoNothing()
   const rows = await tx.select({ id: cohorts.id }).from(cohorts)
@@ -201,15 +203,15 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
     }
     // Its own sequence, so adding placements left every demo student's other values unchanged
     const placementRng = mulberry32(20261106)
-    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(placementRng() * xs.length)]
+    const pick = <T>(xs: readonly T[]): T => defined(xs[Math.floor(placementRng() * xs.length)])
     // Its own sequence too, for the same reason
     const feeRng = mulberry32(20261107)
     // And its own for the graduates, so every other value stays as it was
     const gradRng = mulberry32(20261112)
-    const gradPick = <T>(xs: readonly T[]): T => xs[Math.floor(gradRng() * xs.length)]
+    const gradPick = <T>(xs: readonly T[]): T => defined(xs[Math.floor(gradRng() * xs.length)])
     // And its own for the graduates' magang
     const magangRng = mulberry32(20261117)
-    const magangPick = <T>(xs: readonly T[]): T => xs[Math.floor(magangRng() * xs.length)]
+    const magangPick = <T>(xs: readonly T[]): T => defined(xs[Math.floor(magangRng() * xs.length)])
     const today = witaDate(new Date(now))
     // Birth place and date, from one more
     const birthRng = mulberry32(20261206)
@@ -229,13 +231,13 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
       if (started(year, wave)) kelas.set(`${j!.id} ${level} ${year} ${wave}`, await demoKelas(tx, j!.id, level, year, now, wave))
     }
     const roundDeadline = witaDate(new Date(now - 120 * 86_400_000))
-    const [round] = await tx
+    const round = firstRow(await tx
       .insert(graduationRounds)
       .values({
         name: DEMO_ROUND, registrationClosesOn: roundDeadline, paymentInstructions: 'Contoh: transfer ke rekening demo',
         ceremonyAt: new Date(now - 60 * 86_400_000), location: 'Aula Kampus (demo)', closedAt: new Date(now - 45 * 86_400_000),
       })
-      .returning({ id: graduationRounds.id })
+      .returning({ id: graduationRounds.id }))
 
     for (const year of DEMO_YEARS) {
       for (const wave of INTAKE_WAVES) {
@@ -262,7 +264,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
           const name = `${(gender === 'l' ? FIRST_L : FIRST_P)[int(16)]} ${LAST[int(LAST.length)]}`
           const phone = `0812${String(Math.floor(kelasRng() * 1e8)).padStart(8, '0')}`
           const options = kelas.get(`${j.id} ${level} ${year} ${wave}`)!
-          const cohortId = options[Math.floor(kelasRng() * options.length)]
+          const cohortId = defined(options[Math.floor(kelasRng() * options.length)], 'kelas')
           const userId = await insertAccount(tx, { name, email: `${nim.toLowerCase()}@${DEMO_EMAIL_DOMAIN}`, phone, roles: ['mahasiswa'], passwordHash: studentHash ?? passwordHash }, { id: null, ip: null })
           const lulus = status === 'lulus'
           const endDate = addMonths(entry, PROGRAM_MONTHS[level])
@@ -270,9 +272,9 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
           const alumniStatus: AlumniStatus | null = !lulus ? null : draw < 0.4 ? 'on_board' : draw < 0.65 ? 'landbase' : 'alumni'
           // Made-up birth data (mandatory), from its own sequence: 17 to 24 years before the intake
           const birthDate = `${year - 17 - Math.floor(birthRng() * 8)}-${String(1 + Math.floor(birthRng() * 12)).padStart(2, '0')}-${String(1 + Math.floor(birthRng() * 28)).padStart(2, '0')}`
-          const [student] = await tx.insert(students).values({ userId, nim, gender, birthPlace: BIRTH_PLACES[Math.floor(birthRng() * BIRTH_PLACES.length)], birthDate, address: addressRng() < 0.35 ? null : `${STREETS[Math.floor(addressRng() * STREETS.length)]} No. ${1 + Math.floor(addressRng() * 120)}, ${BIRTH_PLACES[Math.floor(addressRng() * 5)]}`, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id })
+          const student = firstRow(await tx.insert(students).values({ userId, nim, gender, birthPlace: BIRTH_PLACES[Math.floor(birthRng() * BIRTH_PLACES.length)], birthDate, address: addressRng() < 0.35 ? null : `${STREETS[Math.floor(addressRng() * STREETS.length)]} No. ${1 + Math.floor(addressRng() * 120)}, ${BIRTH_PLACES[Math.floor(addressRng() * 5)]}`, totalFee, paidAmount: totalFee - balance, balanceUpdatedAt }).returning({ id: students.id }))
           // Training and Lulus students start In house: their magang is made below, by the service
-          const [profile] = await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, intakeWave: wave, angkatan: year - 2000 }).returning({ id: studentProfiles.id })
+          const profile = firstRow(await tx.insert(studentProfiles).values({ studentId: student.id, jurusanId: j.id, level, intakeYear: year, intakeWave: wave, angkatan: year - 2000 }).returning({ id: studentProfiles.id }))
           const first = status === 'training' || lulus ? 'in_house' : status
           // From the day their intake began: every row the app makes has a day (only the import may leave one unknown)
           await firstPeriod(tx, profile.id, student.id, { status: first, startedOn: notAfterToday(entry), reason: first === 'cuti' ? 'Sakit' : first === 'keluar' ? 'Mengundurkan diri' : null })
@@ -332,7 +334,7 @@ async function seedPriorGrade(db: DbOrTx): Promise<void> {
     .where(and(eq(studentProfiles.level, 'd3'), eq(currentPeriods.status, 'in_house'), isNull(studentProfiles.previousProfileId))).orderBy(students.nim).limit(1)
   if (!student) throw new Error('Mahasiswa D3 contoh tidak ada untuk nilai sebelum sistem')
   await db.insert(courses).values({ code: 'FBS101', name: 'Basic F&B Service', sks: 4, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas, weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian }).onConflictDoNothing()
-  const [course] = await db.select({ id: courses.id, sks: courses.sks }).from(courses).orderBy(courses.code).limit(1)
+  const course = firstRow(await db.select({ id: courses.id, sks: courses.sks }).from(courses).orderBy(courses.code).limit(1))
   await db.insert(priorCourseGrades).values({ studentProfileId: student.id, courseId: course.id, semester: 1, sks: course.sks, score: '84.5' })
 }
 

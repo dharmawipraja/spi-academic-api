@@ -32,6 +32,7 @@ import type { Meeting } from './meetings.ts'
 import { lockedByLulus } from './nilai.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { finalScoreSql } from './nilai-math.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Only In house students sit in classes; Training (magang) students don't (the owner, 2026-11-20)
 export const STUDYING_STATUSES: StudentStatus[] = ['in_house']
@@ -189,7 +190,7 @@ const offeringWhere = (q: OfferingFilter) => and(eq(classOfferings.termId, q.ter
 
 export async function listOfferings(q: OfferingFilter & { page: number; pageSize: number }) {
   const where = offeringWhere(q)
-  const [{ total }] = await db.select({ total: count() }).from(classOfferings).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(classOfferings).where(where))
   const items = await offeringViews(db, where, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize }, sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir))
   return { items, page: q.page, pageSize: q.pageSize, total }
 }
@@ -277,7 +278,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       if (earlier.length || rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
       // A course of no kurikulum of the student's programs (this entry or an earlier one, its own jurusan and level, any
       // semester) is a slip, which would then hold up Luluskan; a course the chain already held stays open for a retake
-      const [fits] = await tx.execute<{ ok: boolean }>(sql`select ${courseFitsChain(sql`${studentProfileId}::uuid`, offering.courseId)} as ok`)
+      const fits = firstRow(await tx.execute<{ ok: boolean }>(sql`select ${courseFitsChain(sql`${studentProfileId}::uuid`, offering.courseId)} as ok`))
       if (!fits.ok) throw new AppError(409, 'COURSE_NOT_IN_KURIKULUM', 'Mata kuliah ini tidak ada di kurikulum program mahasiswa ini.')
       // A retake (manual) is a hand add into a class of a kelas the student is not in, as invariants.ts reads it; one into
       // their own kelas's class is a kelas row and leaves with a later kelas move. Read under the student lock a kelas move takes.
@@ -296,9 +297,9 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       // them from the semester's start again, as before it was taken out (SAK-110)
       const source = member && own?.source === 'generated' ? 'generated' : member && own?.source !== 'manual' ? 'kelas' : 'manual'
       // Taken out earlier (by hand, a kelas move or a cancel): the same row comes back, so its history stays in one place
-      const [created] = own
+      const created = firstRow(own
         ? await tx.update(enrollments).set({ leftAt: null, leftReason: null, source }).where(eq(enrollments.id, own.id)).returning({ id: enrollments.id })
-        : await tx.insert(enrollments).values({ studentProfileId, offeringId, source }).returning({ id: enrollments.id })
+        : await tx.insert(enrollments).values({ studentProfileId, offeringId, source }).returning({ id: enrollments.id }))
       await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: created.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
       return (await loadDetail(tx, offeringId))!
     })
@@ -576,7 +577,7 @@ export async function listLecturers(q: { search?: string; all?: '1'; courseId?: 
     exists(db.select().from(userRoles).where(and(eq(userRoles.userId, users.id), eq(userRoles.role, 'dosen')))),
     term ? or(ilike(users.name, term), ilike(users.email, term)) : undefined,
   )
-  const [{ total }] = await db.select({ total: count() }).from(users).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(users).where(where))
   // Training students this dosen supervises: their ongoing magang
   // (its own sql inside the parentheses, so drizzle keeps users.id qualified in a select with no join)
   const supervising = sql<number>`(${sql`select count(*) from ${magang} where ${magang.supervisorId} = ${users.id} and ${magang.endedAs} is null`})`.mapWith(Number)

@@ -14,6 +14,7 @@ import { getNilaiSheet, nilaiColumns, nilaiMark } from './nilai.ts'
 import { classOfferings } from './schema.ts'
 import { allOfferings, termNotFound } from './service.ts'
 import type { OfferingFilter } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Excel downloads of the Kelas kuliah pages, in the words and order the screens use
 
@@ -71,8 +72,8 @@ const LEFT = 'Berhenti ikut'
 export async function exportClass(offeringId: string, viewer: SessionUser, actor: Actor): Promise<{ file: Uint8Array; filename: string }> {
   const sheet = await getNilaiSheet(offeringId, viewer)
   const absensi = await attendanceSummary(offeringId)
-  const [k] = await db.select({ code: courses.code, kelas: cohorts.label }).from(classOfferings)
-    .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
+  const k = firstRow(await db.select({ code: courses.code, kelas: cohorts.label }).from(classOfferings)
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId)))
   const [nim, name, ...scoreColumns] = nilaiColumns(sheet.weights)
   const columns = [nim, name, ...ABSENSI_COLUMNS, ...scoreColumns, { key: 'final', header: 'Nilai Akhir', example: '' }]
 

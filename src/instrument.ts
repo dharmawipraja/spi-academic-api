@@ -36,7 +36,7 @@ if (env.SENTRY_DSN) {
     // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
     dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
     // Every request is traced (traffic is small) except the health check, which Docker and the uptime check call all day
-    tracesSampler: ({ normalizedRequest }) => (normalizedRequest?.url?.split('?')[0].endsWith('/api/health') ? 0 : 1),
+    tracesSampler: ({ normalizedRequest }) => (normalizedRequest?.url?.split('?')[0]?.endsWith('/api/health') ? 0 : 1),
     integrations: (defaults) => [
       ...defaults.filter((i) => i.name !== 'Hono'),
       // Names each trace by its route and times the middleware. Reporting errors stays with handleError (lib/errors.ts),

@@ -18,6 +18,7 @@ import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
 import { continuedSpansSql } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Pertemuan (spec 2026-11-21-pertemuan-design.md): every weekly jadwal row becomes one meeting per week of the semester.
 // A meeting's original date and time (where the weekly jadwal put it) are its identity; Staf Akademik's edits never move them.
@@ -330,7 +331,7 @@ async function lockMeeting(tx: DbOrTx, id: string) {
   await classRowsShared(tx)
   const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, id))
   if (!found) throw meetingNotFound()
-  const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update')
+  const o = firstRow(await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update'))
   await assertTermOpen(tx, o.termId)
   if (o.cancelledAt) throw classCancelled()
   const [m] = await tx.select().from(classMeetings).where(eq(classMeetings.id, id)).for('update')
@@ -372,7 +373,7 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
       && was.cancelledReason === before.cancelledReason && sameSet(before.lecturerIds, [...new Set(was.lecturerIds)]))) {
       throw new AppError(409, 'PERTEMUAN_BERUBAH', 'Pertemuan ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.')
     }
-    const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
+    const t = firstRow(await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId)))
     if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
     if (input.roomId) {
       const [room] = await tx.select({ name: rooms.name, isActive: rooms.isActive }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')
@@ -424,7 +425,7 @@ export async function restoreMeeting(id: string, actor: Actor): Promise<Meeting>
 export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
     const { m, termId, before } = await lockMeeting(tx, id)
-    const [t] = await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId))
+    const t = firstRow(await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId)))
     const slots = await tx.select().from(offeringSlots).where(eq(offeringSlots.offeringId, m.offeringId))
     const expected = t.startsOn && t.endsOn ? expectedMeetings(slots, t.startsOn, t.endsOn) : []
     // The order syncMeetings pairs in, so both agree on which meeting a week belongs to when two share an original date

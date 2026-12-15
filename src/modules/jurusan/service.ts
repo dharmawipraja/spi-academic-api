@@ -6,6 +6,7 @@ import { pgError } from '../../lib/db-errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { jurusan } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const Jurusan = z.object({ id: z.string(), code: z.string(), name: z.string(), nameIndonesian: z.string().nullable() }).openapi('Jurusan')
 export type Jurusan = z.infer<typeof Jurusan>
@@ -23,7 +24,7 @@ const mapPgError = (err: unknown): unknown => {
 }
 
 export async function listJurusan(q: { page: number; pageSize: number }) {
-  const [{ total }] = await db.select({ total: count() }).from(jurusan)
+  const { total } = firstRow(await db.select({ total: count() }).from(jurusan))
   const rows = await db.select().from(jurusan).orderBy(asc(jurusan.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(view), page: q.page, pageSize: q.pageSize, total }
 }
@@ -31,7 +32,7 @@ export async function listJurusan(q: { page: number; pageSize: number }) {
 export async function createJurusan(input: { code: string; name: string; nameIndonesian?: string | null }, actor: Actor): Promise<Jurusan> {
   try {
     return await db.transaction(async (tx) => {
-      const [row] = await tx.insert(jurusan).values(input).returning()
+      const row = firstRow(await tx.insert(jurusan).values(input).returning())
       await recordAudit({ actorId: actor.id, action: 'jurusan.created', entityType: 'jurusan', entityId: row.id, after: input, ip: actor.ip }, tx)
       return view(row)
     })
@@ -49,7 +50,7 @@ export async function updateJurusan(id: string, patch: { code?: string; name?: s
       if (!keys.length) return view(current)
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = Object.fromEntries(keys.map((k) => [k, patch[k]]))
-      const [row] = await tx.update(jurusan).set({ ...after, updatedAt: new Date() }).where(eq(jurusan.id, id)).returning()
+      const row = firstRow(await tx.update(jurusan).set({ ...after, updatedAt: new Date() }).where(eq(jurusan.id, id)).returning())
       await recordAudit({ actorId: actor.id, action: 'jurusan.updated', entityType: 'jurusan', entityId: id, before, after, ip: actor.ip }, tx)
       return view(row)
     })

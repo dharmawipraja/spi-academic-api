@@ -76,7 +76,7 @@ export async function renderDocx(doc: Doc): Promise<Uint8Array> {
 
 // pdfmake's own Roboto (Latin Extended, so Balinese names print); it may read those font files and nothing else, and no URL
 const require = createRequire(import.meta.url)
-const roboto = require('pdfmake/fonts/Roboto.js') as { Roboto: Record<string, string> }
+const roboto = require('pdfmake/fonts/Roboto.js') as { Roboto: { normal: string; bold: string; italics: string; bolditalics: string } }
 const fontDir = dirname(roboto.Roboto.normal)
 pdfmake.setFonts(roboto)
 pdfmake.setUrlAccessPolicy(() => false)

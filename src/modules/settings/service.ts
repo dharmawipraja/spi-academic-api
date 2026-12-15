@@ -9,6 +9,7 @@ import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { appSettings } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const Text = z.string().trim().min(1).max(200)
 export const SettingsInput = z.object({
@@ -51,7 +52,7 @@ const view = async (tx: DbOrTx, r: typeof appSettings.$inferSelect): Promise<Set
 const numberUsed = () => new AppError(409, 'NOMOR_SERTIFIKAT_TERPAKAI', 'Nomor sertifikat berikutnya sudah dipakai. Isi angka yang lebih besar dari nomor terakhir yang sudah diberikan.')
 
 export async function getSettings(tx: DbOrTx = db): Promise<Settings> {
-  const [row] = await tx.select().from(appSettings)
+  const row = firstRow(await tx.select().from(appSettings))
   return view(tx, row)
 }
 
@@ -61,10 +62,10 @@ export const updateSettings = (input: SettingsInput, actor: Actor): Promise<Sett
 
 /** Simpan Pengaturan inside the caller's transaction */
 export async function updateSettingsIn(tx: DbOrTx, input: SettingsInput, actor: Actor): Promise<Settings> {
-  const [current] = await tx.select().from(appSettings).for('update')
+  const current = firstRow(await tx.select().from(appSettings).for('update'))
   const [used] = await tx.select({ n: studentProfiles.certificateNumber }).from(studentProfiles).where(gte(studentProfiles.certificateNumber, input.nextCertificateNumber)).limit(1)
   if (used) throw numberUsed()
-  const [row] = await tx.update(appSettings).set({ ...input, confirmedAt: new Date(), updatedAt: new Date() }).returning()
+  const row = firstRow(await tx.update(appSettings).set({ ...input, confirmedAt: new Date(), updatedAt: new Date() }).returning())
   const changed = KEYS.filter((k) => current[k] !== input[k])
   await recordAudit({
     actorId: actor.id, action: 'settings.updated', entityType: 'settings',
@@ -84,7 +85,7 @@ export const takeBackCertificate = (expected: number, actor: Actor): Promise<Set
 
 /** Tarik kembali nomor inside the caller's transaction */
 export async function takeBackCertificateIn(tx: DbOrTx, expected: number, actor: Actor): Promise<Settings> {
-  const [settings] = await tx.select().from(appSettings).for('update')
+  const settings = firstRow(await tx.select().from(appSettings).for('update'))
   const last = await lastCertificate(tx)
   if (!last) throw new AppError(409, 'TIDAK_ADA_NOMOR', 'Belum ada nomor sertifikat yang diberikan.')
   // The number the page showed: a transkrip downloaded since then gave a higher one, which isn't the one meant
@@ -92,7 +93,7 @@ export async function takeBackCertificateIn(tx: DbOrTx, expected: number, actor:
   // Locked like a download's entry, so a download of this entry finishes first or sees the number gone
   await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, last.studentId)).for('no key update')
   await tx.update(studentProfiles).set({ certificateNumber: null, certificateLabel: null, updatedAt: new Date() }).where(eq(studentProfiles.id, last.studentId))
-  const [row] = await tx.update(appSettings).set({ nextCertificateNumber: last.number, updatedAt: new Date() }).returning()
+  const row = firstRow(await tx.update(appSettings).set({ nextCertificateNumber: last.number, updatedAt: new Date() }).returning())
   await recordAudit({
     actorId: actor.id, action: 'student.certificate_taken_back', entityType: 'student', entityId: last.studentId,
     before: { certificateNumber: last.number, certificateLabel: last.label, nextCertificateNumber: settings.nextCertificateNumber },
@@ -114,7 +115,7 @@ export async function lockCertificate(tx: DbOrTx, profileId: string): Promise<vo
  */
 export async function assignCertificateNumber(tx: DbOrTx, profileId: string, labelFor: (n: number) => string): Promise<{ number: number; label: string }> {
   // The lock comes first, so two downloads of one entry wait for each other and the second sees the first's number
-  const [settings] = await tx.select({ next: appSettings.nextCertificateNumber }).from(appSettings).for('update')
+  const settings = firstRow(await tx.select({ next: appSettings.nextCertificateNumber }).from(appSettings).for('update'))
   const [profile] = await tx.select({ n: studentProfiles.certificateNumber, label: studentProfiles.certificateLabel }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
   if (!profile) throw new Error(`assignCertificateNumber: no entry ${profileId}`)
   if (profile.n !== null) {

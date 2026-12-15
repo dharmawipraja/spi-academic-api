@@ -9,6 +9,7 @@ import { StudentCourseNilai, studentCourseNilai } from '../offerings/nilai.ts'
 import { LEVELS } from '../../types.ts'
 import { listPriorGrades } from './prior-grades.ts'
 import { priorCourseGrades, studentProfiles, students } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Nilai saya (SAK-6): a student's own nilai, as the staff student page's Nilai section shows them. Only finals: a mata kuliah's
 // once complete (SAK-5), an exam's average once its three dosen are done; never a component or aspect score.
@@ -33,7 +34,7 @@ export async function myNilai(userId: string): Promise<MyNilai> {
     .from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(eq(students.userId, userId)).orderBy(desc(studentProfiles.createdAt))
   if (!entries.length) return { terms: [], prior: [], exams: [] }
   // The newest entry: no other entry continues from it. Its chain holds every earlier one.
-  const latest = entries.find((e) => !entries.some((x) => x.previous === e.id)) ?? entries[0]
+  const latest = entries.find((e) => !entries.some((x) => x.previous === e.id)) ?? firstRow(entries)
   const [{ terms }, { items }] = await Promise.all([studentCourseNilai(latest.id), listPriorGrades(latest.id)])
   const exams: MyNilai['exams'] = []
   const seen = new Set<string>()

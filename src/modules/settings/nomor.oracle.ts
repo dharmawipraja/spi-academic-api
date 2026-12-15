@@ -117,9 +117,9 @@ function resolve(h: History): Plan {
   for (const s of h.steps) {
     const before = run(start, steps).at(-1)?.state ?? { count: start, held: {} }
     const highest = Math.max(0, ...Object.values(before.held).map((v) => Number(v.split(' ')[0])))
-    if (s.k === 0) steps.push({ do: 'download', entry: s.a % h.entries, text: TEXTS[s.b] })
-    else if (s.k === 1) steps.push({ do: 'takeBack', shown: [highest, Math.max(1, highest - 1), before.count][s.a % 3] })
-    else steps.push({ do: 'setCount', to: [Math.max(1, highest), highest + 1, Math.max(1, highest - 1), before.count + 5][s.a] })
+    if (s.k === 0) steps.push({ do: 'download', entry: s.a % h.entries, text: defined(TEXTS[s.b], 'text') })
+    else if (s.k === 1) steps.push({ do: 'takeBack', shown: defined([highest, Math.max(1, highest - 1), before.count][s.a % 3], 'shown') })
+    else steps.push({ do: 'setCount', to: defined([Math.max(1, highest), highest + 1, Math.max(1, highest - 1), before.count + 5][s.a], 'count') })
   }
   return { start, entries: h.entries, steps }
 }
@@ -221,7 +221,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         // history would be one the clearing missed, or one production put there
         const rows = await tx.select({ id: studentProfiles.id, n: studentProfiles.certificateNumber, text: studentProfiles.certificateLabel }).from(studentProfiles)
           .where(or(isNotNull(studentProfiles.certificateNumber), isNotNull(studentProfiles.certificateLabel)))
-        return { count, held: Object.fromEntries(rows.map((r) => [ids.includes(r.id) ? label(ids.indexOf(r.id)) : `stray ${r.id}`, `${r.n} ${r.text}`]).sort(([a], [b]) => (a < b ? -1 : 1))) }
+        return { count, held: Object.fromEntries(rows.map((r): [string, string] => [ids.includes(r.id) ? label(ids.indexOf(r.id)) : `stray ${r.id}`, `${r.n} ${r.text}`]).sort(([a], [b]) => (a < b ? -1 : 1))) }
       }
       const at = async (f: (s: DbOrTx) => Promise<Answer>): Promise<Answer> => {
         try {

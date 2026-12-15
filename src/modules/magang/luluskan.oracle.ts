@@ -174,13 +174,15 @@ type Student = {
 type Plan = { terms: TermState[]; kurikulum: Record<Level, Map<number, number[]>>; students: Student[]; found: boolean; unknown: boolean; round: string | null }
 
 function resolve(h: History): Plan {
-  const termStates = h.terms.map((t) => TERM_STATES[t])
+  const termStates = h.terms.map((t) => defined(TERM_STATES[t], 'term state'))
   const firstRun = Math.max(0, termStates.indexOf('run'))
   const kurikulum = Object.fromEntries(LEVELS.map((l) => [l, new Map(KULIAH[l].map((s, i) => [s, [...new Set(h.kurikulum[l][i])]]))])) as Plan['kurikulum']
+  const score = (i: number) => defined(SCORES[i], 'score')
   const plannedStudents = h.students.map((s): Student => {
-    const levels = [...CHAINS[s.chain]]
+    const levels = [...defined(CHAINS[s.chain], 'chain')]
     const last = levels.length - 1
-    const status = STATUSES[s.status]
+    const lastLevel = defined(levels[last], 'level')
+    const status = defined(STATUSES[s.status], 'status')
     // A magang the status allows: Training runs its own; Lulus came back with the laporan; Cuti and Keluar stopped one
     const magang: Magang | null = status === 'training' ? { on: last, end: null, laporan: false }
       : status === 'lulus' ? { on: last, end: 'kembali', laporan: true }
@@ -197,23 +199,26 @@ function resolve(h: History): Plan {
       }
       rows.push(termStates[r.term] === 'none' ? { ...r, nilai: null } : r)
     }
-    for (const r of s.rows) add({ course: r.course, entry: r.entry % levels.length, term: r.term, semester: r.semester, nilai: SCORES[r.nilai], left: ([null, 'status', 'moved', 'removed', 'cancelled'] as const)[r.left] })
+    for (const r of s.rows) add({ course: r.course, entry: r.entry % levels.length, term: r.term, semester: r.semester, nilai: score(r.nilai), left: defined(([null, 'status', 'moved', 'removed', 'cancelled'] as const)[r.left], 'left') })
     if (s.fill) {
-      for (const [semester, cs] of kurikulum[levels[last]]) for (const course of cs) {
+      for (const [semester, cs] of kurikulum[lastLevel]) for (const course of cs) {
         if (!rows.some((r) => r.course === course && (r.left === null || r.left === 'status'))) add({ course, entry: last, term: firstRun, semester, nilai: 8000, left: null })
       }
     }
     // One nilai sebelum sistem per entry and course, in a kuliah semester of its program (the import's rules)
-    const priors = s.priors.map((p) => ({ course: p.course, entry: p.entry % levels.length, semester: KULIAH[levels[p.entry % levels.length]][p.semester % KULIAH[levels[p.entry % levels.length]].length], score: p.score }))
+    const priors = s.priors.map((p) => {
+      const kuliah = KULIAH[defined(levels[p.entry % levels.length], 'level')]
+      return { course: p.course, entry: p.entry % levels.length, semester: defined(kuliah[p.semester % kuliah.length], 'semester'), score: p.score }
+    })
       .filter((p, i, all) => all.findIndex((q) => q.entry === p.entry && q.course === p.course) === i)
     return {
       levels, cameFrom: levels.length === 1 && levels[0] !== 'd1' && s.cameFrom ? 'd1' : null, intakeYear: 2001 + s.intake, nonReguler: s.nonReguler, status,
-      target: s.askEarlier && levels.length === 2 ? 0 : last, magang, ujian: s.ujian.map((g) => SCORES[g]),
-      ta: levels[last] !== 'd3' || s.ta === 0 ? null : s.ta === 1 ? 'row' : s.taGraders.map((g) => SCORES[g]),
-      fee: FEES[s.fee], ticked: levels.map((_, k) => ((s.tick >> k) & 1) === 1), rows, priors,
+      target: s.askEarlier && levels.length === 2 ? 0 : last, magang, ujian: s.ujian.map(score),
+      ta: lastLevel !== 'd3' || s.ta === 0 ? null : s.ta === 1 ? 'row' : s.taGraders.map(score),
+      fee: defined(FEES[s.fee], 'fee'), ticked: levels.map((_, k) => ((s.tick >> k) & 1) === 1), rows, priors,
     }
   })
-  return { terms: termStates, kurikulum, students: plannedStudents, found: h.target !== 2, unknown: h.target !== 0, round: ROUNDS[h.round] }
+  return { terms: termStates, kurikulum, students: plannedStudents, found: h.target !== 2, unknown: h.target !== 0, round: defined(ROUNDS[h.round], 'round') }
 }
 
 // ---- Model --------------------------------------------------------------------------------------------------------
@@ -264,7 +269,7 @@ function standing(plan: Plan, st: Student, which: number) {
   const before = st.cameFrom !== null || firstRun < 0 || intake < firstRun
   const start = before ? Math.min(...attended.map((r) => r.semester)) : 1
   const covered = new Set([...attended.map((r) => r.semester), ...priors.map((p) => p.semester)])
-  const kurikulum = [...plan.kurikulum[st.levels[which]]].filter(([s, cs]) => cs.length && s >= start && !covered.has(s)).map(([s]) => s).sort((a, b) => a - b)
+  const kurikulum = [...plan.kurikulum[defined(st.levels[which], 'level')]].filter(([s, cs]) => cs.length && s >= start && !covered.has(s)).map(([s]) => s).sort((a, b) => a - b)
   return { attended, counted, priors, gaps, kurikulum, before }
 }
 
@@ -429,14 +434,14 @@ function states(plan: Plan): string[] {
     // The kurikulum: a semester only a class that doesn't count attends; where a chain from before the system starts
     const countedSems = new Set([...s.counted.values()].map((r) => r.semester))
     const covered = new Set(s.priors.map((p) => p.semester))
-    const required = [...plan.kurikulum[st.levels[t.which]]].filter(([, cs]) => cs.length).map(([sem]) => sem)
+    const required = [...plan.kurikulum[defined(st.levels[t.which], 'level')]].filter(([, cs]) => cs.length).map(([sem]) => sem)
     if (required.some((sem) => !countedSems.has(sem) && !covered.has(sem) && s.attended.some((r) => r.semester === sem) && (!s.before || sem >= Math.min(...s.attended.map((r) => r.semester))))) out.add('a retake in another semester')
     if (s.before && s.attended.length && Math.min(...s.attended.map((r) => r.semester)) < Math.min(...countedSems)) out.add('the count starts at a class that does not count')
     if (s.before && st.cameFrom) out.add('before the system by came from')
     if (s.before && !st.cameFrom && firstRun >= 0) out.add('before the system by intake')
     if (s.before && !s.attended.length) out.add('before the system with no class')
     if (required.some((sem) => covered.has(sem) && !s.attended.some((r) => r.semester === sem))) out.add('a nilai sebelum sistem covers a semester')
-    if ([...plan.kurikulum[st.levels[t.which]]].some(([, cs]) => !cs.length)) out.add('an empty kurikulum semester')
+    if ([...plan.kurikulum[defined(st.levels[t.which], 'level')]].some(([, cs]) => !cs.length)) out.add('an empty kurikulum semester')
     if (st.rows.some((r) => r.entry <= t.which && r.left === 'moved' && plan.terms[r.term] !== 'none' && required.includes(r.semester) && !s.attended.some((a) => a.semester === r.semester))) out.add('a moved class attends nothing')
     if (st.rows.some((r) => r.entry <= t.which && (r.left === 'removed' || r.left === 'cancelled') && plan.terms[r.term] !== 'none' && required.includes(r.semester) && !s.attended.some((a) => a.semester === r.semester))) out.add('a removed or cancelled class attends nothing')
     if (st.rows.some((r) => r.entry <= t.which && plan.terms[r.term] === 'none')) out.add('a class in a term not started')
@@ -565,12 +570,13 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
   const rounds = { closed: await round(`Gelombang ${key} lalu`, '2026-12-31', new Date()), open: plan.round === null ? null : await round(`Gelombang ${key}`, plan.round, null) }
   const { id: jurusanId } = firstRow(await tx.insert(jurusan).values({ code: key, name: `Oracle ${key}` }).returning({ id: jurusan.id }))
   const courseIds: string[] = []
+  const courseAt = (i: number) => defined(courseIds[i], `course ${i}`)
   for (let c = 0; c < COURSES; c++) {
     courseIds.push(defined((await tx.insert(courses).values({ code: `${key}${code(c)}`, name: `Mata Kuliah ${LETTER[c]}`, sks: 2, weightKehadiran: 20, weightTugas: 10, weightSikap: 10, weightPraktik: 35, weightUjian: 25 }).returning({ id: courses.id }))[0]).id)
   }
   for (const level of LEVELS) for (const [semester, cs] of plan.kurikulum[level]) {
     const { id: packageId } = firstRow(await tx.insert(curriculumPackages).values({ jurusanId, level, semester, createdAt: KURIKULUM_MADE }).returning({ id: curriculumPackages.id }))
-    if (cs.length) await tx.insert(curriculumPackageCourses).values(cs.map((c) => ({ packageId, courseId: courseIds[c] })))
+    if (cs.length) await tx.insert(curriculumPackageCourses).values(cs.map((c) => ({ packageId, courseId: courseAt(c) })))
   }
   const user = async (name: string) => defined((await tx.insert(users).values({ name, email: `${randomUUID()}@oracle.test`, passwordHash: 'x', phone: '081234567890' }).returning({ id: users.id }))[0]).id
   const actor = await user(`${key} Staf`)
@@ -581,7 +587,7 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
       if (g === null) return []
       const aspects = k === 0 ? PEMBIMBING : PENGUJI
       const value = (j: number) => (g === 'partial' ? (j === 0 ? '70.00' : null) : text(g))
-      return [{ ...target, role: (['pembimbing', 'penguji_1', 'penguji_2'] as const)[k], dosenId: target.exam === 'ujian_laporan' && k === 0 ? null : dosen, ...Object.fromEntries(aspects.map((a, j) => [`score${a}`, value(j)])) }]
+      return [{ ...target, role: defined((['pembimbing', 'penguji_1', 'penguji_2'] as const)[k], 'grader role'), dosenId: target.exam === 'ujian_laporan' && k === 0 ? null : dosen, ...Object.fromEntries(aspects.map((a, j) => [`score${a}`, value(j)])) }]
     })
     if (rows.length) await tx.insert(examGrades).values(rows)
   }
@@ -590,6 +596,7 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
   for (const [i, s] of plan.students.entries()) {
     const { id: studentId } = firstRow(await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim: `L${key}${i}`, gender: 'l', totalFee: s.fee[0], paidAmount: s.fee[1] }).returning({ id: students.id }))
     const entries: string[] = []
+    const entryAt = (i: number) => defined(entries[i], `entry ${i}`)
     for (const [k, level] of s.levels.entries()) {
       const intakeYear = s.intakeYear + k
       const { id } = firstRow(await tx.insert(studentProfiles).values({ studentId, jurusanId, level, intakeYear, intakeWave: s.nonReguler ? 'non_reguler' : 'reguler', angkatan: intakeYear % 100, previousProfileId: entries[k - 1] ?? null, cameFromLevel: k === 0 ? s.cameFrom : null }).returning({ id: studentProfiles.id }))
@@ -597,11 +604,11 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
     }
     const last = s.levels.length - 1
     for (const [k, on] of s.ticked.entries()) {
-      if (on) await tx.update(studentProfiles).set({ lunasConfirmedAt: new Date('2026-08-01T02:00:00Z'), lunasConfirmedBy: actor }).where(eq(studentProfiles.id, entries[k]))
+      if (on) await tx.update(studentProfiles).set({ lunasConfirmedAt: new Date('2026-08-01T02:00:00Z'), lunasConfirmedBy: actor }).where(eq(studentProfiles.id, entryAt(k)))
     }
     let magangId: string | null = null
     if (s.magang) {
-      magangId = await insertMagang(tx, { profileId: entries[s.magang.on], supervisorId: dosen, partnerId, startedOn: '2025-09-01', ...(s.magang.end && { endedOn: '2026-03-01', endedAs: s.magang.end }) })
+      magangId = await insertMagang(tx, { profileId: entryAt(s.magang.on), supervisorId: dosen, partnerId, startedOn: '2025-09-01', ...(s.magang.end && { endedOn: '2026-03-01', endedAs: s.magang.end }) })
       if (s.magang.laporan) {
         await tx.update(magang).set({ laporanDriveId: `d-${key}-${i}`, laporanName: 'laporan.pdf', laporanReceivedOn: LAPORAN_ON, laporanReceivedAt: new Date('2026-03-02T10:00:00+08:00') }).where(eq(magang.id, magangId))
         await grade(s.ujian, { exam: 'ujian_laporan', magangId })
@@ -613,18 +620,18 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
     }
     if (s.ta !== null) {
       const document = Array.isArray(s.ta) ? { driveId: `t-${key}-${i}`, name: 'tugas-akhir.pdf', receivedOn: TUGAS_AKHIR_ON, receivedAt: new Date('2026-07-01T10:00:00+08:00') } : {}
-      const { id: tugasAkhirId } = firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: entries[last], ...document }).returning({ id: tugasAkhir.id }))
+      const { id: tugasAkhirId } = firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: entryAt(last), ...document }).returning({ id: tugasAkhir.id }))
       if (Array.isArray(s.ta)) await grade(s.ta, { exam: 'tugas_akhir', tugasAkhirId })
       else await tx.insert(examGrades).values({ exam: 'tugas_akhir', tugasAkhirId, role: 'pembimbing', dosenId: dosen })
     }
     for (const r of s.rows) {
       const { id: cohortId } = firstRow(await tx.insert(cohorts).values({ jurusanId, intakeYear: 2002, label: `K${kelas++}`, currentSemester: r.semester }).returning({ id: cohorts.id }))
       // A row left for a cancellation sits in a cancelled class, as Batalkan kelas kuliah leaves it
-      const { id: offeringId } = firstRow(await tx.insert(classOfferings).values({ termId: termIds[r.term], cohortId, courseId: courseIds[r.course], semester: r.semester, ...(r.left === 'cancelled' && { cancelledAt: new Date() }) }).returning({ id: classOfferings.id }))
+      const { id: offeringId } = firstRow(await tx.insert(classOfferings).values({ termId: defined(termIds[r.term], 'term'), cohortId, courseId: courseAt(r.course), semester: r.semester, ...(r.left === 'cancelled' && { cancelledAt: new Date() }) }).returning({ id: classOfferings.id }))
       const value = (j: number) => (r.nilai === null ? null : r.nilai === 'partial' ? (j === 0 ? '70.00' : null) : text(r.nilai))
-      await tx.insert(enrollments).values({ studentProfileId: entries[r.entry], offeringId, ...Object.fromEntries(COMPONENTS.map((c, j) => [`score${c}`, value(j)])), ...(r.left && { leftAt: new Date(), leftReason: r.left }) })
+      await tx.insert(enrollments).values({ studentProfileId: entryAt(r.entry), offeringId, ...Object.fromEntries(COMPONENTS.map((c, j) => [`score${c}`, value(j)])), ...(r.left && { leftAt: new Date(), leftReason: r.left }) })
     }
-    for (const p of s.priors) await tx.insert(priorCourseGrades).values({ studentProfileId: entries[p.entry], courseId: courseIds[p.course], semester: p.semester, sks: 2, score: text(p.score) })
+    for (const p of s.priors) await tx.insert(priorCourseGrades).values({ studentProfileId: entryAt(p.entry), courseId: courseAt(p.course), semester: p.semester, sks: 2, score: text(p.score) })
     ids.push(entries)
   }
   return { actor, ids, rounds }
@@ -637,7 +644,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
   try {
     await db.transaction(async (tx) => {
       const { actor, ids, rounds } = await write(tx, plan, key)
-      const targets = targetsOf(plan).map((t) => ({ who: t.who, id: defined(ids[t.i])[t.which] }))
+      const targets = targetsOf(plan).map((t) => ({ who: t.who, id: defined(defined(ids[t.i])[t.which], 'entry id') }))
       const unknown = randomUUID()
       const whoOf = (id: string) => targets.find((t) => t.id === id)?.who ?? (id === unknown ? 'the unknown id' : `stray ${id}`)
       // The three lists, as the student page and the Magang page read them before the press

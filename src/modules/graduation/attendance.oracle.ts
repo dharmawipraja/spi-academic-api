@@ -210,11 +210,14 @@ function run(plan: Plan): Seen[] {
 }
 
 function resolve(h: History): Plan {
-  const students: Student[] = h.students.map((s) => ({
-    kind: KINDS[s.kind], ticked: s.ticked, noTotal: s.noTotal, alumni: s.alumni, own: OWN_REASONS[s.own],
-    // One waiting outside an open G1 has a laporan after its Pendaftaran tutup, or would have joined it
-    laporanOn: KINDS[s.kind] === 'outside' ? LAPORAN[Math.max(1, s.laporan)] : LAPORAN[s.laporan],
-  }))
+  const students: Student[] = h.students.map((s) => {
+    const kind = defined(KINDS[s.kind], 'kind')
+    return {
+      kind, ticked: s.ticked, noTotal: s.noTotal, alumni: s.alumni, own: defined(OWN_REASONS[s.own], 'reason'),
+      // One waiting outside an open G1 has a laporan after its Pendaftaran tutup, or would have joined it
+      laporanOn: defined(LAPORAN[kind === 'outside' ? Math.max(1, s.laporan) : s.laporan], 'laporan day'),
+    }
+  })
   const n = students.length
   const plan: Plan = { students, steps: [] }
   const notTerdaftar = students.findIndex((s) => s.kind !== 'terdaftar')
@@ -223,7 +226,7 @@ function resolve(h: History): Plan {
   if (h.early === 3 && notTerdaftar >= 0) plan.steps.push({ do: 'close', round: 'G1', when: 'after', ticks: [notTerdaftar] })
   plan.steps.push({ do: 'close', round: 'G1', when: h.exact ? 'at' : 'after', ticks: students.flatMap((s, i) => (s.kind === 'terdaftar' && s.ticked ? [i] : [])) })
   if (h.again) plan.steps.push({ do: 'close', round: 'G1', when: 'after', ticks: [] })
-  if (h.g2) plan.steps.push({ do: 'open', day: G2_DAYS[h.g2 - 1] })
+  if (h.g2) plan.steps.push({ do: 'open', day: defined(G2_DAYS[h.g2 - 1], 'G2 day') })
   for (const e of h.events) {
     const i = e.i % n
     if (e.k === 0) plan.steps.push({ do: 'fix', i, hadir: e.hadir })
@@ -260,7 +263,7 @@ function states(plan: Plan): string[] {
   const out = new Set<string>()
   const e = expected(plan)
   for (const [k, s] of plan.steps.entries()) {
-    const { answer, snap } = e[k]
+    const { answer, snap } = defined(e[k], 'expected step')
     const before = k ? defined(e[k - 1]).snap : null
     if (s.do === 'close') {
       if (answer === 'CEREMONY_NOT_PASSED') out.add(s.when === 'noDate' ? 'closed with no ceremony date' : 'closed before the ceremony')
@@ -274,12 +277,12 @@ function states(plan: Plan): string[] {
           if (x.includes(BELUM_BAYAR)) out.add('Tidak ikut: belum bayar')
           if (x.endsWith(`${BELUM_LUNAS} | true`)) out.add('Tidak ikut: belum lunas')
           if (x.includes(' tidak_ikut ') && x.endsWith('| false')) out.add('Tidak ikut: own reason')
-          if ((x.includes(' hadir |') || x.includes(' tidak_hadir |')) && defined(plan.students[Number(x.split(' ')[1].slice(1))]).noTotal) out.add('lunas by the tick at closing')
+          if ((x.includes(' hadir |') || x.includes(' tidak_hadir |')) && defined(plan.students[Number(defined(x.split(' ')[1], 'student label').slice(1))]).noTotal) out.add('lunas by the tick at closing')
         }
         if (Number(answer.split(' ')[5]) > 0) out.add('a Batal made Alumni')
         if (snap.alumni.some((a) => a.endsWith(LANDBASE))) out.add('a Status alumni kept')
         if (s.when === 'at') out.add('closed at the ceremony')
-        if (plan.students.some((x, i) => x.kind === 'outside' && !snap.entries.some((y) => y.startsWith(`${s.round} ${label(i)} `)) && snap.alumni[i].endsWith('none'))) out.add('one waiting outside not made Alumni')
+        if (plan.students.some((x, i) => x.kind === 'outside' && !snap.entries.some((y) => y.startsWith(`${s.round} ${label(i)} `)) && defined(snap.alumni[i], 'alumni').endsWith('none'))) out.add('one waiting outside not made Alumni')
       }
     }
     if (s.do === 'fix') {
@@ -368,6 +371,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       const profiles: string[] = []
       const studentIds: string[] = []
       const records: string[] = []
+      const at = (list: string[], i: number) => defined(list[i], `student ${label(i)}`)
       const now = new Date()
       for (const [i, s] of plan.students.entries()) {
         const { id: studentId } = firstRow(await tx.insert(students).values({ userId: await user(`${key} Mahasiswa ${i}`), nim: `W${key}${i}`, gender: 'l', totalFee: s.noTotal ? null : 1_000_000, paidAmount: s.noTotal ? null : s.kind === 'belum_lunas' ? 500_000 : 1_000_000 }).returning({ id: students.id }))
@@ -411,7 +415,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       for (const s of plan.steps) {
         const answer = await step(async (t) => {
           if (s.do === 'close') {
-            const c = await closeRoundIn(t, ids[s.round]!, { hadir: s.ticks.map((i) => records[i]) }, actor, AT[s.round][s.when === 'noDate' ? 'before' : s.when])
+            const c = await closeRoundIn(t, ids[s.round]!, { hadir: s.ticks.map((i) => at(records, i)) }, actor, AT[s.round][s.when === 'noDate' ? 'before' : s.when])
             return `closed ${c.diwisuda} ${c.tidakHadir} ${c.menunggu} ${c.alumni} ${c.alumniBatal}`
           }
           if (s.do === 'open') {
@@ -421,18 +425,18 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
             return 'ok'
           }
           if (s.do === 'fix') {
-            await fixAttendanceIn(t, g1, { id: records[s.i], hadir: s.hadir, reason: 'Oracle' }, actor)
+            await fixAttendanceIn(t, g1, { id: at(records, s.i), hadir: s.hadir, reason: 'Oracle' }, actor)
             return 'ok'
           }
           // As the actions write them: biaya kuliah paid in full at kasir, or with no Total bayar the tick Lunas, dikonfirmasi
           // keuangan (SAK-111); the fee ticked; Batal wisuda, out of the open gelombang
-          if (s.do === 'pay' && defined(plan.students[s.i]).noTotal) await t.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: actor.id }).where(eq(studentProfiles.id, profiles[s.i]))
-          else if (s.do === 'pay') await t.update(students).set({ paidAmount: 1_000_000 }).where(eq(students.id, studentIds[s.i]))
-          if (s.do === 'tick') await t.update(wisudaRecords).set({ feePaidAt: new Date() }).where(eq(wisudaRecords.id, records[s.i]))
+          if (s.do === 'pay' && defined(plan.students[s.i]).noTotal) await t.update(studentProfiles).set({ lunasConfirmedAt: new Date(), lunasConfirmedBy: actor.id }).where(eq(studentProfiles.id, at(profiles, s.i)))
+          else if (s.do === 'pay') await t.update(students).set({ paidAmount: 1_000_000 }).where(eq(students.id, at(studentIds, s.i)))
+          if (s.do === 'tick') await t.update(wisudaRecords).set({ feePaidAt: new Date() }).where(eq(wisudaRecords.id, at(records, s.i)))
           if (s.do === 'batal') {
-            await t.update(wisudaRecords).set({ batalReason: 'Oracle', batalAt: new Date() }).where(eq(wisudaRecords.id, records[s.i]))
+            await t.update(wisudaRecords).set({ batalReason: 'Oracle', batalAt: new Date() }).where(eq(wisudaRecords.id, at(records, s.i)))
             const openId = Object.keys(rounds).find((id) => !seen.at(-1)?.snap.closed.includes(defined(rounds[id])))
-            if (openId) await t.delete(wisudaEntries).where(and(eq(wisudaEntries.roundId, openId), eq(wisudaEntries.studentProfileId, profiles[s.i])))
+            if (openId) await t.delete(wisudaEntries).where(and(eq(wisudaEntries.roundId, openId), eq(wisudaEntries.studentProfileId, at(profiles, s.i))))
           }
           return 'ok'
         })

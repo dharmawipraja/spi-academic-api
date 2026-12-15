@@ -10,6 +10,7 @@ import { addStep, currentPeriod } from '../modules/students/periods.ts'
 import { studentProfiles } from '../modules/students/schema.ts'
 import type { AlumniStatus } from '../modules/students/schema.ts'
 import { hasTugasAkhir } from '../types.ts'
+import { firstRow } from '../lib/rows.ts'
 
 // Each role fills only its own aspects (exam_grades_role_aspects); the two penguji differ a little, as real ones do
 const ASPECT_SCORES: Record<GraderRole, Partial<Record<Aspect, string>>> = {
@@ -56,7 +57,7 @@ async function receiveLaporan(tx: Tx, profileId: string, uploadedOn: string, lap
     laporanDriveId: `seed-${profileId}`, laporanName, laporanReceivedOn: uploadedOn, laporanReceivedAt: receivedAt, endedByLaporan: true,
   }).where(eq(magang.id, magangId))
   if (passed) {
-    const [{ supervisorId }] = await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId))
+    const { supervisorId } = firstRow(await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId)))
     await passExam(tx, 'ujian_laporan', magangId, supervisorId, receivedAt)
   }
   await recordAudit({
@@ -107,10 +108,10 @@ export async function seedGraduate(db: DbOrTx, g: {
       await recordAudit({ actorId: null, action: 'student.lulus', entityType: 'student', entityId: g.profileId, before: { status: 'in_house' }, after: { status: 'lulus', statusSince: g.uploadedOn }, ip: null }, tx)
     }
     // A program with a tugas akhir (D3) has it in and passed the same day, its dosen pembimbing as penguji
-    const [{ level }] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, g.profileId))
+    const { level } = firstRow(await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, g.profileId)))
     if (hasTugasAkhir(level)) {
-      const [{ supervisorId }] = await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId))
-      const [{ id: tugasAkhirId }] = await tx.insert(tugasAkhir).values({ studentProfileId: g.profileId, driveId: `seed-ta-${g.profileId}`, name: `Tugas akhir ${g.laporanName}`, receivedOn: g.uploadedOn, receivedAt }).returning({ id: tugasAkhir.id })
+      const { supervisorId } = firstRow(await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, magangId)))
+      const { id: tugasAkhirId } = firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: g.profileId, driveId: `seed-ta-${g.profileId}`, name: `Tugas akhir ${g.laporanName}`, receivedOn: g.uploadedOn, receivedAt }).returning({ id: tugasAkhir.id }))
       await passExam(tx, 'tugas_akhir', tugasAkhirId, supervisorId, receivedAt)
     }
     await tx.insert(wisudaRecords).values({ studentProfileId: g.profileId, lulusVia: 'luluskan', feePaidAt: g.feePaidAt ?? null })

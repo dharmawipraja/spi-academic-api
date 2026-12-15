@@ -14,6 +14,7 @@ import { heldRow } from '../students/classes.ts'
 import { longMagang, runningMagang } from '../students/filter.ts'
 import { currentPeriods, studentProfiles } from '../students/schema.ts'
 import { termKindEnum, terms } from '../terms/schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 const Count = z.number().int()
 export const Overview = z.object({
@@ -92,8 +93,8 @@ async function magangNow(): Promise<Overview['magang']> {
   const from = () => db.select({ count: count() }).from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
-  const [running] = await from().where(onMagang)
-  const [long] = await from().where(and(onMagang, longMagang))
+  const running = firstRow(await from().where(onMagang))
+  const long = firstRow(await from().where(and(onMagang, longMagang)))
   const places = await db.select({ name: partners.name, count: count() }).from(studentProfiles)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .innerJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
@@ -105,13 +106,14 @@ async function magangNow(): Promise<Overview['magang']> {
 // Lulus this WITA year, the open wisuda gelombang, and Status alumni across every Lulus entry
 async function finished(year: number): Promise<Pick<Overview, 'lulus' | 'wisuda' | 'alumni'>> {
   const lulus = eq(currentPeriods.status, 'lulus')
-  const [graduates] = await db
+  // An aggregate without group by: always one row
+  const graduates = firstRow(await db
     .select({
       thisYear: n(sql`${currentPeriods.since} >= ${`${year}-01-01`}`),
       onBoard: n(sql`${studentProfiles.alumniStatus} = 'on_board'`), landbase: n(sql`${studentProfiles.alumniStatus} = 'landbase'`),
       alumni: n(sql`${studentProfiles.alumniStatus} = 'alumni'`), belumDiisi: n(sql`${studentProfiles.alumniStatus} is null`),
     })
-    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).where(lulus)
+    .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id)).where(lulus))
   const [round] = await db.select().from(graduationRounds).where(isNull(graduationRounds.closedAt))
   const [entries] = round
     ? await db.select({ joined: count(), terdaftar: n(sql`${wisudaStatus.word} = 'terdaftar'`) }).from(wisudaStatus).where(eq(wisudaStatus.roundId, round.id))
@@ -128,13 +130,13 @@ async function activeTerm(today: string): Promise<Overview['term']> {
   const [term] = await db.select().from(terms).where(eq(terms.isActive, true))
   if (!term) return null
   const live = and(eq(classOfferings.termId, term.id), isNull(classOfferings.cancelledAt))
-  const [classes] = await db
+  const classes = firstRow(await db
     .select({
       classes: count(),
       withoutDosen: n(not(exists(db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, classOfferings.id))))),
       withoutJadwal: n(not(exists(db.select().from(offeringSlots).where(eq(offeringSlots.offeringId, classOfferings.id))))),
     })
-    .from(classOfferings).where(live)
+    .from(classOfferings).where(live))
   // Held: a meeting before today that wasn't cancelled; today's may not have happened yet
   const held = await db
     .select({ id: classMeetings.id, offeringId: classMeetings.offeringId, filled: exists(db.select().from(meetingAttendance).where(eq(meetingAttendance.meetingId, classMeetings.id))) })

@@ -47,6 +47,7 @@ import type { ScoreMove } from './classes.ts'
 import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, priorCourseGrades, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive and the nilai of its three dosen (magang/
 // grades.ts), each null until there. Here, not in the magang module, so the student schema needs no import back from it.
@@ -432,7 +433,7 @@ export async function getStudent(id: string, tx: DbOrTx = db): Promise<StudentSu
 async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
   if (!row) return undefined
-  const [{ newest }] = await tx.select({ newest: max(auditLogs.id) }).from(auditLogs).where(and(eq(auditLogs.entityType, 'student'), sameStudent(id)))
+  const { newest } = firstRow(await tx.select({ newest: max(auditLogs.id) }).from(auditLogs).where(and(eq(auditLogs.entityType, 'student'), sameStudent(id))))
   const [left] = row.status === 'lulus' && !row.cohort?.id
     ? await tx.select({ id: cohorts.id, name: cohorts.label }).from(cohortMemberships).innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
       .where(and(eq(cohortMemberships.studentProfileId, id), isNotNull(cohortMemberships.endedAt))).orderBy(desc(cohortMemberships.endedAt)).limit(1)
@@ -501,11 +502,11 @@ type Placement = { ojtPartnerId: string; supervisorId: string; startedOn: string
 async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { passwordHash: string; placement: Placement | null; fromImport?: boolean }, actor: Actor): Promise<{ id: string; classesJoined: number }> {
   assertEmergencyComplete(s)
   const userId = await insertAccount(tx, { name: s.name, email: s.email, phone: s.phone, roles: ['mahasiswa'], passwordHash: s.passwordHash }, actor)
-  const [student] = await tx
+  const student = firstRow(await tx
     .insert(students)
     .values({ userId, nim: s.nim, nik: s.nik, gender: s.gender, birthPlace: s.birthPlace, birthDate: s.birthDate, address: s.address, emergencyName: s.emergencyName, emergencyRelation: s.emergencyRelation, emergencyPhone: s.emergencyPhone, totalFee: s.totalFee, paidAmount: s.paidAmount, balanceUpdatedAt: s.paidAmount === null ? null : new Date() })
-    .returning({ id: students.id })
-  const [profile] = await tx
+    .returning({ id: students.id }))
+  const profile = firstRow(await tx
     .insert(studentProfiles)
     .values({
       studentId: student.id,
@@ -517,7 +518,7 @@ async function insertStudent(tx: DbOrTx, s: StudentFields & Figures & { password
       level: s.level,
       fromImport: s.fromImport ?? false,
     })
-    .returning({ id: studentProfiles.id })
+    .returning({ id: studentProfiles.id }))
   // Training began with this magang's Mulai, and an In house row back from magang with its end (Kembali)
   const { placement: m } = s
   const magangId = m ? await insertMagang(tx, { profileId: profile.id, supervisorId: m.supervisorId, partnerId: m.ojtPartnerId, startedOn: m.startedOn, fromImport: true, ...(m.endedOn && { endedOn: m.endedOn, endedAs: 'kembali' as const }) }) : null
@@ -627,7 +628,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       // The new program keeps the gelombang it came in with unless staff pick another
       next.intakeWave = input.intakeWave ?? from.intakeWave
       // The student row is shared by all their programs: locked after the entry, as updateStudent does
-      const [student] = await tx.select().from(students).where(eq(students.id, from.studentId)).for('no key update')
+      const student = firstRow(await tx.select().from(students).where(eq(students.id, from.studentId)).for('no key update'))
       // Its own statement after the lock, so a status change that held the lock first is seen
       const was = await currentPeriod(tx, id)
       if (was.status === 'training') throw trainingInProgress()
@@ -659,10 +660,10 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
         classesLeft = (await leaveClasses(tx, id, 'moved')).length
       }
       const { cohortId, ...program } = next
-      const [profile] = await tx
+      const profile = firstRow(await tx
         .insert(studentProfiles)
         .values({ studentId: from.studentId, ...program, previousProfileId: id })
-        .returning({ id: studentProfiles.id })
+        .returning({ id: studentProfiles.id }))
       await firstPeriod(tx, profile.id, from.studentId, { status: 'in_house', startedOn: witaDate(new Date()) })
       if (cohortId) {
         await tx.insert(cohortMemberships).values({ studentProfileId: profile.id, cohortId })
@@ -708,7 +709,7 @@ async function lockEntryClasses(tx: DbOrTx, id: string): Promise<void> {
 /** The continued entry `id` is in use, so Urungkan lanjut program refuses it (CONTINUE_IN_USE); the student page reads it too */
 async function continueUsed(tx: DbOrTx, id: string): Promise<boolean> {
   const newerPeriods = await periodsOf(tx, id)
-  return newerPeriods.length > 1 || newerPeriods[0].status !== 'in_house'
+  return newerPeriods.length > 1 || firstRow(newerPeriods, 'status period').status !== 'in_house'
     // The classes it joined by itself (its kelas's, or Buat kelas kuliah's) go with it (owner, 2026-12-01)
     || await classesInUse(tx, id)
     || !!(await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, id)).limit(1)).length
@@ -730,7 +731,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       const [newer] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       if (!newer) throw notFound()
       if (!newer.previousProfileId) throw notContinued()
-      const [earlier] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update')
+      const earlier = firstRow(await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update'))
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notContinued()
       const was = await currentPeriod(tx, earlier.id)
       const restore = was.status === 'naik_program'
@@ -771,7 +772,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
       await tx.delete(studentProfiles).where(eq(studentProfiles.id, id))
       // The membership Naik program ended opens again (Riwayat kelas then shows no leaving), before the period goes, so
       // the classes follow it there as on any return (followStatus, audited as student.classes_followed)
-      if (kelas) await tx.update(cohortMemberships).set({ endedAt: null }).where(eq(cohortMemberships.id, left.id))
+      if (kelas && left) await tx.update(cohortMemberships).set({ endedAt: null }).where(eq(cohortMemberships.id, left.id))
       const back = restore ? (await removeLatestPeriod(tx, earlier.id, actor)).current : was
       const { status, startedOn: statusSince } = back
       await recordAudit({
@@ -851,7 +852,7 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
   const assertNimMovable = (paidAmount: number | null) => {
     if (paidAmount !== null && figures.paidAmount === null) throw nimLocked(kasir)
   }
-  if (kasir) assertNimMovable(was.paidAmount)
+  if (kasir && was) assertNimMovable(was.paidAmount)
   // Told to the old address once the change committed (SAK-71)
   let notice: OldAddressNotice | null = null
   try {
@@ -861,8 +862,8 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       if (!profile) throw notFound()
       // Payment is one account for all of the student's programs, so its row is locked too, after the profile as uploadLaporan does
-      const [student] = await tx.select().from(students).where(eq(students.id, profile.studentId)).for('no key update')
-      const [user] = await tx.select().from(users).where(eq(users.id, student.userId)).for('update')
+      const student = firstRow(await tx.select().from(students).where(eq(students.id, profile.studentId)).for('no key update'))
+      const user = firstRow(await tx.select().from(users).where(eq(users.id, student.userId)).for('update'))
       const [open] = await tx.select({ cohortId: cohortMemberships.cohortId }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
       // A kelas page that saw the student elsewhere: a colleague moved them since, and this change would undo it (SAK-75)
       if (fromCohortId !== undefined && (open?.cohortId ?? null) !== fromCohortId) {
@@ -958,7 +959,7 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       }
       // A continued entry stays a higher program in the jurusan it came from; that entry's program is locked, so no lock here
       if (profile.previousProfileId && keys.some((k) => k === 'level' || k === 'jurusanId')) {
-        const [earlier] = await tx.select({ level: studentProfiles.level, jurusanId: studentProfiles.jurusanId }).from(studentProfiles).where(eq(studentProfiles.id, profile.previousProfileId))
+        const earlier = firstRow(await tx.select({ level: studentProfiles.level, jurusanId: studentProfiles.jurusanId }).from(studentProfiles).where(eq(studentProfiles.id, profile.previousProfileId)))
         if (next.jurusanId !== earlier.jurusanId || LEVELS.indexOf(next.level) <= LEVELS.indexOf(earlier.level)) throw programOrder()
       }
       // One record per program for a student: held by student_profiles_one_per_program, which mapPgError turns into SAME_PROGRAM
@@ -1107,7 +1108,8 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   // NIM, email and NIK are checked on every row, even one with other errors, so one upload lists them all. A value
   // that fails its format already has that error, so it is not also called a repeat.
   const nimOf = (values: Record<string, string>) => Nim.safeParse(values.nim).data ?? ''
-  const emailOf = (values: Record<string, string>) => (Email.safeParse(values.email).success ? normalizeEmail(values.email) : '')
+  // readSheet gives every column, '' when empty
+  const emailOf = (values: Record<string, string>) => (Email.safeParse(values.email).success ? normalizeEmail(values.email ?? '') : '')
   const nikOf = (values: Record<string, string>) => Nik.safeParse(values.nik ?? '').data ?? ''
   const nims = rows.map((r) => nimOf(r.values)).filter(Boolean)
   const emails = rows.map((r) => emailOf(r.values)).filter(Boolean)
@@ -1187,7 +1189,8 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     let supervisorId: string | null = null
     if (data.supervisor) {
       const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
-      if (ids.length !== 1) {
+      const [only] = ids
+      if (!only || ids.length > 1) {
         // Only Admin Sistem edits the Pegawai page (ruling R17)
         const message = ids.length
           ? `Ada dua dosen bernama ${data.supervisor}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
@@ -1197,7 +1200,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
         extra.push({ row, column: header('supervisor'), message })
         continue
       }
-      supervisorId = ids[0]
+      supervisorId = only
     }
     if (data.status === 'training' && !(ojtPartnerId && supervisorId)) {
       extra.push({ row, column: header('status'), message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })

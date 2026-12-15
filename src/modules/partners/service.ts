@@ -15,6 +15,7 @@ import { recordAudit } from '../audit/service.ts'
 import { pdfBytes } from '../files/service.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { nameKey, partnerTypeEnum, partners } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const Partner = z.object({
   id: z.string(),
@@ -80,7 +81,7 @@ const SORT_COLUMNS = {
 
 export async function listPartners(q: { search?: string; page: number; pageSize: number; sort?: (typeof PARTNER_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const where = searchWhere(q.search)
-  const [{ total }] = await db.select({ total: count() }).from(partners).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(partners).where(where))
   const rows = await db.select().from(partners).where(where).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   // Running magang at each Mitra of the page: the student's current place, on a magang not yet ended
   const running = rows.length
@@ -93,7 +94,7 @@ export async function listPartners(q: { search?: string; page: number; pageSize:
 
 export async function listPartnerOptions(q: { search?: string; page: number; pageSize: number }) {
   const where = searchWhere(q.search)
-  const [{ total }] = await db.select({ total: count() }).from(partners).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(partners).where(where))
   const rows = await db.select({ id: partners.id, name: partners.name, type: partners.type, endDate: partners.endDate }).from(partners).where(where)
     .orderBy(asc(partners.name), asc(partners.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   const today = witaDate(new Date())
@@ -110,7 +111,7 @@ export async function createPartner(input: PartnerInput, actor: Actor): Promise<
   assertTerm(input)
   return db.transaction(async (tx) => {
     await assertNameFree(tx, input.name)
-    const [row] = await tx.insert(partners).values(input).returning()
+    const row = firstRow(await tx.insert(partners).values(input).returning())
     await recordAudit({ actorId: actor.id, action: 'partner.created', entityType: 'partner', entityId: row.id, after: input, ip: actor.ip }, tx)
     return view(row)
   }).catch(async (err: unknown) => { throw await mapNameRace(err, input.name) })
@@ -128,7 +129,7 @@ export async function updatePartner(id: string, patch: Partial<PartnerInput>, ac
     const after = Object.fromEntries(keys.map((k) => [k, patch[k]]))
     assertTerm({ ...current, ...after })
     if (patch.name !== undefined) await assertNameFree(tx, patch.name, id)
-    const [row] = await tx.update(partners).set({ ...after, updatedAt: new Date() }).where(eq(partners.id, id)).returning()
+    const row = firstRow(await tx.update(partners).set({ ...after, updatedAt: new Date() }).where(eq(partners.id, id)).returning())
     await recordAudit({ actorId: actor.id, action: 'partner.updated', entityType: 'partner', entityId: id, before, after, ip: actor.ip }, tx)
     return view(row)
   }).catch(async (err: unknown) => { throw patch.name === undefined ? err : await mapNameRace(err, patch.name) })
@@ -149,7 +150,7 @@ export async function uploadMou(id: string, file: File, actor: Actor): Promise<P
   return keepInDrive(drive, uploaded, 'MoU', () => db.transaction(async (tx) => {
     const [current] = await tx.select().from(partners).where(eq(partners.id, id)).for('update')
     if (!current) throw notFound()
-    const [row] = await tx.update(partners).set({ mouDriveId: uploaded.id, mouName: uploaded.name, mouUploadedAt: new Date(), updatedAt: new Date() }).where(eq(partners.id, id)).returning()
+    const row = firstRow(await tx.update(partners).set({ mouDriveId: uploaded.id, mouName: uploaded.name, mouUploadedAt: new Date(), updatedAt: new Date() }).where(eq(partners.id, id)).returning())
     const before = current.mouDriveId ? { driveId: current.mouDriveId, name: current.mouName } : undefined
     await recordAudit({ actorId: actor.id, action: 'partner.mou_uploaded', entityType: 'partner', entityId: id, before, after: { driveId: uploaded.id, name: uploaded.name }, ip: actor.ip }, tx)
     return { result: view(row), replaced: current.mouDriveId }

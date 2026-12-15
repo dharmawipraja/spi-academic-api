@@ -26,6 +26,7 @@ import { COMPONENTS, finalScoreSql, latestCourseNilai, score, scoreKey, weight }
 import type { Component } from './nilai-math.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { READ_ONLY_REASON, assertCanRead, assertTeaches, teaches } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Nilai mata kuliah per kelas kuliah (spec 2026-11-29-nilai-mata-kuliah-design.md): five component scores on each class row
 
@@ -169,7 +170,7 @@ async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheet
   if (!o) throw offeringNotFound()
   await assertTeaches(tx, offeringId, viewer)
   // Read, not locked: classRowsShared already keeps Tutup and Ubah tanggal semester out
-  const [t] = await tx.select({ isActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt }).from(terms).where(eq(terms.id, o.termId))
+  const t = firstRow(await tx.select({ isActive: terms.isActive, closedAt: terms.closedAt, startedAt: terms.startedAt }).from(terms).where(eq(terms.id, o.termId)))
   const refused = nilaiWriteRefusal({ termActive: t.isActive, closedAt: t.closedAt, startedAt: t.startedAt, cancelled: o.cancelledAt !== null }, isStaff(viewer))
   if (refused) throw new AppError(409, 'NILAI_DITUTUP', refused)
 
@@ -199,8 +200,8 @@ async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheet
     return ch.keys.filter((c) => before && before[c] !== undefined && before[c] !== num(ch.row.scores[c])).map((c) => ({ ch, c }))
   })[0]
   if (stale) {
-    const [s] = await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
-      .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, stale.ch.row.studentProfileId))
+    const s = firstRow(await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, stale.ch.row.studentProfileId)))
     const now = num(stale.ch.row.scores[stale.c])
     throw new AppError(409, 'NILAI_BERUBAH', `Nilai ${LABEL[stale.c].toLowerCase()} ${s.name} baru diubah orang lain (sekarang ${now ?? 'kosong'}). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.`, { enrollmentId: stale.ch.row.id })
   }
@@ -208,8 +209,8 @@ async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheet
   const locked = await lockedByLulus(tx, [...new Set(changes.map((ch) => ch.row.studentProfileId))])
   const lulus = changes.find((ch) => locked.has(ch.row.studentProfileId))
   if (lulus) {
-    const [s] = await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
-      .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, lulus.row.studentProfileId))
+    const s = firstRow(await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
+      .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, lulus.row.studentProfileId)))
     throw new AppError(409, 'NILAI_TERKUNCI', `${s.name} sudah Lulus, jadi nilainya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.`, { enrollmentId: lulus.row.id })
   }
 
@@ -234,7 +235,7 @@ async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheet
 }
 
 /** Template and import columns of a kelas kuliah: NIM, Nama (ignored on upload), then one per component with weight above 0 */
-export function nilaiColumns(weights: Record<Component, number>): Column[] {
+export function nilaiColumns(weights: Record<Component, number>): [Column, Column, ...Column[]] {
   return [
     { key: 'nim', header: 'NIM', example: '', text: true },
     { key: 'name', header: 'Nama', example: '', optional: true },
@@ -250,8 +251,8 @@ export async function nilaiImportColumns(offeringId: string, viewer: SessionUser
 /** The sheet as an Excel file, pre-filled with the current scores, so a dosen fills it in and uploads it back */
 export async function nilaiTemplate(offeringId: string, viewer: SessionUser, actor: Actor): Promise<{ file: Uint8Array; filename: string }> {
   const sheet = await getNilaiSheet(offeringId, viewer)
-  const [k] = await db.select({ code: courses.code, kelas: cohorts.label }).from(classOfferings)
-    .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId))
+  const k = firstRow(await db.select({ code: courses.code, kelas: cohorts.label }).from(classOfferings)
+    .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(eq(classOfferings.id, offeringId)))
   const rows = sheet.rows.map((r) => ({ nim: r.nim, name: r.name, ...Object.fromEntries(COMPONENTS.map((c) => [c, r.scores[c] ?? ''])) }))
   // NIMs, names and scores leave the app, as with the class export (audit 2026-12-09)
   const file = await writeSheet(nilaiColumns(sheet.weights), rows, nilaiMark(offeringId, `${k.code} ${k.kelas}`, sheet))

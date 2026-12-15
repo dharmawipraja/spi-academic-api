@@ -6,7 +6,7 @@ import { FacetCount } from '../../lib/pagination.ts'
 import { createSlots } from '../../lib/slots.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
-import { witaDate } from '../../lib/time.ts'
+import { dayParts, witaDate } from '../../lib/time.ts'
 import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { type AuditEntry, recordDownload } from '../audit/service.ts'
@@ -22,6 +22,7 @@ import { LOGIN_STATES, NO_KELAS, NO_SUPERVISOR, PAYMENTS, loginStateOf, openKela
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'intakeWave', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt', 'magangStartedOn', 'magangEndedOn'])
 export type StudentSort = z.infer<typeof StudentSort>
@@ -194,7 +195,7 @@ export async function countMatching(f: StudentFilter): Promise<number> {
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .$dynamic()
   // The wisuda view is joined only when a wisuda filter reads its word
-  const [{ n }] = await (f.wisuda?.length ? counted.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : counted).where(studentWhere(f))
+  const { n } = firstRow(await (f.wisuda?.length ? counted.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : counted).where(studentWhere(f)))
   return n
 }
 
@@ -219,7 +220,7 @@ export async function studentFacets(f: StudentFilter): Promise<StudentFacets> {
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .$dynamic()
-  const [[totals], facet] = await Promise.all([
+  const [counted, facet] = await Promise.all([
     // One row per distinct student among the matching rows: payment is one account per student
     facetSlots(() =>
       db
@@ -235,7 +236,7 @@ export async function studentFacets(f: StudentFilter): Promise<StudentFacets> {
     ),
     facets(f),
   ])
-  return { totals, facets: facet }
+  return { totals: firstRow(counted), facets: facet }
 }
 
 const EXPORT_COLUMNS: Column[] = [
@@ -298,8 +299,8 @@ const MAGANG_BASE = [col('nim', 'NIM'), col('name', 'Nama'), col('level', 'Progr
 
 // Whole months from the WITA day `from` to today
 function monthsSince(from: string): number {
-  const [y1, m1, d1] = from.split('-').map(Number)
-  const [y2, m2, d2] = witaDate(new Date()).split('-').map(Number)
+  const [y1, m1, d1] = dayParts(from)
+  const [y2, m2, d2] = dayParts(witaDate(new Date()))
   return (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0)
 }
 

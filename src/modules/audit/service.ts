@@ -7,6 +7,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { witaDayStart, witaNextDayStart } from '../../lib/time.ts'
 import { users } from '../auth/schema.ts'
 import { auditLogs } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 // Later phases add to this union
 export type AuditAction =
@@ -129,7 +130,7 @@ export type AuditEntry = {
 // Pass the caller's transaction so the audit row commits or rolls back with the change. Returns the row's id, which a
 // wisuda action hands back for its Urungkan.
 export async function recordAudit(entry: AuditEntry, tx: DbOrTx = db): Promise<number> {
-  const [row] = await tx.insert(auditLogs).values(entry).returning({ id: auditLogs.id })
+  const row = firstRow(await tx.insert(auditLogs).values(entry).returning({ id: auditLogs.id }))
   return row.id
 }
 
@@ -213,7 +214,7 @@ export async function listAuditLogs(q: {
     q.from ? gte(auditLogs.createdAt, witaDayStart(q.from)) : undefined,
     q.to ? lt(auditLogs.createdAt, witaNextDayStart(q.to)) : undefined,
   )
-  const [{ total }] = await db.select({ total: count() }).from(auditLogs).where(where)
+  const { total } = firstRow(await db.select({ total: count() }).from(auditLogs).where(where))
   const rows = await db
     .select({ log: auditLogs, actorName: users.name })
     .from(auditLogs)

@@ -7,11 +7,12 @@ import { courses } from '../courses/schema.ts'
 import { priorCourseGrades, studentProfiles } from '../students/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
+import { firstRow } from '../../lib/rows.ts'
 
 export const COMPONENTS = ['kehadiran', 'tugas', 'sikap', 'praktik', 'ujian'] as const
 export type Component = (typeof COMPONENTS)[number]
 
-const cap = (c: Component) => c[0].toUpperCase() + c.slice(1)
+const cap = (c: Component) => c.charAt(0).toUpperCase() + c.slice(1)
 export const scoreKey = (c: Component) => `score${cap(c)}` as 'scoreUjian'
 export const score = (c: Component) => enrollments[scoreKey(c)]
 export const weight = (c: Component) => classOfferings[`weight${cap(c)}` as 'weightUjian']
@@ -169,7 +170,6 @@ export async function missingKurikulumSemesters(tx: DbOrTx, profileId: string): 
 
 // For tests and later callers: the final nilai and pass flag of one enrollment
 export async function finalOf(enrollmentId: string): Promise<{ final: string | null; passed: boolean | null }> {
-  const [row] = await db.select({ final: finalScoreSql, passed: passedSql }).from(enrollments)
-    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.id, enrollmentId))
-  return row
+  return firstRow(await db.select({ final: finalScoreSql, passed: passedSql }).from(enrollments)
+    .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(eq(enrollments.id, enrollmentId)), 'enrollment')
 }
