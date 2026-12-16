@@ -211,6 +211,13 @@
       "when": 1797163174985,
       "tag": "0029_daily_scarlet_spider",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797464113362,
+      "tag": "0030_flat_manta",
+      "breakpoints": true
     }
   ]
 }

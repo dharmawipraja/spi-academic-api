@@ -44,7 +44,11 @@ export const classOfferings = pgTable('class_offerings', {
 export const offeringLecturers = pgTable('offering_lecturers', {
   offeringId: uuid().notNull().references(() => classOfferings.id, { onDelete: 'cascade' }),
   userId: uuid().notNull().references(() => users.id, { onDelete: 'restrict' }),
-}, (t) => [primaryKey({ columns: [t.offeringId, t.userId] })])
+}, (t) => [
+  primaryKey({ columns: [t.offeringId, t.userId] }),
+  // A dosen's own classes (Kelas kuliah saya, and the checks before an account is switched off)
+  index('offering_lecturers_user').on(t.userId),
+])
 
 export const offeringSlots = pgTable('offering_slots', {
   id: uuid().primaryKey().defaultRandom(),
@@ -58,6 +62,8 @@ export const offeringSlots = pgTable('offering_slots', {
   roomId: uuid().references(() => rooms.id, { onDelete: 'restrict' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  // A class's jadwal, read with every meeting list
+  index('offering_slots_offering').on(t.offeringId),
   check('offering_slots_day_range', sql`${t.day} between 1 and 7`),
   check('offering_slots_time_order', sql`${t.endsAt} > ${t.startsAt}`),
 ])
@@ -84,6 +90,8 @@ export const enrollments = pgTable('enrollments', {
 }, (t) => [
   unique('enrollments_student_offering_key').on(t.studentProfileId, t.offeringId),
   index('enrollments_offering_idx').on(t.offeringId),
+  // Every class row of a term, for Mulai semester and the steps that catch a term up (students/classes.ts)
+  index('enrollments_term').on(t.termId),
   check('enrollments_scores_range', sql`${t.scoreKehadiran} between 0 and 100 and ${t.scoreTugas} between 0 and 100 and ${t.scoreSikap} between 0 and 100 and ${t.scorePraktik} between 0 and 100 and ${t.scoreUjian} between 0 and 100`),
   check('enrollments_left_with_reason', sql`(${t.leftAt} is null) = (${t.leftReason} is null)`),
   // A student holds a course once per term: still in the class, or left In house mid-term and marked on its list
@@ -128,7 +136,11 @@ export const classMeetings = pgTable('class_meetings', {
 export const meetingLecturers = pgTable('meeting_lecturers', {
   meetingId: uuid().notNull().references(() => classMeetings.id, { onDelete: 'cascade' }),
   userId: uuid().notNull().references(() => users.id, { onDelete: 'restrict' }),
-}, (t) => [primaryKey({ columns: [t.meetingId, t.userId] })])
+}, (t) => [
+  primaryKey({ columns: [t.meetingId, t.userId] }),
+  // A dosen's own meetings (Beranda dosen)
+  index('meeting_lecturers_user').on(t.userId),
+])
 
 // Absensi: one row per student a meeting's absensi was filled for; no row means not filled yet (spec 2026-11-21-absensi)
 export const attendanceStatusEnum = pgEnum('attendance_status', ['hadir', 'izin', 'sakit', 'alpa'])
@@ -141,4 +153,8 @@ export const meetingAttendance = pgTable('meeting_attendance', {
   status: attendanceStatusEnum().notNull(),
   updatedBy: uuid().references(() => users.id, { onDelete: 'set null' }),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.meetingId, t.studentProfileId] })])
+}, (t) => [
+  primaryKey({ columns: [t.meetingId, t.studentProfileId] }),
+  // One student's absensi over every class (Absensi saya), the largest table read by student
+  index('meeting_attendance_student').on(t.studentProfileId),
+])

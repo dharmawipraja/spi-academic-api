@@ -85,6 +85,8 @@ export const magang = pgTable('magang', {
   check('magang_ended_by_laporan', sql`not ${t.endedByLaporan} or ${t.laporanDriveId} is not null`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
+  // A dosen's magang as pembimbing (their Nilai page, and the checks before an account is switched off)
+  index('magang_supervisor').on(t.supervisorId),
   uniqueIndex('magang_one_ongoing').on(t.studentProfileId).where(sql`${t.endedAs} is null`),
   // For status_periods_magang_fk: a period names only a magang of its own entry
   unique('magang_id_profile').on(t.id, t.studentProfileId),
@@ -166,6 +168,8 @@ export const examGrades = pgTable('exam_grades', {
     check('exam_grades_role_aspects', sql`case when ${t.role} = 'pembimbing' then ${empty(penguji)} else ${empty(pembimbing)} end`),
     unique('exam_grades_magang_role').on(t.magangId, t.role),
     unique('exam_grades_tugas_akhir_role').on(t.tugasAkhirId, t.role),
+    // A dosen's own grading as penguji (their Nilai page)
+    index('exam_grades_dosen').on(t.dosenId),
   ]
 })
 

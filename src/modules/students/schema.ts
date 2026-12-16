@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, date, foreignKey, integer, numeric, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, date, foreignKey, index, integer, numeric, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { users } from '../auth/schema.ts'
 import { cohorts, intakeWaveEnum } from '../cohorts/schema.ts'
@@ -149,7 +149,13 @@ export const cohortMemberships = pgTable('cohort_memberships', {
   cohortId: uuid().notNull().references(() => cohorts.id, { onDelete: 'restrict' }),
   startedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   endedAt: timestamp({ withTimezone: true }),
-}, (t) => [uniqueIndex('cohort_memberships_one_open').on(t.studentProfileId).where(sql`${t.endedAt} is null`)])
+}, (t) => [
+  uniqueIndex('cohort_memberships_one_open').on(t.studentProfileId).where(sql`${t.endedAt} is null`),
+  // An entry's kelas history, open or ended (the partial index above holds only the open one)
+  index('cohort_memberships_student').on(t.studentProfileId),
+  // A kelas's members
+  index('cohort_memberships_cohort').on(t.cohortId),
+])
 
 // One per status an entry has been in, oldest first by seq; the current one is the entry's status. A new status adds a
 // period, and every Urungkan removes the latest one, so nothing keeps a "before" value.
@@ -176,6 +182,8 @@ export const statusPeriods = pgTable('status_periods', {
   uniqueIndex('status_periods_one_current').on(t.studentProfileId).where(sql`${t.current}`),
   // A student studies one program at a time
   uniqueIndex('status_periods_one_studying').on(t.studentId).where(sql`${t.current} and ${t.status} in ('in_house', 'training', 'cuti')`),
+  // Every period of a student over their entries: the sign-in check reads it on each request (leftSpi, auth/identifier.ts)
+  index('status_periods_student').on(t.studentId),
   check('status_periods_reason_needed', sql`(${t.status} in ('cuti', 'keluar')) = (${t.reason} is not null)`),
   check('status_periods_reason_trimmed', sql`${t.reason} = btrim(${t.reason}) and ${t.reason} <> ''`),
   // The year-2000 floor catches a typo such as 0202; "not after today" is in src/db/invariants.ts
