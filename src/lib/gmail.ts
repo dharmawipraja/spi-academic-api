@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as Sentry from '@sentry/node'
 import { env } from '../env.ts'
 import { logger } from './logger.ts'
+import { GOOGLE_TOKEN_URL, googleAccessToken } from './google-token.ts'
 
 /**
  * Email through Gmail, as the one Google account that signed in with `pnpm gmail:auth` (SPI's Gmail). The scope is
@@ -41,8 +42,6 @@ export function mimeMessage(mail: Mail): string {
 }
 
 export function createGmail(config: GmailConfig, fetchImpl: typeof fetch = fetch, { timeoutMs = 15_000 } = {}): Mailer {
-  let token: { value: string; expiresAt: number } | null = null
-
   // Logs Google's error code only, never the message: it holds a password
   const call = async (step: string, url: string, init: RequestInit): Promise<Response> => {
     const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }).catch((err: unknown) => {
@@ -58,23 +57,16 @@ export function createGmail(config: GmailConfig, fetchImpl: typeof fetch = fetch
     throw new Error(`Gmail menolak ${step}`)
   }
 
-  const accessToken = async (): Promise<string> => {
-    // A minute's margin, so a token never runs out between this check and Google receiving the request
-    if (token && token.expiresAt - 60_000 > Date.now()) return token.value
-    const body = new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, refresh_token: config.refreshToken, grant_type: 'refresh_token' })
-    const t = (await (await call('token', 'https://oauth2.googleapis.com/token', { method: 'POST', body })).json()) as { access_token: string; expires_in: number }
-    token = { value: t.access_token, expiresAt: Date.now() + t.expires_in * 1000 }
-    return token.value
-  }
+  const token = googleAccessToken(config, (body) => call('token', GOOGLE_TOKEN_URL, { method: 'POST', body }))
 
   return {
     async send(mail) {
       const raw = Buffer.from(mimeMessage(mail), 'utf8').toString('base64url')
-      await call('send', SEND_URL, { method: 'POST', headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }) })
+      await call('send', SEND_URL, { method: 'POST', headers: { Authorization: `Bearer ${await token.get()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }) })
     },
     async ping() {
-      token = null
-      await accessToken()
+      token.forget()
+      await token.get()
     },
   }
 }

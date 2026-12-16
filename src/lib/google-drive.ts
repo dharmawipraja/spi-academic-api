@@ -3,6 +3,7 @@ import { env } from '../env.ts'
 import { pgError } from '../db/errors.ts'
 import { AppError } from './errors.ts'
 import { logger } from './logger.ts'
+import { GOOGLE_TOKEN_URL, googleAccessToken } from './google-token.ts'
 
 /**
  * Google Drive for the laporan akhir: the server acts as one Google account through a refresh token from a one-time
@@ -35,7 +36,6 @@ export function createGoogleDrive(
   fetchImpl: typeof fetch = fetch,
   { timeoutMs = 20_000, uploadTimeoutMs = 60_000 } = {},
 ): Drive {
-  let token: { value: string; expiresAt: number } | null = null
   let folderId: Promise<string> | null = null
 
   const request = (step: string, url: string, init: RequestInit, timeout = timeoutMs): Promise<Response> =>
@@ -57,24 +57,19 @@ export function createGoogleDrive(
     return unavailable()
   }
 
-  const accessToken = async (): Promise<string> => {
-    // A minute's margin, so a token never runs out between this check and Google receiving the request
-    if (token && token.expiresAt - 60_000 > Date.now()) return token.value
-    const body = new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, refresh_token: config.refreshToken, grant_type: 'refresh_token' })
-    const res = await request('token', 'https://oauth2.googleapis.com/token', { method: 'POST', body })
+  const token = googleAccessToken(config, async (body) => {
+    const res = await request('token', GOOGLE_TOKEN_URL, { method: 'POST', body })
     if (!res.ok) throw await failure('token', res)
-    const t = (await res.json()) as { access_token: string; expires_in: number }
-    token = { value: t.access_token, expiresAt: Date.now() + t.expires_in * 1000 }
-    return token.value
-  }
+    return res
+  })
 
   // A 401 means the access token died early (revoked, clock skew): one retry with a fresh one. `allow404` hands a 404 back.
   const authed = async (step: string, url: string, init: RequestInit = {}, opts: { timeout?: number; allow404?: boolean } = {}): Promise<Response> => {
     for (let retried = false; ; retried = true) {
-      const res = await request(step, url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${await accessToken()}` } }, opts.timeout)
+      const res = await request(step, url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${await token.get()}` } }, opts.timeout)
       if (res.ok || (res.status === 404 && opts.allow404)) return res
       if (res.status === 401 && !retried) {
-        token = null
+        token.forget()
         continue
       }
       throw await failure(step, res)
@@ -124,7 +119,7 @@ export function createGoogleDrive(
           .catch(async (err: unknown) => {
             // Google may have stored it all and answered too late: ask the session (Google's status query) before failing,
             // so a stored file is used rather than left in the folder with no row pointing at it
-            const status = await request('upload status', session, { method: 'PUT', headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Range': `bytes */${file.bytes.length}` } }).catch(() => null)
+            const status = await request('upload status', session, { method: 'PUT', headers: { Authorization: `Bearer ${await token.get()}`, 'Content-Range': `bytes */${file.bytes.length}` } }).catch(() => null)
             if (status?.ok) return status
             throw err
           })
@@ -141,8 +136,8 @@ export function createGoogleDrive(
       return new Uint8Array(await res.arrayBuffer())
     },
     async ping() {
-      token = null
-      await accessToken()
+      token.forget()
+      await token.get()
     },
     async folderUrl() {
       return `https://drive.google.com/drive/folders/${await folder()}`
