@@ -10,7 +10,7 @@ import { CANDIDATE_SORTS, Candidate, ExportWord, exportCandidates, exportWaiting
 
 // The Wisuda page's search box and sort, so a download matches the screen (SAK-101)
 const ListOrderQuery = z.object({ search: z.string().max(200).optional(), sort: z.enum(CANDIDATE_SORTS).optional(), dir: z.enum(['asc', 'desc']).optional() })
-import { MyGraduation, myGraduation } from './me.ts'
+import { MyGraduation, myGraduation } from './my-graduation.ts'
 import { RoundDeleted, RoundInput, RoundList, RoundSummary, RoundUpdated, createRound, deleteRound, listRounds, updateRound } from './rounds.ts'
 
 // Wisuda is Staf Akademik's work

@@ -1,5 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { MyMeetingsAhead, myMeetingsAhead } from './my-meetings.ts'
+import { MyMeetingsAhead, myMeetingsAhead } from './my-meetings-ahead.ts'
 import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
 import { createRouter } from '../../lib/errors.ts'
 import { IdParam, authErrors, errors, json, security, xlsxContent } from '../../lib/openapi.ts'
@@ -10,7 +10,7 @@ import {
   RestoredOffering, SlotKey, cancelOffering, offeringMeetings, enrollStudent, fillLecturers, getOffering, listLecturers, listOfferings, removeEnrollment, restoreOffering, setLecturers, setSlots, OFFERING_SORTS,
 } from './service.ts'
 import { ClassPlan, GenerateClassesResult, generateClasses, planClasses } from './generation.ts'
-import { MyKrs, MyTeaching, myKrs, myTeaching } from './me.ts'
+import { MyKrs, MyTeaching, myKrs, myTeaching } from './my-classes.ts'
 import { MyAbsensi, myAbsensi } from './my-absensi.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
 import { HHMM, Meeting, WeekMeeting, cancelMeeting, dosenMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
