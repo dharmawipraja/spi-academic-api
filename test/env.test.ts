@@ -21,3 +21,10 @@ test('KASIR_URL and KASIR_API_KEY are set together or not at all', () => {
   expect(problems({ KASIR_URL: URL_ })).toEqual(['KASIR_API_KEY: must be set with KASIR_URL (set both or neither)'])
   expect(problems({ KASIR_API_KEY: KEY })).toEqual(['KASIR_URL: must be set with KASIR_API_KEY (set both or neither)'])
 })
+
+test('an optional setting left empty (KEY= in .env) counts as unset', () => {
+  const r = envSchema.parse({ DATABASE_URL: 'postgres://localhost/x', APP_ORIGIN: 'http://localhost:5173', LOG_DIR: '', LISTEN_HOST: '127.0.0.1' })
+  expect(r.LOG_DIR).toBeUndefined()
+  expect(r.LISTEN_HOST).toBe('127.0.0.1')
+  expect(r.SENTRY_DSN).toBeUndefined()
+})
