@@ -7,6 +7,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../lib/db-errors.ts'
 import { formatTanggal, witaDate } from '../../lib/time.ts'
+import { termRank } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
@@ -49,8 +50,6 @@ export const usualTermDates = (academicYear: number, kind: TermKind) => kind ===
   ? { startsOn: `${academicYear}-08-01`, endsOn: `${academicYear + 1}-01-31` }
   : { startsOn: `${academicYear + 1}-02-01`, endsOn: `${academicYear + 1}-07-31` }
 
-// Terms in time order: ganjil comes before genap of the same academic year
-export const termRank = (t: { academicYear: number; kind: string }): number => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
 
 export const termView = (r: typeof terms.$inferSelect): Term => ({
   id: r.id,

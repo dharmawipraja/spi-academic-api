@@ -28,8 +28,10 @@ export const semesterKind = (level: Level, semester: number): SemesterKind | und
 // kuliah skips as a magang semester. Counted in terms gone by, as the students are still In house when the term right after
 // semester 2 is prepared. `before`: the kelas's latest earlier classes (term rank and semester); `rank`: the term's.
 // Siapkan semester's plan and a student's missingClasses (students/classes.ts) both read it.
+// Terms in time order: ganjil comes before genap of the same academic year
+export const termRank = (t: { academicYear: number; kind: string }): number => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
 /**
- * A kelas's first term as terms/service.ts termRank counts terms: Reguler from the Ganjil of its intake year, Non-reguler
+ * A kelas's first term as termRank counts terms: Reguler from the Ganjil of its intake year, Non-reguler
  * from the Genap. A term ranked below it comes before the intake, and the kelas has no classes there (SAK-96).
  */
 export const intakeRank = (k: { intakeYear: number; intakeWave: string }): number => k.intakeYear * 2 + (k.intakeWave === 'non_reguler' ? 1 : 0)

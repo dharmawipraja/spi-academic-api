@@ -12,7 +12,7 @@ import { termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import type { Level } from '../../types.ts'
-import { LEVELS, intakeRank, nextKuliah } from '../../types.ts'
+import { LEVELS, intakeRank, nextKuliah, termRank } from '../../types.ts'
 
 // How a student's classes follow them. Rows are never deleted while a term runs: a row that leaves is marked (enrollment_left),
 // so a re-run, a rejoin and Phase 5 attendance can tell what happened. Earlier terms are history and are never touched. A
@@ -210,9 +210,6 @@ export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<
     where p.jurusan_id = ${k.jurusan_id} and p.level = ${k.level} and p.semester = ${semester}`)
   return row?.n ?? 0
 }
-
-// As terms/service.ts termRank (not imported: that module calls back into this one)
-const termRank = (t: { academicYear: number; kind: string }) => t.academicYear * 2 + (t.kind === 'genap' ? 1 : 0)
 
 // `active` is null while the running term is closed (Tutup semester): its rows are frozen, only `later` terms still move
 async function openTerms(tx: DbOrTx): Promise<{ active: string | null; anchor: string; later: string[] } | null> {
