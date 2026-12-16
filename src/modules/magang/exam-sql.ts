@@ -4,7 +4,7 @@ import type { SQL, SQLWrapper } from 'drizzle-orm'
 import { capitalize } from '../../lib/text.ts'
 
 // The exams, the SQL of their average and the nilai schemas, apart from grades.ts so state.ts, invariants.ts and the
-// student schema (students/service.ts, at module load) can read them without importing the students module back
+// student schema (students/summary.ts, at module load) can read them without importing the students module back
 export const EXAMS = ['ujian_laporan', 'tugas_akhir'] as const
 export type Exam = (typeof EXAMS)[number]
 export const GRADER_ROLES = ['pembimbing', 'penguji_1', 'penguji_2'] as const

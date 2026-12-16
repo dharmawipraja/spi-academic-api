@@ -82,7 +82,9 @@ const idsByName = (rows: { id: string; name: string }[]): Map<string, string[]> 
   return map
 }
 
-type ValidRow = { row: number; data: z.output<typeof RowSchema> }
+type RowData = z.output<typeof RowSchema>
+type ValidRow = { row: number; data: RowData }
+type Refused = { error: ImportError }
 type Lookups = Awaited<ReturnType<typeof lookupsFor>>
 type ImportTarget = StudentFields & Figures & { placement: Placement | null }
 const header = (key: string) => STUDENT_COLUMNS.find((c) => c.key === key)!.header
@@ -140,27 +142,22 @@ async function lookupsFor(valid: ValidRow[]) {
   return { jurusanByCode, cohortByLabel, dosenIdsByName, inactiveDosen, partnerIdsByName, kasir }
 }
 
-/** One row's student, or the first thing wrong with it */
-function targetOf({ row, data }: ValidRow, found: Lookups): { error: ImportError } | { target: ImportTarget } {
-  const { jurusanByCode, cohortByLabel, dosenIdsByName, inactiveDosen, partnerIdsByName, kasir } = found
-  if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
-    return { error: { row, column: header('cameFrom'), message: cameFromNotLower().message } }
+/** The kelas the row names, which must be of the row's jurusan, tahun masuk and gelombang; none when the cell is empty */
+function kelasOf(row: number, data: RowData, jurusanId: string, cohortByLabel: Lookups['cohortByLabel']): Refused | { cohortId: string | null } {
+  if (!data.label) return { cohortId: null }
+  const c = cohortByLabel.get(data.label)
+  if (!c) {
+    return { error: { row, column: header('label'), message: `Kelas ${data.label} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` } }
   }
-  const jurusanId = jurusanByCode.get(data.jurusan)
-  if (!jurusanId) {
-    return { error: { row, column: header('jurusan'), message: `Jurusan ${data.jurusan} tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.` } }
+  if (c.jurusanId !== jurusanId || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
+    return { error: { row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Tahun masuk atau Gelombang masuk di baris ini.` } }
   }
-  let cohortId: string | null = null
-  if (data.label) {
-    const c = cohortByLabel.get(data.label)
-    if (!c) {
-      return { error: { row, column: header('label'), message: `Kelas ${data.label} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` } }
-    }
-    if (c.jurusanId !== jurusanId || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
-      return { error: { row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Tahun masuk atau Gelombang masuk di baris ini.` } }
-    }
-    cohortId = c.id
-  }
+  return { cohortId: c.id }
+}
+
+/** The Tempat magang and Dosen pembimbing the row names, found by name */
+function placementOf(row: number, data: RowData, found: Lookups): Refused | { ojtPartnerId: string | null; supervisorId: string | null } {
+  const { dosenIdsByName, inactiveDosen, partnerIdsByName } = found
   // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up (S-1)
   if (isAway(data.status) && (data.ojtPartner || data.supervisor)) {
     return { error: { row, column: header('status'), message: 'Tempat magang hanya untuk status Magang, atau In house yang sudah kembali.' } }
@@ -189,33 +186,60 @@ function targetOf({ row, data }: ValidRow, found: Lookups): { error: ImportError
     }
     supervisorId = only
   }
+  return { ojtPartnerId, supervisorId }
+}
+
+/** The status, the placement, the magang dates and Sejak, which must agree; null when they do */
+function magangDatesError(row: number, data: RowData, placement: { ojtPartnerId: string | null; supervisorId: string | null }): ImportError | null {
+  const { ojtPartnerId, supervisorId } = placement
   if (data.status === 'training' && !(ojtPartnerId && supervisorId)) {
-    return { error: { row, column: header('status'), message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' } }
+    return { row, column: header('status'), message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' }
   }
   // An In house student's placement is a magang that already ended: it needs its Kembali, which is its Sejak
   const back = header('magangEnd')
   if (data.magangEnd && data.status !== 'in_house') {
-    return { error: { row, column: back, message: `${back} hanya untuk status In house. Kosongkan tanggalnya, atau ubah statusnya.` } }
+    return { row, column: back, message: `${back} hanya untuk status In house. Kosongkan tanggalnya, atau ubah statusnya.` }
   }
   if (data.status === 'in_house' && (ojtPartnerId || supervisorId) && !data.magangEnd) {
-    return { error: { row, column: header('status'), message: `In house dengan ${[ojtPartnerId && 'Tempat magang', supervisorId && 'Dosen pembimbing'].filter(Boolean).join(' dan ')} perlu tanggal ${back}. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.` } }
+    return { row, column: header('status'), message: `In house dengan ${[ojtPartnerId && 'Tempat magang', supervisorId && 'Dosen pembimbing'].filter(Boolean).join(' dan ')} perlu tanggal ${back}. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.` }
   }
   if (data.magangEnd && !(ojtPartnerId && supervisorId)) {
-    return { error: { row, column: back, message: `${back} perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.` } }
+    return { row, column: back, message: `${back} perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.` }
   }
   if (data.magangEnd && data.statusSince && data.statusSince !== data.magangEnd) {
-    return { error: { row, column: header('statusSince'), message: `Sejak harus sama dengan ${back}, atau dikosongkan.` } }
+    return { row, column: header('statusSince'), message: `Sejak harus sama dengan ${back}, atau dikosongkan.` }
   }
   if (data.magangStart && data.status !== 'training' && !data.magangEnd) {
-    return { error: { row, column: header('magangStart'), message: `Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga ${back}).` } }
+    return { row, column: header('magangStart'), message: `Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga ${back}).` }
   }
   if (data.magangStart && data.magangEnd && data.magangStart > data.magangEnd) {
-    return { error: { row, column: header('magangStart'), message: `Mulai magang tidak boleh setelah ${back}. Periksa kedua tanggalnya, lalu impor lagi.` } }
+    return { row, column: header('magangStart'), message: `Mulai magang tidak boleh setelah ${back}. Periksa kedua tanggalnya, lalu impor lagi.` }
   }
   // A Training row's Sejak is its magang's Mulai: one of the two may be left out
   if (data.magangStart && data.status === 'training' && data.statusSince && data.statusSince !== data.magangStart) {
-    return { error: { row, column: header('statusSince'), message: 'Sejak harus sama dengan Mulai magang, atau dikosongkan.' } }
+    return { row, column: header('statusSince'), message: 'Sejak harus sama dengan Mulai magang, atau dikosongkan.' }
   }
+  return null
+}
+
+/** One row's student, or the first thing wrong with it */
+function targetOf({ row, data }: ValidRow, found: Lookups): Refused | { target: ImportTarget } {
+  if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
+    return { error: { row, column: header('cameFrom'), message: cameFromNotLower().message } }
+  }
+  const jurusanId = found.jurusanByCode.get(data.jurusan)
+  if (!jurusanId) {
+    return { error: { row, column: header('jurusan'), message: `Jurusan ${data.jurusan} tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.` } }
+  }
+  const kelas = kelasOf(row, data, jurusanId, found.cohortByLabel)
+  if ('error' in kelas) return kelas
+  const placement = placementOf(row, data, found)
+  if ('error' in placement) return placement
+  const datesError = magangDatesError(row, data, placement)
+  if (datesError) return { error: datesError }
+  const { cohortId } = kelas
+  const { ojtPartnerId, supervisorId } = placement
+  const { kasir } = found
   if (isAway(data.status) && !data.statusReason) {
     return { error: { row, column: header('statusReason'), message: STATUS_REASON_REQUIRED } }
   }
