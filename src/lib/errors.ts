@@ -3,7 +3,7 @@ import { OpenAPIHono, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import { pgError } from './db-errors.ts'
+import { pgError } from '../db/errors.ts'
 import { getRequestId, logger, safeError } from './logger.ts'
 import type { AppEnv } from '../types.ts'
 

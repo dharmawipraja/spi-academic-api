@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/node'
 import { env } from '../env.ts'
-import { pgError } from './db-errors.ts'
+import { pgError } from '../db/errors.ts'
 import { AppError } from './errors.ts'
 import { logger } from './logger.ts'
 

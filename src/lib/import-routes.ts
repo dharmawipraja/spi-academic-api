@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createRoute, z } from '@hono/zod-openapi'
-import { pgError } from './db-errors.ts'
+import { pgError } from '../db/errors.ts'
 import { AppError, createRouter } from './errors.ts'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import { authErrors, errors, json, security, xlsxContent } from './openapi.ts'
