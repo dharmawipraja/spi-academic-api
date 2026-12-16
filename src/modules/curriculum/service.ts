@@ -25,13 +25,13 @@ export const CurriculumPackage = z.object({
 }).openapi('CurriculumPackage')
 export type CurriculumPackage = z.infer<typeof CurriculumPackage>
 
-const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
+export const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 // The message for a magang or tugas akhir semester, which takes no mata kuliah; null for a kuliah semester
 const noKuliah = (level: Level, semester: number) => {
   const kind = semesterKind(level, semester)
   return kind && kind !== 'kuliah' ? `Semester ${semester} ${level.toUpperCase()} adalah semester ${SEMESTER_KIND_LABELS[kind]}, jadi tidak ada mata kuliah.` : null
 }
-const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
+export const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
 type PackageRow = { id: string; level: Level; semester: number; jurusan: { id: string; code: string; name: string } }
 

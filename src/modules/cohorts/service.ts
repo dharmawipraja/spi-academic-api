@@ -17,6 +17,7 @@ import { cohortMemberships, currentPeriods, studentProfiles } from '../students/
 import { terms } from '../terms/schema.ts'
 import { cohorts } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { OUT_OF_RANGE, outOfRange } from '../curriculum/service.ts'
 
 export const Cohort = z.object({
   id: z.string(),
@@ -45,10 +46,8 @@ const notFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemu
 const TAKEN = 'Kode kelas ini sudah dipakai kelas lain. Cari kodenya di halaman Kelas tanpa filter.'
 const exists = () => new AppError(409, 'COHORT_EXISTS', TAKEN)
 const inUse = () => new AppError(409, 'COHORT_IN_USE', 'Kelas masih memiliki mahasiswa, lulusan atau kelas kuliah')
-const OUT_OF_RANGE = 'Semester melebihi jumlah semester program'
 // Any program may join a kelas, so its semester goes as far as the longest program's
 const LAST_SEMESTER = Math.max(...Object.values(LEVEL_SEMESTERS))
-const outOfRange = () => new AppError(400, 'SEMESTER_OUT_OF_RANGE', OUT_OF_RANGE)
 
 // The code migration 0009 gave each kelas made before codes were system-wide (FBS D2 2026 NR-A became FBS2-26NA);
 // the demo seed and the tests build theirs the same way. A kelas is named by its code alone (owner, 2026-11-26).
