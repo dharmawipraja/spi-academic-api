@@ -9,7 +9,7 @@ import { classMeetings, classOfferings, meetingAttendance, meetingLecturers, off
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { witaDate, witaTime } from '../src/lib/time.ts'
-import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb, statusAndCode } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
@@ -329,7 +329,6 @@ test('a range longer than six weeks, or backwards, is refused', async () => {
 })
 
 // Changing one meeting (Task 4)
-const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 async function firstMeeting() {
   const s = await scheduled()
   const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, s.id), eq(classMeetings.date, '2027-08-09'))))
@@ -362,18 +361,18 @@ test('Simpan on a meeting with nothing changed leaves it unedited, so a later do
 
 test('Ubah pertemuan refuses a date outside the semester, bad times, an overlap, an unknown room or an inactive dosen', async () => {
   const { id, m, patch, cookie } = await firstMeeting()
-  expect(await code(await patch({ date: '2028-02-07' }))).toEqual([400, 'MEETING_DATE'])
+  expect(await statusAndCode(await patch({ date: '2028-02-07' }))).toEqual([400, 'MEETING_DATE'])
   expect((await patch({ startsAt: '05:00' })).status).toBe(422)
   expect((await patch({ startsAt: '10:00', endsAt: '09:00' })).status).toBe(422)
-  expect(await code(await patch({ roomId: crypto.randomUUID() }))).toEqual([400, 'ROOM_NOT_FOUND'])
+  expect(await statusAndCode(await patch({ roomId: crypto.randomUUID() }))).toEqual([400, 'ROOM_NOT_FOUND'])
   const off = await makeDosen({ name: 'Pak Off' })
   await ownerDb.execute(sql`update users set is_active = false where id = ${off.id}`)
-  expect(await code(await patch({ lecturerIds: [off.id] }))).toEqual([400, 'NOT_A_LECTURER'])
+  expect(await statusAndCode(await patch({ lecturerIds: [off.id] }))).toEqual([400, 'NOT_A_LECTURER'])
   // Moved onto the next Monday's meeting of the same mata kuliah
-  expect(await code(await patch({ date: '2027-08-16', startsAt: '09:00', endsAt: '11:00' }))).toEqual([400, 'MEETING_OVERLAP'])
+  expect(await statusAndCode(await patch({ date: '2027-08-16', startsAt: '09:00', endsAt: '11:00' }))).toEqual([400, 'MEETING_OVERLAP'])
   expect((await call(app, 'PATCH', `/api/class-meetings/${crypto.randomUUID()}`, { cookie, json: { date: '2027-08-09', startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [] } })).status).toBe(404)
   expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
-  expect(await code(await patch({ startsAt: '09:00', endsAt: '11:00' }))).toEqual([409, 'CLASS_CANCELLED'])
+  expect(await statusAndCode(await patch({ startsAt: '09:00', endsAt: '11:00' }))).toEqual([409, 'CLASS_CANCELLED'])
   void m
 })
 
@@ -384,7 +383,7 @@ test('Ubah pertemuan from an outdated form is refused and changes nothing (SAK-4
   const andi = await makeDosen({ name: 'Pak Andi' })
   expect((await patch({ lecturerIds: [andi.id], before: opened })).status).toBe(200)
   // A changes only the time: sending Bu Sari back would drop Pak Andi
-  expect(await code(await patch({ startsAt: '09:00', endsAt: '11:00', before: opened }))).toEqual([409, 'PERTEMUAN_BERUBAH'])
+  expect(await statusAndCode(await patch({ startsAt: '09:00', endsAt: '11:00', before: opened }))).toEqual([409, 'PERTEMUAN_BERUBAH'])
   expect((await listOf(id, cookie)).find((x) => x.id === m.id)).toMatchObject({ startsAt: '08:00', lecturers: [{ name: 'Pak Andi' }] })
   // From the meeting as it is now, in any dosen order; left out, no check
   expect((await patch({ startsAt: '09:00', endsAt: '11:00', lecturerIds: [andi.id], before: { ...opened, lecturerIds: [andi.id] } })).status).toBe(200)
@@ -394,7 +393,7 @@ test('Ubah pertemuan from an outdated form is refused and changes nothing (SAK-4
 test('a meeting of a closed semester can\'t be changed', async () => {
   const { term, patch } = await firstMeeting()
   await ownerDb.execute(sql`update terms set closed_at = now(), is_active = false where id = ${term.id}`)
-  expect(await code(await patch({ startsAt: '09:00', endsAt: '11:00' }))).toEqual([409, 'TERM_CLOSED'])
+  expect(await statusAndCode(await patch({ startsAt: '09:00', endsAt: '11:00' }))).toEqual([409, 'TERM_CLOSED'])
 })
 
 test('Batalkan pertemuan needs a reason, keeps the meeting, and can be undone', async () => {
@@ -416,7 +415,7 @@ test('Kembalikan ke jadwal takes the weekly jadwal again, unless its weekday is 
   await patch({ startsAt: '13:00', endsAt: '15:00' })
   // The weekday leaves the weekly jadwal: the edited meeting is flagged, and can't go back to a jadwal that isn't there
   expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })).status).toBe(200)
-  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([409, 'MEETING_NO_ROW'])
+  expect(await statusAndCode(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([409, 'MEETING_NO_ROW'])
   // Kept as an extra, it says it has no jadwal row, so the form doesn't offer Kembalikan ke jadwal (SAK-49)
   const kept = await patch({ startsAt: '13:00', endsAt: '15:00' })
   expect(await kept.json()).toMatchObject({ needsCheck: false, edited: true, paired: false })
@@ -430,10 +429,10 @@ test('Batal dibatalkan and Kembalikan ke jadwal refuse to put a meeting on top o
   // Batalkan frees the slot; the next week's meeting moves into it; Batal dibatalkan would make two at once
   await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
   expect((await moveNext({ date: '2027-08-09', startsAt: '09:00', endsAt: '11:00' })).status).toBe(200)
-  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/restore`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
+  expect(await statusAndCode(await call(app, 'POST', `/api/class-meetings/${m.id}/restore`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
   // Moved away and back on again, it can't go back to its jadwal slot while the other sits there
   expect((await patch({ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' })).status).toBe(200)
-  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
+  expect(await statusAndCode(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie }))).toEqual([400, 'MEETING_OVERLAP'])
   expect((await moveNext({})).status).toBe(200)
   expect((await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie })).status).toBe(200)
 })
@@ -450,7 +449,7 @@ test.skipIf(witaTime(new Date()) >= '23:50')('a dosen pengganti on a meeting lat
 
 test('Hapus pertemuan works only on a meeting marked perlu dicek', async () => {
   const { m, patch, cookie, id } = await firstMeeting()
-  expect(await code(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie }))).toEqual([409, 'MEETING_NOT_FLAGGED'])
+  expect(await statusAndCode(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie }))).toEqual([409, 'MEETING_NOT_FLAGGED'])
   await patch({ startsAt: '13:00', endsAt: '15:00' })
   await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })
   expect((await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie })).status).toBe(204)
@@ -478,7 +477,7 @@ test('a room used by a meeting can\'t be deleted', async () => {
   const { patch, cookie } = await firstMeeting()
   const lab = firstRow(await db.insert(rooms).values({ name: 'Lab Kitchen' }).returning())
   await patch({ roomId: lab.id })
-  expect(await code(await call(app, 'DELETE', `/api/rooms/${lab.id}`, { cookie }))).toEqual([409, 'ROOM_IN_USE'])
+  expect(await statusAndCode(await call(app, 'DELETE', `/api/rooms/${lab.id}`, { cookie }))).toEqual([409, 'ROOM_IN_USE'])
 })
 
 // Final review fixes

@@ -7,16 +7,14 @@ import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
 import { cohortMemberships, statusPeriods } from '../src/modules/students/schema.ts'
-import { checkData } from '../src/db/invariants.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus, studentView } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus, studentView, brokenRules } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
-const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const planOf = async (cookie: string, termId: string) => (await (await call(app, 'GET', `/api/class-offerings/plan?termId=${termId}`, { cookie })).json()).items[0]
 const gen = (cookie: string, termId: string, cohortId: string, semester: number) =>
   call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId, cohorts: [{ cohortId, semester }] } })
@@ -155,11 +153,11 @@ test('a D1 student who continues to D2 can stay in their kelas, keeping its inta
   expect(res.status).toBe(201)
   const d2 = await res.json()
   expect(d2.cohort.id).toBe(kelas.id)
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
   expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
   const back = await (await call(app, 'GET', `/api/students/${d1.profileId}`, { cookie })).json()
   expect(back.cohort.id).toBe(kelas.id)
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('staying in the kelas, the D2 entry counts the D1 row of a class both share: one row on the sheet, and Urungkan gives it back as it was', async () => {
@@ -178,10 +176,10 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   const byHand = await call(app, 'POST', `/api/class-offerings/${row.offeringId}/enrollments`, { cookie, json: { studentProfileId: d2.id } })
   expect([byHand.status, (await byHand.json()).error.code]).toEqual([409, 'COURSE_ALREADY_TAKEN'])
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d2.id))).toEqual([])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
   // The second row the old code made is what the data check now names
   const twice = firstRow(await db.insert(enrollments).values({ studentProfileId: d2.id, offeringId: row.offeringId, source: 'kelas' }).returning())
-  expect(await broken()).toEqual(['a class held by a program and by an earlier program of the same student'])
+  expect(await brokenRules()).toEqual(['a class held by a program and by an earlier program of the same student'])
   await db.delete(enrollments).where(eq(enrollments.id, twice.id))
   const [marked] = await db.select().from(enrollments).where(eq(enrollments.id, row.id))
   // Its nilai is D2's: missing at first, passed once given
@@ -193,7 +191,7 @@ test('staying in the kelas, the D2 entry counts the D1 row of a class both share
   expect(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId))).toEqual([{ ...marked, leftAt: null, leftReason: null, scoreKehadiran: '80.00', scoreTugas: '80.00', scoreSikap: '80.00', scorePraktik: '80.00', scoreUjian: '80.00' }])
   const history = await (await call(app, 'GET', `/api/students/${d1.profileId}/history`, { cookie })).json()
   expect(history.kelas.map((k: { cohort: { id: string }; endedOn: string | null }) => [k.cohort.id, k.endedOn])).toEqual([[kelas.id, null]])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('after a mid-semester Lanjut program the student keeps their seat in the shared class: listed once on its absensi, markable, counted, and named as continued', async () => {
@@ -267,7 +265,7 @@ test('Lanjut program into another kelas of the intake: the D2 entry takes that k
   // The D2 row's nilai is the one Luluskan reads
   await db.update(enrollments).set(scored).where(eq(enrollments.studentProfileId, d2.id))
   expect(await courseGaps(db, d2.id)).toEqual([])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a hand add of the D2 entry is refused only into the class its D1 row sits in', async () => {
@@ -278,7 +276,7 @@ test('a hand add of the D2 entry is refused only into the class its D1 row sits 
   expect([same.status, (await same.json()).error.code]).toEqual([409, 'COURSE_ALREADY_TAKEN'])
   expect((await add(inB.id)).status).toBe(201)
   expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: null }])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a kelas move after Lanjut program takes the seat along: the D1 row leaves A\'s list and its nilai follows to the D2 row in B', async () => {
@@ -291,11 +289,11 @@ test('a kelas move after Lanjut program takes the seat along: the D1 row leaves 
   expect(await sheetOf(cookie, row.offeringId)).toEqual([])
   expect((await sheetOf(cookie, inB.id)).map((r) => r[0])).toContain(d2.id)
   expect(await courseGaps(db, d2.id)).toEqual([])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
   // Back to A: a row of its own there, the nilai following again
   expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: kelas.id } })).status).toBe(200)
   expect(await rowsOf(d2.id)).toEqual(expect.arrayContaining([{ offeringId: row.offeringId, leftReason: null, scoreUjian: '80.00' }]))
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('Pulihkan brings the D1 row back marked, beside the row the D2 entry took in another kelas\'s class, as after a hand add there', async () => {
@@ -307,7 +305,7 @@ test('Pulihkan brings the D1 row back marked, beside the row the D2 entry took i
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: null }])
   // Not the student's seat: they sit in B
   expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, null]])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a kelas move onto a class where the D1 row sits takes the nilai the D2 entry had in the old kelas onto that row', async () => {
@@ -319,7 +317,7 @@ test('a kelas move onto a class where the D1 row sits takes the nilai the D2 ent
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: '80.00' }])
   expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, 'd2']])
   expect(await courseGaps(db, d2.id)).toEqual([])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lanjut into another kelas puts D1 back in its class in A', async (moveAfter) => {
@@ -328,7 +326,7 @@ test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lan
   if (moveAfter) expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
   expect((await call(app, 'POST', `/api/students/${d2.id}/cancel-continue`, { cookie })).status).toBe(200)
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: null, scoreUjian: null }])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 // Day `n` from today (WITA) and 09:00 WITA on it
@@ -393,7 +391,7 @@ test.each([[true], [false]])('a kelas move some days after Lanjut program keeps 
   expect(await listed()).toEqual([true, true, true])
   expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId: b.id } })).status).toBe(200)
   expect(await listed()).toEqual([true, true, false])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 // The seat after Lanjut program follows a kelas move made in two saves (through no kelas) or while the later program is
@@ -423,7 +421,7 @@ test('a kelas move in two saves, through no kelas, after Lanjut program keeps th
   expect(await listed()).toEqual([true, true, false])
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'moved', scoreUjian: '80.00' }])
   expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: '80.00' }])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a kelas move after Lanjut program while the later program is on Cuti keeps the seat\'s absensi days up to the Cuti, and its nilai follow on the return', async () => {
@@ -436,7 +434,7 @@ test('a kelas move after Lanjut program while the later program is on Cuti keeps
   expect(await listed()).toEqual([true, true, false])
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'moved', scoreUjian: '80.00' }])
   expect(await rowsOf(d2.id)).toEqual([{ offeringId: inB.id, leftReason: null, scoreUjian: '80.00' }])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a move in two saves after a Lanjut program into another kelas leaves the earlier program\'s row in its own kelas as history', async () => {
@@ -452,7 +450,7 @@ test('a move in two saves after a Lanjut program into another kelas leaves the e
   expect((await rowsOf(d2.id)).sort((x, y) => x.offeringId === inB.id ? -1 : y.offeringId === inB.id ? 1 : 0))
     .toEqual([{ offeringId: inB.id, leftReason: 'moved', scoreUjian: null }, { offeringId: inC.id, leftReason: null, scoreUjian: null }])
   expect(kelas.id).not.toBe(c.id)
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a Cuti recorded with an earlier Sejak takes the student off the absensi from that day, and Perbaiki of the day moves it', async () => {
@@ -470,7 +468,7 @@ test('a Cuti recorded with an earlier Sejak takes the student off the absensi fr
   expect((await call(app, 'PATCH', `/api/students/${late.profileId}`, { cookie, json: { status: 'cuti', statusReason: 'Sakit', statusSince: dayFrom(-15) } })).status).toBe(200)
   const row = firstRow(await db.select().from(enrollments).where(and(eq(enrollments.studentProfileId, late.profileId), eq(enrollments.leftReason, 'status'))))
   expect([row.source, row.leftAt!.getTime() >= row.createdAt.getTime()]).toEqual(['kelas', true])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('Keluarkan of a continued seat, then Tambah mahasiswa of the later program, brings the same row back with its nilai and absensi days; a re-run leaves it out meanwhile', async () => {
@@ -483,13 +481,13 @@ test('Keluarkan of a continued seat, then Tambah mahasiswa of the later program,
   const term = defined((await db.select().from(classOfferings).where(eq(classOfferings.id, row.offeringId)))[0]).termId
   await gen(cookie, term, kelas.id, 1)
   expect(await rowsOf(d2.id)).toEqual([])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
   expect((await call(app, 'POST', `/api/class-offerings/${row.offeringId}/enrollments`, { cookie, json: { studentProfileId: d2.id } })).status).toBe(201)
   expect(await rowsOf(d2.id)).toEqual([])
   expect(await rowsOf(d1.profileId)).toEqual([{ offeringId: row.offeringId, leftReason: 'status', scoreUjian: '80.00' }])
   expect(await sheetOf(cookie, row.offeringId)).toEqual([[d1.profileId, true, 'd2']])
   expect(await listed()).toEqual([true, false, true])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('Urungkan lanjut program is refused once the new program has a nilai or absensi in a class', async () => {
@@ -520,7 +518,7 @@ const kelasOf = async (cookie: string) => (await (await call(app, 'GET', '/api/c
 
 test('Lulus takes the student out of the kelas, and undoing it puts them back', async () => {
   // Lulus set straight as a step, without the laporan and wisuda records the real flow makes: only the kelas rules are asked
-  const kelasBroken = async () => (await broken()).filter((n) => n.includes('kelas'))
+  const kelasBroken = async () => (await brokenRules()).filter((n) => n.includes('kelas'))
   const { kelas, d1, cookie } = await mixed()
   await setStatus(d1.profileId, 'lulus')
   expect((await studentOf(cookie, d1.profileId)).cohort).toBeNull()
@@ -553,7 +551,7 @@ test('a program whose only members are on Cuti gets no classes; back In house, t
   expect((await (await gen(cookie, term.id, kelas.id, 1)).json()).items[0]).toMatchObject({ offeringsCreated: 1, enrollmentsCreated: 1 })
   expect(await codesOf(d1.profileId)).toEqual(['MK101'])
   expect((await studentOf(cookie, d1.profileId)).missingClasses).toBe(0)
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a D2 entry continued into a kelas whose classes were made without D2 is told the kelas needs another run', async () => {

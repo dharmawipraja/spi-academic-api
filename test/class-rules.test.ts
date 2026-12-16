@@ -7,7 +7,7 @@ import { courses } from '../src/modules/courses/schema.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { checkData } from '../src/db/invariants.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, statusAndCode } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 
 // The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
@@ -22,7 +22,6 @@ async function setup() {
   const gen = () => call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
   return { term, kelas, mk, cookie, gen, pkg }
 }
-const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 
 test('a dosen who teaches a class of a term that is not over can\'t be switched off or lose the role until replaced', async () => {
   const { cookie, gen, kelas } = await setup()
@@ -40,7 +39,7 @@ test('a dosen who teaches a class of a term that is not over can\'t be switched 
     message: 'Minta Staf Akademik mengganti dosen pengampu 1 kelas kuliah ini dulu: MK101 Mata Kuliah MK101 (FBS2-26A).',
     details: { classes: ['MK101 Mata Kuliah MK101 (FBS2-26A)'] },
   })
-  expect(await code(await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }))).toEqual([409, 'STILL_TEACHING'])
+  expect(await statusAndCode(await call(app, 'PUT', `/api/users/${dosen.id}/roles`, { cookie: admin, json: { roles: ['pimpinan'] } }))).toEqual([409, 'STILL_TEACHING'])
   // Replaced on the class: now it goes through
   await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [] } })
   expect((await call(app, 'PATCH', `/api/users/${dosen.id}`, { cookie: admin, json: { isActive: false } })).status).toBe(200)
@@ -78,7 +77,7 @@ test('a class keeps the SKS it was made with; semester ke-N follows the classes 
   expect((await (await call(app, 'GET', `/api/students/${s.profileId}/history`, { cookie })).json()).classes).toHaveLength(1)
   const list = (await (await call(app, 'GET', '/api/cohorts?pageSize=100', { cookie })).json()).items
   expect(list.find((c: { id: string }) => c.id === kelas.id)).toMatchObject({ currentSemester: 1, hasClasses: true, studentCount: 1, inHouseCount: 1 })
-  expect(await code(await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { currentSemester: 2 } }))).toEqual([409, 'COHORT_HAS_CLASSES'])
+  expect(await statusAndCode(await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { currentSemester: 2 } }))).toEqual([409, 'COHORT_HAS_CLASSES'])
   expect((await call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { label: 'C' } })).status).toBe(200)
 })
 
@@ -226,8 +225,8 @@ test('it skips switched-off dosen, cancelled classes and courses never taught', 
 test('it refuses a closed term', async () => {
   const cookie = await cookieFor(app)
   const closed = await makeTerm({ academicYear: 2026, kind: 'ganjil', closed: true })
-  expect(await code(await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: closed.id } }))).toEqual([409, 'TERM_CLOSED'])
-  expect(await code(await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: crypto.randomUUID() } }))).toEqual([404, 'TERM_NOT_FOUND'])
+  expect(await statusAndCode(await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: closed.id } }))).toEqual([409, 'TERM_CLOSED'])
+  expect(await statusAndCode(await call(app, 'POST', '/api/class-offerings/fill-lecturers', { cookie, json: { termId: crypto.randomUUID() } }))).toEqual([404, 'TERM_NOT_FOUND'])
 })
 
 test('fill-lecturers at the same moment as switching the copied dosen off never leaves an inactive dosen on a class', { timeout: 120_000 }, async () => {
@@ -397,7 +396,7 @@ test('a cancelled class\'s dosen and jadwal can\'t be changed until it is restor
   const dosen = await makeDosen({ name: 'Bu Sari' })
   const lecturers = await call(app, 'PUT', `/api/class-offerings/${o.id}/lecturers`, { cookie, json: { userIds: [dosen.id] } })
   const slots = await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie, json: { slots: [{ day: 2, startsAt: '08:00', endsAt: '10:00', roomId: null }] } })
-  expect([await code(lecturers), await code(slots)]).toEqual([[409, 'CLASS_CANCELLED'], [409, 'CLASS_CANCELLED']])
+  expect([await statusAndCode(lecturers), await statusAndCode(slots)]).toEqual([[409, 'CLASS_CANCELLED'], [409, 'CLASS_CANCELLED']])
   expect(await db.select().from(offeringLecturers)).toEqual([])
 })
 

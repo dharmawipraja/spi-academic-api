@@ -8,13 +8,12 @@ import { appSettings } from '../src/modules/settings/schema.ts'
 import { assignCertificateNumber, certificateLabel } from '../src/modules/settings/service.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import type { Role } from '../src/types.ts'
-import { call, cookieFor, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, makeStudent, ownerDb, statusAndCode } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
 // Pengaturan dokumen kelulusan and the running No Sertifikat (template SPI design §5)
 const app = createApp()
-const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 // Until another transaction waits on a lock this one holds
 const untilBlocked = async () => {
   while (!(await db.execute(sql`select 1 from pg_locks where not granted`)).length) await new Promise((r) => setTimeout(r, 10))
@@ -87,8 +86,8 @@ test('lowering the counter below a number in use is refused', async () => {
   expect((await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 5 } })).status).toBe(200)
   expect(await db.transaction((tx) => assignCertificateNumber(tx, profileId, String).then((g) => g.number))).toBe(5)
 
-  expect(await code(await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 3 } }))).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
-  expect(await code(await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 5 } }))).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
+  expect(await statusAndCode(await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 3 } }))).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
+  expect(await statusAndCode(await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 5 } }))).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
   const ok = await call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 6 } })
   expect(ok.status).toBe(200)
   expect((await ok.json()).nextCertificateNumber).toBe(6)
@@ -101,7 +100,7 @@ test('lowering the counter below a number in use is refused', async () => {
     res = call(app, 'PUT', '/api/settings', { cookie, json: { ...INPUT, nextCertificateNumber: 6 } })
     await untilBlocked()
   })
-  expect(await code(await res)).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
+  expect(await statusAndCode(await res)).toEqual([409, 'NOMOR_SERTIFIKAT_TERPAKAI'])
   expect(defined((await db.select().from(appSettings))[0]).nextCertificateNumber).toBe(7)
 })
 
@@ -150,7 +149,7 @@ test('certificateLabel formats as SPI', () => {
 
 test('Tarik kembali nomor takes the highest number back and steps the count back to it (owner, 2026-12-08)', async () => {
   const cookie = await cookieFor(app, 'admin_sistem')
-  expect(await code(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1 } }))).toEqual([409, 'TIDAK_ADA_NOMOR'])
+  expect(await statusAndCode(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1 } }))).toEqual([409, 'TIDAK_ADA_NOMOR'])
   const a = await makeStudent({ nim: '24FBS0001', jurusan: 'FBS', level: 'd3', name: 'Ayu' })
   const b = await makeStudent({ nim: '24FBS0002', jurusan: 'FBS', level: 'd3', name: 'Budi' })
   await db.transaction((tx) => assignCertificateNumber(tx, a.profileId, (n) => `${n}/A`))
@@ -161,7 +160,7 @@ test('Tarik kembali nomor takes the highest number back and steps the count back
   expect(before.lastCertificate).toEqual({ number: 1500, label: '1500/B', studentId: b.profileId, name: 'Budi', nim: '24FBS0002' })
 
   // The page still showed 1 (Ayu's) when Budi's download gave 1500: nothing is taken back
-  expect(await code(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1 } }))).toEqual([409, 'NOMOR_TERAKHIR_BERUBAH'])
+  expect(await statusAndCode(await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1 } }))).toEqual([409, 'NOMOR_TERAKHIR_BERUBAH'])
   const res = await call(app, 'POST', '/api/settings/certificate/take-back', { cookie, json: { number: 1500 } })
   expect(res.status).toBe(200)
   const after = await res.json()

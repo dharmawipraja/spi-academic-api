@@ -3,13 +3,12 @@
 import { expect, test } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
-import { checkData } from '../src/db/invariants.ts'
 import { and, eq } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { classOfferings, enrollments, offeringLecturers } from '../src/modules/offerings/schema.ts'
 import { employeeCourses, employeeProfiles } from '../src/modules/employees/schema.ts'
 import { curriculumPackageCourses } from '../src/modules/curriculum/schema.ts'
-import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, sheetFile, tookCourse, upload as uploadFile } from './helpers.ts'
+import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, setStatus, sheetFile, tookCourse, upload as uploadFile, brokenRules } from './helpers.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { gradeAll, makeCandidate, makeRound, passNilai } from './graduation-helpers.ts'
 import { fakeDrive } from './fake-drive.ts'
@@ -24,7 +23,6 @@ const N = Number(process.env.RACE_N ?? 4)
 // Each round builds its own students, so a long run (RACE_N=30) needs more than vitest's 5 s
 const TIMEOUT = 10_000 + N * 2_000
 const count = async (s: ReturnType<typeof sql>) => [...(await ownerDb.execute(s))].length
-const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 const upload = (cookie: string, profileId: string) => {
   const body = new FormData()
@@ -116,7 +114,7 @@ test(`Urungkan kembali under a replacement dosen and switching that dosen off at
       expect(await count(sql`select 1 from current_periods where student_profile_id = ${s.profileId} and status = 'in_house'`), answers).toBe(1)
     }
     expect(await count(underInactiveDosen)).toBe(0)
-    expect(await broken(), answers).toEqual([])
+    expect(await brokenRules(), answers).toEqual([])
   }
 }, TIMEOUT)
 
@@ -160,7 +158,7 @@ test(`Koreksi kehadiran to Tidak hadir and Buka gelombang wisuda baru at once pu
     // Koreksi first: waiting, and the new gelombang takes them in; the gelombang first: Koreksi puts them in it
     const next = (await opened.json()).id as string
     expect(await count(sql`select 1 from wisuda_status where record_id = ${record.id} and round_id = ${next} and word = 'terdaftar'`)).toBe(1)
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
     // Out of the way for the next round: Hapus gelombang (its ceremony is still to come)
     expect((await call(app, 'DELETE', `/api/graduation-rounds/${next}`, { cookie: two })).status).toBe(200)
   }
@@ -203,7 +201,7 @@ test(`Urungkan of a Lulus and a gelombang change of its kelas at once never leav
       call(app, 'PATCH', `/api/cohorts/${kelas.id}`, { cookie, json: { intakeWave: 'non_reguler' } }),
     ])
     expect([200, 409]).toContain(wave.status)
-    expect((await broken()).filter((n) => n.includes('kelas'))).toEqual([])
+    expect((await brokenRules()).filter((n) => n.includes('kelas'))).toEqual([])
   }
 }, TIMEOUT)
 
@@ -359,7 +357,7 @@ test(`Kembali dari tempat magang and Unggah laporan akhir on one Training studen
     // Kembali first: the laporan takes the returned student; the laporan first: Kembali skips a student no longer Training
     expect([kembali.status, up.status], `${await kembali.clone().text()} ${await up.clone().text()}`).toEqual([200, 200])
     expect(await laporanAfterKembali(s.profileId)).toBe(1)
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
   }
 }, TIMEOUT)
 
@@ -377,7 +375,7 @@ test(`Urungkan kembali and Unggah laporan akhir on one returned student never le
     // Urungkan first: Training again, and the laporan ends the reopened magang; the laporan first: the undo is a stale step
     expect([undo.status, up.status], `${await undo.clone().text()} ${await up.clone().text()}`).toEqual([200, 200])
     expect(await laporanAfterKembali(s.profileId)).toBe(1)
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
   }
 }, TIMEOUT)
 
@@ -415,7 +413,7 @@ test(`Luluskan and Simpan nilai failing the ujian laporan magang on one student:
       expect([nilai.status, skipped.map((x) => x.reason)], answers).toEqual([200, ['NILAI_TIDAK_LULUS']])
       expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
     }
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
   }
   // shortcut: the timing decides which goes first, so only a long run (RACE_N >= 10) is checked for both
   if (N >= 10) expect([...order].sort()).toEqual(['luluskan', 'nilai'])
@@ -451,7 +449,7 @@ test(`Luluskan and an untick of Lunas, dikonfirmasi keuangan on one student: Lul
       expect(skipped.map((x) => x.reason), answers).toEqual(['BIAYA_KULIAH_BELUM_LUNAS'])
       expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
     }
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
   }
   // shortcut: the timing decides which goes first, so only a long run (RACE_N >= 10) is checked for both
   if (N >= 10) expect([...order].sort()).toEqual(['luluskan', 'untick'])
@@ -500,7 +498,7 @@ test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 stude
       expect([ta.status, (await ta.json()).error.code], answers).toEqual([409, 'MAGANG_BELUM_LULUS'])
       expect(await count(sql`select 1 from tugas_akhir where student_profile_id = ${s.profileId}`), answers).toBe(0)
     }
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
   }
   // shortcut: the timing decides which goes first, so only a long run (RACE_N >= 10) is checked for both
   if (N >= 10) expect([...order].sort()).toEqual(['nilai', 'upload'])
@@ -534,12 +532,12 @@ test(`Luluskan and Simpan nilai mata kuliah setting a final of 0 on one student:
       expect([nilai.status, skipped.map((x) => x.reason)], answers).toEqual([200, ['NILAI_MATA_KULIAH']])
       expect(await count(sql`select 1 from wisuda_records where student_profile_id = ${s.profileId}`)).toBe(0)
     }
-    expect(await broken()).toEqual([])
+    expect(await brokenRules()).toEqual([])
   }
 }, TIMEOUT)
 
 // Luluskan reads the mata kuliah before it writes Lulus; whatever adds a counted row for the student in between must wait
-// for it or go first (fix round 1). Each pair: never Lulus with a counted mata kuliah unscored (broken() clean every round).
+// for it or go first (fix round 1). Each pair: never Lulus with a counted mata kuliah unscored (brokenRules() clean every round).
 // The student is ready for Luluskan but for one row, In house in kelas `kelasId` (FBS D1 2026).
 async function readyInKelas(cookie: string, nim: string, kelasId: string, placed: { ojtPartnerId: string; supervisorId: string }) {
   const s = await makeStudent({ nim, jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', cohortId: kelasId, ...placed })
@@ -554,7 +552,7 @@ const outcome = async (lulus: Response, other: Response, otherOk: number[]) => {
   expect(otherOk, answers).toContain(other.status)
   const { changed, skipped } = await lulus.json() as { changed: number; skipped: { reason: string }[] }
   if (!changed) expect(skipped.map((x) => x.reason), answers).toEqual(['NILAI_MATA_KULIAH'])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 }
 
 test(`Luluskan and Mulai semester of a semester where the student has an unscored row: never Lulus on it (x${N})`, async () => {
@@ -632,7 +630,7 @@ test('Kembali dari tempat magang that lands during the upload: the laporan takes
   // In house from the day they returned, a period Kembali began; the laporan ended no magang, so its Urungkan keeps it
   expect(await periods(s.profileId)).toMatchObject([{ status: 'in_house', started_on: '2026-10-20', magang_id: await magangId(s.profileId) }, { status: 'training' }])
   expect([...(await ownerDb.execute(sql`select ended_by_laporan from magang where student_profile_id = ${s.profileId}`))]).toEqual([{ ended_by_laporan: false }])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('Urungkan kembali that lands during the upload: the laporan ends the reopened magang', async () => {
@@ -648,7 +646,7 @@ test('Urungkan kembali that lands during the upload: the laporan ends the reopen
   // Urungkan unggah laporan will reopen that magang and take them back to Training from Mulai
   expect(await periods(s.profileId)).toMatchObject([{ status: 'in_house', magang_id: await magangId(s.profileId) }, { status: 'training', started_on: '2026-02-01' }])
   expect([...(await ownerDb.execute(sql`select ended_by_laporan from magang where student_profile_id = ${s.profileId}`))]).toEqual([{ ended_by_laporan: true }])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test(`Buat kelas kuliah with a new semester number and Pulihkan of one of the kelas's cancelled classes: never a restored class deleted (x${N})`, async () => {
@@ -873,7 +871,7 @@ test(`Buat kelas kuliah and a hand add of the same student to the same course in
     expect(add.status).not.toBe(500)
     expect(await count(sql`select 1 from enrollments where student_profile_id = ${s.profileId} and course_id = ${course.id} and (left_reason is null or left_reason = 'status')`)).toBe(1)
   }
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 }, TIMEOUT)
 
 test('a NIP another save commits while a new employee waits on it answers EMPLOYEE_NUMBER_TAKEN, not a 500', async () => {
@@ -1003,6 +1001,6 @@ test(`a class's dosen saved and Atur peran taking that dosen role at the same mo
     // The class gets the dosen and Atur peran answers STILL_TEACHING, or the role goes and the save answers NOT_A_LECTURER
     expect(pair.map((r) => r.status).filter((c) => c === 200), await pair[1].clone().text()).toHaveLength(1)
   }
-  expect(await broken()).not.toContain('a class of a term that is not over taught by someone who is not an active dosen')
+  expect(await brokenRules()).not.toContain('a class of a term that is not over taught by someone who is not an active dosen')
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 }, TIMEOUT)

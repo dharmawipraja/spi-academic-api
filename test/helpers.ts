@@ -27,7 +27,10 @@ import type { AppEnv, IntakeWave, Level, Role } from '../src/types.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
-export { ownerDb } from './owner-db.ts'
+import { checkData } from '../src/db/invariants.ts'
+import { ownerDb } from './owner-db.ts'
+
+export { ownerDb }
 
 export async function createUser(opts: { name?: string; email?: string; password?: string; roles?: Role[]; mustChangePassword?: boolean; isActive?: boolean } = {}) {
   const email = opts.email ?? `${randomUUID()}@test.local`
@@ -337,3 +340,9 @@ export async function studentView(app: OpenAPIHono<AppEnv>, qs: string, cookie: 
   expect([page.status, counts.status]).toEqual([200, 200])
   return { ...(await page.json()), ...(await counts.json()) }
 }
+
+// A response's status and error code, to check a refusal in one line
+export const statusAndCode = async (res: Response) => [res.status, (await res.json()).error?.code]
+
+// The rules of src/db/invariants.ts the database breaks now, by name: [] while every rule holds
+export const brokenRules = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)

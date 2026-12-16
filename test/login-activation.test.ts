@@ -6,7 +6,7 @@ import { db } from '../src/db/client.ts'
 import { UNUSABLE_PASSWORD_HASH, hashPassword } from '../src/lib/passwords.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { userRoles, users } from '../src/modules/auth/schema.ts'
-import { call, cookieFor, makeStudent, ownerDb } from './helpers.ts'
+import { call, cookieFor, makeStudent, ownerDb, statusAndCode } from './helpers.ts'
 import { fakeMail } from './fake-mail.ts'
 import { firstRow } from '../src/lib/rows.ts'
 
@@ -36,7 +36,6 @@ const passwordIn = (to: string) => {
   return mail?.text.match(/Kata sandi sementara: (\S+)/)?.[1]
 }
 const login = (identifier: string, password: string) => call(app, 'POST', '/api/auth/login', { json: { identifier, password } })
-const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 const stateOf = async (nim: string) =>
   (await (await call(app, 'GET', `/api/students?search=${nim}`, { cookie: await cookieFor(app) })).json()).items[0].loginState
 
@@ -97,7 +96,7 @@ test('kirim ulang gives a waiting or expired account a new password and the old 
   expect(await (await send([s.profileId], true)).json()).toMatchObject({ sent: 1 })
   const second = passwordIn('31fbs1001@mail.test')!
   expect(second).not.toBe(first)
-  expect(await code(await login('31FBS1001', first))).toEqual([401, 'INVALID_CREDENTIALS'])
+  expect(await statusAndCode(await login('31FBS1001', first))).toEqual([401, 'INVALID_CREDENTIALS'])
   expect((await login('31FBS1001', second)).status).toBe(200)
   expect((await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.login_resent'))).length).toBe(1)
 })
@@ -115,7 +114,7 @@ test('over 100 accounts: the preview says so and the apply changes nothing', asy
   for (let i = 0; i < 101; i++) made.push(await fresh(`31FBS${String(2000 + i)}`))
   const ids = made.map((s) => s.profileId)
   expect(await preview(ids)).toMatchObject({ sending: 101, tooMany: true, limit: 100 })
-  expect(await code(await send(ids))).toEqual([400, 'TOO_MANY_ACCOUNTS'])
+  expect(await statusAndCode(await send(ids))).toEqual([400, 'TOO_MANY_ACCOUNTS'])
   expect(fakeMail.sent).toEqual([])
   const hashes = await db.select({ h: users.passwordHash }).from(users).where(inArray(users.id, made.map((s) => s.userId)))
   expect(hashes.every((r) => r.h === UNUSABLE_PASSWORD_HASH)).toBe(true)
@@ -125,7 +124,7 @@ test('no Gmail: the preview says so and the apply refuses', async () => {
   const s = await fresh('31FBS1001')
   fakeMail.configured = false
   expect(await preview([s.profileId])).toMatchObject({ sending: 1, mailConfigured: false })
-  expect(await code(await send([s.profileId]))).toEqual([409, 'MAIL_NOT_CONFIGURED'])
+  expect(await statusAndCode(await send([s.profileId]))).toEqual([409, 'MAIL_NOT_CONFIGURED'])
   expect(await stateOf('31FBS1001')).toBe('belum_aktif')
 })
 
@@ -158,7 +157,7 @@ test('Gmail that cannot be reached is found before any password changes', async 
   await send([s.profileId])
   const first = passwordIn('31fbs1001@mail.test')!
   fakeMail.pingFails = true
-  expect(await code(await send([s.profileId], true))).toEqual([503, 'MAIL_UNREACHABLE'])
+  expect(await statusAndCode(await send([s.profileId], true))).toEqual([503, 'MAIL_UNREACHABLE'])
   expect((await login('31FBS1001', first)).status).toBe(200)
 })
 

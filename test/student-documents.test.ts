@@ -11,7 +11,7 @@ import { jurusan } from '../src/modules/jurusan/schema.ts'
 import { studentProfiles } from '../src/modules/students/schema.ts'
 import { fallbackAcademicYear } from '../src/modules/students/documents.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { aspectColumns, call, cookieFor, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, tookCourse, upload } from './helpers.ts'
+import { aspectColumns, call, cookieFor, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, tookCourse, upload, statusAndCode } from './helpers.ts'
 import { transkripOf } from '../src/modules/students/transkrip.ts'
 import { gradeAll, makeCandidate, passTugasAkhir } from './graduation-helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
@@ -47,7 +47,6 @@ const wordText = async (res: Response) => {
   const parts = zip.file(/^word\/(document|footer\d*)\.xml$/).sort((a, b) => a.name.localeCompare(b.name))
   return (await Promise.all(parts.map((f) => f.async('string')))).join('')
 }
-const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 // Pengaturan saved once (by Admin Sistem), as a transkrip download needs, with `over` changed
 async function savePengaturan(over: Record<string, unknown> = {}) {
   const cookie = await cookieFor(app, 'admin_sistem')
@@ -83,7 +82,7 @@ test('sertifikat-cambridge is gone', async () => {
 
 test('transkrip refused until pengaturan is saved', async () => {
   const s = await lulus()
-  expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'PENGATURAN_BELUM_DIKONFIRMASI'])
+  expect(await statusAndCode(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'PENGATURAN_BELUM_DIKONFIRMASI'])
   expect(await numberOf(s.profileId)).toBeNull()
   expect(await nextNumber()).toBe(1)
   const audit = await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))
@@ -157,7 +156,7 @@ test('a kurikulum course never taken here, with no nilai sebelum sistem, keeps t
   const mk = await makeCourse('MK101')
   await makePackage({ jurusan: 'FBS', level: 'd1', semester: 1, courseIds: [mk.id] })
   expect(await transkripOf(db, s.profileId)).toMatchObject({ missing: 1, notTaken: [{ code: 'MK101', semester: 1 }] })
-  expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
+  expect(await statusAndCode(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
   expect(await numberOf(s.profileId)).toBeNull()
 
   const importPrior = async (score: number) => upload(app, '/api/students/prior-grades/import', {
@@ -168,7 +167,7 @@ test('a kurikulum course never taken here, with no nilai sebelum sistem, keeps t
   expect((await download(s.profileId, 'transkrip', 'pdf')).status).toBe(200)
   expect(await numberOf(s.profileId)).toBe(1)
   // Once the number is given, the transkrip stays as printed
-  expect(await code(await importPrior(90))).toEqual([409, 'NILAI_TERKUNCI'])
+  expect(await statusAndCode(await importPrior(90))).toEqual([409, 'NILAI_TERKUNCI'])
 })
 
 test('a transkrip with a nilai missing is refused and takes no number', async () => {
@@ -177,7 +176,7 @@ test('a transkrip with a nilai missing is refused and takes no number', async ()
   // A Lulus from before the nilai ujian laporan magang (the old laporan upload): its exam has no average
   const m = firstRow(await db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, s.profileId)))
   await ownerDb.delete(examGrades).where(eq(examGrades.magangId, m.id))
-  expect(await code(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
+  expect(await statusAndCode(await download(s.profileId, 'transkrip', 'pdf'))).toEqual([409, 'TRANSKRIP_BELUM_LENGKAP'])
   expect(await numberOf(s.profileId)).toBeNull()
   expect(await nextNumber()).toBe(1)
   expect(await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.document_downloaded'), eq(auditLogs.entityId, s.profileId)))).toEqual([])
@@ -279,7 +278,7 @@ test('an earlier program\'s transkrip leaves out the classes of the program that
 test('only a Lulus program has documents, only Staf Akademik downloads them, and only the two named documents exist', async () => {
   const inHouse = await makeStudent({ nim: '24FBS9901', jurusan: 'FBS', level: 'd1' })
   // Not Lulus answers first, even before Pengaturan is saved
-  expect(await code(await download(inHouse.profileId, 'transkrip', 'pdf'))).toEqual([409, 'BELUM_LULUS'])
+  expect(await statusAndCode(await download(inHouse.profileId, 'transkrip', 'pdf'))).toEqual([409, 'BELUM_LULUS'])
   const s = await lulus()
   expect((await download(s.profileId, 'transkrip', 'pdf', 'pimpinan')).status).toBe(403)
   expect((await download(s.profileId, 'ijazah', 'pdf')).status).toBe(422)

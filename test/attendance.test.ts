@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { classMeetings, classOfferings, enrollments, meetingLecturers } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb } from './helpers.ts'
+import { call, cookieFor, loginAs, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb, statusAndCode } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
@@ -57,7 +57,6 @@ async function setup() {
 type Row = { studentProfileId: string; name: string; status: string | null }
 const read = async (cookie: string, id: string) => call(app, 'GET', `/api/class-meetings/${id}/attendance`, { cookie })
 const save = (cookie: string, id: string, json: object) => call(app, 'PUT', `/api/class-meetings/${id}/attendance`, { cookie, json })
-const code = async (res: Response) => [res.status, (await res.json()).error?.code]
 
 test('Staf Akademik fills a held meeting: statuses, materi, audit', async () => {
   const { staf, enrol, meetingOn } = await setup()
@@ -89,13 +88,13 @@ test('a dosen fills only meetings where they are one of the dosen; others are 40
   // Another dosen's mata kuliah
   const andi = await makeDosen({ name: 'Pak Andi' })
   const andiCookie = await loginAs(app, andi)
-  expect(await code(await read(andiCookie, m.id))).toEqual([404, 'MEETING_NOT_FOUND'])
+  expect(await statusAndCode(await read(andiCookie, m.id))).toEqual([404, 'MEETING_NOT_FOUND'])
   // Sari's own mata kuliah's meeting given to a dosen pengganti: Andi fills it, Sari can't
   const other = await meetingOn('2026-10-12')
   await db.delete(meetingLecturers).where(eq(meetingLecturers.meetingId, other.id))
   await db.insert(meetingLecturers).values({ meetingId: other.id, userId: andi.id })
   expect((await read(andiCookie, other.id)).status).toBe(200)
-  expect(await code(await save(sariCookie, other.id, { materi: null, statuses: [] }))).toEqual([404, 'MEETING_NOT_FOUND'])
+  expect(await statusAndCode(await save(sariCookie, other.id, { materi: null, statuses: [] }))).toEqual([404, 'MEETING_NOT_FOUND'])
   void staf; void kelas; void term
 })
 
@@ -105,16 +104,16 @@ test('a future, cancelled, closed-semester or cancelled-mata-kuliah meeting can\
   const one = [{ studentProfileId: ayu.profileId, status: 'hadir' }]
   const future = await meetingOn(FUTURE)
   expect(await (await read(staf, future.id)).json()).toMatchObject({ editable: false, readOnlyReason: expect.any(String) })
-  expect(await code(await save(staf, future.id, { materi: null, statuses: one }))).toEqual([409, 'MEETING_NOT_HELD'])
+  expect(await statusAndCode(await save(staf, future.id, { materi: null, statuses: one }))).toEqual([409, 'MEETING_NOT_HELD'])
   const held = await meetingOn(HELD)
   await call(app, 'POST', `/api/class-meetings/${held.id}/cancel`, { cookie: staf, json: { reason: 'Nyepi' } })
-  expect(await code(await save(staf, held.id, { materi: null, statuses: one }))).toEqual([409, 'MEETING_CANCELLED'])
+  expect(await statusAndCode(await save(staf, held.id, { materi: null, statuses: one }))).toEqual([409, 'MEETING_CANCELLED'])
   const other = await meetingOn('2026-10-12')
   await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie: staf })
-  expect(await code(await save(staf, other.id, { materi: null, statuses: one }))).toEqual([409, 'CLASS_CANCELLED'])
+  expect(await statusAndCode(await save(staf, other.id, { materi: null, statuses: one }))).toEqual([409, 'CLASS_CANCELLED'])
   await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie: staf })
   await ownerDb.execute(sql`update terms set closed_at = now(), is_active = false where id = ${term.id}`)
-  expect(await code(await save(staf, other.id, { materi: null, statuses: one }))).toEqual([409, 'TERM_CLOSED'])
+  expect(await statusAndCode(await save(staf, other.id, { materi: null, statuses: one }))).toEqual([409, 'TERM_CLOSED'])
   expect((await (await read(staf, other.id)).json()).editable).toBe(false)
 })
 
@@ -146,7 +145,7 @@ test('a student who left shows only on meetings before that day, but stays where
   expect(await names(HELD)).toEqual(['Ayu'])
   expect(await names('2026-10-12')).toEqual([])
   const m = await meetingOn('2026-10-12')
-  expect(await code(await save(staf, m.id, { materi: null, statuses: [{ studentProfileId: ayu.profileId, status: 'alpa' }] }))).toEqual([400, 'NOT_ON_LIST'])
+  expect(await statusAndCode(await save(staf, m.id, { materi: null, statuses: [{ studentProfileId: ayu.profileId, status: 'alpa' }] }))).toEqual([400, 'NOT_ON_LIST'])
   await ownerDb.execute(sql`insert into meeting_attendance (meeting_id, student_profile_id, status) values (${m.id}, ${ayu.profileId}, 'izin')`)
   expect(await names('2026-10-12')).toEqual(['Ayu'])
 })
@@ -184,16 +183,16 @@ async function filled() {
 test('a meeting with absensi can\'t be cancelled, deleted, or moved or reset to a date after today', async () => {
   const { staf, o, m, sari } = await filled()
   const body = (date: string) => ({ date, startsAt: '08:00', endsAt: '10:00', roomId: null, lecturerIds: [sari.id] })
-  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie: staf, json: { reason: 'Nyepi' } }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
-  expect(await code(await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-11-26') }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  expect(await statusAndCode(await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie: staf, json: { reason: 'Nyepi' } }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  expect(await statusAndCode(await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-11-26') }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
   // To another past date or today is fine, and the absensi stays with it
   expect((await call(app, 'PATCH', `/api/class-meetings/${m.id}`, { cookie: staf, json: body('2026-10-08') })).status).toBe(200)
   expect((await (await read(staf, m.id)).json()).students.find((r: Row) => r.name === 'Ayu').status).toBe('hadir')
   // Its week is 2026-12-07 now: that week's own meeting goes, so the reset pairs this one (not a coin toss between twins)
   await db.delete(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.originalDate, '2026-12-07')))
   await db.update(classMeetings).set({ needsCheck: true, originalDate: '2026-12-07' }).where(eq(classMeetings.id, m.id))
-  expect(await code(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
-  expect(await code(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  expect(await statusAndCode(await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
+  expect(await statusAndCode(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie: staf }))).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
 })
 
 test('Batalkan mata kuliah keeps its absensi and Pulihkan brings it back', async () => {

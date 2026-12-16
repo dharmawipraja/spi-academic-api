@@ -10,8 +10,7 @@ import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { heldRow } from '../src/modules/students/classes.ts'
 import { cohortMemberships, priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
-import { checkData } from '../src/db/invariants.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, tookCourse } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, setStatus, switchOffTerm, tookCourse, brokenRules } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
@@ -44,7 +43,6 @@ async function setup() {
 }
 const enroll = (cookie: string, offeringId: string, studentProfileId: string) =>
   call(app, 'POST', `/api/class-offerings/${offeringId}/enrollments`, { cookie, json: { studentProfileId } })
-const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const audits = (action: string) => db.select().from(auditLogs).where(eq(auditLogs.action, action))
 
 test('staff can add a retake student from another kelas, once', async () => {
@@ -334,7 +332,7 @@ test('Buat kelas kuliah and a kelas join skip a course the student\'s programs p
   expect((await move(cookie, d2.profileId, a.id)).status).toBe(200)
   expect(await codes(d2.profileId)).toEqual([])
   // (The bare Lulus D1 made here has no wisuda record or laporan; only the class rules matter)
-  expect(await broken()).not.toContain('an In house kelas member with no row in any of the kelas\'s classes this term')
+  expect(await brokenRules()).not.toContain('an In house kelas member with no row in any of the kelas\'s classes this term')
 })
 
 // Decision 2026-12-12: a passed nilai sebelum sistem passes the course, as on the transkrip and for Luluskan, while the

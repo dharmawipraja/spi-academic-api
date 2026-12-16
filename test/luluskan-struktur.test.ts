@@ -5,7 +5,6 @@ import { expect, test } from 'vitest'
 import { and, eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { checkData } from '../src/db/invariants.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { examGrades, magang } from '../src/modules/magang/schema.ts'
@@ -13,7 +12,7 @@ import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/o
 import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
 import { transkripOf } from '../src/modules/students/transkrip.ts'
 import type { Level } from '../src/types.ts'
-import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse } from './helpers.ts'
+import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse, brokenRules } from './helpers.ts'
 import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -23,7 +22,6 @@ const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
 const post = async (path: string, json: unknown) => call(app, 'POST', path, { cookie: await cookieFor(app), json })
 const luluskan = async (id: string) => (await (await post('/api/magang/luluskan', { target: { ids: [id] } })).json()) as { changedIds: string[]; skipped: { reason: string; message: string }[] }
 const skipOf = async (id: string) => (await luluskan(id)).skipped.map((s) => [s.reason, s.message])
-const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 const uploadLaporan = async (studentProfileId: string, returnedOn?: string) => {
   const body = new FormData()
   body.set('studentProfileId', studentProfileId)
@@ -59,7 +57,7 @@ test('a D3 back from magang is not Lulus at semester 4', async () => {
   expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 5 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
   await classes(s.profileId, [5])
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('several missing semesters are all named', async () => {
@@ -182,7 +180,7 @@ test('D2 to D3: the D2 magang counts, and the D2 entry\'s classes count by their
   await classes(d3, [5])
   expect((await luluskan(d3)).changedIds).toEqual([d3])
   expect(defined(await profileOf(d3)).status).toBe('lulus')
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('a D3 entry with a carried magang reads the D2 laporan: a new file replaces it', async () => {
@@ -205,7 +203,7 @@ test('D3 joins the gelombang by its tugas akhir day', async () => {
   expect((await luluskan(d1.profileId)).changedIds).toEqual([d1.profileId])
   const entries = async () => (await db.select({ id: wisudaEntries.studentProfileId, roundId: wisudaEntries.roundId }).from(wisudaEntries)).map((e) => e.id === d1.profileId ? 'd1' : 'd3').sort()
   expect(await entries()).toEqual(['d1'])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
   // Batal wisuda and Ikutkan wisuda lagi: it waits again, by the tugas akhir day
   const record = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, d3.profileId)))
   const act = async (json: object) => expect((await post('/api/graduation-candidates/actions', json)).status).toBe(200)
@@ -218,7 +216,7 @@ test('D3 joins the gelombang by its tugas akhir day', async () => {
   expect(await entries()).toEqual(['d1'])
   await move(witaDate(new Date()))
   expect(await entries()).toEqual(['d1', 'd3'])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
 
 test('the student page lists the missing kurikulum semesters', async () => {
@@ -249,5 +247,5 @@ test('a kurikulum semester filled after the chain went past it is not required, 
   expect((await luluskan(older.profileId)).changedIds).toEqual([older.profileId])
   expect((await transkripOf(db, older.profileId)).missing).toBe(0)
   expect(await skipOf(newer.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
-  expect(await broken()).toEqual([])
+  expect(await brokenRules()).toEqual([])
 })
