@@ -8,7 +8,8 @@ import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../db/errors.ts'
 import { driveDocument } from '../../lib/pdf-download.ts'
-import { Address, AngkatanCell, BirthDate, BirthPlace, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
+import { Address, AngkatanCell, CodeCell, BirthDate, BirthPlace, ASAL_OPTIONS, AsalCell, Email, GenderCell, Name, Nik, Nim, Phone, ProgramCell, Reason, StatusCell, StatusSince, WaveCell, YearCell } from '../../lib/fields.ts'
+import { jurusanIdsByCode } from '../jurusan/service.ts'
 import { UNUSABLE_PASSWORD_HASH } from '../../lib/passwords.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -1092,7 +1093,7 @@ const RowSchema = z.object({
   angkatan: AngkatanCell,
   level: ProgramCell,
   cameFrom: AsalCell.optional(),
-  jurusan: z.string().trim().toUpperCase().min(1),
+  jurusan: CodeCell,
   status: StatusCell,
   statusReason: Reason.optional(),
   statusSince: StatusSince.optional(),
@@ -1149,7 +1150,7 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     seenEmails.add(email)
   }
 
-  const jurusanByCode = new Map((await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan)).map((j) => [j.code, j.id]))
+  const jurusanByCode = await jurusanIdsByCode(valid.map((v) => v.data.jurusan))
   const labels = [...new Set(valid.flatMap((v) => v.data.label ?? []))]
   const cohortByLabel = new Map((labels.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.label, labels)) : []).map((c) => [c.label, c]))
   // Every dosen, switched off too, so a name that only matches one switched off is told apart from a typo

@@ -3,7 +3,8 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
-import { ProgramCell } from '../../lib/fields.ts'
+import { CodeCell, ProgramCell, SemesterCell } from '../../lib/fields.ts'
+import { jurusanIdsByCode } from '../jurusan/service.ts'
 import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
@@ -166,12 +167,11 @@ export async function exportPackages(q: { jurusanId?: string; level?: Level }): 
   return { file: await writeSheet(columns, rows.map((r) => ({ ...r, level: r.level.toUpperCase() }))), filename }
 }
 
-const SEMESTER_MESSAGE ='Semester harus angka 1 atau lebih'
 const RowSchema = z.object({
-  jurusan: z.string().trim().toUpperCase().min(1),
+  jurusan: CodeCell,
   level: ProgramCell,
-  semester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
-  courseCode: z.string().trim().toUpperCase().min(1),
+  semester: SemesterCell,
+  courseCode: CodeCell,
 })
 
 export async function importPackages(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
@@ -179,9 +179,8 @@ export async function importPackages(rows: SheetRow[], actor: Actor, dryRun = fa
   const header = (key: string) => CURRICULUM_COLUMNS.find((c) => c.key === key)!.header
   const extra: ImportError[] = []
 
-  const jurusanRows = valid.length ? await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, valid.map((v) => v.data.jurusan))) : []
   const courseRows = valid.length ? await db.select({ id: courses.id, code: courses.code }).from(courses).where(inArray(courses.code, valid.map((v) => v.data.courseCode))) : []
-  const jurusanByCode = new Map(jurusanRows.map((j) => [j.code, j.id]))
+  const jurusanByCode = await jurusanIdsByCode(valid.map((v) => v.data.jurusan))
   const courseByCode = new Map(courseRows.map((c) => [c.code, c.id]))
   const existing = await db
     .select({ jurusanId: curriculumPackages.jurusanId, level: curriculumPackages.level, semester: curriculumPackages.semester, courseId: curriculumPackageCourses.courseId })

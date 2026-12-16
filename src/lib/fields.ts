@@ -86,6 +86,12 @@ export const ProgramCell = z
   .transform((v) => v.trim().toLowerCase())
   .pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3'))
 
+// A code typed in a cell (a jurusan's, a mata kuliah's): trimmed and in capitals, as the codes are kept
+export const CodeCell = z.string().trim().toUpperCase().min(1)
+
+const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
+export const SemesterCell = z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE)
+
 const lower = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // Asal: a blank cell or Baru means no earlier program; "Lanjut dari D1" names the lower program the student came from

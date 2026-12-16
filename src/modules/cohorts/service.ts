@@ -4,7 +4,8 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../db/errors.ts'
-import { KelasCode, WaveCell, YearCell } from '../../lib/fields.ts'
+import { CodeCell, KelasCode, SemesterCell, WaveCell, YearCell } from '../../lib/fields.ts'
+import { jurusanIdsByCode } from '../jurusan/service.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
@@ -195,13 +196,12 @@ export const COHORT_COLUMNS: readonly Column[] = [
   { key: 'currentSemester', header: 'Semester sekarang', example: '1' },
 ]
 
-const SEMESTER_MESSAGE = 'Semester harus angka 1 atau lebih'
 const RowSchema = z.object({
-  jurusan: z.string().trim().toUpperCase().min(1),
+  jurusan: CodeCell,
   intakeYear: YearCell,
   intakeWave: WaveCell,
   label: KelasCode,
-  currentSemester: z.coerce.number(SEMESTER_MESSAGE).int(SEMESTER_MESSAGE).min(1, SEMESTER_MESSAGE),
+  currentSemester: SemesterCell,
 })
 
 export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
@@ -209,8 +209,7 @@ export async function importCohorts(rows: SheetRow[], actor: Actor, dryRun = fal
   const header = (key: string) => COHORT_COLUMNS.find((c) => c.key === key)!.header
   const extra: ImportError[] = []
 
-  const jurusanRows = valid.length ? await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, valid.map((v) => v.data.jurusan))) : []
-  const jurusanByCode = new Map(jurusanRows.map((j) => [j.code, j.id]))
+  const jurusanByCode = await jurusanIdsByCode(valid.map((v) => v.data.jurusan))
   const labels = valid.map((v) => v.data.label)
   const taken = new Set(labels.length ? (await db.select({ label: cohorts.label }).from(cohorts).where(inArray(cohorts.label, labels))).map((c) => c.label) : [])
 

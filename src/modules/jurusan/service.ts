@@ -1,4 +1,4 @@
-import { asc, count, eq } from 'drizzle-orm'
+import { asc, count, eq, inArray } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
@@ -21,6 +21,12 @@ const view = (r: typeof jurusan.$inferSelect): Jurusan => ({ id: r.id, code: r.c
 const mapPgError = (err: unknown): unknown => {
   const { code } = pgError(err)
   return code === '23505' ? codeTaken() : code === '23503' ? inUse() : err
+}
+
+/** The ids of the jurusan an import's rows name, by code; a code with no jurusan is missing from the map */
+export async function jurusanIdsByCode(codes: string[]): Promise<Map<string, string>> {
+  const rows = codes.length ? await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, [...new Set(codes)])) : []
+  return new Map(rows.map((j) => [j.code, j.id]))
 }
 
 export async function listJurusan(q: { page: number; pageSize: number }) {
