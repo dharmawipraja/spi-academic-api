@@ -82,17 +82,21 @@ const idsByName = (rows: { id: string; name: string }[]): Map<string, string[]> 
   return map
 }
 
-export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
-  const { valid, errors } = parseRows(rows, STUDENT_COLUMNS, RowSchema)
-  const header = (key: string) => STUDENT_COLUMNS.find((c) => c.key === key)!.header
-  const extra: ImportError[] = []
+type ValidRow = { row: number; data: z.output<typeof RowSchema> }
+type Lookups = Awaited<ReturnType<typeof lookupsFor>>
+type ImportTarget = StudentFields & Figures & { placement: Placement | null }
+const header = (key: string) => STUDENT_COLUMNS.find((c) => c.key === key)!.header
+const nimOf = (values: Record<string, string>) => Nim.safeParse(values.nim).data ?? ''
+// readSheet gives every column, '' when empty
+const emailOf = (values: Record<string, string>) => (Email.safeParse(values.email).success ? normalizeEmail(values.email ?? '') : '')
+const nikOf = (values: Record<string, string>) => Nik.safeParse(values.nik ?? '').data ?? ''
 
-  // NIM, email and NIK are checked on every row, even one with other errors, so one upload lists them all. A value
-  // that fails its format already has that error, so it is not also called a repeat.
-  const nimOf = (values: Record<string, string>) => Nim.safeParse(values.nim).data ?? ''
-  // readSheet gives every column, '' when empty
-  const emailOf = (values: Record<string, string>) => (Email.safeParse(values.email).success ? normalizeEmail(values.email ?? '') : '')
-  const nikOf = (values: Record<string, string>) => Nik.safeParse(values.nik ?? '').data ?? ''
+/**
+ * The NIM, email and NIK of every row, even one with other errors, so one upload lists them all: each said twice in the
+ * sheet, or already held. A value that fails its format already has that error, so it is not also called a repeat.
+ */
+async function repeatsAndTaken(rows: SheetRow[]): Promise<ImportError[]> {
+  const extra: ImportError[] = []
   const nims = rows.map((r) => nimOf(r.values)).filter(Boolean)
   const emails = rows.map((r) => emailOf(r.values)).filter(Boolean)
   const takenEmails = new Set(emails.length ? (await db.select({ email: users.email }).from(users).where(inArray(users.email, emails))).map((r) => r.email) : [])
@@ -118,7 +122,11 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
     seenNims.add(nim)
     seenEmails.add(email)
   }
+  return extra
+}
 
+/** What the rows name, looked up once: jurusan, kelas, dosen, mitra, and kasir's accounts */
+async function lookupsFor(valid: ValidRow[]) {
   const jurusanByCode = await jurusanIdsByCode(valid.map((v) => v.data.jurusan))
   const labels = [...new Set(valid.flatMap((v) => v.data.label ?? []))]
   const cohortByLabel = new Map((labels.length ? await db.select(cohortColumns).from(cohorts).innerJoin(jurusan, eq(jurusan.id, cohorts.jurusanId)).where(inArray(cohorts.label, labels)) : []).map((c) => [c.label, c]))
@@ -129,113 +137,97 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   const partnerIdsByName = idsByName(valid.some((v) => v.data.ojtPartner) ? await db.select({ id: partners.id, name: partners.name }).from(partners) : [])
   // Asked once, before the rows, on a check too: staff see which NIMs kasir doesn't know before they confirm
   const kasir = await kasirAccounts()
-  const targets: (StudentFields & Figures & { placement: Placement | null })[] = []
-  for (const { row, data } of valid) {
-    if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
-      extra.push({ row, column: header('cameFrom'), message: cameFromNotLower().message })
-      continue
-    }
-    const jurusanId = jurusanByCode.get(data.jurusan)
-    if (!jurusanId) {
-      extra.push({ row, column: header('jurusan'), message: `Jurusan ${data.jurusan} tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.` })
-      continue
-    }
-    let cohortId: string | null = null
-    if (data.label) {
-      const c = cohortByLabel.get(data.label)
-      if (!c) {
-        extra.push({ row, column: header('label'), message: `Kelas ${data.label} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` })
-        continue
-      }
-      if (c.jurusanId !== jurusanId || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
-        extra.push({ row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Tahun masuk atau Gelombang masuk di baris ini.` })
-        continue
-      }
-      cohortId = c.id
-    }
-    // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up (S-1)
-    if (isAway(data.status) && (data.ojtPartner || data.supervisor)) {
-      extra.push({ row, column: header('status'), message: 'Tempat magang hanya untuk status Magang, atau In house yang sudah kembali.' })
-      continue
-    }
-    let ojtPartnerId: string | null = null
-    if (data.ojtPartner) {
-      // Mitra names are unique, so a name is one partner or none
-      const [id] = partnerIdsByName.get(nameKey(data.ojtPartner)) ?? []
-      if (!id) {
-        extra.push({ row, column: header('ojtPartner'), message: `Mitra ${data.ojtPartner} belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.` })
-        continue
-      }
-      ojtPartnerId = id
-    }
-    let supervisorId: string | null = null
-    if (data.supervisor) {
-      const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
-      const [only] = ids
-      if (!only || ids.length > 1) {
-        // Only Admin Sistem edits the Pegawai page (ruling R17)
-        const message = ids.length
-          ? `Ada dua dosen bernama ${data.supervisor}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
-          : inactiveDosen.has(nameKey(data.supervisor))
-            ? `Dosen ${data.supervisor} tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen pembimbing lain di file, lalu impor lagi.`
-            : `Tidak ada dosen bernama ${data.supervisor} di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.`
-        extra.push({ row, column: header('supervisor'), message })
-        continue
-      }
-      supervisorId = only
-    }
-    if (data.status === 'training' && !(ojtPartnerId && supervisorId)) {
-      extra.push({ row, column: header('status'), message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' })
-      continue
-    }
-    // An In house student's placement is a magang that already ended: it needs its Kembali, which is its Sejak
-    const back = header('magangEnd')
-    if (data.magangEnd && data.status !== 'in_house') {
-      extra.push({ row, column: back, message: `${back} hanya untuk status In house. Kosongkan tanggalnya, atau ubah statusnya.` })
-      continue
-    }
-    if (data.status === 'in_house' && (ojtPartnerId || supervisorId) && !data.magangEnd) {
-      extra.push({ row, column: header('status'), message: `In house dengan ${[ojtPartnerId && 'Tempat magang', supervisorId && 'Dosen pembimbing'].filter(Boolean).join(' dan ')} perlu tanggal ${back}. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.` })
-      continue
-    }
-    if (data.magangEnd && !(ojtPartnerId && supervisorId)) {
-      extra.push({ row, column: back, message: `${back} perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.` })
-      continue
-    }
-    if (data.magangEnd && data.statusSince && data.statusSince !== data.magangEnd) {
-      extra.push({ row, column: header('statusSince'), message: `Sejak harus sama dengan ${back}, atau dikosongkan.` })
-      continue
-    }
-    if (data.magangStart && data.status !== 'training' && !data.magangEnd) {
-      extra.push({ row, column: header('magangStart'), message: `Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga ${back}).` })
-      continue
-    }
-    if (data.magangStart && data.magangEnd && data.magangStart > data.magangEnd) {
-      extra.push({ row, column: header('magangStart'), message: `Mulai magang tidak boleh setelah ${back}. Periksa kedua tanggalnya, lalu impor lagi.` })
-      continue
-    }
-    // A Training row's Sejak is its magang's Mulai: one of the two may be left out
-    if (data.magangStart && data.status === 'training' && data.statusSince && data.statusSince !== data.magangStart) {
-      extra.push({ row, column: header('statusSince'), message: 'Sejak harus sama dengan Mulai magang, atau dikosongkan.' })
-      continue
-    }
-    if (isAway(data.status) && !data.statusReason) {
-      extra.push({ row, column: header('statusReason'), message: STATUS_REASON_REQUIRED })
-      continue
-    }
-    // A blank Sejak stays empty: the first period of an imported entry may have no day until Staf Akademik know it (spec §4)
-    targets.push({ ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, address: data.address ?? null, emergencyName: null, emergencyRelation: null, emergencyPhone: null, email: data.email ?? null,
-      // Training keeps them on its ongoing magang, an In house row back from it on one that ended as Kembali; Cuti and
-      // Keluar rows have none (refused above)
-      placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? data.statusSince ?? null } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? null, endedOn: data.magangEnd } : null })
-  }
-  if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
-  const warnings = kasir
-    ? targets.filter((t) => t.paidAmount === null).map((t) => `NIM ${t.nim} belum ada di kasir; data pembayarannya belum bisa ditampilkan`)
-    : ['Kasir tidak bisa dihubungi, jadi NIM belum dicek ke kasir']
-  const warned = warnings.length ? { warnings } : {}
-  if (dryRun) return { imported: targets.length, preview: targets.map((t) => `${t.nim} · ${t.name}`), ...warned }
+  return { jurusanByCode, cohortByLabel, dosenIdsByName, inactiveDosen, partnerIdsByName, kasir }
+}
 
+/** One row's student, or the first thing wrong with it */
+function targetOf({ row, data }: ValidRow, found: Lookups): { error: ImportError } | { target: ImportTarget } {
+  const { jurusanByCode, cohortByLabel, dosenIdsByName, inactiveDosen, partnerIdsByName, kasir } = found
+  if (data.cameFrom && LEVELS.indexOf(data.cameFrom) >= LEVELS.indexOf(data.level)) {
+    return { error: { row, column: header('cameFrom'), message: cameFromNotLower().message } }
+  }
+  const jurusanId = jurusanByCode.get(data.jurusan)
+  if (!jurusanId) {
+    return { error: { row, column: header('jurusan'), message: `Jurusan ${data.jurusan} tidak ditemukan. Pakai kode jurusan seperti di halaman Jurusan, lalu impor lagi.` } }
+  }
+  let cohortId: string | null = null
+  if (data.label) {
+    const c = cohortByLabel.get(data.label)
+    if (!c) {
+      return { error: { row, column: header('label'), message: `Kelas ${data.label} tidak ditemukan. Buat kelasnya di halaman Kelas, atau kosongkan kolom ${header('label')}, lalu impor lagi.` } }
+    }
+    if (c.jurusanId !== jurusanId || c.intakeYear !== data.intakeYear || c.intakeWave !== data.intakeWave) {
+      return { error: { row, column: header('label'), message: `Kelas ${data.label} adalah kelas ${c.jurusanCode} ${c.intakeYear} ${INTAKE_WAVE_LABELS[c.intakeWave]}, tidak cocok dengan Jurusan, Tahun masuk atau Gelombang masuk di baris ini.` } }
+    }
+    cohortId = c.id
+  }
+  // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up (S-1)
+  if (isAway(data.status) && (data.ojtPartner || data.supervisor)) {
+    return { error: { row, column: header('status'), message: 'Tempat magang hanya untuk status Magang, atau In house yang sudah kembali.' } }
+  }
+  let ojtPartnerId: string | null = null
+  if (data.ojtPartner) {
+    // Mitra names are unique, so a name is one partner or none
+    const [id] = partnerIdsByName.get(nameKey(data.ojtPartner)) ?? []
+    if (!id) {
+      return { error: { row, column: header('ojtPartner'), message: `Mitra ${data.ojtPartner} belum ada. Tambahkan di halaman Mitra dulu, tulis namanya sama persis.` } }
+    }
+    ojtPartnerId = id
+  }
+  let supervisorId: string | null = null
+  if (data.supervisor) {
+    const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
+    const [only] = ids
+    if (!only || ids.length > 1) {
+      // Only Admin Sistem edits the Pegawai page (ruling R17)
+      const message = ids.length
+        ? `Ada dua dosen bernama ${data.supervisor}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
+        : inactiveDosen.has(nameKey(data.supervisor))
+          ? `Dosen ${data.supervisor} tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen pembimbing lain di file, lalu impor lagi.`
+          : `Tidak ada dosen bernama ${data.supervisor} di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.`
+      return { error: { row, column: header('supervisor'), message } }
+    }
+    supervisorId = only
+  }
+  if (data.status === 'training' && !(ojtPartnerId && supervisorId)) {
+    return { error: { row, column: header('status'), message: 'Status Magang perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.' } }
+  }
+  // An In house student's placement is a magang that already ended: it needs its Kembali, which is its Sejak
+  const back = header('magangEnd')
+  if (data.magangEnd && data.status !== 'in_house') {
+    return { error: { row, column: back, message: `${back} hanya untuk status In house. Kosongkan tanggalnya, atau ubah statusnya.` } }
+  }
+  if (data.status === 'in_house' && (ojtPartnerId || supervisorId) && !data.magangEnd) {
+    return { error: { row, column: header('status'), message: `In house dengan ${[ojtPartnerId && 'Tempat magang', supervisorId && 'Dosen pembimbing'].filter(Boolean).join(' dan ')} perlu tanggal ${back}. Isi tanggalnya, atau kosongkan Tempat magang dan Dosen pembimbing.` } }
+  }
+  if (data.magangEnd && !(ojtPartnerId && supervisorId)) {
+    return { error: { row, column: back, message: `${back} perlu Tempat magang dan Dosen pembimbing. Isi keduanya, lalu impor lagi.` } }
+  }
+  if (data.magangEnd && data.statusSince && data.statusSince !== data.magangEnd) {
+    return { error: { row, column: header('statusSince'), message: `Sejak harus sama dengan ${back}, atau dikosongkan.` } }
+  }
+  if (data.magangStart && data.status !== 'training' && !data.magangEnd) {
+    return { error: { row, column: header('magangStart'), message: `Mulai magang hanya untuk status Magang, atau In house yang sudah kembali (isi juga ${back}).` } }
+  }
+  if (data.magangStart && data.magangEnd && data.magangStart > data.magangEnd) {
+    return { error: { row, column: header('magangStart'), message: `Mulai magang tidak boleh setelah ${back}. Periksa kedua tanggalnya, lalu impor lagi.` } }
+  }
+  // A Training row's Sejak is its magang's Mulai: one of the two may be left out
+  if (data.magangStart && data.status === 'training' && data.statusSince && data.statusSince !== data.magangStart) {
+    return { error: { row, column: header('statusSince'), message: 'Sejak harus sama dengan Mulai magang, atau dikosongkan.' } }
+  }
+  if (isAway(data.status) && !data.statusReason) {
+    return { error: { row, column: header('statusReason'), message: STATUS_REASON_REQUIRED } }
+  }
+  // A blank Sejak stays empty: the first period of an imported entry may have no day until Staf Akademik know it (spec §4)
+  return { target: { ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, address: data.address ?? null, emergencyName: null, emergencyRelation: null, emergencyPhone: null, email: data.email ?? null,
+    // Training keeps them on its ongoing magang, an In house row back from it on one that ended as Kembali; Cuti and
+    // Keluar rows have none (refused above)
+    placement: data.status === 'training' ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? data.statusSince ?? null } : data.magangEnd ? { ojtPartnerId: ojtPartnerId!, supervisorId: supervisorId!, startedOn: data.magangStart ?? null, endedOn: data.magangEnd } : null } }
+}
+
+/** All the rows' students in one transaction, each with its audit row */
+async function addImported(targets: ImportTarget[], actor: Actor) {
   try {
     await db.transaction(async (tx) => {
       // The dosen were looked up before this transaction: one switched off since then must not get a student
@@ -255,5 +247,25 @@ export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = fa
   } catch (err) {
     throw mapPgError(err)
   }
+}
+
+export async function importStudents(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
+  const { valid, errors } = parseRows(rows, STUDENT_COLUMNS, RowSchema)
+  const extra = await repeatsAndTaken(rows)
+  const found = await lookupsFor(valid)
+  const targets: ImportTarget[] = []
+  for (const v of valid) {
+    const r = targetOf(v, found)
+    if ('error' in r) extra.push(r.error)
+    else targets.push(r.target)
+  }
+  if (errors.length || extra.length) throw importFailed([...errors, ...extra], STUDENT_COLUMNS)
+  const warnings = found.kasir
+    ? targets.filter((t) => t.paidAmount === null).map((t) => `NIM ${t.nim} belum ada di kasir; data pembayarannya belum bisa ditampilkan`)
+    : ['Kasir tidak bisa dihubungi, jadi NIM belum dicek ke kasir']
+  const warned = warnings.length ? { warnings } : {}
+  if (dryRun) return { imported: targets.length, preview: targets.map((t) => `${t.nim} · ${t.name}`), ...warned }
+
+  await addImported(targets, actor)
   return { imported: targets.length, ...warned }
 }
