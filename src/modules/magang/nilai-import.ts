@@ -15,6 +15,7 @@ import { ASPECTS, ASPECT_LABELS, EXAM_WEIGHTS, PEMBIMBING_ASPECTS, aspectsOf } f
 import { applyGrade } from './grades.ts'
 import type { Aspect, Exam, GradeBody, GraderRole } from './grades.ts'
 import { ScoreCell, countedMagang } from './nilai.ts'
+import { nameKey } from '../../lib/text.ts'
 
 // The Excel import of nilai (Staf Akademik, spec 2026-12-05-nilai-tiga-dosen): one row per program entry, exam and grader.
 // The entry is found by NIM and Program (one person may hold several programs under one NIM). An empty cell leaves that
@@ -35,7 +36,6 @@ export const NILAI_COLUMNS: readonly Column[] = [
   }),
 ]
 
-const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 const either = (words: string[]) => `${words.slice(0, -1).join(', ')} atau ${words.at(-1)}`
 // One of the cell's options, whatever the casing and spacing
 const optionCell = <T>(cells: Record<string, T>, header: string) => {

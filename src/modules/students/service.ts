@@ -48,6 +48,7 @@ import type { Target } from './bulk.ts'
 import { GENDER_LABELS, alumniStatusEnum, MANUAL_STATUSES, STUDENT_STATUS_LABELS, cohortMemberships, currentPeriods, genderEnum, priorCourseGrades, statusPeriods, studentProfiles, studentStatusEnum, students } from './schema.ts'
 import type { Gender, StudentStatus } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { nameKey } from '../../lib/text.ts'
 
 // D3's tugas akhir (magang/tugas-akhir.ts): its document in Google Drive and the nilai of its three dosen (magang/
 // grades.ts), each null until there. Here, not in the magang module, so the student schema needs no import back from it.
@@ -1092,7 +1093,6 @@ const RowSchema = z.object({
   magangEnd: StatusSince.optional(),
 })
 
-const nameKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 // A typed name finds its record when exactly one has it, whatever the casing and spacing
 const idsByName = (rows: { id: string; name: string }[]): Map<string, string[]> => {
   const map = new Map<string, string[]>()

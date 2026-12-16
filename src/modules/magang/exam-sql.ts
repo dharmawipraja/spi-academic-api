@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi'
 import { sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
+import { capitalize } from '../../lib/text.ts'
 
 // The exams, the SQL of their average and the nilai schemas, apart from grades.ts so state.ts, invariants.ts and the
 // student schema (students/service.ts, at module load) can read them without importing the students module back
@@ -22,9 +23,8 @@ export const ASPECT_LABELS: Record<Aspect, string> = {
 }
 export const aspectsOf = (role: GraderRole): readonly Aspect[] => (role === 'pembimbing' ? PEMBIMBING_ASPECTS : PENGUJI_ASPECTS)
 
-const cap = (a: Aspect) => a.charAt(0).toUpperCase() + a.slice(1)
-export const aspectScoreKey = (a: Aspect) => `score${cap(a)}` as `score${Capitalize<Aspect>}`
-export const aspectWeightKey = (a: Aspect) => `weight${cap(a)}` as `weight${Capitalize<Aspect>}`
+export const aspectScoreKey = (a: Aspect) => `score${capitalize(a)}` as `score${Capitalize<Aspect>}`
+export const aspectWeightKey = (a: Aspect) => `weight${capitalize(a)}` as `weight${Capitalize<Aspect>}`
 
 // The same for both exams, frozen on the exam at its first saved aspect (magang / tugas_akhir weight_* columns)
 export const EXAM_WEIGHTS: { pembimbing: Record<PembimbingAspect, number>; penguji: Record<PengujiAspect, number> } = {

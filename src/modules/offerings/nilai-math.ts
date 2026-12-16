@@ -8,14 +8,14 @@ import { priorCourseGrades, studentProfiles } from '../students/schema.ts'
 import { termStartedSql, terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { capitalize } from '../../lib/text.ts'
 
 export const COMPONENTS = ['kehadiran', 'tugas', 'sikap', 'praktik', 'ujian'] as const
 export type Component = (typeof COMPONENTS)[number]
 
-const cap = (c: Component) => c.charAt(0).toUpperCase() + c.slice(1)
-export const scoreKey = (c: Component) => `score${cap(c)}` as 'scoreUjian'
+export const scoreKey = (c: Component) => `score${capitalize(c)}` as 'scoreUjian'
 export const score = (c: Component) => enrollments[scoreKey(c)]
-export const weight = (c: Component) => classOfferings[`weight${cap(c)}` as 'weightUjian']
+export const weight = (c: Component) => classOfferings[`weight${capitalize(c)}` as 'weightUjian']
 
 // Final nilai (spec D3) over enrollments joined to class_offerings: null while any component with weight > 0 is not entered,
 // else the weighted mean rounded to 2 decimals (numeric round goes half away from zero)
