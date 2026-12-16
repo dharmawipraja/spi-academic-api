@@ -21,7 +21,7 @@ import { partners } from '../partners/schema.ts'
 import { LOGIN_STATES, NO_KELAS, NO_SUPERVISOR, PAYMENTS, loginStateOf, openKelas, originOf, paymentOf, runningSupervisor, studentWhere } from './filter.ts'
 import type { FacetKey, StudentFilter } from './filter.ts'
 import { ALUMNI_STATUS_LABELS, GENDER_LABELS, STUDENT_STATUS_LABELS, alumniStatusEnum, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
-import { StudentSummary, selectSummaries, summaries, supervisorUser } from './service.ts'
+import { StudentSummary, selectSummaries, summaries, supervisorUser } from './summary.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 export const StudentSort = z.enum(['nim', 'name', 'gender', 'intakeYear', 'intakeWave', 'angkatan', 'level', 'jurusan', 'status', 'ojtPartner', 'supervisor', 'balance', 'balanceUpdatedAt', 'magangStartedOn', 'magangEndedOn'])
