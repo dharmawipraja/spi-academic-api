@@ -3,6 +3,7 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError, createRouter } from '../../lib/errors.ts'
+import { ProgramCell } from '../../lib/fields.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { actorOf } from '../../lib/request.ts'
@@ -19,7 +20,8 @@ import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { lockedByLulus } from '../offerings/nilai.ts'
 import { priorCourseGrades, studentProfiles, students } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
-import { studentNotFound } from './service.ts'
+import { entriesByNim, entryKey, studentNotFound } from './service.ts'
+import type { ProgramEntry } from './service.ts'
 
 // Nilai sebelum sistem (spec 2026-12-06-template-spi §6): one row per program entry and mata kuliah, from Excel. Found by
 // NIM and Program, as the nilai import does. A row for an entry and course already there updates it.
@@ -35,7 +37,7 @@ const header = (key: string) => PRIOR_GRADE_COLUMNS.find((c) => c.key === key)!.
 
 const PriorGradeRow = z.object({
   nim: z.string().trim().min(1),
-  level: z.string().trim().toLowerCase().pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3')),
+  level: ProgramCell,
   code: z.string().trim().min(1).transform((v) => v.toUpperCase()),
   semester: z.coerce.number('Semester harus angka').int('Semester harus angka bulat').min(1, 'Semester paling kecil 1'),
   // Every nilai on a Lulus program is above 0, so a 0 would print as B-
@@ -87,21 +89,17 @@ const lockEntries = (tx: DbOrTx, ids: string[]) =>
 export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun = false): Promise<ImportOutcome> {
   const { valid, errors } = parseRows(rows, PRIOR_GRADE_COLUMNS, PriorGradeRow)
   const extra: ImportError[] = []
-  const nims = [...new Set(valid.map((v) => v.data.nim.toUpperCase()))]
-  const entries = nims.length
-    ? await db.select({ id: studentProfiles.id, nim: students.nim, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(inArray(sql`upper(${students.nim})`, nims))
-    : []
-  const entryOf = new Map(entries.map((e) => [`${e.nim.toUpperCase()}|${e.level}`, e]))
+  const entryOf = await entriesByNim(valid.map((v) => v.data))
   const codes = [...new Set(valid.map((v) => v.data.code))]
   const found = codes.length ? await db.select({ id: courses.id, code: courses.code, sks: courses.sks }).from(courses).where(inArray(courses.code, codes)) : []
   const courseOf = new Map(found.map((c) => [c.code, c]))
   const seen = new Set<string>()
-  const planned: { row: number; entry: (typeof entries)[number]; course: (typeof found)[number]; semester: number; score: number }[] = []
+  const planned: { row: number; entry: ProgramEntry; course: (typeof found)[number]; semester: number; score: number }[] = []
   for (const { row, data } of valid) {
     const key = `${data.nim.toUpperCase()}|${data.level}|${data.code}`
     if (seen.has(key)) extra.push({ row, column: header('nim'), message: `NIM ${data.nim} ${data.level.toUpperCase()} ${data.code} muncul lebih dari sekali` })
     seen.add(key)
-    const entry = entryOf.get(`${data.nim.toUpperCase()}|${data.level}`)
+    const entry = entryOf.get(entryKey(data.nim, data.level))
     const course = courseOf.get(data.code)
     if (!entry) extra.push({ row, column: header('nim'), message: `Tidak ada mahasiswa ${data.nim} di program ${data.level.toUpperCase()}` })
     if (!course) extra.push({ row, column: header('code'), message: `Tidak ada mata kuliah dengan kode ${data.code}` })

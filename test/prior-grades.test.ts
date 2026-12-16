@@ -204,3 +204,12 @@ test('each row says whether the transkrip uses it and whether a Lulus entry lock
   // On the Lulus D1's own page every row is locked
   expect(((await (await list(d1.profileId)).json()).items as { locked: boolean }[]).every((i) => i.locked)).toBe(true)
 })
+
+test('the Program cell takes D1, D2 or D3 in any case and spacing, and the NIM any case', async () => {
+  await makeStudent({ nim: '24FBS3001', jurusan: 'FBS', level: 'd3' })
+  await makeCourse('MK01')
+  expect(await importErrors(await importRows([
+    ['24fbs3001', ' d3 ', 'MK01', 1, 75],
+    ['24FBS3001', 'S1', 'MK01', 2, 75],
+  ]))).toEqual([{ row: 3, column: 'Program', message: 'Program harus D1, D2 atau D3' }])
+})

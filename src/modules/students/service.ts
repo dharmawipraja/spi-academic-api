@@ -213,6 +213,18 @@ const statusLocked = (status: StudentStatus, undo: string) => new AppError(409, 
   ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya. Bila lanjut programnya keliru, pakai Urungkan lanjut program di data programnya yang baru.'
   : `Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai ${undo} dulu.`)
 export const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+
+// An import names a student by NIM (any case) and program: the program entry's key
+export const entryKey = (nim: string, level: string) => `${nim.toUpperCase()}|${level}`
+export type ProgramEntry = { id: string; nim: string; level: Level }
+/** The program entries of the NIMs an import's rows name, by entryKey */
+export async function entriesByNim(rows: { nim: string }[]): Promise<Map<string, ProgramEntry>> {
+  const nims = [...new Set(rows.map((r) => r.nim.toUpperCase()))]
+  const entries = nims.length
+    ? await db.select({ id: studentProfiles.id, nim: students.nim, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(inArray(sql`upper(${students.nim})`, nims))
+    : []
+  return new Map(entries.map((e) => [entryKey(e.nim, e.level), e]))
+}
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
 // Names the student who holds it and points to Lanjut program, which is what staff meant when a student's next program

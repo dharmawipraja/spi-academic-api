@@ -1,7 +1,8 @@
-import { eq, inArray, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import { ProgramCell } from '../../lib/fields.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
@@ -9,8 +10,7 @@ import { LEVELS } from '../../types.ts'
 import type { Actor } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
-import { studentProfiles, students } from '../students/schema.ts'
-import { hasDosenRole, mapPgError } from '../students/service.ts'
+import { entriesByNim, entryKey, hasDosenRole, mapPgError } from '../students/service.ts'
 import { ASPECTS, ASPECT_LABELS, EXAM_WEIGHTS, PEMBIMBING_ASPECTS, aspectsOf } from './exam-sql.ts'
 import { applyGrade } from './grades.ts'
 import type { Aspect, Exam, GradeBody, GraderRole } from './grades.ts'
@@ -49,7 +49,7 @@ const optionCell = <T>(cells: Record<string, T>, header: string) => {
 
 const NilaiRow = z.object({
   nim: z.string().trim().min(1),
-  level: z.string().trim().toLowerCase().pipe(z.enum(LEVELS, 'Program harus D1, D2 atau D3')),
+  level: ProgramCell,
   exam: optionCell(EXAM_CELLS, 'Ujian'),
   role: optionCell(ROLE_CELLS, 'Peran'),
   dosen: z.string().trim().min(1).max(200).optional(),
@@ -79,16 +79,12 @@ export async function importNilai(rows: SheetRow[], actor: Actor, dryRun = false
     seen.add(key)
     if (data.dosen === undefined && ASPECTS.every((a) => data[a] === undefined)) extra.push({ row, column: header('dosen'), message: 'Baris ini tidak berisi dosen atau nilai' })
   }
-  const nims = [...new Set(valid.map((v) => v.data.nim.toUpperCase()))]
-  const entries = nims.length
-    ? await db.select({ id: studentProfiles.id, nim: students.nim, level: studentProfiles.level }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId)).where(inArray(sql`upper(${students.nim})`, nims))
-    : []
-  const entryOf = new Map(entries.map((e) => [`${e.nim.toUpperCase()}|${e.level}`, e.id]))
+  const entryOf = await entriesByNim(valid.map((v) => v.data))
   // Active dosen only: a switched-off one is told apart from a typo
   const dosen = valid.some((v) => v.data.dosen && !isPembimbingUjian(v.data)) ? await db.select({ id: users.id, name: users.name, isActive: users.isActive }).from(users).where(hasDosenRole) : []
   const planned: { row: number; input: GradeBody; pembimbingName?: string }[] = []
   for (const { row, data } of valid) {
-    const id = entryOf.get(`${data.nim.toUpperCase()}|${data.level}`)
+    const id = entryOf.get(entryKey(data.nim, data.level))?.id
     if (!id) {
       extra.push({ row, column: header('nim'), message: `Tidak ada mahasiswa ${data.nim} di program ${data.level.toUpperCase()}` })
       continue
