@@ -218,6 +218,13 @@
       "when": 1797464113362,
       "tag": "0030_flat_manta",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797464171560,
+      "tag": "0031_groovy_scrambler",
+      "breakpoints": true
     }
   ]
 }

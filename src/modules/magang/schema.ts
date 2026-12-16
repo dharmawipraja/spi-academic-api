@@ -201,7 +201,9 @@ export const latestMagang = pgView('latest_magang', {
   finalReceivedOn: date({ mode: 'string' }),
 }).as(sql`select distinct on (o.profile_id) m.id as magang_id, o.profile_id as student_profile_id,
   m.supervisor_id as supervisor_id, pl.partner_id as partner_id, pl.started_on as place_since,
-  first_value(pl.started_on) over (partition by pl.magang_id order by pl.started_on asc nulls first) as started_on,
+  -- A subquery, not a window over the places: a window keeps a lookup by student_profile_id from reaching inside the
+  -- view, so each lookup worked out every student's row first
+  (select f.started_on from ${magangPlaces} f where f.magang_id = m.id order by f.started_on asc nulls first limit 1) as started_on,
   m.ended_on as ended_on, m.ended_as as ended_as,
   m.laporan_drive_id as laporan_drive_id, m.laporan_name as laporan_name, m.laporan_received_on as laporan_received_on,
   o.source_id <> o.profile_id as carried,

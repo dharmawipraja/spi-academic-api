@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm'
 import { PgDialect, getViewConfig } from 'drizzle-orm/pg-core'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
-import { latestMagang, magang, tugasAkhir } from '../src/modules/magang/schema.ts'
+import { latestMagang, magang, magangPlaces, tugasAkhir } from '../src/modules/magang/schema.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { LEVELS, PROGRAM_STRUCTURE, hasTugasAkhir } from '../src/types.ts'
 import type { Level } from '../src/types.ts'
@@ -73,6 +73,30 @@ test('final_received_on is the laporan day, or for a program with a tugas akhir 
   expect(await rowOf(d3.profileId)).toMatchObject({ finalReceivedOn: '2026-11-30' })
   // The magang row itself is untouched
   expect(defined((await db.select({ on: magang.laporanReceivedOn }).from(magang).where(eq(magang.studentProfileId, d3.profileId)))[0]).on).toBe(defined(await rowOf(d3.profileId)).laporanReceivedOn)
+})
+
+// started_on is the first place's day (null when the first place's day isn't known, even after a move); partner_id and
+// place_since are the latest place's; a carried magang reads the same as on its own entry
+test('started_on is the first place\'s day, partner and place_since the latest place\'s', async () => {
+  const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', status: 'in_house' })
+  const dosen = (await makeDosen()).id
+  const [a, b, c] = [await makePartner('Hotel A'), await makePartner('Hotel B'), await makePartner('Hotel C')]
+  const known = await insertMagang(db, { profileId: s.profileId, supervisorId: dosen, partnerId: a.id, startedOn: '2026-02-01', endedOn: '2026-07-01', endedAs: 'kembali' })
+  await db.insert(magangPlaces).values([{ magangId: known, partnerId: c.id, startedOn: '2026-05-01' }, { magangId: known, partnerId: b.id, startedOn: '2026-03-01' }])
+  expect(await rowOf(s.profileId)).toMatchObject({ magangId: known, startedOn: '2026-02-01', partnerId: c.id, placeSince: '2026-05-01' })
+
+  const t = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd2', status: 'in_house' })
+  const unknown = await insertMagang(db, { profileId: t.profileId, supervisorId: dosen, partnerId: a.id, startedOn: null, endedOn: '2026-07-01', endedAs: 'kembali' })
+  await db.insert(magangPlaces).values({ magangId: unknown, partnerId: b.id, startedOn: '2026-04-01' })
+  expect(await rowOf(t.profileId)).toMatchObject({ magangId: unknown, startedOn: null, partnerId: b.id, placeSince: '2026-04-01' })
+
+  // A later magang of the same entry is the one read
+  const later = await insertMagang(db, { profileId: s.profileId, supervisorId: dosen, partnerId: b.id, startedOn: '2026-08-01' })
+  expect(await rowOf(s.profileId)).toMatchObject({ magangId: later, startedOn: '2026-08-01', partnerId: b.id, placeSince: '2026-08-01' })
+  // The whole view, as lists read it, holds the same rows as one lookup at a time
+  const all = await db.select().from(latestMagang)
+  expect(all.length).toBe(2)
+  for (const row of all) expect(await rowOf(row.studentProfileId)).toEqual(row)
 })
 
 // The view writes its levels as literals; they must say what PROGRAM_STRUCTURE says
