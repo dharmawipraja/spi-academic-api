@@ -170,6 +170,14 @@ export const AttendanceSummaryRow = z.object({
 }).openapi('AttendanceSummaryRow')
 export type AttendanceSummaryRow = z.infer<typeof AttendanceSummaryRow>
 
+// A student's statuses summed: over one class's meetings (Absensi saya), or over a kelas's classes (Rekap absensi kelas)
+export const AttendanceCounts = z.object({ hadir: z.number().int(), izin: z.number().int(), sakit: z.number().int(), alpa: z.number().int(), empty: z.number().int() })
+export type AttendanceCounts = z.infer<typeof AttendanceCounts>
+export const NO_ATTENDANCE: AttendanceCounts = { hadir: 0, izin: 0, sakit: 0, alpa: 0, empty: 0 }
+/** The two summed; a null (a class the student was never on) adds nothing */
+export const addCounts = (t: AttendanceCounts, c: AttendanceCounts | null): AttendanceCounts =>
+  c ? { hadir: t.hadir + c.hadir, izin: t.izin + c.izin, sakit: t.sakit + c.sakit, alpa: t.alpa + c.alpa, empty: t.empty + c.empty } : t
+
 /** Rekap absensi: each student's statuses over the mata kuliah's held, not cancelled meetings so far. */
 export async function attendanceSummary(offeringId: string): Promise<AttendanceSummaryRow[]> {
   const [o] = await db.select({ termStartsOn: terms.startsOn, closedAt: terms.closedAt }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))

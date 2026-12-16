@@ -9,15 +9,13 @@ import { continuedAsSql, continuedSpansSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
-import { AttendanceStatusSchema, attendanceSummary } from './attendance.ts'
+import { AttendanceStatusSchema, attendanceSummary, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
 import { listedOn, meetingHappened, meetingViews } from './meetings.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers } from './schema.ts'
 
 // Absensi saya (SAK-7): a student's own absensi per mata kuliah. A record only: nothing is calculated from it.
 
 const TermRef = z.object({ id: z.string(), name: z.string() })
-const Counts = z.object({ hadir: z.number().int(), izin: z.number().int(), sakit: z.number().int(), alpa: z.number().int(), empty: z.number().int() })
-type Counts = z.infer<typeof Counts>
 
 export const MyAbsensi = z.object({
   // The semester shown, and those the student can switch to (where they had classes), newest first
@@ -31,7 +29,7 @@ export const MyAbsensi = z.object({
     // The kelas kuliah's dosen, to ask when an entry looks wrong
     lecturers: z.array(z.string()),
     // As the dosen's Rekap absensi counts the student; empty: held meetings with no status for them yet
-    counts: Counts,
+    counts: AttendanceCounts,
     // Those that have happened (meetingHappened), newest first: those the student was on, or has a status on
     meetings: z.array(z.object({
       id: z.string(),
@@ -46,8 +44,6 @@ export const MyAbsensi = z.object({
 }).openapi('MyAbsensi')
 export type MyAbsensi = z.infer<typeof MyAbsensi>
 
-const ZERO: Counts = { hadir: 0, izin: 0, sakit: 0, alpa: 0, empty: 0 }
-const add = (t: Counts, c: Counts): Counts => ({ hadir: t.hadir + c.hadir, izin: t.izin + c.izin, sakit: t.sakit + c.sakit, alpa: t.alpa + c.alpa, empty: t.empty + c.empty })
 
 /**
  * The signed-in student's absensi for one semester: termId when it is one of theirs, else the active one, else their newest
@@ -100,7 +96,7 @@ export async function myAbsensi(userId: string, termId?: string): Promise<MyAbse
     offeringId: o.id, course: { code: o.code, name: o.name }, kelas: o.kelas,
     lecturers: dosen.filter((d) => d.offeringId === o.id).map((d) => d.name),
     // The dosen's Rekap absensi, summed over the student's program entries
-    counts: (await attendanceSummary(o.id)).filter((r) => ids.includes(r.studentProfileId)).reduce<Counts>(add, ZERO),
+    counts: (await attendanceSummary(o.id)).filter((r) => ids.includes(r.studentProfileId)).reduce<AttendanceCounts>(addCounts, NO_ATTENDANCE),
     meetings: o.meetings.map((m) => ({ id: m.id, number: m.number, date: m.date, startsAt: m.startsAt, endsAt: m.endsAt, status: statusOf.get(m.id) ?? null, cancelled: m.cancelledReason !== null, materi: materiOf.get(m.id) ?? null })),
     stillIn: o.stillIn,
   })))

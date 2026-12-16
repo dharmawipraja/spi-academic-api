@@ -12,15 +12,13 @@ import { continuedAsSql } from '../students/classes.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
-import { attendanceSummary } from './attendance.ts'
+import { attendanceSummary, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { termNotFound } from './service.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 // Rekap absensi of a kelas (SAK-13): each of its classes' own rekap side by side, so the numbers are that rekap's
 
-const Counts = z.object({ hadir: z.number().int(), izin: z.number().int(), sakit: z.number().int(), alpa: z.number().int(), empty: z.number().int() })
-type Counts = z.infer<typeof Counts>
 export const KelasAbsensi = z.object({
   classes: z.array(z.object({ offeringId: z.string(), code: z.string(), name: z.string() })),
   rows: z.array(z.object({
@@ -29,14 +27,12 @@ export const KelasAbsensi = z.object({
     // meetings they were in. A retake from another kelas and a seat kept for a later program are still in.
     left: z.boolean(),
     // One per class, in the order of classes; null where the student was never on that class
-    cells: z.array(Counts.nullable()),
-    total: Counts,
+    cells: z.array(AttendanceCounts.nullable()),
+    total: AttendanceCounts,
   })),
 }).openapi('KelasAbsensi')
 export type KelasAbsensi = z.infer<typeof KelasAbsensi>
 
-const ZERO: Counts = { hadir: 0, izin: 0, sakit: 0, alpa: 0, empty: 0 }
-const add = (t: Counts, c: Counts | null): Counts => (c ? { hadir: t.hadir + c.hadir, izin: t.izin + c.izin, sakit: t.sakit + c.sakit, alpa: t.alpa + c.alpa, empty: t.empty + c.empty } : t)
 
 /** The kelas's classes of the term that weren't cancelled, by course code, and each student any of them lists */
 export async function kelasAbsensi(cohortId: string, termId: string): Promise<KelasAbsensi> {
@@ -70,9 +66,9 @@ export async function kelasAbsensi(cohortId: string, termId: string): Promise<Ke
   const rows = [...people].sort(([, a], [, b]) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map(([studentId, p]) => {
     const cells = summaries.map((s) => {
       const mine = s.filter((x) => studentOf.get(x.studentProfileId) === studentId)
-      return mine.length ? mine.reduce<Counts>(add, ZERO) : null
+      return mine.length ? mine.reduce<AttendanceCounts>(addCounts, NO_ATTENDANCE) : null
     })
-    return { ...p, left: !stillIn.has(studentId), cells, total: cells.reduce(add, ZERO) }
+    return { ...p, left: !stillIn.has(studentId), cells, total: cells.reduce(addCounts, NO_ATTENDANCE) }
   })
   return { classes, rows }
 }
