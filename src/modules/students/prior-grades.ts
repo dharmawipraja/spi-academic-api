@@ -19,6 +19,7 @@ import { latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { lockedByLulus } from '../offerings/nilai.ts'
 import { priorCourseGrades, studentProfiles, students } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { studentNotFound } from './service.ts'
 
 // Nilai sebelum sistem (spec 2026-12-06-template-spi §6): one row per program entry and mata kuliah, from Excel. Found by
 // NIM and Program, as the nilai import does. A row for an entry and course already there updates it.
@@ -53,7 +54,6 @@ const PriorGrades = z.object({
 }).openapi('PriorGrades')
 type PriorGrades = z.infer<typeof PriorGrades>
 
-const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const locked = (nim: string, level: Level) =>
   new AppError(409, 'NILAI_TERKUNCI', `${nim} sudah Lulus, jadi nilai ${level.toUpperCase()}-nya tidak diubah lagi. Urungkan lulus dulu bila nilainya salah.`)
 

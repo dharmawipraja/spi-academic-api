@@ -15,7 +15,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { currentPeriod } from '../students/periods.ts'
 import { STUDENT_STATUS_LABELS, studentProfiles, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { mapPgError } from '../students/service.ts'
+import { mapPgError, studentNotFound } from '../students/service.ts'
 import { lockEntry } from './laporan.ts'
 import type { LaporanResult } from './laporan.ts'
 import { examAverageSql, hasGradeParts } from './grades.ts'
@@ -28,7 +28,6 @@ import { firstRow } from '../../lib/rows.ts'
 
 export const TugasAkhirUndoBody = z.object({ studentProfileId: z.uuid() }).strict().openapi('TugasAkhirUndoBody')
 
-const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const conflict = (code: string, message: string) => new AppError(409, code, message)
 const noTugasAkhir = (level: Level) => conflict('TUGAS_AKHIR_TIDAK_ADA', `Program ${level.toUpperCase()} tidak punya tugas akhir.`)
 const notYet = () => conflict('TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diunggah. Unggah tugas akhir dulu.')

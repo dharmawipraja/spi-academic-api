@@ -18,7 +18,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { magang } from '../magang/schema.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum, students } from '../students/schema.ts'
 import { currentPeriod } from '../students/periods.ts'
-import { notInHouseMessage } from '../students/service.ts'
+import { notInHouseMessage, studentNotFound } from '../students/service.ts'
 import type { StudentStatus } from '../students/schema.ts'
 import { assertTermOpen, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
@@ -263,7 +263,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       if (offering.cancelledAt) throw cancelled()
       // Locking the student serialises two adds for the same person
       const [student] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
-      if (!student) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+      if (!student) throw studentNotFound()
       const { status } = await currentPeriod(tx, studentProfileId)
       if (!STUDYING_STATUSES.includes(status)) throw new AppError(400, 'STUDENT_NOT_STUDYING', notInHouseMessage(status))
       const rows = await tx

@@ -1,7 +1,6 @@
 import { and, asc, count, desc, eq, inArray, or } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
-import { AppError } from '../../lib/errors.ts'
 import { pageSchema } from '../../lib/pagination.ts'
 import { LEVELS } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
@@ -12,6 +11,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { studentNotFound } from './service.ts'
 
 const Value = z.union([z.string(), z.number(), z.boolean()]).nullable()
 
@@ -86,7 +86,7 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && z.uuid().sa
  */
 export async function studentChanges(id: string, q: { page: number; pageSize: number }): Promise<StudentChangePage> {
   const [asked] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id))
-  if (!asked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+  if (!asked) throw studentNotFound()
   const entries = await db.select({ id: studentProfiles.id, level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.studentId, asked.studentId))
   const entryIds = entries.map((e) => e.id)
   const records = await db.select({ id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(inArray(wisudaRecords.studentProfileId, entryIds))

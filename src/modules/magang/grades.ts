@@ -10,7 +10,7 @@ import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { currentPeriod } from '../students/periods.ts'
 import { studentProfiles } from '../students/schema.ts'
-import { assertLecturer, mapPgError } from '../students/service.ts'
+import { assertLecturer, mapPgError, studentNotFound } from '../students/service.ts'
 import {
   ASPECTS, ASPECT_LABELS, EXAMS, EXAM_WEIGHTS, ExamNilai, FROZEN_WEIGHTS, GRADER_ROLES, Grader, PEMBIMBING_ASPECTS, RoleWeights, StudentNilai,
   aspectScoreKey, aspectWeightKey, aspectsOf, examAverageSql, examDoneSql, graderResultSql,
@@ -140,7 +140,6 @@ export const DosenExamNilai = z.object({
 }).openapi('DosenExamNilai')
 export type DosenExamNilai = z.infer<typeof DosenExamNilai>
 
-const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const conflict = (code: string, message: string) => new AppError(409, code, message)
 const ROLE_LABELS: Record<GraderRole, string> = { pembimbing: 'Pembimbing', penguji_1: 'Penguji 1', penguji_2: 'Penguji 2' }
 const EXAM_NAMES: Record<Exam, string> = { ujian_laporan: 'ujian laporan magang', tugas_akhir: 'tugas akhir' }

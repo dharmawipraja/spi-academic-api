@@ -26,7 +26,7 @@ import { addStep, currentPeriod, removeLatestPeriod } from '../students/periods.
 import type { Period } from '../students/periods.ts'
 import { STUDENT_STATUS_LABELS, cohortMemberships, statusPeriods, studentProfiles, students } from '../students/schema.ts'
 import type { StudentStatus } from '../students/schema.ts'
-import { assertLecturer, beforePlaceStart, isAway, mapPgError } from '../students/service.ts'
+import { assertLecturer, beforePlaceStart, isAway, mapPgError, studentNotFound } from '../students/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
@@ -48,7 +48,6 @@ export type LaporanResult = z.infer<typeof LaporanResult>
 export const LaporanPreview = LaporanResult.extend({ needsReturnDate: z.boolean() }).openapi('LaporanPreview')
 export type LaporanPreview = z.infer<typeof LaporanPreview>
 
-const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const notStudying = (status: StudentStatus) => new AppError(409, 'NOT_STUDYING', status === 'naik_program'
   ? 'Data program ini sudah Naik program. Unggah laporan akhir di data programnya yang baru.'
   : status === 'lulus'

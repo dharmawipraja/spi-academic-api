@@ -1,12 +1,12 @@
 import { eq, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import type { DbOrTx } from '../../db/client.ts'
-import { AppError } from '../../lib/errors.ts'
 import { letterGrade, roundHalfUp } from '../../lib/letter-grade.ts'
 import { PROGRAM_STRUCTURE } from '../../types.ts'
 import { examAveragesOf } from '../magang/grades.ts'
 import { kurikulumNotTakenSql, latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
 import { studentProfiles } from './schema.ts'
+import { studentNotFound } from './service.ts'
 
 // The transkrip rows (spec 2026-12-06-template-spi §2): one computation for the transkrip document and the student page
 
@@ -58,7 +58,7 @@ type CourseLine = Line & { semester: number; code: string }
  */
 export async function transkripOf(tx: DbOrTx, profileId: string): Promise<Transkrip> {
   const [entry] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
-  if (!entry) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+  if (!entry) throw studentNotFound()
   const ids = sql`select ${profileId}::uuid`
   const kuliah = [...await tx.execute<{ code: string; name: string; name_indonesian: string | null; final: string | null; sks: number; semester: number }>(sql`
     select x.code, x.name, c.name_indonesian, x.final, x.sks, x.semester from (${latestCourseNilai(ids)}) x join courses c on c.code = x.code`)]

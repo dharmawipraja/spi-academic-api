@@ -27,6 +27,7 @@ import type { Component } from './nilai-math.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { READ_ONLY_REASON, assertCanRead, assertTeaches, teaches } from './service.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { studentNotFound } from '../students/service.ts'
 
 // Nilai mata kuliah per kelas kuliah (spec 2026-11-29-nilai-mata-kuliah-design.md): five component scores on each class row
 
@@ -394,7 +395,7 @@ export type StudentCourseNilai = z.infer<typeof StudentCourseNilai>
 /** A student's nilai per started semester, over every program entry of the person (earlier and later), oldest semester first */
 export async function studentCourseNilai(profileId: string): Promise<StudentCourseNilai> {
   const [p] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, profileId))
-  if (!p) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+  if (!p) throw studentNotFound()
   // The row Luluskan reads for the person's latest program entry (latestCourseNilai, whose chain holds every earlier one)
   const latest = sql`select sp.id from ${studentProfiles} sp where sp.student_id = ${p.studentId} and not exists (select 1 from ${studentProfiles} n where n.previous_profile_id = sp.id)`
   const read = sql`select enrollment_id from (${latestCourseNilai(latest)}) l`

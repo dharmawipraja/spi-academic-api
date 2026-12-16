@@ -10,7 +10,7 @@ import { insertMagang, runningOf } from '../magang/service.ts'
 import { partners } from '../partners/schema.ts'
 import { CURRENT_STATUSES, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
-import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries } from './service.ts'
+import { beforePlaceStart, isAway, isFinal, mapPgError, selectSummaries, summaries, studentNotFound } from './service.ts'
 import type { StudentSummary } from './service.ts'
 import { followStatus, moveLeftDay } from './classes.ts'
 import { firstRow } from '../../lib/rows.ts'
@@ -212,7 +212,7 @@ export async function fixStudentPeriod(profileId: string, periodId: string, fix:
   try {
     return await db.transaction(async (tx) => {
       const [locked] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
-      if (!locked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+      if (!locked) throw studentNotFound()
       const changed = await fixPeriod(tx, profileId, periodId, fix)
       if (changed) {
         await recordAudit({ actorId: actor.id, action: 'student.period_fixed', entityType: 'student', entityId: profileId, before: { periodId, ...changed.before }, after: { periodId, ...changed.after }, ip: actor.ip }, tx)

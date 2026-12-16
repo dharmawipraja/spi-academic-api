@@ -2,7 +2,6 @@ import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
-import { AppError } from '../../lib/errors.ts'
 import { INTAKE_WAVES, LEVELS } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { courses } from '../courses/schema.ts'
@@ -19,6 +18,7 @@ import { continuedAsSql, heldRow } from './classes.ts'
 import { fixRefusal } from './periods.ts'
 import { cohortMemberships, currentPeriods, statusPeriods, studentProfiles, studentStatusEnum } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
+import { studentNotFound } from './service.ts'
 
 const Level = z.enum(LEVELS)
 
@@ -95,7 +95,7 @@ export type StudentHistory = z.infer<typeof StudentHistory>
 // `id` is the program entry being viewed
 export async function studentHistory(id: string): Promise<StudentHistory> {
   const [asked] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id))
-  if (!asked) throw new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+  if (!asked) throw studentNotFound()
 
   const entries = await db
     .select({ id: studentProfiles.id, previousProfileId: studentProfiles.previousProfileId, level: studentProfiles.level, jurusan: { code: jurusan.code, name: jurusan.name }, intakeYear: studentProfiles.intakeYear, intakeWave: studentProfiles.intakeWave, status: currentPeriods.status, statusSince: currentPeriods.since, cameFromLevel: studentProfiles.cameFromLevel })

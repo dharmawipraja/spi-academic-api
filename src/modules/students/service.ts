@@ -211,7 +211,7 @@ export type StudentSummary = z.infer<typeof StudentSummary>
 const statusLocked = (status: StudentStatus, undo: string) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
   ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya. Bila lanjut programnya keliru, pakai Urungkan lanjut program di data programnya yang baru.'
   : `Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai ${undo} dulu.`)
-const notFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
+export const studentNotFound = () => new AppError(404, 'STUDENT_NOT_FOUND', 'Mahasiswa tidak ditemukan')
 const cohortNotFound = () => new AppError(404, 'COHORT_NOT_FOUND', 'Kelas tidak ditemukan')
 const jurusanNotFound = () => new AppError(404, 'JURUSAN_NOT_FOUND', 'Jurusan tidak ditemukan')
 // Names the student who holds it and points to Lanjut program, which is what staff meant when a student's next program
@@ -426,7 +426,7 @@ export const summaries = (rows: SummaryRow[]): StudentSummary[] => rows.map(view
 
 export async function getStudent(id: string, tx: DbOrTx = db): Promise<StudentSummary> {
   const s = await load(id, tx)
-  if (!s) throw notFound()
+  if (!s) throw studentNotFound()
   return s
 }
 
@@ -624,7 +624,7 @@ export async function continueStudent(id: string, input: ContinueInput, actor: A
       // No key update, as in updateStudent: a plain update lock would deadlock against Buat kelas kuliah, which waits on
       // the kelas locks below while its enrolment insert takes a key lock on this row
       const [from] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
-      if (!from) throw notFound()
+      if (!from) throw studentNotFound()
       // The new program keeps the gelombang it came in with unless staff pick another
       next.intakeWave = input.intakeWave ?? from.intakeWave
       // The student row is shared by all their programs: locked after the entry, as updateStudent does
@@ -729,7 +729,7 @@ export async function cancelContinue(id: string, actor: Actor): Promise<StudentS
     return await db.transaction(async (tx) => {
       // No key update, as in continueStudent, to stay clear of Buat kelas kuliah's enrolment insert
       const [newer] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
-      if (!newer) throw notFound()
+      if (!newer) throw studentNotFound()
       if (!newer.previousProfileId) throw notContinued()
       const earlier = firstRow(await tx.select().from(studentProfiles).where(eq(studentProfiles.id, newer.previousProfileId)).for('no key update'))
       if ((await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.previousProfileId, id)).limit(1)).length) throw notContinued()
@@ -860,7 +860,7 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       // No key update: the row's id never changes here, and a plain update lock would also block the key lock that
       // Buat kelas kuliah's enrolment insert takes on it, a deadlock against the kelas locks below
       const [profile] = await tx.select().from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
-      if (!profile) throw notFound()
+      if (!profile) throw studentNotFound()
       // Payment is one account for all of the student's programs, so its row is locked too, after the profile as uploadLaporan does
       const student = firstRow(await tx.select().from(students).where(eq(students.id, profile.studentId)).for('no key update'))
       const user = firstRow(await tx.select().from(users).where(eq(users.id, student.userId)).for('update'))
