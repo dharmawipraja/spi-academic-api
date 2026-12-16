@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -33,33 +33,65 @@ type PartValues = Partial<Record<Aspect, number | null>>
 const partsOf = (role: GraderRole, r: typeof examGrades.$inferSelect | undefined): PartValues =>
   Object.fromEntries(aspectsOf(role).map((a) => [a, num(r?.[aspectScoreKey(a)] ?? null)]))
 export async function examNilaiOf(tx: DbOrTx, target: ExamTarget): Promise<ExamNilai> {
-  const isUjian = target.exam === 'ujian_laporan'
-  const id = isUjian ? target.magangId : target.tugasAkhirId
+  const id = target.exam === 'ujian_laporan' ? target.magangId : target.tugasAkhirId
+  return firstRow([...(await examNilaisOf(tx, target.exam, [id])).values()])
+}
+
+/**
+ * examNilaiOf for many magang (or tugas akhir) ids of one exam, by id, in a few queries however many there are, so a
+ * list (the dosen's Nilai page) reads them together instead of four queries a row. An id with no row gets what
+ * examNilaiOf gives it: EXAM_WEIGHTS, three empty graders, no average.
+ */
+export async function examNilaisOf(tx: DbOrTx, exam: Exam, ids: string[]): Promise<Map<string, ExamNilai>> {
+  const out = new Map<string, ExamNilai>()
+  if (!ids.length) return out
+  const isUjian = exam === 'ujian_laporan'
   const parent = isUjian ? magang : tugasAkhir
-  const [p] = await tx.select(Object.fromEntries(ASPECTS.map((a) => [a, parent[aspectWeightKey(a)]])) as Record<Aspect, typeof magang.weightFormat>).from(parent).where(eq(parent.id, id))
-  // The columns are all null or all set
-  const w: Record<Aspect, number> = p && p.format !== null ? p as Record<Aspect, number> : { ...EXAM_WEIGHTS.pembimbing, ...EXAM_WEIGHTS.penguji }
-  const weights = { pembimbing: pickAspects(w, 'pembimbing'), penguji: pickAspects(w, 'penguji_1') } as ExamNilai['weights']
-  const fk = isUjian ? examGrades.magangId : examGrades.tugasAkhirId
-  const rows = await tx.select({
-    role: examGrades.role, dosenId: examGrades.dosenId, dosenName: users.name,
-    ...Object.fromEntries(ASPECTS.map((a) => [a, examGrades[aspectScoreKey(a)]])) as Record<Aspect, typeof examGrades.scoreFormat>,
-    result: graderResultSql(examGrades.role, (a) => sql`${examGrades}.${col(a)}`, (a) => sql`${w[a]}`),
-  }).from(examGrades).leftJoin(users, eq(users.id, examGrades.dosenId)).where(eq(fk, id))
-  const supervisor = isUjian
-    ? (await tx.select({ id: users.id, name: users.name }).from(magang).innerJoin(users, eq(users.id, magang.supervisorId)).where(eq(magang.id, id)))[0] ?? null
-    : null
-  const agg = firstRow(await tx.execute<{ average: string | null; done: number }>(sql`select ${examAverageSql(target.exam, sql`${id}::uuid`)} as average, ${examDoneSql(target.exam, sql`${id}::uuid`)} as done`))
-  const graders = GRADER_ROLES.map((role): Grader => {
-    const r = rows.find((x) => x.role === role)
-    return {
-      role,
-      dosen: role === 'pembimbing' && isUjian ? supervisor : r?.dosenId ? { id: r.dosenId, name: r.dosenName! } : null,
-      scores: Object.fromEntries(aspectsOf(role).map((a) => [a, num(r?.[a] ?? null)])),
-      result: num(r?.result ?? null),
-    }
+  const frozen = await tx.select({ id: parent.id, ...Object.fromEntries(ASPECTS.map((a) => [a, parent[aspectWeightKey(a)]])) as Record<Aspect, typeof magang.weightFormat> })
+    .from(parent).where(inArray(parent.id, ids))
+  const targets = ids.map((id) => {
+    const p = frozen.find((r) => r.id === id)
+    // The columns are all null or all set
+    const w: Record<Aspect, number> = p && p.format !== null ? p as Record<Aspect, number> : { ...EXAM_WEIGHTS.pembimbing, ...EXAM_WEIGHTS.penguji }
+    return { id, w }
   })
-  return { weights, graders, average: num(agg.average), done: agg.done }
+  const fk = isUjian ? examGrades.magangId : examGrades.tugasAkhirId
+  // A grader's result weighs by their exam's weights, written into the query as before: one query per set of weights
+  // (all exams share EXAM_WEIGHTS until a change, so this is one query)
+  const byWeights = new Map<string, { w: Record<Aspect, number>; ids: string[] }>()
+  for (const t of targets) {
+    const key = JSON.stringify(ASPECTS.map((a) => t.w[a]))
+    byWeights.set(key, { w: t.w, ids: [...(byWeights.get(key)?.ids ?? []), t.id] })
+  }
+  const rows = (await Promise.all([...byWeights.values()].map(({ w, ids: group }) =>
+    tx.select({
+      target: fk, role: examGrades.role, dosenId: examGrades.dosenId, dosenName: users.name,
+      ...Object.fromEntries(ASPECTS.map((a) => [a, examGrades[aspectScoreKey(a)]])) as Record<Aspect, typeof examGrades.scoreFormat>,
+      result: graderResultSql(examGrades.role, (a) => sql`${examGrades}.${col(a)}`, (a) => sql`${w[a]}`),
+    }).from(examGrades).leftJoin(users, eq(users.id, examGrades.dosenId)).where(inArray(fk, group))))).flat()
+  const supervisors = isUjian
+    ? await tx.select({ magangId: magang.id, id: users.id, name: users.name }).from(magang).innerJoin(users, eq(users.id, magang.supervisorId)).where(inArray(magang.id, ids))
+    : []
+  const values = sql.join(ids.map((id) => sql`(${id}::uuid)`), sql`, `)
+  const agg = await tx.execute<{ id: string; average: string | null; done: number }>(sql`select t.id, ${examAverageSql(exam, sql`t.id`)} as average, ${examDoneSql(exam, sql`t.id`)} as done
+    from (values ${values}) as t(id)`)
+  for (const { id, w } of targets) {
+    const weights = { pembimbing: pickAspects(w, 'pembimbing'), penguji: pickAspects(w, 'penguji_1') } as ExamNilai['weights']
+    const s = supervisors.find((x) => x.magangId === id)
+    const supervisor = s ? { id: s.id, name: s.name } : null
+    const graders = GRADER_ROLES.map((role): Grader => {
+      const r = rows.find((x) => x.target === id && x.role === role)
+      return {
+        role,
+        dosen: role === 'pembimbing' && isUjian ? supervisor : r?.dosenId ? { id: r.dosenId, name: r.dosenName! } : null,
+        scores: Object.fromEntries(aspectsOf(role).map((a) => [a, num(r?.[a] ?? null)])),
+        result: num(r?.result ?? null),
+      }
+    })
+    const a = firstRow([...agg].filter((x) => x.id === id))
+    out.set(id, { weights, graders, average: num(a.average), done: a.done })
+  }
+  return out
 }
 
 /**
