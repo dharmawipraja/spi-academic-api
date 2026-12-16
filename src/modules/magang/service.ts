@@ -74,6 +74,21 @@ export async function insertMagang(tx: DbOrTx, m: {
 }
 
 type Place = { id: string; magangId: string; partnerId: string; name: string; startedOn: string | null }
+/**
+ * Urungkan back to Training needs an active dosen pembimbing: null while the magang's still is one, otherwise what to tell
+ * staff, naming them. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.
+ */
+export async function inactivePembimbing(tx: DbOrTx, supervisorId: string): Promise<string | null> {
+  try {
+    await assertLecturer(tx, supervisorId)
+    return null
+  } catch (err) {
+    if (!(err instanceof AppError && err.code === 'NOT_A_LECTURER')) throw err
+    const dosen = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, supervisorId)))
+    return `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`
+  }
+}
+
 /** The places of these magang, oldest first (an imported magang's undated first place leads) */
 const placesOf = async (tx: DbOrTx, magangIds: string[]): Promise<Place[]> => magangIds.length
   ? tx.select({ id: magangPlaces.id, magangId: magangPlaces.magangId, partnerId: magangPlaces.partnerId, name: partners.name, startedOn: magangPlaces.startedOn })
@@ -317,14 +332,10 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         }
         let replacement: string | undefined
         if (last.step === 'kembali' || last.step === 'berhenti') {
-          // Training needs an active dosen pembimbing. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.
-          try {
-            await assertLecturer(tx, m.supervisorId)
-          } catch (err) {
-            if (!(err instanceof AppError && err.code === 'NOT_A_LECTURER')) throw err
+          const inactive = await inactivePembimbing(tx, m.supervisorId)
+          if (inactive) {
             if (!input.supervisorId) {
-              const dosen = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, m.supervisorId)))
-              skipped.push(skipOf(r, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`))
+              skipped.push(skipOf(r, 'PEMBIMBING_TIDAK_AKTIF', inactive))
               continue
             }
             const clash = await pembimbingClash(tx, m.id, input.supervisorId)

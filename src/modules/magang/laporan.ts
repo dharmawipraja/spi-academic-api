@@ -33,7 +33,7 @@ import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import { countedMagang, passed } from './nilai.ts'
 import { clearPembimbingGrade, examAverageSql, examDoneSql, hasGradeParts, pembimbingClash } from './grades.ts'
-import { MagangBulkResult } from './service.ts'
+import { MagangBulkResult, inactivePembimbing } from './service.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 // What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
@@ -383,15 +383,9 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
         if (!removed?.magangId) throw new Error(`entry ${entry.id}: the ${STUDENT_STATUS_LABELS[removed?.status ?? 'lulus']} period above Training names no magang to reopen`)
         const r = firstRow(await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, removed.magangId)))
         reopened = { magangId: removed.magangId, supervisorId: r.supervisorId }
-        // Training needs an active dosen pembimbing. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.
-        try {
-          await assertLecturer(tx, r.supervisorId)
-        } catch (err) {
-          if (!(err instanceof AppError && err.code === 'NOT_A_LECTURER')) throw err
-          if (!input.supervisorId) {
-            const dosen = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, r.supervisorId)))
-            throw new AppError(409, 'PEMBIMBING_TIDAK_AKTIF', `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`)
-          }
+        const inactive = await inactivePembimbing(tx, r.supervisorId)
+        if (inactive) {
+          if (!input.supervisorId) throw new AppError(409, 'PEMBIMBING_TIDAK_AKTIF', inactive)
           // A Lulus being undone locks the nilai, so Isi nilai can't free the dosen (SAK-84)
           const clash = await pembimbingClash(tx, reopened.magangId, input.supervisorId, look.period.status === 'lulus' ? 'lulus' : 'kembali')
           if (clash) throw new AppError(409, 'DOSEN_SAMA', clash)
