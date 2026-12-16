@@ -15,7 +15,7 @@ import { importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { formatTanggal, formatWaktu, witaDate } from '../../lib/time.ts'
-import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
+import { EMPLOYEE_ROLES, INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
 import type { Actor, IntakeWave, Level } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { recordAudit } from '../audit/service.ts'
@@ -238,6 +238,8 @@ const programHasPriorGrades = () => new AppError(409, 'PROGRAM_HAS_PRIOR_GRADES'
 const cameFromNotLower = () => new AppError(400, 'CAME_FROM_NOT_LOWER', 'Asal harus program di bawah Program')
 const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal tidak diisi untuk data hasil Lanjut program: asalnya sudah tercatat di data sebelumnya')
 const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
+// An account that also holds an employee role signs in as staff: its email, like its password, is Admin Sistem's (Pengguna)
+const emailAdminOnly = () => new AppError(403, 'EMAIL_ADMIN_ONLY', 'Akun ini juga akun pegawai. Emailnya diubah Admin Sistem di Pengguna.')
 const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti', details)
 const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa')
 // Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
@@ -978,6 +980,10 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       }
       // One record per program for a student: held by student_profiles_one_per_program, which mapPgError turns into SAME_PROGRAM
 
+      if (keys.includes('email')) {
+        const [pegawai] = await tx.select({ role: userRoles.role }).from(userRoles).where(and(eq(userRoles.userId, user.id), inArray(userRoles.role, [...EMPLOYEE_ROLES]))).limit(1)
+        if (pegawai) throw emailAdminOnly()
+      }
       if (keys.includes('email') && next.email) {
         const [taken] = await tx.select({ id: users.id }).from(users).where(and(eq(users.email, next.email), ne(users.id, user.id)))
         if (taken) throw emailTaken()
