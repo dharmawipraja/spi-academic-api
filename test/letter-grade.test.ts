@@ -1,6 +1,6 @@
 // Letters, K.N and IPK (spec 2026-12-06-template-spi §2): the letter comes from the nilai rounded half-up to 1 decimal
 import { expect, test } from 'vitest'
-import { letterGrade } from '../src/lib/letter-grade.ts'
+import { letterGrade } from '../src/modules/students/letter-grade.ts'
 import { totals } from '../src/modules/students/transkrip.ts'
 
 test.each([

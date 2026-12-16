@@ -1,7 +1,7 @@
 /*
 This oracle owns the transkrip of one program entry (spec 2026-12-06-template-spi §2), as the transkrip document and the
 student page show it, and the response schema the web's types come from. It owns `src/modules/students/transkrip.ts`
-(transkripOf, its call tree with examAveragesOf, and the Transkrip and TranskripRow schemas) and `src/lib/letter-grade.ts`;
+(transkripOf, its call tree with examAveragesOf, and the Transkrip and TranskripRow schemas) and `src/modules/students/letter-grade.ts`;
 the SQL it reads (latestCourseNilai, priorGradesSql, the exam averages) is checked through it and mutated by hand in
 oracle-mutants/transkrip.
 
@@ -530,7 +530,7 @@ const NILAI = 'the nilai'
 
 oracleProperty<History, Expected, Plan>({
   id: 'transkrip.rows',
-  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/lib/letter-grade.ts'],
+  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/modules/students/letter-grade.ts'],
   law: {
     statement: 'For every student, each mata kuliah of the asked entry and the entries it continued from appears at most once, with the final of the attempt that counts or, when that attempt has no final, the latest entry\'s nilai sebelum sistem; then the magang, then a D3\'s tugas akhir; mata kuliah by semester, then code. The attempt that counts: of the rows in a started semester not left for a move, removal or cancellation, the latest semester, then the later entry; a row with no nilai at all does not replace when another passed. A later entry\'s classes, and a magang of another entry, never count.',
     authority: `${AUTHORITY}; ARCHITECTURE.md §4; spec 2026-12-06-template-spi §2. Started semesters only, rows left for a move, removal or cancellation, and a later entry's classes (latestCourseNilai: D9, D10, D13); a magang of another entry (latest_magang).`,
@@ -546,7 +546,7 @@ oracleProperty<History, Expected, Plan>({
 
 oracleProperty<History, Expected, Plan>({
   id: 'transkrip.missing',
-  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/lib/letter-grade.ts'],
+  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/modules/students/letter-grade.ts'],
   law: {
     statement: 'For every student, `missing` counts each nilai not there yet (a counted class row with no final and no prior grade, a course of the entry\'s kurikulum in a semester its chain attended no class in with no row or prior grade of its own, which `notTaken` names by semester then code, an exam with no average or no exam at all) and `failed` each nilai of 0, a class 0 over a prior grade too; neither is a row or in the totals.',
     authority: `${AUTHORITY}; the kurikulum clause by decision of dharmawipraja, 2026-12-13 (SAK-70); ARCHITECTURE.md §4.`,
@@ -563,7 +563,7 @@ oracleProperty<History, Expected, Plan>({
 
 oracleProperty<History, Expected, Plan>({
   id: 'transkrip.row',
-  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/lib/letter-grade.ts'],
+  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/modules/students/letter-grade.ts'],
   law: {
     statement: 'For every row, Kredit is the class\'s SKS (the course\'s when the class has none), the prior grade\'s own, 600 or 900 for the magang, 4 for the tugas akhir; Huruf and points are A 4 from 91, A- 3.75 from 88, B+ 3.5 from 85, B 3 from 80, else B- 2.75, read from the Angka; K.N is Kredit × points; No counts from 1.',
     authority: `${AUTHORITY}; spec 2026-12-06-template-spi §2; ARCHITECTURE.md §4. The course's SKS when the class has none (latestCourseNilai).`,
@@ -579,7 +579,7 @@ oracleProperty<History, Expected, Plan>({
 
 oracleProperty<History, Expected, Plan>({
   id: 'transkrip.totals',
-  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/lib/letter-grade.ts'],
+  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/modules/students/letter-grade.ts'],
   law: {
     statement: 'For every student, TOTAL is ΣKredit and ΣK.N of the rows, and IPK is ΣK.N ÷ ΣKredit rounded half-up to 2 decimals, empty with no rows.',
     authority: `${AUTHORITY}; ARCHITECTURE.md §4.`,
@@ -595,7 +595,7 @@ oracleProperty<History, Expected, Plan>({
 
 oracleProperty<History, Expected, Plan>({
   id: 'transkrip.nilai',
-  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/lib/letter-grade.ts'],
+  owns: ['src/modules/students/transkrip.ts#transkripOf', 'src/modules/students/letter-grade.ts'],
   law: {
     statement: 'For every row, Angka is its nilai rounded half-up to 1 decimal: a final is the weighted mean of the class\'s components rounded to 2 decimals, empty while a component with weight above 0 is empty; an exam\'s nilai is the mean of its three graders\' results (each Σ score × weight ÷ 100 rounded to 2 decimals, over the exam\'s frozen weights or the defaults), rounded to 2 decimals, empty unless all three have one.',
     authority: `${AUTHORITY}; spec D3; ARCHITECTURE.md §4 (the exams). The exam's frozen weights (examAverageSql); Angka checked here, not under law 3.`,

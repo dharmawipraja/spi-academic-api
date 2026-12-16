@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import type { DbOrTx } from '../../db/client.ts'
-import { letterGrade, roundHalfUp } from '../../lib/letter-grade.ts'
+import { letterGrade, roundHalfUp } from './letter-grade.ts'
 import { PROGRAM_STRUCTURE } from '../../types.ts'
 import { examAveragesOf } from '../magang/grades.ts'
 import { kurikulumNotTakenSql, latestCourseNilai, priorGradesSql } from '../offerings/nilai-math.ts'
