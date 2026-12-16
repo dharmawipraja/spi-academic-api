@@ -26,6 +26,18 @@ import { firstRow } from '../../lib/rows.ts'
 export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 export const offeringNotFound = () => new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
 export const classCancelled = () => new AppError(409, 'CLASS_CANCELLED', 'Kelas kuliah ini sudah dibatalkan. Pulihkan dulu bila ingin mengubahnya.')
+
+/**
+ * Locks a class to change it, after classRowsShared: it must exist, its semester be open and it not be cancelled. `share`
+ * where the change adds to the class (a student) and leaves the row itself alone, so two adds don't wait on each other.
+ */
+export async function lockOpenClass(tx: DbOrTx, id: string, mode: 'update' | 'share' = 'update') {
+  const [c] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for(mode)
+  if (!c) throw offeringNotFound()
+  await assertTermOpen(tx, c.termId)
+  if (c.cancelledAt) throw classCancelled()
+  return c
+}
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
 const hasAttendanceError = () => new AppError(409, 'MEETING_HAS_ATTENDANCE', 'Pertemuan ini sudah ada absensinya. Kosongkan absensinya dulu.')
 const hasAttendance = async (tx: DbOrTx, meetingId: string) =>
@@ -331,9 +343,7 @@ async function lockMeeting(tx: DbOrTx, id: string) {
   await classRowsShared(tx)
   const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, id))
   if (!found) throw meetingNotFound()
-  const o = firstRow(await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update'))
-  await assertTermOpen(tx, o.termId)
-  if (o.cancelledAt) throw classCancelled()
+  const o = await lockOpenClass(tx, found.offeringId)
   const [m] = await tx.select().from(classMeetings).where(eq(classMeetings.id, id)).for('update')
   if (!m) throw meetingNotFound()
   const before = { date: m.date, startsAt: hhmm(m.startsAt), endsAt: hhmm(m.endsAt), roomId: m.roomId, cancelledReason: m.cancelledReason, lecturerIds: (await tx.select().from(meetingLecturers).where(eq(meetingLecturers.meetingId, id))).map((l) => l.userId).sort() }

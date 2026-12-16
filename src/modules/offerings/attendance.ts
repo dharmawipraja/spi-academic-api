@@ -11,12 +11,10 @@ import { users } from '../auth/schema.ts'
 import { continuedSpansSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { termStarted, terms } from '../terms/schema.ts'
-import { assertTermOpen } from '../terms/service.ts'
-import { WeekMeeting, classCancelled, listedOn, meetingHappened, meetingWithOffering } from './meetings.ts'
+import { WeekMeeting, listedOn, lockOpenClass, meetingHappened, meetingWithOffering } from './meetings.ts'
 import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers } from './schema.ts'
 import type { AttendanceStatus } from './schema.ts'
 import { READ_ONLY_REASON } from './service.ts'
-import { firstRow } from '../../lib/rows.ts'
 
 // Absensi (spec 2026-11-21-absensi-design.md): for now only a record. Nothing is calculated from it or enforced.
 
@@ -119,9 +117,7 @@ export async function saveAttendance(meetingId: string, input: AttendanceInput, 
     const [found] = await tx.select({ offeringId: classMeetings.offeringId }).from(classMeetings).where(eq(classMeetings.id, meetingId))
     if (!found) throw meetingNotFound()
     await assertCanSee(tx, meetingId, viewer)
-    const o = firstRow(await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, found.offeringId)).for('update'))
-    await assertTermOpen(tx, o.termId)
-    if (o.cancelledAt) throw classCancelled()
+    await lockOpenClass(tx, found.offeringId)
     await tx.select({ id: classMeetings.id }).from(classMeetings).where(eq(classMeetings.id, meetingId)).for('update')
     const f = (await factsOf(tx, meetingId))!
     const today = witaDate(new Date())

@@ -27,7 +27,7 @@ import { roomInactive } from '../rooms/service.ts'
 import { continuedAsSql, copyScores, courseFitsChain, earlierEntries, heldRow, lastLeftScored, laterStatusSql, joinClasses } from '../students/classes.ts'
 import type { ScoreMove } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
-import { HHMM, assertActiveLecturers, classCancelled, dropInactiveMeetingLecturers, listMeetings, offeringNotFound, syncMeetings } from './meetings.ts'
+import { HHMM, assertActiveLecturers, dropInactiveMeetingLecturers, listMeetings, lockOpenClass, offeringNotFound, syncMeetings } from './meetings.ts'
 import type { Meeting } from './meetings.ts'
 import { lockedByLulus } from './nilai.ts'
 import { lockRounds } from '../graduation/rounds.ts'
@@ -257,10 +257,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
     return await db.transaction(async (tx) => {
       // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
       await classRowsShared(tx)
-      const [offering] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, offeringId)).for('share')
-      if (!offering) throw offeringNotFound()
-      await assertTermOpen(tx, offering.termId)
-      if (offering.cancelledAt) throw cancelled()
+      const offering = await lockOpenClass(tx, offeringId, 'share')
       // Locking the student serialises two adds for the same person
       const [student] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, studentProfileId)).for('no key update')
       if (!student) throw studentNotFound()
@@ -366,10 +363,7 @@ export async function setLecturers(id: string, userIds: string[], actor: Actor, 
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
-    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
-    if (!locked) throw offeringNotFound()
-    await assertTermOpen(tx, locked.termId)
-    if (locked.cancelledAt) throw cancelled()
+    await lockOpenClass(tx, id)
     const before = await tx.select({ userId: offeringLecturers.userId }).from(offeringLecturers).where(eq(offeringLecturers.offeringId, id)).orderBy(asc(offeringLecturers.userId))
     staleClass('Dosen', expected, before.map((b) => b.userId))
     await assertActiveLecturers(tx, userIds)
@@ -455,10 +449,7 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor, exp
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
-    const [locked] = await tx.select({ id: classOfferings.id, termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
-    if (!locked) throw offeringNotFound()
-    await assertTermOpen(tx, locked.termId)
-    if (locked.cancelledAt) throw cancelled()
+    await lockOpenClass(tx, id)
     const before = (await loadOffering(tx, id))!.slots
     const key = (r: SlotKey) => `${r.day} ${r.startsAt} ${r.endsAt} ${r.roomId ?? ''}`
     staleClass('Jadwal', expected?.map(key), before.map(key))
@@ -477,8 +468,6 @@ export async function setSlots(id: string, slots: SlotInput[], actor: Actor, exp
     return (await loadOffering(tx, id))!
   })
 }
-
-const cancelled = classCancelled
 
 /**
  * Batalkan kelas kuliah: the class stays, so Buat kelas kuliah doesn't make it again, and leaves every list and KRS. Its
