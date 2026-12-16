@@ -8,7 +8,7 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
-import { kasirSyncedAt, syncKasir } from '../kasir/service.ts'
+import { kasirSyncedAtIso, syncKasir } from '../kasir/service.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { joinableRound } from './join.ts'
@@ -29,7 +29,6 @@ const Count = z.number().int()
 // When the figures the decision used last came from kasir (null until the first sync since the API started); kasir down
 // means the stored copy decided
 const KasirSyncedAt = z.string().nullable()
-const syncedAt = () => kasirSyncedAt()?.toISOString() ?? null
 
 const roundNotFound = () => new AppError(404, 'ROUND_NOT_FOUND', 'Gelombang wisuda tidak ditemukan')
 
@@ -144,7 +143,7 @@ export async function attendanceSheet(roundId: string): Promise<AttendanceSheet>
     counts: { hadir, tidakHadir: canAttend - hadir, tidakIkut: rows.length - canAttend },
     alumni: students.filter((r) => !r.alumniStatus).length,
     alumniBatal: (await batalWithoutAlumni(db)).length,
-    kasirSyncedAt: syncedAt(),
+    kasirSyncedAt: kasirSyncedAtIso(),
   }
 }
 
@@ -176,7 +175,7 @@ export const correctable = (e: { outcome: Outcome | null; tidakIkutReason: strin
  */
 export async function closeRound(id: string, body: z.infer<typeof CloseBody>, actor: Actor, now = new Date()): Promise<CloseResult> {
   await syncKasir() // outside the transaction, which locks what the sync updates
-  return { ...(await db.transaction((tx) => closeRoundIn(tx, id, body, actor, now))), kasirSyncedAt: syncedAt() }
+  return { ...(await db.transaction((tx) => closeRoundIn(tx, id, body, actor, now))), kasirSyncedAt: kasirSyncedAtIso() }
 }
 
 /** Catat kehadiran dan tutup inside the caller's transaction, on kasir's figures as stored: the counts it reports */
@@ -313,7 +312,7 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
         ? 'Biaya kuliah belum lunas (Total bayar belum diisi di kasir). Centang Lunas, dikonfirmasi keuangan di halaman mahasiswanya setelah keuangan mengonfirmasi, lalu koreksi kehadirannya.'
         : `Biaya kuliah belum lunas (sisa ${rupiah(state.outstandingBalance)}). Koreksi menjadi Hadir setelah kasir mencatat lunas.`
       // With the time kasir's figures last came in, as every answer decided on them (Review Focus 3)
-      throw new AppError(400, 'BIAYA_KULIAH_BELUM_LUNAS', message, { kasirSyncedAt: syncedAt() })
+      throw new AppError(400, 'BIAYA_KULIAH_BELUM_LUNAS', message, { kasirSyncedAt: kasirSyncedAtIso() })
     }
     // Sudah diwisuda: out of the open gelombang it joined meanwhile
     if (state.openRoundId) {

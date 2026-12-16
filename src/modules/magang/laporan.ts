@@ -18,7 +18,7 @@ import { becomeLulus, removeLulus } from '../graduation/join.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { rupiah } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { kasirSyncedAt, syncKasir } from '../kasir/service.ts'
+import { kasirSyncedAtIso, syncKasir } from '../kasir/service.ts'
 import { partners } from '../partners/schema.ts'
 import { Ids, targets } from '../students/bulk.ts'
 import type { BulkTarget, Target } from '../students/bulk.ts'
@@ -64,7 +64,6 @@ const laterThanLaporan = (p: Period) => p.status === 'naik_program'
 const returnedOnRefused = (endedOn: string | null | undefined) => new AppError(400, 'TANGGAL_KEMBALI_BUKAN_TRAINING', endedOn
   ? `Kembali dari tempat magangnya sudah tercatat ${formatTanggal(endedOn)}. Kosongkan Tanggal kembali, lalu unggah lagi.`
   : 'Tanggal kembali hanya untuk mahasiswa yang sedang magang. Kosongkan Tanggal kembali, lalu unggah lagi.')
-const syncedAt = () => kasirSyncedAt()?.toISOString() ?? null
 
 /**
  * The entry as the laporan rules read it: its current period, payment and counted magang (countedMagang: its own latest,
@@ -269,7 +268,7 @@ export async function luluskan(target: BulkTarget, actor: Actor, now = new Date(
   // Outside the transaction, which share-locks the student rows the sync updates; when kasir can't be reached, the copy decides
   await syncKasir()
   try {
-    return { ...await db.transaction((tx) => luluskanIn(tx, target, actor, witaDate(now))), kasirSyncedAt: syncedAt() }
+    return { ...await db.transaction((tx) => luluskanIn(tx, target, actor, witaDate(now))), kasirSyncedAt: kasirSyncedAtIso() }
   } catch (err) {
     throw mapPgError(err)
   }

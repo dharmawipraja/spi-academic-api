@@ -9,7 +9,7 @@ import { AppError } from '../../lib/errors.ts'
 import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
-import { kasirSyncedAt } from '../kasir/service.ts'
+import { kasirSyncedAtIso } from '../kasir/service.ts'
 import { users } from '../auth/schema.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
@@ -120,7 +120,7 @@ async function summaries(where: SQL | undefined, now: Date, tx: DbOrTx): Promise
   const ended = await tx
     .select({ roundId: wisudaEntries.roundId, outcome: wisudaEntries.outcome, n: sql<number>`count(*)`.mapWith(Number) })
     .from(wisudaEntries).where(isNotNull(wisudaEntries.outcome)).groupBy(wisudaEntries.roundId, wisudaEntries.outcome)
-  const syncedAt = kasirSyncedAt()?.toISOString() ?? null
+  const syncedAt = kasirSyncedAtIso()
   return rounds.map((r) => {
     const counts = Object.fromEntries(COUNT_KEYS.map((k) => [k, 0])) as Record<CountKey, number>
     if (r.closedAt) {

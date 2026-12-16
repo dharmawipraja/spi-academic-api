@@ -29,7 +29,7 @@ import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.t
 import { classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
-import { KASIR_SKIPS, KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSkipped, kasirSyncedAt, lookupKasir } from '../kasir/service.ts'
+import { KASIR_SKIPS, KasirLookup, isUsableAccount, kasirAccounts, kasirFigures, kasirSkipped, kasirSyncedAtIso, lookupKasir } from '../kasir/service.ts'
 import { endTemporaryPassword, insertAccount, oldAddressNotice } from '../users/service.ts'
 import { noticeOldAddress } from '../users/account-email.ts'
 import type { OldAddressNotice } from '../users/account-email.ts'
@@ -417,7 +417,7 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, lunasConfirme
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,
   balanceUpdatedAt: balanceUpdatedAt?.toISOString() ?? null,
   lunasConfirmedAt: lunasConfirmedAt?.toISOString() ?? null,
-  kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null,
+  kasirSyncedAt: kasirSyncedAtIso(),
   cohort: cohort?.id ? { id: cohort.id, name: cohort.label } : null,
 })
 

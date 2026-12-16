@@ -50,6 +50,8 @@ let running: Promise<boolean> | undefined
 
 /** End of the last successful sync run, kept in memory */
 export const kasirSyncedAt = (): Date | null => syncedAt
+/** The same, as the responses carry it: ISO 8601 UTC, null before the first successful run */
+export const kasirSyncedAtIso = (): string | null => syncedAt?.toISOString() ?? null
 
 /** Why the last run left a student's figures as they were: kasir lists the NIM twice, has a minus, or left many out at once */
 type KasirSkip = 'ambiguous' | 'negative' | 'kept'
