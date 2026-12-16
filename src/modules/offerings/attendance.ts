@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -176,26 +176,52 @@ export const addCounts = (t: AttendanceCounts, c: AttendanceCounts | null): Atte
 
 /** Rekap absensi: each student's statuses over the mata kuliah's held, not cancelled meetings so far. */
 export async function attendanceSummary(offeringId: string): Promise<AttendanceSummaryRow[]> {
-  const [o] = await db.select({ termStartsOn: terms.startsOn, closedAt: terms.closedAt }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(eq(classOfferings.id, offeringId))
-  if (!o) throw new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
-  const meetings = await db.select({ id: classMeetings.id, date: classMeetings.date, startsAt: classMeetings.startsAt, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(eq(classMeetings.offeringId, offeringId))
-  const rows = await db.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
-    .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
-    .where(eq(enrollments.offeringId, offeringId)).orderBy(asc(users.name), asc(students.nim))
-  const marks = await db.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
-    .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId))
-    .innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
-    .where(eq(classMeetings.offeringId, offeringId))
-  const withAbsensi = new Set(marks.map((k) => k.meetingId))
-  const held = meetings.filter((m) => m.cancelledReason === null && meetingHappened(m, withAbsensi.has(m.id), o.closedAt))
-  const heldIds = new Set(held.map((m) => m.id))
-  // A student with absensi but no class row any more (a later term's rows are deleted) still has a line
-  const gone = [...new Map(marks.filter((k) => !rows.some((r) => r.studentProfileId === k.studentProfileId)).map((k) => [k.studentProfileId, k])).values()]
-    .map((k) => ({ studentProfileId: k.studentProfileId, source: 'manual' as const, createdAt: new Date(8.64e15), leftAt: null, nim: k.nim, name: k.name }))
-  return [...rows, ...gone].sort((a, b) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map((r) => {
-    const mine = marks.filter((k) => k.studentProfileId === r.studentProfileId && heldIds.has(k.meetingId))
-    const count = (s: AttendanceStatus) => mine.filter((k) => k.status === s).length
-    const empty = held.filter((m) => listedOn(r, m.date, o.termStartsOn) && !mine.some((k) => k.meetingId === m.id)).length
-    return { studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, hadir: count('hadir'), izin: count('izin'), sakit: count('sakit'), alpa: count('alpa'), empty }
-  })
+  return summaryOf(await attendanceSummaries([offeringId]), offeringId)
+}
+
+/** One class's rows out of attendanceSummaries; a class that wasn't there is not found, as attendanceSummary answers */
+export function summaryOf(summaries: Map<string, AttendanceSummaryRow[]>, offeringId: string): AttendanceSummaryRow[] {
+  const found = summaries.get(offeringId)
+  if (!found) throw new AppError(404, 'CLASS_OFFERING_NOT_FOUND', 'Kelas kuliah tidak ditemukan')
+  return found
+}
+
+/**
+ * attendanceSummary of many classes at once, by class id, in four queries however many there are (a kelas's Rekap
+ * absensi, Absensi saya); a class that doesn't exist has no entry.
+ */
+export async function attendanceSummaries(offeringIds: string[]): Promise<Map<string, AttendanceSummaryRow[]>> {
+  const out = new Map<string, AttendanceSummaryRow[]>()
+  if (!offeringIds.length) return out
+  const offerings = await db.select({ id: classOfferings.id, termStartsOn: terms.startsOn, closedAt: terms.closedAt }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(inArray(classOfferings.id, offeringIds))
+  if (!offerings.length) return out
+  const ids = offerings.map((o) => o.id)
+  const [allMeetings, allRows, allMarks] = await Promise.all([
+    db.select({ offeringId: classMeetings.offeringId, id: classMeetings.id, date: classMeetings.date, startsAt: classMeetings.startsAt, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(inArray(classMeetings.offeringId, ids)),
+    db.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
+      .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+      .where(inArray(enrollments.offeringId, ids)).orderBy(asc(users.name), asc(students.nim)),
+    db.select({ offeringId: classMeetings.offeringId, meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
+      .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId))
+      .innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
+      .where(inArray(classMeetings.offeringId, ids)),
+  ])
+  for (const o of offerings) {
+    const meetings = allMeetings.filter((m) => m.offeringId === o.id)
+    const rows = allRows.filter((r) => r.offeringId === o.id)
+    const marks = allMarks.filter((k) => k.offeringId === o.id)
+    const withAbsensi = new Set(marks.map((k) => k.meetingId))
+    const held = meetings.filter((m) => m.cancelledReason === null && meetingHappened(m, withAbsensi.has(m.id), o.closedAt))
+    const heldIds = new Set(held.map((m) => m.id))
+    // A student with absensi but no class row any more (a later term's rows are deleted) still has a line
+    const gone = [...new Map(marks.filter((k) => !rows.some((r) => r.studentProfileId === k.studentProfileId)).map((k) => [k.studentProfileId, k])).values()]
+      .map((k) => ({ studentProfileId: k.studentProfileId, source: 'manual' as const, createdAt: new Date(8.64e15), leftAt: null, nim: k.nim, name: k.name }))
+    out.set(o.id, [...rows, ...gone].sort((a, b) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map((r) => {
+      const mine = marks.filter((k) => k.studentProfileId === r.studentProfileId && heldIds.has(k.meetingId))
+      const count = (s: AttendanceStatus) => mine.filter((k) => k.status === s).length
+      const empty = held.filter((m) => listedOn(r, m.date, o.termStartsOn) && !mine.some((k) => k.meetingId === m.id)).length
+      return { studentProfileId: r.studentProfileId, nim: r.nim, name: r.name, hadir: count('hadir'), izin: count('izin'), sakit: count('sakit'), alpa: count('alpa'), empty }
+    }))
+  }
+  return out
 }

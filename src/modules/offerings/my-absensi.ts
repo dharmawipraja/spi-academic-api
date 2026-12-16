@@ -9,7 +9,7 @@ import { continuedAsSql, continuedSpansSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
-import { AttendanceStatusSchema, attendanceSummary, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
+import { AttendanceStatusSchema, attendanceSummaries, summaryOf, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
 import { listedOn, meetingHappened, meetingViews } from './meetings.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers } from './schema.ts'
 
@@ -92,14 +92,15 @@ export async function myAbsensi(userId: string, termId?: string): Promise<MyAbse
       .where(inArray(offeringLecturers.offeringId, shown.map((o) => o.id))).orderBy(asc(users.name)),
   ])
   const materiOf = new Map(materi.map((m) => [m.id, m.materi]))
-  const items = await Promise.all(shown.map(async (o) => ({
+  const summaries = await attendanceSummaries(shown.map((o) => o.id))
+  const items = shown.map((o) => ({
     offeringId: o.id, course: { code: o.code, name: o.name }, kelas: o.kelas,
     lecturers: dosen.filter((d) => d.offeringId === o.id).map((d) => d.name),
     // The dosen's Rekap absensi, summed over the student's program entries
-    counts: (await attendanceSummary(o.id)).filter((r) => ids.includes(r.studentProfileId)).reduce<AttendanceCounts>(addCounts, NO_ATTENDANCE),
+    counts: summaryOf(summaries, o.id).filter((r) => ids.includes(r.studentProfileId)).reduce<AttendanceCounts>(addCounts, NO_ATTENDANCE),
     meetings: o.meetings.map((m) => ({ id: m.id, number: m.number, date: m.date, startsAt: m.startsAt, endsAt: m.endsAt, status: statusOf.get(m.id) ?? null, cancelled: m.cancelledReason !== null, materi: materiOf.get(m.id) ?? null })),
     stillIn: o.stillIn,
-  })))
+  }))
   // By mata kuliah; a mata kuliah in two kelas (moved mid-semester): the one they are in first
   items.sort((x, y) => x.course.code.localeCompare(y.course.code) || Number(y.stillIn) - Number(x.stillIn) || x.kelas.localeCompare(y.kelas))
   return { term: ref(term), terms: mine.map(ref), items: items.map(({ stillIn: _, ...i }) => i) }
