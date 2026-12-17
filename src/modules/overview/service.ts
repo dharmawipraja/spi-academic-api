@@ -46,7 +46,7 @@ export async function getOverview(): Promise<Overview> {
   const today = witaDate(new Date())
   const year = Number(today.slice(0, 4))
 
-  const programs = await db
+  const programsQuery = db
     .select({
       code: jurusan.code, name: jurusan.name, level: studentProfiles.level,
       inHouse: n(sql`${currentPeriods.status} = 'in_house'`), training: n(sql`${currentPeriods.status} = 'training'`), cuti: n(sql`${currentPeriods.status} = 'cuti'`),
@@ -63,7 +63,7 @@ export async function getOverview(): Promise<Overview> {
   const last = db.selectDistinctOn([studentProfiles.studentId], { studentId: sql`${studentProfiles.studentId}`.as('last_student_id'), status: currentPeriods.status, since: currentPeriods.since })
     .from(studentProfiles).innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .orderBy(studentProfiles.studentId, desc(studentProfiles.createdAt), desc(studentProfiles.id)).as('last')
-  const people = await db
+  const peopleQuery = db
     .select({
       angkatan: first.angkatan,
       masuk: count(),
@@ -75,15 +75,17 @@ export async function getOverview(): Promise<Overview> {
     .from(first).innerJoin(last, eq(last.studentId, first.studentId))
     .groupBy(first.angkatan).orderBy(desc(first.angkatan))
 
+  // The sections read nothing of each other, so they run at once (endpoint timings, 2026-12-17)
+  const [programs, people, term, magang, done] = await Promise.all([programsQuery, peopleQuery, activeTerm(today), magangNow(), finished(year)])
   const sum = (k: 'inHouse' | 'training' | 'cuti') => programs.reduce((s, p) => s + p[k], 0)
   return {
     students: { inHouse: sum('inHouse'), training: sum('training'), cuti: sum('cuti') },
     programs: programs.map(({ code, name, ...p }) => ({ jurusan: { code, name }, ...p })),
     angkatan: people.map(({ keluarThisYear: _, ...a }) => a),
     keluar: { year, count: people.reduce((s, a) => s + a.keluarThisYear, 0) },
-    term: await activeTerm(today),
-    magang: await magangNow(),
-    ...await finished(year),
+    term,
+    magang,
+    ...done,
   }
 }
 
@@ -130,34 +132,38 @@ async function activeTerm(today: string): Promise<Overview['term']> {
   const [term] = await db.select().from(terms).where(eq(terms.isActive, true))
   if (!term) return null
   const live = and(eq(classOfferings.termId, term.id), isNull(classOfferings.cancelledAt))
-  const classes = firstRow(await db
-    .select({
-      classes: count(),
-      withoutDosen: n(not(exists(db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, classOfferings.id))))),
-      withoutJadwal: n(not(exists(db.select().from(offeringSlots).where(eq(offeringSlots.offeringId, classOfferings.id))))),
-    })
-    .from(classOfferings).where(live))
-  // Held: a meeting before today that wasn't cancelled; today's may not have happened yet
-  const held = await db
-    .select({ id: classMeetings.id, offeringId: classMeetings.offeringId, filled: exists(db.select().from(meetingAttendance).where(eq(meetingAttendance.meetingId, classMeetings.id))) })
-    .from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
-    .where(and(live, isNull(classMeetings.cancelledReason), lt(classMeetings.date, today)))
+  // Four reads of their own, at once (endpoint timings, 2026-12-17)
+  const [classRows, held, rows, nilaiRows] = await Promise.all([
+    db
+      .select({
+        classes: count(),
+        withoutDosen: n(not(exists(db.select().from(offeringLecturers).where(eq(offeringLecturers.offeringId, classOfferings.id))))),
+        withoutJadwal: n(not(exists(db.select().from(offeringSlots).where(eq(offeringSlots.offeringId, classOfferings.id))))),
+      })
+      .from(classOfferings).where(live),
+    // Held: a meeting before today that wasn't cancelled; today's may not have happened yet
+    db
+      .select({ id: classMeetings.id, offeringId: classMeetings.offeringId, filled: exists(db.select().from(meetingAttendance).where(eq(meetingAttendance.meetingId, classMeetings.id))) })
+      .from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+      .where(and(live, isNull(classMeetings.cancelledReason), lt(classMeetings.date, today))),
+    db
+      .select({ status: meetingAttendance.status, count: count() })
+      .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+      .where(and(live, isNull(classMeetings.cancelledReason)))
+      .groupBy(meetingAttendance.status),
+    // Per class: its rows, how many have a final nilai and how many of those failed; complete is every row with one
+    db
+      .select({ rows: count(), scored: sql<number>`count(${finalScoreSql})`.mapWith(Number), failed: n(sql`${finalScoreSql} <= 0`) })
+      .from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+      .where(and(live, heldRow)).groupBy(enrollments.offeringId),
+  ])
+  const classes = firstRow(classRows)
   // Without absensi only where somebody is on its list, as Beranda dosen asks for it: a meeting nobody was listed for
   // has no absensi to fill (SAK-101)
   const empty = held.filter((m) => !m.filled)
   const views = empty.length ? await meetingViews(db, [...new Set(empty.map((m) => m.offeringId))]) : new Map()
   const listed = new Set([...views.values()].flat().filter((m) => (m.attendance?.listed ?? 0) > 0).map((m) => m.id))
   const meetings = { held: held.length, withoutAbsensi: empty.filter((m) => listed.has(m.id)).length }
-  const rows = await db
-    .select({ status: meetingAttendance.status, count: count() })
-    .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
-    .where(and(live, isNull(classMeetings.cancelledReason)))
-    .groupBy(meetingAttendance.status)
-  // Per class: its rows, how many have a final nilai and how many of those failed; complete is every row with one
-  const nilaiRows = await db
-    .select({ rows: count(), scored: sql<number>`count(${finalScoreSql})`.mapWith(Number), failed: n(sql`${finalScoreSql} <= 0`) })
-    .from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
-    .where(and(live, heldRow)).groupBy(enrollments.offeringId)
   // A class with nobody on its list has no nilai missing: complete, as the staff recap counts it (SAK-101)
   const nilai = nilaiRows.reduce((t, c) => ({ classesComplete: t.classesComplete + (c.scored === c.rows ? 1 : 0), rows: t.rows + c.rows, rowsScored: t.rowsScored + c.scored, rowsFailed: t.rowsFailed + c.failed }), { classesComplete: classes.classes - nilaiRows.length, rows: 0, rowsScored: 0, rowsFailed: 0 })
   const absensi = Object.fromEntries(attendanceStatusEnum.enumValues.map((s) => [s, rows.find((r) => r.status === s)?.count ?? 0])) as Record<(typeof attendanceStatusEnum.enumValues)[number], number>

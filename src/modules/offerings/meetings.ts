@@ -241,11 +241,27 @@ export const WeekMeeting = Meeting.extend({
 }).openapi('WeekMeeting')
 export type WeekMeeting = z.infer<typeof WeekMeeting>
 
+// Rows by a key, each group in the rows' order: a term's meetings are read per class and per meeting, and a filter over
+// every row for each took 300 ms of the Overview and the Kalender (endpoint timings, 2026-12-17)
+function grouped<T>(rows: readonly T[], key: (r: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>()
+  for (const r of rows) {
+    const k = key(r)
+    const list = out.get(k)
+    if (list) list.push(r)
+    else out.set(k, [r])
+  }
+  return out
+}
+
 /** Every meeting of these mata kuliah as staff read it, per mata kuliah, ordered by date and time. */
 export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<Map<string, Meeting[]>> {
   const out = new Map<string, Meeting[]>(offeringIds.map((id) => [id, []]))
   if (!offeringIds.length) return out
-  const [offerings, slots, dosen, rows, enrolled] = await Promise.all([
+  // The absensi marks and each meeting's dosen are read by class, as the meetings are, so all seven run at once and none
+  // binds a parameter per meeting (a term has thousands)
+  const ofClasses = inArray(classMeetings.offeringId, offeringIds)
+  const [offerings, slots, dosen, rows, enrolled, marks, taught] = await Promise.all([
     tx.select({ id: classOfferings.id, startsOn: terms.startsOn, endsOn: terms.endsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(inArray(classOfferings.id, offeringIds)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, offeringIds)),
     tx.select().from(offeringLecturers).where(inArray(offeringLecturers.offeringId, offeringIds)),
@@ -253,26 +269,31 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
       .where(inArray(classMeetings.offeringId, offeringIds)).orderBy(asc(classMeetings.date), asc(classMeetings.startsAt), asc(classMeetings.id)),
     tx.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql })
       .from(enrollments).where(inArray(enrollments.offeringId, offeringIds)),
+    tx.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId }).from(meetingAttendance)
+      .innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(ofClasses),
+    tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name }).from(meetingLecturers).innerJoin(users, eq(users.id, meetingLecturers.userId))
+      .innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId)).where(ofClasses).orderBy(asc(users.name), asc(users.id)),
   ])
-  const marks = rows.length ? await tx.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId }).from(meetingAttendance).where(inArray(meetingAttendance.meetingId, rows.map((r) => r.m.id))) : []
   const marked = new Map<string, Set<string>>()
   for (const k of marks) marked.set(k.meetingId, (marked.get(k.meetingId) ?? new Set()).add(k.studentProfileId))
   const today = witaDate(new Date())
-  const taught = rows.length
-    ? await tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name }).from(meetingLecturers).innerJoin(users, eq(users.id, meetingLecturers.userId))
-      .where(inArray(meetingLecturers.meetingId, rows.map((r) => r.m.id))).orderBy(asc(users.name), asc(users.id))
-    : []
+  const rowsOf = grouped(rows, (r) => r.m.offeringId)
+  const slotsOf = grouped(slots, (s) => s.offeringId)
+  const dosenOf = grouped(dosen, (d) => d.offeringId)
+  const enrolledOf = grouped(enrolled, (r) => r.offeringId)
+  const taughtOf = grouped(taught, (t) => t.meetingId)
   for (const o of offerings) {
-    const mine = rows.filter((r) => r.m.offeringId === o.id)
-    const expected = o.startsOn && o.endsOn ? expectedMeetings(slots.filter((s) => s.offeringId === o.id), o.startsOn, o.endsOn) : []
+    const mine = rowsOf.get(o.id) ?? []
+    const expected = o.startsOn && o.endsOn ? expectedMeetings(slotsOf.get(o.id) ?? [], o.startsOn, o.endsOn) : []
     // Paired in id order within a time, as syncMeetings and resetMeeting pair, so paired says what Kembalikan ke jadwal finds
     const byId = mine.map((r) => r.m).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     const row = new Map(pairMeetings(expected, byId).filter((p) => p.m && p.e).map((p) => [p.m!.id, p.e!]))
-    const usual = dosen.filter((d) => d.offeringId === o.id).map((d) => d.userId)
+    const usual = (dosenOf.get(o.id) ?? []).map((d) => d.userId)
+    const classEnrolled = enrolledOf.get(o.id) ?? []
     let n = 0
     out.set(o.id, mine.map(({ m, room }) => {
       const e = row.get(m.id)
-      const lecturers = taught.filter((t) => t.meetingId === m.id).map((t) => ({ id: t.id, name: t.name }))
+      const lecturers = (taughtOf.get(m.id) ?? []).map((t) => ({ id: t.id, name: t.name }))
       // An unedited meeting is the jadwal as it stood: a later change of the weekly row or the dosen isn't a change of it
       const differs = {
         tanggal: m.date !== m.originalDate,
@@ -288,7 +309,7 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
         changes: MEETING_CHANGES.filter((c) => differs[c]),
         attendance: m.date > today || m.cancelledReason !== null ? null : (() => {
           const done = marked.get(m.id) ?? new Set<string>()
-          const listed = new Set([...done, ...enrolled.filter((r) => r.offeringId === o.id && listedOn(r, m.date, o.startsOn)).map((r) => r.studentProfileId)])
+          const listed = new Set([...done, ...classEnrolled.filter((r) => listedOn(r, m.date, o.startsOn)).map((r) => r.studentProfileId)])
           return { filled: done.size, listed: listed.size }
         })(),
       }
