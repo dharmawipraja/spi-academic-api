@@ -211,7 +211,9 @@ test('each request leaves one access line with who, what and how long, never the
     const cookie = await loginAs(app, user)
     await app.request('/api/auth/me?token=rahasia', { headers: { Cookie: cookie } })
     const lines = info.mock.calls.filter((c) => c[1] === 'request').map((c) => c[0] as Record<string, unknown>)
-    expect(lines.at(-1)).toEqual({ requestId: expect.any(String), userId: user.id, method: 'GET', path: '/api/auth/me', route: '/api/auth/me', status: 200, ms: expect.any(Number) })
+    expect(lines.at(-1)).toEqual({ requestId: expect.any(String), userId: user.id, method: 'GET', path: '/api/auth/me', route: '/api/auth/me', status: 200, ms: expect.any(Number), queries: expect.any(Number) })
+    // The session check reads the database, so the count is never 0
+    expect(lines.at(-1)!.queries).toBeGreaterThan(0)
     expect(JSON.stringify(lines)).not.toContain('rahasia')
   } finally {
     info.mockRestore()
@@ -310,4 +312,15 @@ test('an error answer leaves its code on the access line; a healthy health check
   } finally {
     info.mockRestore()
   }
+})
+
+test('each request counts only its own queries, even with two running at once', async () => {
+  const { countingQueries } = await import('../src/lib/query-count.ts')
+  const { db } = await import('../src/db/client.ts')
+  const { sql } = await import('drizzle-orm')
+  const run = (n: number) => countingQueries(async () => {
+    for (let i = 0; i < n; i++) await db.execute(sql`select pg_sleep(0.005)`)
+  })
+  const [three, five] = await Promise.all([run(3), run(5)])
+  expect([three.queries, five.queries]).toEqual([3, 5])
 })

@@ -8,6 +8,7 @@ import type { RequestIdVariables } from 'hono/request-id'
 import { routePath } from 'hono/route'
 import { env } from '../env.ts'
 import type { AppEnv } from '../types.ts'
+import { countingQueries } from './query-count.ts'
 import { TAGS, sendable } from './sentry-fields.ts'
 
 type Raw = Error & { code?: unknown; constraint_name?: unknown; table_name?: unknown }
@@ -133,7 +134,7 @@ async function errorCode(res: Response): Promise<string | undefined> {
 
 export const accessLog: MiddlewareHandler<AppEnv> = async (c, next) => {
   const start = performance.now()
-  await next()
+  const { queries } = await countingQueries(next)
   const ms = Math.round(performance.now() - start)
   // Docker asks every 30 seconds: a healthy answer is no news, a failing one still gets its line
   if (c.req.path === '/api/health' && c.res.status < 400) return
@@ -149,6 +150,7 @@ export const accessLog: MiddlewareHandler<AppEnv> = async (c, next) => {
       status: c.res.status,
       ...(code ? { code } : {}),
       ms,
+      queries,
     },
     'request',
   )
