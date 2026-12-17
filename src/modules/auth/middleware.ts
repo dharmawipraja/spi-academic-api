@@ -1,6 +1,7 @@
 import { getCookie } from 'hono/cookie'
 import type { MiddlewareHandler } from 'hono'
 import { AppError } from '../../lib/errors.ts'
+import { setLogUser } from '../../lib/logger.ts'
 import type { AppEnv, Role } from '../../types.ts'
 import { SESSION_COOKIE, getSessionUser, setSessionCookie } from './sessions.ts'
 
@@ -9,6 +10,7 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
   const found = token ? await getSessionUser(token) : null
   if (!token || !found) throw new AppError(401, 'UNAUTHENTICATED', 'Silakan masuk terlebih dahulu')
   c.set('user', found.user)
+  setLogUser(found.user.id)
   c.set('sessionId', found.sessionId)
   if (found.renewed) setSessionCookie(c, token, found.expiresAt)
   await next()

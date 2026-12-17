@@ -4,7 +4,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi'
 import { db } from './db/client.ts'
 import { env } from './env.ts'
 import { createRouter, handleError } from './lib/errors.ts'
-import { accessLog } from './lib/logger.ts'
+import { accessLog, requestContext } from './lib/logger.ts'
 import { originCheck } from './lib/origin.ts'
 import { auditRoutes } from './modules/audit/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
@@ -31,7 +31,10 @@ import { AppError } from './lib/errors.ts'
 
 export function createApp(): OpenAPIHono<AppEnv> {
   const app = createRouter().basePath('/api')
-  app.use(requestId())
+  // Always our own id: one sent with the request (X-Request-Id) is ignored, so nobody can pass theirs off as another
+  // request's in the logs. requestContext puts it on the answer.
+  app.use(requestId({ headerName: '' }))
+  app.use(requestContext)
   app.use(accessLog)
   // TRACE and the like are never used; 405 says so (404 would read as a missing page to a scanner)
   app.use(async (c, next) => {

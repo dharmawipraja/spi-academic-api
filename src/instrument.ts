@@ -27,25 +27,27 @@ export function scrubSpan<T extends { attributes: Record<string, unknown> }>(spa
   return span
 }
 
-if (env.SENTRY_DSN) {
-  Sentry.init({
-    dsn: env.SENTRY_DSN,
-    environment: env.SENTRY_ENVIRONMENT,
-    // The deployed commit, as /api/health shows it, so an issue says which release it started in
-    release: env.APP_VERSION,
-    // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
-    dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
-    // Every request is traced (traffic is small) except the health check, which Docker and the uptime check call all day
-    tracesSampler: ({ normalizedRequest }) => (normalizedRequest?.url?.split('?')[0]?.endsWith('/api/health') ? 0 : 1),
-    integrations: (defaults) => [
-      ...defaults.filter((i) => i.name !== 'Hono'),
-      // Names each trace by its route and times the middleware. Reporting errors stays with handleError (lib/errors.ts),
-      // which sends a cleaned copy; Hono's own would send each 500 raw.
-      Sentry.honoIntegration({ shouldHandleError: () => false }),
-      // Warnings and errors only: the info level is one access line per request
-      Sentry.pinoIntegration({ log: { levels: ['warn', 'error', 'fatal'] } }),
-    ],
-    beforeSend: scrubEvent,
-    beforeSendSpan: scrubSpan,
-  })
-}
+/** The API's Sentry settings, apart so a test can run them with a transport that records instead of sending */
+export const sentryOptions = (dsn: string): Sentry.NodeOptions => ({
+  dsn,
+  environment: env.SENTRY_ENVIRONMENT,
+  // The deployed commit, as /api/health shows it, so an issue says which release it started in
+  release: env.APP_VERSION,
+  // Sentry 11 replaced sendDefaultPii with dataCollection; switch off everything that can carry personal data
+  dataCollection: { userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false, stackFrameVariables: false, databaseQueryData: false },
+  // Every request is traced (traffic is small) except the health check, which Docker and the uptime check call all day
+  tracesSampler: ({ normalizedRequest }) => (normalizedRequest?.url?.split('?')[0]?.endsWith('/api/health') ? 0 : 1),
+  integrations: (defaults) => [
+    ...defaults.filter((i) => i.name !== 'Hono'),
+    // Names each trace by its route and times the middleware. Reporting errors stays with the logger: an error line
+    // becomes an issue through safeError (reportLine in lib/logger.ts). Hono's own would send each 500 raw.
+    Sentry.honoIntegration({ shouldHandleError: () => false }),
+    // Every log line from info up goes to Sentry Logs, after the serializers and redact, each with its requestId or job
+    // and joined to its trace, so a trace shows the whole request or job run. The health check writes none.
+    Sentry.pinoIntegration({ log: { levels: ['info', 'warn', 'error', 'fatal'] } }),
+  ],
+  beforeSend: scrubEvent,
+  beforeSendSpan: scrubSpan,
+})
+
+if (env.SENTRY_DSN) Sentry.init(sentryOptions(env.SENTRY_DSN))

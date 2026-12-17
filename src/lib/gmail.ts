@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import * as Sentry from '@sentry/node'
 import { env } from '../env.ts'
 import { logger } from './logger.ts'
 import { GOOGLE_TOKEN_URL, googleAccessToken } from './google-token.ts'
@@ -43,17 +42,22 @@ export function mimeMessage(mail: Mail): string {
 
 export function createGmail(config: GmailConfig, fetchImpl: typeof fetch = fetch, { timeoutMs = 15_000 } = {}): Mailer {
   // Logs Google's error code only, never the message: it holds a password
+  // Each call is one log line (`external call`, with its step, status and time), never the address or the message
   const call = async (step: string, url: string, init: RequestInit): Promise<Response> => {
+    const start = performance.now()
+    const ms = () => Math.round(performance.now() - start)
     const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }).catch((err: unknown) => {
-      logger.error({ step, err }, 'gmail unreachable')
+      // A warning: a network fault passes on its own, and the sender is told the email didn't go
+      logger.warn({ service: 'gmail', step, ms: ms(), err }, 'gmail unreachable')
       throw new Error('Gmail tidak bisa dihubungi')
     })
+    logger.info({ service: 'gmail', step, status: res.status, ms: ms() }, 'external call')
     if (res.ok) return res
     const body = (await res.json().catch(() => ({}))) as { error?: string | { status?: string } }
     const reason = typeof body.error === 'string' ? body.error : body.error?.status
-    logger.error({ step, status: res.status, reason }, 'gmail request failed')
-    // A refusal won't pass on its own: someone has to run gmail:auth again, or fix the Cloud project
-    if (res.status < 500 && res.status !== 429) Sentry.captureMessage(`Gmail refused ${step}: ${reason ?? res.status}`, 'error')
+    // A refusal won't pass on its own: someone has to run gmail:auth again, or fix the Cloud project. An error line, so a Sentry issue
+    if (res.status < 500 && res.status !== 429) logger.error({ service: 'gmail', step, status: res.status, reason }, `Gmail refused ${step}: ${reason ?? res.status}`)
+    else logger.warn({ service: 'gmail', step, status: res.status, reason }, 'gmail request failed')
     throw new Error(`Gmail menolak ${step}`)
   }
 

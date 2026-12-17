@@ -68,15 +68,25 @@ test('a short answer that would blank many students keeps their figures (audit 2
   const kept = []
   for (let i = 0; i < 12; i++) kept.push(await withFigures(`26FBS20${String(i).padStart(2, '0')}`, 1000, 500))
   const listed = await withFigures('26FBS1001', 1000, 500)
-  const error = vi.spyOn(logger, 'error')
   fakeKasir.configured = true
+  // A run that lists everyone first, so the run below is the first short one
+  fakeKasir.accounts = [...kept.map((_, i) => account(`26FBS20${String(i).padStart(2, '0')}`, 1000, 500)), account('26FBS1001', 1000, 500)]
+  expect(await syncKasir()).toBe(true)
+  const error = vi.spyOn(logger, 'error')
+  const warn = vi.spyOn(logger, 'warn')
+  const message = 'kasir left out many students who have figures; their figures are kept'
   fakeKasir.accounts = [account('26FBS1001', 2000, 700)]
   expect(await syncKasir()).toBe(true)
   for (const s of kept) expect(await row(s.studentId)).toMatchObject({ totalFee: 1000, paidAmount: 500 })
   // The students kasir does list still get their figures
   expect(await row(listed.studentId)).toMatchObject({ totalFee: 2000, paidAmount: 700 })
-  expect(error).toHaveBeenCalledWith({ blanked: 12, withFigures: 13 }, 'kasir left out many students who have figures; their figures are kept')
+  // An error line, so one Sentry issue; while kasir keeps answering short, the runs every 15 minutes only warn
+  expect(error).toHaveBeenCalledWith({ blanked: 12, withFigures: 13 }, message)
+  expect(await syncKasir()).toBe(true)
+  expect(error.mock.calls.filter((c) => c[1] === message)).toHaveLength(1)
+  expect(warn).toHaveBeenCalledWith({ blanked: 12, withFigures: 13 }, message)
   error.mockRestore()
+  warn.mockRestore()
 })
 
 test('an unchanged student is not written', async () => {

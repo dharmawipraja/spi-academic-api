@@ -58,6 +58,8 @@ type KasirSkip = 'ambiguous' | 'negative' | 'kept'
 export const KASIR_SKIPS = ['ambiguous', 'negative', 'kept'] as const satisfies readonly KasirSkip[]
 // By NIM, from the last successful run, in memory beside syncedAt: their card shows the last good copy, not that run's time (SAK-52)
 let skipped = new Map<string, KasirSkip>()
+// The last run kept many students' figures: the sync runs every 15 minutes, so that is a Sentry issue once, not every run
+let keptLastRun = false
 export const kasirSkipped = (nim: string): KasirSkip | null => skipped.get(nim) ?? null
 
 async function run(): Promise<boolean> {
@@ -73,7 +75,13 @@ async function run(): Promise<boolean> {
   const withFigures = rows.filter((s) => s.paidAmount !== null)
   const blanked = withFigures.filter((s) => !ambiguous.has(s.nim) && !accounts.has(s.nim)).length
   const keepMissing = blanked > Math.min(MAX_BLANKED, withFigures.length * MAX_BLANKED_SHARE)
-  if (keepMissing) logger.error({ blanked, withFigures: withFigures.length }, 'kasir left out many students who have figures; their figures are kept')
+  if (keepMissing) {
+    const line = { blanked, withFigures: withFigures.length }
+    const message = 'kasir left out many students who have figures; their figures are kept'
+    if (keptLastRun) logger.warn(line, message)
+    else logger.error(line, message)
+  }
+  keptLastRun = keepMissing
   for (const s of rows) {
     // Kasir can't say which of two accounts is right, so the last good figures stay
     if (ambiguous.has(s.nim)) {

@@ -1,4 +1,3 @@
-import * as Sentry from '@sentry/node'
 import { z } from 'zod'
 import { env } from '../env.ts'
 import { logger } from './logger.ts'
@@ -21,23 +20,33 @@ export function createKasir(config: { url: string; apiKey: string }, fetchImpl: 
   const fail = (): never => {
     throw new Error('Kasir tidak bisa dihubungi')
   }
+  // Kasir refused the last call: the sync asks every 15 minutes, so a refusal is reported once, not 96 times a day
+  let refusing = false
+  // Each call is one log line (`external call`, with its step, status and time), never its URL, which holds the NIM looked up
   const get = async (nim?: string): Promise<KasirAccount[]> => {
     const url = new URL(config.url)
     if (nim !== undefined) url.searchParams.set('nim', nim)
+    const step = nim === undefined ? 'all' : 'find'
+    const start = performance.now()
+    const ms = () => Math.round(performance.now() - start)
     // redirect: 'error' so the key never follows a redirect to another host
     const res = await fetchImpl(url, { method: 'GET', headers: { 'X-Api-Key': config.apiKey }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }).catch((err: unknown) => {
-      logger.warn({ err }, 'kasir unreachable')
+      logger.warn({ service: 'kasir', step, ms: ms(), err }, 'kasir unreachable')
       return fail()
     })
+    logger.info({ service: 'kasir', step, status: res.status, ms: ms() }, 'external call')
     if (!res.ok) {
-      logger.warn({ status: res.status }, 'kasir request failed')
-      // A wrong key or a moved file won't heal on its own
-      if (res.status < 500 && res.status !== 429) Sentry.captureMessage(`Kasir refused the request: ${res.status}`, 'error')
+      // A wrong key or a moved file won't heal on its own: an error line, so a Sentry issue, the first time it happens
+      const refused = res.status < 500 && res.status !== 429
+      if (refused && !refusing) logger.error({ service: 'kasir', step, status: res.status }, `Kasir refused the request: ${res.status}`)
+      else logger.warn({ service: 'kasir', step, status: res.status }, 'kasir request failed')
+      refusing = refused
       return fail()
     }
+    refusing = false
     const parsed = answer.safeParse(await res.json().catch(() => null))
     if (!parsed.success) {
-      logger.warn({ status: res.status }, 'kasir answer not understood')
+      logger.warn({ service: 'kasir', step, status: res.status }, 'kasir answer not understood')
       return fail()
     }
     return parsed.data.students.map((s) => ({ ...s, nim: normalizeNim(s.nim) }))

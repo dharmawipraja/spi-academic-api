@@ -329,7 +329,7 @@ Two things aren't in any backup:
 
 - UptimeRobot: an HTTP check on `https://<domain>/api/health` every 5 minutes. The route runs `select 1`, so it fails when the database is down.
 - Coolify notifications, sent to Telegram: failed deployments, failed or missing backups, stopped containers (see setup step 1.5).
-- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` and the source map upload's variables on the web resource (setup step 5). Each event carries the deployed commit as its release. The API also sends its warning and error log lines (Logs) and a trace of every request except the health check (Traces), which shows the slow routes and their database queries.
+- Sentry: `SENTRY_DSN` on the API resource, `VITE_SENTRY_DSN` and the source map upload's variables on the web resource (setup step 5). Each event carries the deployed commit as its release. The API also sends a trace of every request except the health check, and of every background job run (Traces). A trace shows the middleware, each database query and each call to Google or kasir, with their times. The API's log lines from info up go to Logs, joined to their trace. Every error line is also an issue.
 - The nightly data check (below): a scheduled task that reports broken flow rules to Sentry and fails in Coolify. Sentry Crons also opens an issue when a night's run doesn't check in.
 - Logs: each resource's Logs tab in Coolify. For the API, that tab only goes back to the last deploy. The API also writes its log to daily files in the stack's `logs` volume, and those survive deploys. `info.<date>.<n>.log` has every line, and `error.<date>.<n>.log` has only the errors. Dates are UTC days. A file also rolls over at 20 MB, and the newest 14 of each kind are kept. To read them, open Coolify → Servers → Terminal:
 
@@ -340,6 +340,27 @@ Two things aren't in any backup:
   ```
 
   The files hold user IDs, so they're left out of the backups on purpose. Don't add a backup schedule to this volume.
+
+### Debugging a failed request
+
+The API gives every request an id. The id is on every log line the request writes, on its Sentry trace and errors, and in the answer's `X-Request-Id` header. When the server fails, the screen shows the id's first 8 characters as a code: "Terjadi kesalahan pada server (kode 3f2a9c1b)" in a message, or "sebutkan halaman yang Anda buka serta kode 3f2a9c1b" on the error page.
+
+1. Get the code, the page and the time from whoever saw it. A refusal (Data tidak valid, a rule that says no) shows no code, because its message already says what went wrong. To find a request with no code, see step 5.
+2. In Sentry → Issues, search `requestId:3f2a9c1b*`. A server error usually has two issues with that tag:
+   - The API's issue, usually `unhandled error`, has the stack.
+   - The browser's issue has the endpoint (`GET /api/students/:id`), the session replay of the last minute before the error, and the API requests before it as breadcrumbs, each with its `request_id`.
+3. Open the API issue's trace. It shows the whole request: the middleware, every SQL query (with placeholders, never the values), each call to Google Drive, Gmail or kasir with its time, and the request's log lines from start to end, including the access line with its status and error code. In Traces you can also search `request_id:<the full id>`.
+4. Sentry keeps only a limited history, and the API may run without Sentry. On the server, search the log files for the code. Open Coolify → Servers → Terminal and run:
+
+   ```sh
+   grep -h '"requestId":"3f2a9c1b' /var/lib/docker/volumes/<the logs volume>/_data/info.*.log
+   ```
+
+   You get every line of the request: the access line (route, status, `code`, `ms`, `userId`), each `external call`, and any warning or error with its `step`. The Coolify Logs tab has the same lines back to the last deploy.
+5. With no code, search by user and time. A user's id is in the access lines of their requests (`"userId":"…"`). Look for a `status` of 400 or above near the time they gave. The audit log shows what the user did that succeeded. A failed request writes no audit row.
+6. A background job has no request. Search Sentry for `job:kasir-sync`, or the files for `"job":"kasir-sync"`. The other jobs are `sessions-cleanup`, `drive-check`, `gmail-check` and `check-data`. Each run ends with a `job done` or `job failed` line, and its `runId` collects that run's lines.
+
+The logs never hold request bodies, query strings, passwords, tokens or the NIM a kasir lookup asks for. That is on purpose (ARCHITECTURE.md §7.1), so don't add them to find a bug. Reproduce it locally instead, where `pnpm dev` prints the same lines readably.
 
 ### Nightly data check
 

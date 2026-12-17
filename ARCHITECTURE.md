@@ -64,7 +64,7 @@ Library versions are whatever is latest stable when a repo is scaffolded, and `p
 | Database | `drizzle-orm` with `postgres` (postgres.js), `drizzle-kit` | Query builder only; raw SQL only through Drizzle's `sql` template. |
 | Password hashing | `@node-rs/argon2` | argon2id with the library defaults. |
 | Sessions and auth | written by hand (`src/modules/auth/`) | Better Auth was considered and turned down (section 10). |
-| Request ID | `hono/request-id` (built in) | Put on every log line and Sentry event. |
+| Request ID | `hono/request-id` (built in) | Made by the API for every request, never taken from the request, and sent back in `X-Request-Id`. It is on every log line, Sentry event and trace (section 8.3). |
 | Logging | `pino`, `pino-roll` for the daily log files, plus `pino-pretty` in dev only | See section 8.3. `pino-roll` rolls the files by day and size and deletes old ones, which would take well over 20 lines by hand. |
 | Error tracking | `@sentry/node` | Only when `SENTRY_DSN` is set. See section 8.4. |
 | PDF output | `pdfmake` | Transkrip, certificates and later KHS and letters, generated server-side from data (`src/lib/documents.ts`), with its own Roboto font and no file or URL access beyond it. |
@@ -270,7 +270,7 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 | `LISTEN_HOST` | api | unset | The address the API listens on. Unset means every interface, which the container needs. `pnpm dev` and the practice copy set `127.0.0.1`, so other machines on the same Wi-Fi can't reach them |
 | `COOKIE_SECURE` | api | `true` | `false` only for local http dev |
 | `SESSION_TTL_DAYS` | api | `7` | Session lifetime, extended while in use |
-| `LOG_LEVEL` | api | `info` | Pino level |
+| `LOG_LEVEL` | api | `info` | Pino level. Keep it at `error` or lower: an error line is also how an error reaches Sentry |
 | `LOG_DIR` | api | unset | Also write the log to daily files here (`/data/logs` in production) |
 | `SENTRY_DSN` | api | unset | Turns Sentry on |
 | `SENTRY_ENVIRONMENT` | api, web | `production` | Tags events |
@@ -287,8 +287,12 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
 
 ### 8.3 Logging
 
-- Pino writes JSON to stdout. Every line has `requestId`, and `userId` once a user is known.
-- One access line per request: method, path without the query string, status and duration in ms.
+- Pino writes JSON to stdout. Every line written during a request has its `requestId`, and `userId` once a user is known. Every line written by a background job has `job` and `runId` instead. With Sentry on, a line also has `traceId`, the trace it belongs to. `lib/logger.ts` keeps this context in an `AsyncLocalStorage`, so no function passes the id along: a line logged deep inside the Drive client still names its request.
+- The API makes each request's id itself (`hono/request-id` with no header name, so an `X-Request-Id` sent by a client is ignored) and sends it back in `X-Request-Id`. The web shows its first 8 characters on a server error (section 8.4).
+- One access line per request: method, path without the query string, route (`/api/students/:id`), status, the error `code` on a 4xx or 5xx (never its message or details, which can name students), and duration in ms. A healthy `/api/health`, which Docker calls every 30 seconds, leaves no line.
+- Each call to Google Drive, Gmail or kasir leaves one `external call` line with its `service`, `step`, status and ms, never its URL: a Drive folder lookup's holds a name, and a kasir lookup's holds a NIM.
+- Background jobs run through `runJob` (`lib/jobs.ts`): `sessions-cleanup`, `drive-check` and `gmail-check` every 6 hours, `kasir-sync` every 15 minutes, and the nightly `check-data`. Each run ends with one `job done` or `job failed` line with its ms.
+- `error` and `fatal` are for what a person has to look at: each such line is also a Sentry issue (`reportLine`), its error sent through `safeError`. `warn` is for what passes on its own (a network fault, Google's 5xx or 429, kasir unreachable). A refusal that won't pass on its own (a dead Google sign-in, a wrong kasir key) is an error. A condition the kasir sync sees on every 15-minute run is an error the first time and a warning after, so it is one issue, not 96 a day.
 - The `redact` option removes `req.headers.cookie`, `*.password`, `*.currentPassword`, `*.newPassword`, `*.temporaryPassword` and `*.token`. Request bodies are never logged.
 - In production, read them in the API resource's Logs tab in Coolify, which only goes back to the last deploy. With `LOG_DIR` set, the API also writes them to files through `pino-roll` (`src/lib/logger.ts`). `info.<UTC date>.<n>.log` gets every line and `error.<UTC date>.<n>.log` gets only the errors. A file rolls over each UTC day or at 20 MB, and the newest 14 of each kind are kept. In production they go to the `logs` volume, which isn't backed up because the lines hold user IDs. How to read them is in `deploy/README.md` (Monitoring).
 - Coolify's installer sets Docker to rotate container logs; check once that `/etc/docker/daemon.json` on the VPS has `log-opts` with a `max-size`.
@@ -302,9 +306,11 @@ There is no staging server. `pnpm check` in both repos is the gate before pushin
   - a `dataCollection` setting that turns off user info, cookies, request bodies, query strings, stack-frame variables and database query data (Sentry v11 replaced `sendDefaultPii` with this);
   - a `beforeSend` that deletes `request.data`, `request.cookies`, `request.query_string` and every request header except `user-agent`.
   - a `beforeSendSpan` (`scrubSpan`) that does the same for traces, which `beforeSend` never sees: a traced request's span lists every request and response header, so without it Caddy's `X-Proxy-Secret` and the visitor's address would reach Sentry. It drops every header but `user-agent`, the client and peer addresses, `url.query` and any `user.*` attribute.
-  - the Hono integration with `shouldHandleError: () => false`: it names the traces, and reporting errors stays with `handleError` (`lib/errors.ts`). Left at its default, it would send each 500 raw before `handleError` sends the cleaned copy;
-  - the pino integration for the `warn`, `error` and `fatal` levels only, so those log lines reach Sentry Logs after the logger's serializers and `redact` (section 8.3). The info level, one access line per request, stays out.
-- `handleError` reports only unexpected errors (anything that isn't an `AppError`, which means the 500s). The user is set as `{ id }` only, and the tags are `requestId` and the route path.
+  - the Hono integration with `shouldHandleError: () => false`: it names the traces, and reporting errors stays with the logger. Left at its default, it would send each 500 raw before the cleaned copy;
+  - the pino integration for every level from `info` up, so a trace in Sentry shows the request's or job's whole log, after the logger's serializers and `redact` (section 8.3), each line joined to its trace and carrying its `requestId` or `job`. Its own error capture stays off: it would send the raw error.
+- Errors reach Sentry as error lines (section 8.3): `reportLine` in `lib/logger.ts` sends the error through `safeError`, or the line's message when there is no error. Its tags are `requestId` or `job` and `runId`, the route and the step, the user is `{ id }` only, and the line's other plain values are the event's `log` context, never a key that names a password, token, cookie, secret or key. `handleError` logs only unexpected errors (anything that isn't an `AppError`, which means the 500s).
+- `requestContext` (`lib/logger.ts`) tags the request's Sentry scope with `requestId`, sets the user by id when the session is read (`setLogUser`), and puts `request_id` on the trace's root span, so Traces can be searched by it. A job is its own trace, named after it (`op` `job`, with `run_id`).
+- `test/sentry-envelopes.test.ts` runs Sentry with these settings in a process of its own, with a transport that records instead of sending, and checks what would leave: each of two requests at once keeps its own `requestId` on its trace, lines and error, a job is its own trace, and nothing carries a NIM looked up, the kasir key or a query string.
 - The nightly data check runs inside `Sentry.withMonitor('pemeriksaan-data', …)`, so a night with no run raises an issue too. Its schedule in `src/scripts/check-data.ts` must match the Coolify task's.
 
 **Both repos.** *Shared: the same in `academic-web/ARCHITECTURE.md`. Change both copies together.*

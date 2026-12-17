@@ -1,4 +1,3 @@
-import * as Sentry from '@sentry/node'
 import { env } from '../env.ts'
 import { pgError } from '../db/errors.ts'
 import { AppError } from './errors.ts'
@@ -38,20 +37,29 @@ export function createGoogleDrive(
 ): Drive {
   let folderId: Promise<string> | null = null
 
-  const request = (step: string, url: string, init: RequestInit, timeout = timeoutMs): Promise<Response> =>
-    fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeout) }).catch((err: unknown) => {
-      logger.error({ step, err, cause: (err as { cause?: { code?: string } }).cause?.code }, 'google drive unreachable')
+  // Each call is one log line (`external call`, with its step, status and time), never its URL: a folder lookup's holds a name
+  const request = async (step: string, url: string, init: RequestInit, timeout = timeoutMs): Promise<Response> => {
+    const start = performance.now()
+    const ms = () => Math.round(performance.now() - start)
+    const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeout) }).catch((err: unknown) => {
+      // A warning: a network fault passes on its own, and the person uploading is told to try again
+      logger.warn({ service: 'drive', step, ms: ms(), err, cause: (err as { cause?: { code?: string } }).cause?.code }, 'google drive unreachable')
       throw unavailable()
     })
+    logger.info({ service: 'drive', step, status: res.status, ms: ms() }, 'external call')
+    return res
+  }
 
   // Logs Google's error code only: its error bodies can echo request details
   const failure = async (step: string, res: Response): Promise<AppError> => {
     const body = (await res.json().catch(() => ({}))) as { error?: string | { errors?: { reason?: string }[] } }
     const reason = typeof body.error === 'string' ? body.error : body.error?.errors?.[0]?.reason
-    logger.error({ step, status: res.status, reason }, 'google drive request failed')
-    if (res.status >= 500 || res.status === 429) return unavailable()
-    // A refusal won't pass on its own: someone has to sign in again, fix the settings or free up space
-    Sentry.captureMessage(`Google Drive refused ${step}: ${reason ?? res.status}`, 'error')
+    if (res.status >= 500 || res.status === 429) {
+      logger.warn({ service: 'drive', step, status: res.status, reason }, 'google drive request failed')
+      return unavailable()
+    }
+    // A refusal won't pass on its own: someone has to sign in again, fix the settings or free up space. An error line, so a Sentry issue
+    logger.error({ service: 'drive', step, status: res.status, reason }, `Google Drive refused ${step}: ${reason ?? res.status}`)
     if (step === 'token') return reauth()
     if (reason === 'storageQuotaExceeded') return full()
     return unavailable()
@@ -112,7 +120,7 @@ export function createGoogleDrive(
         }
         const session = start.headers.get('location')
         if (!session) {
-          logger.error({ step: 'upload start' }, 'google drive gave no upload address')
+          logger.error({ service: 'drive', step: 'upload start' }, 'google drive gave no upload address')
           throw unavailable()
         }
         const done = await authed('upload', session, { method: 'PUT', headers: { 'Content-Type': file.mimeType }, body: file.bytes as Uint8Array<ArrayBuffer> }, { timeout: uploadTimeoutMs })

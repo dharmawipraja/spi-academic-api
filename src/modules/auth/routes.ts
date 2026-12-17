@@ -2,6 +2,7 @@ import { createRoute, z } from '@hono/zod-openapi'
 import { deleteCookie } from 'hono/cookie'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
 import { badOrigin, security } from '../../lib/openapi.ts'
+import { setLogUser } from '../../lib/logger.ts'
 import { clientIp } from '../../lib/request.ts'
 import { requireSession } from './middleware.ts'
 import { Me, changePassword, login } from './service.ts'
@@ -75,6 +76,7 @@ export const authRoutes = createRouter()
     const { identifier, password } = c.req.valid('json')
     const { user, token, expiresAt } = await login({ identifier, password }, { ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null })
     setSessionCookie(c, token, expiresAt)
+    setLogUser(user.id)
     return c.json({ user }, 200)
   })
   .openapi(logoutRoute, async (c) => {

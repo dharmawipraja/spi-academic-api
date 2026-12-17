@@ -2,11 +2,13 @@ import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
+import { requestId } from 'hono/request-id'
 import { DrizzleQueryError } from 'drizzle-orm'
 import * as Sentry from '@sentry/node'
 import pino from 'pino'
 import { expect, test, vi } from 'vitest'
-import { createLogger, logFileTargets, safeError } from '../src/lib/logger.ts'
+import { createLogger, logFileTargets, logger, requestContext, safeError, withLogContext } from '../src/lib/logger.ts'
+import { runJob } from '../src/lib/jobs.ts'
 import { scrubEvent, scrubSpan } from '../src/instrument.ts'
 import { AppError, handleError } from '../src/lib/errors.ts'
 import { createApp } from '../src/app.ts'
@@ -26,6 +28,7 @@ vi.mock('../src/lib/logger.ts', async (importOriginal) => {
 vi.mock('@sentry/node', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sentry/node')>()),
   captureException: vi.fn(),
+  captureMessage: vi.fn(),
 }))
 
 test('the logger redacts secrets', () => {
@@ -119,6 +122,7 @@ test('a DrizzleQueryError never leaks query params to the log or Sentry', async 
   })
   const app = new Hono<AppEnv>()
     .onError(handleError)
+    .use(requestId())
     .use(async (c, next) => {
       c.set('user', { id: 'u-1', name: 'x', email: null, roles: [], mustChangePassword: false })
       await next()
@@ -141,7 +145,7 @@ test('a DrizzleQueryError never leaks query params to the log or Sentry', async 
   expect(reported).toBeInstanceOf(Error)
   expect(JSON.stringify([(reported as Error).message, (reported as Error).stack, hint])).not.toMatch(/a@spi\.test|hash-secret/)
   expect(hint).toMatchObject({ user: { id: 'u-1' }, tags: { route: '/things/:id' } })
-  expect((hint as { tags: object }).tags).toHaveProperty('requestId')
+  expect((hint as { tags: { requestId?: unknown } }).tags.requestId).toEqual(expect.any(String))
 })
 
 test('safeError hides input that Postgres quotes in data errors, and params when there is no cause', () => {
@@ -207,8 +211,101 @@ test('each request leaves one access line with who, what and how long, never the
     const cookie = await loginAs(app, user)
     await app.request('/api/auth/me?token=rahasia', { headers: { Cookie: cookie } })
     const lines = info.mock.calls.filter((c) => c[1] === 'request').map((c) => c[0] as Record<string, unknown>)
-    expect(lines.at(-1)).toEqual({ requestId: expect.any(String), userId: user.id, method: 'GET', path: '/api/auth/me', status: 200, ms: expect.any(Number) })
+    expect(lines.at(-1)).toEqual({ requestId: expect.any(String), userId: user.id, method: 'GET', path: '/api/auth/me', route: '/api/auth/me', status: 200, ms: expect.any(Number) })
     expect(JSON.stringify(lines)).not.toContain('rahasia')
+  } finally {
+    info.mockRestore()
+  }
+})
+
+// A small app with the API's own request middleware, and a route that logs the way a service does (the Drive, Gmail and
+// kasir clients log from deep inside a request without being handed its id)
+const contextApp = () =>
+  new Hono<AppEnv>()
+    .onError(handleError)
+    .use(requestId({ headerName: '' }))
+    .use(requestContext)
+    .get('/work/:ms', async (c) => {
+      await new Promise((r) => setTimeout(r, Number(c.req.param('ms'))))
+      logger.warn({ step: 'deep' }, 'deep inside the request')
+      return c.json({ ok: true })
+    })
+
+const parsed = () => logLines.map((l) => JSON.parse(l) as Record<string, unknown>)
+
+test('every line a request writes carries its id, and the answer names it in X-Request-Id; an id sent in is ignored', async () => {
+  logLines.length = 0
+  const res = await contextApp().request('/work/1', { headers: { 'X-Request-Id': 'chosen-by-the-client' } })
+  const id = res.headers.get('x-request-id')
+  expect(id).toMatch(/^[0-9a-f-]{36}$/)
+  expect(parsed().find((l) => l.msg === 'deep inside the request')).toMatchObject({ requestId: id, step: 'deep' })
+  expect(logLines.join('')).not.toContain('chosen-by-the-client')
+})
+
+test('requests at the same time keep their own ids on their lines', async () => {
+  logLines.length = 0
+  const app = contextApp()
+  // The slow one starts first and logs last, so a shared context would give it the other's id
+  const [slow, fast] = await Promise.all([app.request('/work/40'), app.request('/work/1')])
+  const ids = parsed().filter((l) => l.msg === 'deep inside the request').map((l) => l.requestId)
+  expect(ids).toEqual([fast.headers.get('x-request-id'), slow.headers.get('x-request-id')])
+  expect(new Set(ids).size).toBe(2)
+})
+
+test('an error line is a Sentry issue: the error cleaned, its request and step as tags, no secret in its context', () => {
+  vi.mocked(Sentry.captureException).mockClear()
+  vi.mocked(Sentry.captureMessage).mockClear()
+  withLogContext({ requestId: 'r-1', userId: 'u-9' }, () => {
+    logger.error({ step: 'upload', status: 403, token: 'rahasia' }, 'Google Drive refused upload: forbidden')
+    const cause = Object.assign(new Error('invalid input syntax for type uuid: "a@spi.test"'), { code: '22P02' })
+    logger.error({ err: new DrizzleQueryError('select ...', ['a@spi.test'], cause), driveId: 'd-1' }, 'uploaded laporan not trashed')
+  })
+  // Without an error: the line's message is the issue, its step a tag, its plain values the context, a secret left out
+  const [message, context] = vi.mocked(Sentry.captureMessage).mock.calls[0]!
+  expect(message).toBe('Google Drive refused upload: forbidden')
+  expect(context).toEqual({ level: 'error', user: { id: 'u-9' }, tags: { requestId: 'r-1', step: 'upload' }, contexts: { log: { message, status: 403 } } })
+  // With one: the error through safeError
+  const [reported, hint] = vi.mocked(Sentry.captureException).mock.calls[0]!
+  expect((reported as Error).message).toBe('invalid input syntax for type uuid: "?"')
+  expect(hint).toMatchObject({ user: { id: 'u-9' }, tags: { requestId: 'r-1' }, contexts: { log: { message: 'uploaded laporan not trashed', driveId: 'd-1' } } })
+  expect(JSON.stringify(hint)).not.toContain('a@spi.test')
+})
+
+test('a warning is no Sentry issue', () => {
+  vi.mocked(Sentry.captureException).mockClear()
+  logger.warn({ err: new Error('blip') }, 'kasir unreachable')
+  expect(Sentry.captureException).not.toHaveBeenCalled()
+})
+
+test('a job run puts its name and run id on its lines, ends with one line, and a failure is an error line', async () => {
+  logLines.length = 0
+  vi.mocked(Sentry.captureException).mockClear()
+  expect(await runJob('test-job', async () => {
+    logger.info('working')
+    return 7
+  })).toBe(7)
+  expect(await runJob('test-job', async () => {
+    throw new Error('the job broke')
+  })).toBeUndefined()
+  const lines = parsed()
+  const working = lines.find((l) => l.msg === 'working')
+  expect(working).toMatchObject({ job: 'test-job', runId: expect.stringMatching(/^[0-9a-f]{8}$/) })
+  expect(lines.find((l) => l.msg === 'job done')).toMatchObject({ job: 'test-job', runId: working?.runId, ms: expect.any(Number) })
+  const failed = lines.find((l) => l.msg === 'job failed')
+  expect(failed).toMatchObject({ job: 'test-job', level: 50 })
+  expect(failed?.runId).not.toBe(working?.runId)
+  expect(vi.mocked(Sentry.captureException).mock.calls[0]?.[1]).toMatchObject({ tags: { job: 'test-job' } })
+})
+
+test('an error answer leaves its code on the access line; a healthy health check leaves none', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/logger.ts')>('../src/lib/logger.ts')
+  const info = vi.spyOn(actual.logger, 'info').mockImplementation(() => undefined)
+  try {
+    const app = createApp()
+    await app.request('/api/students/00000000-0000-4000-8000-000000000000')
+    await app.request('/api/health')
+    const lines = info.mock.calls.filter((c) => c[1] === 'request').map((c) => c[0] as Record<string, unknown>)
+    expect(lines).toEqual([expect.objectContaining({ path: '/api/students/00000000-0000-4000-8000-000000000000', status: 401, code: 'UNAUTHENTICATED' })])
   } finally {
     info.mockRestore()
   }

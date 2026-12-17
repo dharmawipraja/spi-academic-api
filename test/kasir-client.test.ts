@@ -4,6 +4,13 @@ import { createKasir } from '../src/lib/kasir.ts'
 import { defined } from '../src/lib/test-support.ts'
 
 vi.mock('@sentry/node', async (importOriginal) => ({ ...(await importOriginal<typeof import('@sentry/node')>()), captureMessage: vi.fn() }))
+// An error line becomes the Sentry issue (reportLine), but Vitest sets LOG_LEVEL=silent, which writes no line at all
+vi.mock('../src/lib/logger.ts', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../src/lib/logger.ts')>()
+  const logger = orig.createLogger({ write: () => undefined })
+  logger.level = 'info'
+  return { ...orig, logger }
+})
 
 const cfg = { url: 'https://kasir.test/api/m_mhs.php', apiKey: 'k'.repeat(32) }
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -65,12 +72,23 @@ test('a negative amount passes through', async () => {
   expect(defined((await createKasir(cfg, f).all())[0]).paidAmount).toBe(-1000)
 })
 
-test('a refused key reaches Sentry', async () => {
+test('a refused key reaches Sentry once while it lasts, a kasir fault never', async () => {
   const spy = vi.mocked(Sentry.captureMessage)
-  await expect(createKasir(cfg, recorder(() => json({ error: 'unauthorized' }, 401)).f).all()).rejects.toThrow(DOWN)
+  let status = 401
+  const kasir = createKasir(cfg, recorder(() => json({ error: 'x' }, status)).f)
+  await expect(kasir.all()).rejects.toThrow(DOWN)
   expect(spy).toHaveBeenCalledTimes(1)
-  await expect(createKasir(cfg, recorder(() => json({ error: 'server' }, 500)).f).all()).rejects.toThrow(DOWN)
+  expect(spy.mock.calls[0]?.[0]).toBe('Kasir refused the request: 401')
+  // The sync asks again every 15 minutes: the same refusal is not a new issue each time
+  await expect(kasir.all()).rejects.toThrow(DOWN)
   expect(spy).toHaveBeenCalledTimes(1)
+  status = 500
+  await expect(kasir.all()).rejects.toThrow(DOWN)
+  expect(spy).toHaveBeenCalledTimes(1)
+  // A refusal after something else is reported again
+  status = 401
+  await expect(kasir.all()).rejects.toThrow(DOWN)
+  expect(spy).toHaveBeenCalledTimes(2)
 })
 
 test('redirects are refused', async () => {

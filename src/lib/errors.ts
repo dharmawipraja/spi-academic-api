@@ -1,10 +1,9 @@
-import * as Sentry from '@sentry/node'
 import { OpenAPIHono, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { pgError } from '../db/errors.ts'
-import { getRequestId, logger, safeError } from './logger.ts'
+import { getRequestId, logger } from './logger.ts'
 import type { AppEnv } from '../types.ts'
 
 export class AppError extends Error {
@@ -60,13 +59,8 @@ export function handleError(err: Error, c: Context<AppEnv>) {
     logger.warn({ code, requestId }, 'input Postgres cannot store')
     return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Data tidak valid' } }, 422)
   }
-  logger.error({ err, requestId }, 'unhandled error')
+  // An error line is also the Sentry issue (reportLine in logger.ts), sent through safeError with these as its tags
   const userId = c.get('user')?.id
-  const safe = safeError(err)
-  const reported = Object.assign(new Error(safe.message), { name: safe.name, stack: safe.stack })
-  Sentry.captureException(reported, {
-    ...(userId ? { user: { id: userId } } : {}),
-    tags: { requestId, route: c.req.routePath },
-  })
+  logger.error({ err, requestId, route: c.req.routePath, ...(userId ? { userId } : {}) }, 'unhandled error')
   return c.json({ error: { code: 'INTERNAL_ERROR', message: 'Terjadi kesalahan pada server' } }, 500)
 }
