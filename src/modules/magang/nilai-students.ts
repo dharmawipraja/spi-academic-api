@@ -10,7 +10,7 @@ import { partners } from '../partners/schema.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { EXAMS, RoleWeights, aspectScoreKey, graderMissingSql } from './exam-sql.ts'
 import type { Exam } from './exam-sql.ts'
-import { GRADER_ROLES, Grader, examNilaiOf } from './grades.ts'
+import { GRADER_ROLES, Grader, examNilaisOf } from './grades.ts'
 import type { GraderRole } from './grades.ts'
 import { examGrades, latestMagang, magang, tugasAkhir } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
@@ -109,10 +109,14 @@ export async function nilaiStudentsOf(dosenId: string, q: { page: number; pageSi
     // Those missing one of this dosen's aspects first, then by name
     .orderBy(desc(g.missing), asc(users.name), asc(students.nim), asc(g.exam), asc(studentProfiles.id))
     .limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  // Each exam's nilai for the whole page at once
+  const idsOf = (exam: Exam) => rows.filter((r) => r.exam === exam).map((r) => r.targetId)
+  const [ujian, ta] = await Promise.all([examNilaisOf(db, 'ujian_laporan', idsOf('ujian_laporan')), examNilaisOf(db, 'tugas_akhir', idsOf('tugas_akhir'))])
   const items: NilaiStudent[] = []
   for (const r of rows) {
     const exam = r.exam as Exam
-    const nilai = await examNilaiOf(db, exam === 'ujian_laporan' ? { exam, magangId: r.targetId } : { exam, tugasAkhirId: r.targetId })
+    const found = (exam === 'ujian_laporan' ? ujian : ta).get(r.targetId)
+    const nilai = firstRow(found ? [found] : [], 'exam nilai')
     const own = nilai.graders.find((x) => x.role === r.role)!
     const doc = exam === 'ujian_laporan' ? r.laporan : r.ta
     items.push({

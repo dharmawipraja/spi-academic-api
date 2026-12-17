@@ -7,8 +7,9 @@ import { IsoDay } from '../../lib/openapi.ts'
 import type { Actor } from '../../types.ts'
 import { LEVELS } from '../../types.ts'
 import { genderEnum, studentProfiles, students } from './schema.ts'
-import { getStudent, updateStudent } from './service.ts'
-import type { StudentSummary } from './service.ts'
+import { getStudent } from './summary.ts'
+import { updateStudent } from './update.ts'
+import type { StudentSummary } from './summary.ts'
 
 // Data diri (SAK-10): a student keeps their own No HP, Alamat and kontak darurat; the rest is Bagian Akademik's (SAK-9).
 // Saved through the staff edit (updateStudent), so the checks, the version check and the audit log are the same.

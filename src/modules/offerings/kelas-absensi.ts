@@ -12,7 +12,7 @@ import { continuedAsSql } from '../students/classes.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
-import { attendanceSummary, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
+import { attendanceSummaries, summaryOf, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { termNotFound } from './service.ts'
 import { firstRow } from '../../lib/rows.ts'
@@ -44,7 +44,8 @@ export async function kelasAbsensi(cohortId: string, termId: string): Promise<Ke
     .from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .where(and(eq(classOfferings.cohortId, cohortId), eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
     .orderBy(asc(courses.code), asc(classOfferings.id))
-  const summaries = await Promise.all(classes.map((c) => attendanceSummary(c.offeringId)))
+  const byClass = await attendanceSummaries(classes.map((c) => c.offeringId))
+  const summaries = classes.map((c) => summaryOf(byClass, c.offeringId))
   const listed = [...new Set(summaries.flatMap((s) => s.map((r) => r.studentProfileId)))]
   if (!listed.length) return { classes, rows: [] }
   // One row per student: a student who continued to a later program can sit in one class on the earlier entry's row

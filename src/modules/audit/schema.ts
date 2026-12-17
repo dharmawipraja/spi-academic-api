@@ -15,4 +15,6 @@ export const auditLogs = pgTable('audit_logs', {
   index().on(t.createdAt),
   index().on(t.action, t.entityId, t.createdAt),
   index().on(t.entityType, t.entityId),
+  // The audit log filtered by who did it, newest first
+  index().on(t.actorId, t.createdAt),
 ])

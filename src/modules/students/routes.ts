@@ -28,7 +28,11 @@ import { fixStudentPeriod } from './periods.ts'
 import { DOCUMENTS, FORMATS, studentDocument } from './documents.ts'
 import { PRIOR_GRADE_COLUMNS, importPriorGrades, priorGradeRoutes } from './prior-grades.ts'
 import { Transkrip, transkripOf } from './transkrip.ts'
-import { STUDENT_COLUMNS, StudentSummary, cancelContinue, continueStudent, createStudent, getStudent, importStudents, studentDocumentOf, updateStudent } from './service.ts'
+import { createStudent, studentDocumentOf } from './service.ts'
+import { STUDENT_COLUMNS, importStudents } from './import.ts'
+import { StudentSummary, getStudent } from './summary.ts'
+import { cancelContinue, continueStudent } from './continue.ts'
+import { updateStudent } from './update.ts'
 import type { StudentDocument } from './service.ts'
 
 const common = { tags: ['students'], security }

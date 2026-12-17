@@ -85,6 +85,8 @@ export const magang = pgTable('magang', {
   check('magang_ended_by_laporan', sql`not ${t.endedByLaporan} or ${t.laporanDriveId} is not null`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
+  // A dosen's magang as pembimbing (their Nilai page, and the checks before an account is switched off)
+  index('magang_supervisor').on(t.supervisorId),
   uniqueIndex('magang_one_ongoing').on(t.studentProfileId).where(sql`${t.endedAs} is null`),
   // For status_periods_magang_fk: a period names only a magang of its own entry
   unique('magang_id_profile').on(t.id, t.studentProfileId),
@@ -166,6 +168,8 @@ export const examGrades = pgTable('exam_grades', {
     check('exam_grades_role_aspects', sql`case when ${t.role} = 'pembimbing' then ${empty(penguji)} else ${empty(pembimbing)} end`),
     unique('exam_grades_magang_role').on(t.magangId, t.role),
     unique('exam_grades_tugas_akhir_role').on(t.tugasAkhirId, t.role),
+    // A dosen's own grading as penguji (their Nilai page)
+    index('exam_grades_dosen').on(t.dosenId),
   ]
 })
 
@@ -197,7 +201,9 @@ export const latestMagang = pgView('latest_magang', {
   finalReceivedOn: date({ mode: 'string' }),
 }).as(sql`select distinct on (o.profile_id) m.id as magang_id, o.profile_id as student_profile_id,
   m.supervisor_id as supervisor_id, pl.partner_id as partner_id, pl.started_on as place_since,
-  first_value(pl.started_on) over (partition by pl.magang_id order by pl.started_on asc nulls first) as started_on,
+  -- A subquery, not a window over the places: a window keeps a lookup by student_profile_id from reaching inside the
+  -- view, so each lookup worked out every student's row first
+  (select f.started_on from ${magangPlaces} f where f.magang_id = m.id order by f.started_on asc nulls first limit 1) as started_on,
   m.ended_on as ended_on, m.ended_as as ended_as,
   m.laporan_drive_id as laporan_drive_id, m.laporan_name as laporan_name, m.laporan_received_on as laporan_received_on,
   o.source_id <> o.profile_id as carried,

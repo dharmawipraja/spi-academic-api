@@ -1,16 +1,16 @@
 import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { db } from '../src/db/client.ts'
-import { examAverageSql, examDoneSql, examNilaiOf, studentNilaiOf } from '../src/modules/magang/grades.ts'
+import { examAverageSql, examDoneSql, examNilaiOf, examNilaisOf, studentNilaiOf } from '../src/modules/magang/grades.ts'
 import { makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
 let n = 0
-async function setup() {
+async function setup(label = 'A') {
   const supervisor = await makeDosen()
   const dosen = [await makeDosen(), await makeDosen()]
-  const kelas = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const kelas = await makeCohort({ intakeYear: 2026, label })
   const s = await makeStudent({ nim: `26FBR${String(9000 + n++)}`, cohortId: kelas.id, status: 'training', ojtPartnerId: (await makePartner()).id, supervisorId: supervisor.id })
   const m = firstRow([...(await ownerDb.execute(sql`select id from magang where student_profile_id = ${s.profileId}`))] as { id: string }[])
   return { magangId: m.id, supervisor, dosen, profileId: s.profileId }
@@ -106,4 +106,25 @@ test('examAverageSql equals examNilaiOf().average', async () => {
   expect(Number(row.a)).toBe(r.average)
   expect(r.average).toBe(80.13)
   expect(row.d).toBe(3)
+})
+
+// The dosen's Nilai list reads a page of exams at once: each must come out as examNilaiOf gives it alone, whatever its weights
+test('examNilaisOf gives each exam what examNilaiOf gives it alone', async () => {
+  const [a, b, c] = [await setup('A'), await setup('B'), await setup('C')]
+  await three(a, [80, 70, 90], [81, 71, 91, 61, 99], [79, 70, 88, 65, 97])
+  await ownerDb.execute(sql`update magang set weight_format = 100, weight_bimbingan = 0, weight_ketepatan = 0, weight_pendahuluan = 60, weight_teori = 10,
+    weight_pembahasan = 10, weight_presentasi = 10, weight_materi = 10 where id = ${b.magangId}`)
+  await three(b, [50, 10, 10], [100, 50, 50, 50, 50], [90, 80, 70, 60, 50])
+  await grade(c.magangId, 'penguji_2', defined(c.dosen[1]).id, [10, 20, 30, 40, null])
+  const none = '00000000-0000-4000-8000-000000000000'
+  const ids = [b.magangId, none, a.magangId, c.magangId]
+  const many = await examNilaisOf(db, 'ujian_laporan', ids)
+  expect([...many.keys()]).toEqual(ids)
+  for (const id of ids) expect(many.get(id)).toEqual(await examNilaiOf(db, T(id)))
+  // Not each other's: b keeps its own weights and results, a the default ones
+  expect(many.get(b.magangId)?.weights.pembimbing).toEqual({ format: 100, bimbingan: 0, ketepatan: 0 })
+  expect(many.get(a.magangId)?.average).toBe(80.13)
+  expect(many.get(none)).toMatchObject({ average: null, done: 0 })
+  expect(many.get(none)?.graders.every((g) => g.dosen === null && g.result === null)).toBe(true)
+  expect(await examNilaisOf(db, 'ujian_laporan', [])).toEqual(new Map())
 })

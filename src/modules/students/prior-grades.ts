@@ -12,7 +12,7 @@ import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import { LEVELS, LEVEL_SEMESTERS, SEMESTER_KIND_LABELS, semesterKind } from '../../types.ts'
 import type { Actor, Level } from '../../types.ts'
 import { allow } from '../auth/middleware.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordAudit, recordAudits } from '../audit/service.ts'
 import { courses } from '../courses/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { ScoreCell } from '../magang/nilai.ts'
@@ -143,14 +143,14 @@ export async function importPriorGrades(rows: SheetRow[], actor: Actor, dryRun =
           })
       }
       // One audit row per row, on its entry, so Riwayat lists it and shows the nilai it replaced
-      for (const p of planned) {
+      await recordAudits(planned.map((p) => {
         const was = oldOf.get(`${p.entry.id}|${p.course.id}`)
-        await recordAudit({
+        return {
           actorId: actor.id, action: 'student.prior_grades_imported', entityType: 'student', entityId: p.entry.id,
           before: was ? { semester: was.semester, sks: was.sks, score: Number(was.score) } : {},
           after: { code: p.course.code, semester: p.semester, sks: p.course.sks, score: p.score }, ip: actor.ip,
-        }, tx)
-      }
+        }
+      }), tx)
       if (dryRun) throw rollback
     })
   } catch (err) {
