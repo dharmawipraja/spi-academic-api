@@ -10,8 +10,11 @@ import { queryCounter } from '../lib/query-count.ts'
 const connect = (url: string, options?: postgres.Options<Record<string, never>>) =>
   drizzle(Sentry.instrumentPostgresJsSql(postgres(url, options)), { schema, casing: 'snake_case', logger: queryCounter })
 
-// A stuck query or a transaction left open is cut off instead of holding a connection and its locks
-export const db = connect(env.DATABASE_URL, { connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 } })
+// A stuck query or a transaction left open is cut off instead of holding a connection and its locks. No JIT: the
+// per-student checks (the Nilai filter's courseGapsSql, the Excel exports) make the planner guess a cost in the millions
+// for a few thousand rows, and compiling the plan then took 1.5 s of a 1.54 s query. No query here reads enough rows
+// for JIT to pay off (endpoint timings, 2026-12-17).
+export const db = connect(env.DATABASE_URL, { connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000, jit: 'off' } })
 
 /** The owner role, for migrations and dev tools. The running API never gets this URL. */
 export function connectOwner(): typeof db {

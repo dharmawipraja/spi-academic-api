@@ -44,6 +44,11 @@ test('the app role gives up on a stuck query or an abandoned transaction', async
   expect(row).toEqual({ statement: '30s', idle: '1min' })
 })
 
+test('the app compiles no query plans (JIT), which took 1.5 s of the Nilai filter count', async () => {
+  const [row] = await db.execute<{ jit: string }>(sql`select current_setting('jit') as jit`)
+  expect(row).toEqual({ jit: 'off' })
+})
+
 test('setting up the app role refuses the owner, which would leave the API with full rights', async () => {
   await expect(setupAppRole(ownerDb, env.DATABASE_OWNER_URL!)).rejects.toThrow(/its own role/)
 })
