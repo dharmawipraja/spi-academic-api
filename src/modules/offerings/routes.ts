@@ -291,7 +291,7 @@ const lecturerListRoute = createRoute({
   path: '/',
   // all=1 also lists the dosen switched off (active: false), for Perbaiki of a magang that has ended
   // courseId puts the dosen who have that mata kuliah on their list first (teaches: true)
-  request: { query: PaginationQuery.extend({ search: z.string().optional(), all: z.literal('1').optional(), courseId: z.uuid().optional() }) },
+  request: { query: PaginationQuery.extend({ search: z.string().max(200).optional(), all: z.literal('1').optional(), courseId: z.uuid().optional() }) },
   responses: { 200: { content: json(pageSchema(LecturerOption).openapi('LecturerPage')), description: 'Daftar dosen aktif; dengan all=1 juga dosen yang sudah tidak aktif' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 

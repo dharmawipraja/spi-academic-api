@@ -39,7 +39,7 @@ const saveRoute = createRoute({
     params: z.object({ jurusanId: z.uuid(), level: z.enum(LEVELS), semester: z.coerce.number().int().min(1) }),
     body: {
       content: json(z.object({
-        courseIds: z.array(z.uuid()).refine((ids) => new Set(ids).size === ids.length, 'Mata kuliah tidak boleh ganda'),
+        courseIds: z.array(z.uuid()).max(200).refine((ids) => new Set(ids).size === ids.length, 'Mata kuliah tidak boleh ganda'),
         // The mata kuliah the board showed for this semester; when the semester's differ (in any order), 409
         // KURIKULUM_BERUBAH and nothing is saved (SAK-40). Left out: no check
         before: z.array(z.uuid()).max(200).optional(),

@@ -15,7 +15,7 @@ import { PARTNER_SORTS, Partner, PartnerListItem, PartnerOption, createPartner, 
 // The module is Staf Akademik's, apart from the names a dosen picks a Tempat magang from
 const common = { tags: ['partners'], security, middleware: allow('staf_akademik') }
 const Fields = z.object({ name: Name, type: z.enum(partnerTypeEnum.enumValues), startDate: z.iso.date(), endDate: z.iso.date() }).strict()
-const Search = PaginationQuery.extend({ search: z.string().optional() })
+const Search = PaginationQuery.extend({ search: z.string().max(200).optional() })
 const TERM = 'Tanggal berakhir sebelum tanggal mulai'
 
 const listRoute = createRoute({

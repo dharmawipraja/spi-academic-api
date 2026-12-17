@@ -3649,7 +3649,8 @@
             "items": {
               "type": "string",
               "pattern": "^\\d{4}$"
-            }
+            },
+            "maxItems": 500
           },
           "intakeWave": {
             "type": "array",
@@ -3659,7 +3660,8 @@
                 "reguler",
                 "non_reguler"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "level": {
             "type": "array",
@@ -3670,14 +3672,16 @@
                 "d2",
                 "d3"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "jurusan": {
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 20
-            }
+            },
+            "maxItems": 500
           },
           "status": {
             "type": "array",
@@ -3691,7 +3695,8 @@
                 "lulus",
                 "naik_program"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "payment": {
             "type": "array",
@@ -3702,7 +3707,8 @@
                 "belum",
                 "belum_diisi"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "gender": {
             "type": "array",
@@ -3712,7 +3718,8 @@
                 "l",
                 "p"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "supervisor": {
             "type": "array",
@@ -3729,7 +3736,8 @@
                   ]
                 }
               ]
-            }
+            },
+            "maxItems": 500
           },
           "wisuda": {
             "type": "array",
@@ -3744,7 +3752,8 @@
                 "sudah_diwisuda",
                 "batal"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "alumni": {
             "type": "array",
@@ -3755,7 +3764,8 @@
                 "landbase",
                 "on_board"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "origin": {
             "type": "array",
@@ -3765,7 +3775,8 @@
                 "baru",
                 "lanjut"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "login": {
             "type": "array",
@@ -3777,26 +3788,30 @@
                 "kedaluwarsa",
                 "aktif"
               ]
-            }
+            },
+            "maxItems": 500
           },
           "magang": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MagangState"
-            }
+            },
+            "maxItems": 500
           },
           "nilai": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NilaiState"
-            }
+            },
+            "maxItems": 500
           },
           "partner": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "maxItems": 500
           },
           "kelas": {
             "type": "array",
@@ -3813,13 +3828,15 @@
                   ]
                 }
               ]
-            }
+            },
+            "maxItems": 500
           },
           "angkatan": {
             "type": "array",
             "items": {
               "type": "integer"
-            }
+            },
+            "maxItems": 500
           },
           "lama6": {
             "type": "boolean"
@@ -12824,7 +12841,8 @@
                     "items": {
                       "type": "string",
                       "format": "uuid"
-                    }
+                    },
+                    "maxItems": 200
                   },
                   "before": {
                     "type": "array",
@@ -16139,7 +16157,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 200
             },
             "required": false,
             "name": "search",
@@ -19560,7 +19579,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 200
             },
             "required": false,
             "name": "search",
@@ -19784,7 +19804,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 200
             },
             "required": false,
             "name": "search",

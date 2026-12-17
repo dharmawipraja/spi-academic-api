@@ -35,29 +35,33 @@ const Supervisor = z.union([z.uuid(), z.literal(NO_SUPERVISOR)])
 export const NO_KELAS = 'none'
 const KelasValue = z.union([z.uuid(), z.literal(NO_KELAS)])
 
+// More values than any screen offers, and far under Postgres's 65,534 bound values for all the lists together
+// (security review 2026-12-17)
+const MAX_VALUES = 500
+
 export const StudentFilter = z.object({
   search: z.string().max(200).optional(),
-  intakeYear: z.array(IntakeYear).optional(),
-  intakeWave: z.array(z.enum(INTAKE_WAVES)).optional(),
-  level: z.array(Level).optional(),
-  jurusan: z.array(z.string().max(20)).optional(),
-  status: z.array(Status).optional(),
-  payment: z.array(Payment).optional(),
-  gender: z.array(Gender).optional(),
-  supervisor: z.array(Supervisor).optional(),
-  wisuda: z.array(Wisuda).optional(),
-  alumni: z.array(Alumni).optional(),
-  origin: z.array(Origin).optional(),
-  login: z.array(Login).optional(),
+  intakeYear: z.array(IntakeYear).max(MAX_VALUES).optional(),
+  intakeWave: z.array(z.enum(INTAKE_WAVES)).max(MAX_VALUES).optional(),
+  level: z.array(Level).max(MAX_VALUES).optional(),
+  jurusan: z.array(z.string().max(20)).max(MAX_VALUES).optional(),
+  status: z.array(Status).max(MAX_VALUES).optional(),
+  payment: z.array(Payment).max(MAX_VALUES).optional(),
+  gender: z.array(Gender).max(MAX_VALUES).optional(),
+  supervisor: z.array(Supervisor).max(MAX_VALUES).optional(),
+  wisuda: z.array(Wisuda).max(MAX_VALUES).optional(),
+  alumni: z.array(Alumni).max(MAX_VALUES).optional(),
+  origin: z.array(Origin).max(MAX_VALUES).optional(),
+  login: z.array(Login).max(MAX_VALUES).optional(),
   // The Magang lists; Cuti, Keluar, Lulus and Naik program entries are in none
-  magang: z.array(MagangState).optional(),
+  magang: z.array(MagangState).max(MAX_VALUES).optional(),
   // The nilai Luluskan reads of a student back from magang (state.ts nilaiStateSql): one missing, one failed, or all passed
-  nilai: z.array(NilaiState).optional(),
+  nilai: z.array(NilaiState).max(MAX_VALUES).optional(),
   // Tempat magang: the running magang's current place, or the latest magang's for a student back from it
-  partner: z.array(z.uuid()).optional(),
+  partner: z.array(z.uuid()).max(MAX_VALUES).optional(),
   // Kelas: the open kelas's id, or 'none' for no kelas
-  kelas: z.array(KelasValue).optional(),
-  angkatan: z.array(z.number().int()).optional(),
+  kelas: z.array(KelasValue).max(MAX_VALUES).optional(),
+  angkatan: z.array(z.number().int()).max(MAX_VALUES).optional(),
   // A running magang whose Mulai is more than 6 months ago, or unknown: it may be as long, so staff check it (ruling R8)
   lama6: z.boolean().optional(),
   // Leaves out a student who already sits in this kelas kuliah: a held row of the entry, or of an earlier entry it continued
