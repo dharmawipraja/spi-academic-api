@@ -279,12 +279,18 @@ function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[
 }
 
 export function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[], mark?: FileMark): Promise<Uint8Array<ArrayBuffer>> {
-  return sheetSlots(() => {
-    const wb = new ExcelJS.Workbook()
-    if (mark) Object.assign(wb, { subject: mark.id, title: mark.name, ...(mark.data !== undefined && { description: mark.data }) })
-    fillSheet(wb, 'Data', columns, rows)
-    return toBytes(wb)
-  })
+  return sheetSlots(() => buildSheet(columns, rows, mark))
+}
+
+/**
+ * writeSheet without waiting its turn, for a small sheet built inside a transaction (the pegawai import's temporary
+ * passwords): waiting behind downloads there would hold the transaction's rows and connection (security review 2026-12-17)
+ */
+export function buildSheet(columns: readonly Column[], rows: Record<string, string | number>[], mark?: FileMark): Promise<Uint8Array<ArrayBuffer>> {
+  const wb = new ExcelJS.Workbook()
+  if (mark) Object.assign(wb, { subject: mark.id, title: mark.name, ...(mark.data !== undefined && { description: mark.data }) })
+  fillSheet(wb, 'Data', columns, rows)
+  return toBytes(wb)
 }
 
 // Headers alone on "Data", so the example row can never be imported by mistake

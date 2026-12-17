@@ -7,7 +7,7 @@ import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../db/errors.ts'
 import { Email, Name, Phone } from '../../lib/fields.ts'
 import { newTemporaryPassword } from '../../lib/passwords.ts'
-import { importFailed, parseRows, writeSheet } from '../../lib/spreadsheet.ts'
+import { buildSheet, importFailed, parseRows } from '../../lib/spreadsheet.ts'
 import type { Column, ImportError, SheetRow } from '../../lib/spreadsheet.ts'
 import type { ImportOutcome } from '../../lib/import-routes.ts'
 import { EMPLOYEE_ROLES } from '../../types.ts'
@@ -322,8 +322,9 @@ export async function importEmployees(rows: SheetRow[], actor: Actor, dryRun = f
       if (t.employeeNumber || t.position) await tx.insert(employeeProfiles).values({ userId: id, employeeNumber: t.employeeNumber || null, position: t.position || null })
     }
     await recordAudit({ actorId: actor.id, action: 'employee.imported', entityType: 'employee', after: { count: targets.length }, ip: actor.ip }, tx)
-    // Built before commit: the file is the only copy of the passwords, so if it can't be made, no account is kept
-    return writeSheet(ACCOUNT_COLUMNS, accounts.map(({ t, password }) => ({
+    // Built before commit: the file is the only copy of the passwords, so if it can't be made, no account is kept. Not in
+    // the downloads' line (buildSheet), which would hold this transaction open while it waits
+    return buildSheet(ACCOUNT_COLUMNS, accounts.map(({ t, password }) => ({
       name: t.name,
       email: t.email,
       roles: t.roles.map((r) => ROLE_LABELS[r]).join(', '),

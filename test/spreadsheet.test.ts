@@ -4,7 +4,7 @@ import JSZip from 'jszip'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
-import { MAX_IMPORT_ROWS, importFailed, parseRows, readSheet, sheetSlots, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
+import { MAX_IMPORT_ROWS, buildSheet, importFailed, parseRows, readSheet, sheetSlots, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
 import { sheetFile } from './helpers.ts'
 import { defined } from '../src/lib/test-support.ts'
 
@@ -351,5 +351,16 @@ test('a download waits while another workbook is being built', async () => {
   await held
   await both
   expect([sheet, template]).toEqual([true, true])
+})
+
+// The pegawai import builds its sheet of temporary passwords inside its transaction, so it never waits in that line
+// while the transaction holds its rows (security review 2026-12-17)
+test('a sheet built inside a transaction does not wait for the downloads', async () => {
+  let release = () => {}
+  const held = sheetSlots(() => new Promise<void>((done) => (release = done)))
+  const bytes = await buildSheet([{ key: 'a', header: 'A', example: 'x' }], [{ a: 'x' }])
+  expect(bytes.byteLength).toBeGreaterThan(0)
+  release()
+  await held
 })
 
