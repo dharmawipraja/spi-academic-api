@@ -92,28 +92,43 @@ function magangTabWhere(f: StudentFilter): SQL {
     else ${on(rest)} end`
 }
 
-// One grouped query over every student: the group set is what exists, the count is what matches the other filters
-// `where` replaces the usual match when a facet's values don't all keep the same filters (magangTabWhere)
-async function facetCounts(f: StudentFilter, key: FacetKey, expr: ReturnType<typeof sql<string>>, where: SQL | undefined = studentWhere(f, key)): Promise<Map<string, number>> {
-  const q = db
-    .select({ value: expr, count: sql<number>`count(*) filter (where ${where ?? sql`true`})`.mapWith(Number) })
+// Every filter's counts in one grouped query over every student, one grouping set per filter: the set is what exists, the
+// count is what matches the other filters (count ... filter (where) per filter). One query instead of seventeen: each had
+// its own parse and plan, half of the counts' database time (load test 2026-12-17). The wisuda view is always joined, for
+// the Wisuda counts; it has one row per entry at most, so the other counts don't change. Values carry no bound
+// parameter, as a GROUP BY needs (magang/exam-sql.ts).
+// `where` replaces the usual match when a filter's values don't all keep the same filters (magangTabWhere)
+type FacetSpec = { key: FacetKey; expr: SQL<string | null>; where?: SQL }
+async function facetCounts(f: StudentFilter, specs: readonly FacetSpec[]): Promise<Map<FacetKey, Map<string, number>>> {
+  const columns = Object.fromEntries(specs.flatMap((s, i) => [
+    [`v${i}`, s.expr],
+    [`c${i}`, sql<number>`count(*) filter (where ${s.where ?? studentWhere(f, s.key) ?? sql`true`})`.mapWith(Number)],
+    // 0 on the rows of this filter's grouping set
+    [`g${i}`, sql<number>`grouping(${s.expr})`.mapWith(Number)],
+  ]))
+  const rows = await db
+    .select(columns)
     .from(studentProfiles)
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
-    .$dynamic()
-  // The wisuda view is joined only where its word is read: the Wisuda facet, or a wisuda filter in the other counts
-  const rows = await (key === 'wisuda' || f.wisuda?.length ? q.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : q).groupBy(expr)
-  return new Map(rows.map((r) => [r.value, r.count]))
+    .leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id))
+    .groupBy(sql`grouping sets (${sql.join(specs.map((s) => sql`(${s.expr})`), sql`, `)})`) as Record<string, unknown>[]
+  const out = new Map(specs.map((s) => [s.key, new Map<string, number>()]))
+  for (const r of rows) {
+    const i = specs.findIndex((_, j) => r[`g${j}`] === 0)
+    // The SQL group of entries with no value (no magang, no kelas) is a null key; the map's type doesn't say so
+    out.get(specs[i]!.key)!.set(r[`v${i}`] as string, r[`c${i}`] as number)
+  }
+  return out
 }
 
 const withZeros = (options: readonly string[], found: Map<string, number>) => options.map((value) => ({ value, count: found.get(value) ?? 0 }))
 
 // Tidak sedang magang first, then every dosen who supervises a running magang, by name: the same sets the filter reads
-async function supervisorFacet(f: StudentFilter): Promise<StudentFacets['facets']['supervisor']> {
-  const found = await facetCounts(f, 'supervisor', runningSupervisor)
+async function supervisorFacet(found: Map<string, number>): Promise<StudentFacets['facets']['supervisor']> {
   const none = found.has(NO_SUPERVISOR) ? [{ value: NO_SUPERVISOR, label: 'Tidak sedang magang', count: found.get(NO_SUPERVISOR)! }] : []
   const ids = [...found.keys()].filter((k) => k !== NO_SUPERVISOR)
   if (!ids.length) return none
@@ -123,11 +138,9 @@ async function supervisorFacet(f: StudentFilter): Promise<StudentFacets['facets'
 
 // Every option that exists, by name, with the label the screen shows. The null group (no magang, no kelas) is left out,
 // unless `none` names it: the Kelas facet offers Tanpa kelas, which its filter takes as 'none' (NO_KELAS)
-async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: ReturnType<typeof sql<string>>, names: (ids: string[]) => Promise<{ id: string; name: string }[]>, none?: { value: string; label: string }) {
-  const found = await facetCounts(f, key, expr)
+async function namedFacet(found: Map<string, number>, names: (ids: string[]) => Promise<{ id: string; name: string }[]>, none?: { value: string; label: string }) {
   const ids = [...found.keys()].filter((k): k is string => k !== null)
   const named = ids.length ? (await names(ids)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => ({ value: o.id, label: o.name, count: found.get(o.id) ?? 0 })) : []
-  // The SQL group of entries with no kelas has a null value; the map's type doesn't say so
   const noneCount = [...found.entries()].find(([k]) => k === null)?.[1]
   const empty = none && noneCount ? [{ ...none, count: noneCount }] : []
   return [...named, ...empty]
@@ -142,44 +155,54 @@ export const FACET_WAIT_MS = 10_000
 export const facetSlots = createSlots(FACET_CONNECTIONS, { maxWaitMs: FACET_WAIT_MS, busy: serverBusy })
 
 async function facets(f: StudentFilter): Promise<StudentFacets['facets']> {
-  const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, login, magang, nilai, partner, kelas, angkatan, allJurusan] = await Promise.all([
-    facetSlots(() => facetCounts(f, 'intakeYear', sql<string>`${studentProfiles.intakeYear}::text`)),
-    facetSlots(() => facetCounts(f, 'intakeWave', sql<string>`${studentProfiles.intakeWave}::text`)),
-    facetSlots(() => facetCounts(f, 'level', sql<string>`${studentProfiles.level}::text`)),
-    facetSlots(() => facetCounts(f, 'jurusan', sql<string>`${jurusan.code}`)),
-    facetSlots(() => facetCounts(f, 'status', sql<string>`${currentPeriods.status}::text`)),
-    facetSlots(() => facetCounts(f, 'payment', paymentOf)),
-    facetSlots(() => facetCounts(f, 'gender', sql<string>`${students.gender}::text`)),
-    facetSlots(() => supervisorFacet(f)),
-    facetSlots(() => facetCounts(f, 'wisuda', sql<string>`${wisudaStatus.word}`)),
-    facetSlots(() => facetCounts(f, 'alumni', sql<string>`${studentProfiles.alumniStatus}::text`)),
-    facetSlots(() => facetCounts(f, 'origin', originOf)),
-    facetSlots(() => facetCounts(f, 'login', loginStateOf)),
-    // Its null group (no list) is left out by withZeros, as wisuda's is
-    facetSlots(() => facetCounts(f, 'magang', magangStateSql as SQL<string>, magangTabWhere(f))),
-    facetSlots(() => facetCounts(f, 'nilai', nilaiStateSql as SQL<string>)),
-    // Tempat magang: the latest magang's current place, as the filter reads it
-    facetSlots(() => namedFacet(f, 'partner', sql<string>`${latestMagang.partnerId}::text`, (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids)))),
-    facetSlots(() => namedFacet(f, 'kelas', openKelas, (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids)), { value: NO_KELAS, label: 'Tanpa kelas' })),
-    facetSlots(() => facetCounts(f, 'angkatan', sql<string>`${studentProfiles.angkatan}::text`)),
+  const [counts, allJurusan] = await Promise.all([
+    facetSlots(() => facetCounts(f, [
+      { key: 'intakeYear', expr: sql`${studentProfiles.intakeYear}::text` },
+      { key: 'intakeWave', expr: sql`${studentProfiles.intakeWave}::text` },
+      { key: 'level', expr: sql`${studentProfiles.level}::text` },
+      { key: 'jurusan', expr: sql`${jurusan.code}` },
+      { key: 'status', expr: sql`${currentPeriods.status}::text` },
+      { key: 'payment', expr: paymentOf },
+      { key: 'gender', expr: sql`${students.gender}::text` },
+      { key: 'supervisor', expr: runningSupervisor },
+      { key: 'wisuda', expr: sql`${wisudaStatus.word}` },
+      { key: 'alumni', expr: sql`${studentProfiles.alumniStatus}::text` },
+      { key: 'origin', expr: originOf },
+      { key: 'login', expr: loginStateOf },
+      // Its null group (no list) is left out by withZeros, as wisuda's is
+      { key: 'magang', expr: magangStateSql, where: magangTabWhere(f) },
+      { key: 'nilai', expr: nilaiStateSql },
+      // Tempat magang: the latest magang's current place, as the filter reads it
+      { key: 'partner', expr: sql`${latestMagang.partnerId}::text` },
+      { key: 'kelas', expr: openKelas },
+      { key: 'angkatan', expr: sql`${studentProfiles.angkatan}::text` },
+    ])),
     facetSlots(() => db.select({ code: jurusan.code }).from(jurusan).orderBy(asc(jurusan.code))),
   ])
+  const of = (key: FacetKey) => counts.get(key)!
+  const [supervisor, partner, kelas] = await Promise.all([
+    facetSlots(() => supervisorFacet(of('supervisor'))),
+    facetSlots(() => namedFacet(of('partner'), (ids) => db.select({ id: partners.id, name: partners.name }).from(partners).where(inArray(partners.id, ids)))),
+    facetSlots(() => namedFacet(of('kelas'), (ids) => db.select({ id: cohorts.id, name: cohorts.label }).from(cohorts).where(inArray(cohorts.id, ids)), { value: NO_KELAS, label: 'Tanpa kelas' })),
+  ])
+  const intakeYear = of('intakeYear')
+  const angkatan = of('angkatan')
   return {
     // Newest first
     intakeYear: withZeros([...intakeYear.keys()].sort().reverse(), intakeYear),
-    intakeWave: withZeros(INTAKE_WAVES, intakeWave),
-    level: withZeros(LEVELS, level),
-    jurusan: withZeros(allJurusan.map((j) => j.code), byJurusan),
-    status: withZeros(studentStatusEnum.enumValues, status),
-    payment: withZeros(PAYMENTS, payment),
-    gender: withZeros(genderEnum.enumValues, gender),
+    intakeWave: withZeros(INTAKE_WAVES, of('intakeWave')),
+    level: withZeros(LEVELS, of('level')),
+    jurusan: withZeros(allJurusan.map((j) => j.code), of('jurusan')),
+    status: withZeros(studentStatusEnum.enumValues, of('status')),
+    payment: withZeros(PAYMENTS, of('payment')),
+    gender: withZeros(genderEnum.enumValues, of('gender')),
     supervisor,
-    wisuda: withZeros(WISUDA_WORDS, wisuda),
-    alumni: withZeros(alumniStatusEnum.enumValues, alumni),
-    origin: withZeros(['baru', 'lanjut'], origin),
-    login: withZeros(LOGIN_STATES, login),
-    magang: withZeros(MAGANG_STATES, magang),
-    nilai: withZeros(NILAI_STATES, nilai),
+    wisuda: withZeros(WISUDA_WORDS, of('wisuda')),
+    alumni: withZeros(alumniStatusEnum.enumValues, of('alumni')),
+    origin: withZeros(['baru', 'lanjut'], of('origin')),
+    login: withZeros(LOGIN_STATES, of('login')),
+    magang: withZeros(MAGANG_STATES, of('magang')),
+    nilai: withZeros(NILAI_STATES, of('nilai')),
     partner,
     kelas,
     // Newest first, as Tahun masuk
