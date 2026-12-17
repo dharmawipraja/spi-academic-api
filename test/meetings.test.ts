@@ -1,11 +1,11 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
-import { expectedMeetings, syncMeetings } from '../src/modules/offerings/meetings.ts'
-import { classMeetings, classOfferings, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
+import { expectedMeetings, listMeetings, meetingsBetween, syncMeetings } from '../src/modules/offerings/meetings.ts'
+import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { witaDate, witaTime } from '../src/lib/time.ts'
@@ -319,6 +319,30 @@ test('the Kalender range lists every live mata kuliah meeting in the week, a mov
   expect(first.map((m) => [m.offering.course.code, m.date, m.originalDate]).sort()).toEqual([['MK101', '2027-08-12', '2027-08-02'], ['MK102', '2027-08-02', '2027-08-02']])
   expect(defined(first[0]).offering.cohort.name).toMatch(/-27/)
   expect(defined(first[0]).offering.course).toHaveProperty('id')
+})
+
+// The Kalender builds only the asked weeks' meetings in full (load test 2026-12-17), so each must still read as the mata
+// kuliah's own list has it: its number counts the meetings before the week, its absensi and changes are its own
+test('a Kalender week shows each meeting as the mata kuliah\'s full list does: number, absensi and changes', async () => {
+  const a = await scheduled()
+  const s = await makeStudent({ nim: '27FBS2002', jurusan: 'FBS', level: 'd2' })
+  await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: a.id, termId: a.term.id, courseId: a.mk.id, source: 'generated' })
+  const of = (date: string) => and(eq(classMeetings.offeringId, a.id), eq(classMeetings.date, date))
+  await db.update(classMeetings).set({ edited: true, cancelledReason: 'Nyepi' }).where(of('2027-08-09'))
+  await db.update(classMeetings).set({ edited: true, date: '2027-10-06' }).where(of('2027-09-27'))
+  await db.insert(meetingAttendance).values({ meetingId: at(await meetings(a.id), '2027-10-04').id, studentProfileId: s.profileId, status: 'hadir' })
+  // Mid-semester, so the meetings before today have their absensi counts
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2027-10-20T04:00:00Z'))
+  try {
+    const all = await listMeetings(db, a.id)
+    const week = await meetingsBetween(db, a.term.id, '2027-09-27', '2027-10-10')
+    expect(week.map((m) => m.date)).toEqual(['2027-10-04', '2027-10-06'])
+    for (const { offering: _, ...m } of week) expect(m).toEqual(all.find((x) => x.id === m.id))
+    expect(week.map((m) => [m.number, m.attendance])).toEqual([[8, { filled: 1, listed: 1 }], [9, { filled: 0, listed: 1 }]])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('a range longer than six weeks, or backwards, is refused', async () => {

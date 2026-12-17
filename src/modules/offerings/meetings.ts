@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi'
 import { IsoDay } from '../../lib/openapi.ts'
-import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists, or } from 'drizzle-orm'
+import { and, asc, between, eq, exists, gt, inArray, isNull, lt, ne, notExists, or } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -254,8 +254,12 @@ function grouped<T>(rows: readonly T[], key: (r: T) => string): Map<string, T[]>
   return out
 }
 
-/** Every meeting of these mata kuliah as staff read it, per mata kuliah, ordered by date and time. */
-export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<Map<string, Meeting[]>> {
+/**
+ * Every meeting of these mata kuliah as staff read it, per mata kuliah, ordered by date and time. With `range`, only the
+ * meetings dated or first dated in it (from and to inclusive), numbered among all of the class's: the Kalender asks for a
+ * week, and building every meeting of the term held the event loop 50 ms a view (load test 2026-12-17).
+ */
+export async function meetingViews(tx: DbOrTx, offeringIds: string[], range?: { from: string; to: string }): Promise<Map<string, Meeting[]>> {
   const out = new Map<string, Meeting[]>(offeringIds.map((id) => [id, []]))
   if (!offeringIds.length) return out
   const [offerings, slots, dosen, rows, enrolled] = await Promise.all([
@@ -269,7 +273,9 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
   ])
   // The absensi marks and each meeting's dosen, read by class as the meetings are rather than binding a parameter per
   // meeting (a term has thousands). After the five above, so a call never holds more connections than it did.
-  const ofClasses = inArray(classMeetings.offeringId, offeringIds)
+  const ofClasses = and(inArray(classMeetings.offeringId, offeringIds),
+    range && or(between(classMeetings.date, range.from, range.to), between(classMeetings.originalDate, range.from, range.to)))
+  const inRange = (m: { date: string; originalDate: string }) => !range || (m.date >= range.from && m.date <= range.to) || (m.originalDate >= range.from && m.originalDate <= range.to)
   const [marks, taught] = rows.length ? await Promise.all([
     tx.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId }).from(meetingAttendance)
       .innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(ofClasses),
@@ -293,7 +299,9 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
     const usual = (dosenOf.get(o.id) ?? []).map((d) => d.userId)
     const classEnrolled = enrolledOf.get(o.id) ?? []
     let n = 0
-    out.set(o.id, mine.map(({ m, room }) => {
+    out.set(o.id, mine.flatMap(({ m, room }) => {
+      const number = m.cancelledReason === null ? ++n : null
+      if (!inRange(m)) return []
       const e = row.get(m.id)
       const lecturers = (taughtOf.get(m.id) ?? []).map((t) => ({ id: t.id, name: t.name }))
       // An unedited meeting is the jadwal as it stood: a later change of the weekly row or the dosen isn't a change of it
@@ -303,8 +311,8 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
         ruang: m.edited && !!e && m.roomId !== e.roomId,
         dosen: m.edited && !sameSet(lecturers.map((l) => l.id), usual),
       }
-      return {
-        id: m.id, offeringId: m.offeringId, number: m.cancelledReason === null ? ++n : null,
+      return [{
+        id: m.id, offeringId: m.offeringId, number,
         originalDate: m.originalDate, originalStartsAt: hhmm(m.originalStartsAt), date: m.date, startsAt: hhmm(m.startsAt), endsAt: hhmm(m.endsAt),
         room: m.roomId && room ? { id: m.roomId, name: room } : null, lecturers,
         edited: m.edited, cancelledReason: m.cancelledReason, needsCheck: m.needsCheck, paired: !!e, makeUpReason: m.makeUpReason,
@@ -314,7 +322,7 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
           const listed = new Set([...done, ...classEnrolled.filter((r) => listedOn(r, m.date, o.startsOn)).map((r) => r.studentProfileId)])
           return { filled: done.size, listed: listed.size }
         })(),
-      }
+      }]
     }))
   }
   return out
@@ -328,8 +336,8 @@ export async function listMeetings(tx: DbOrTx, offeringId: string): Promise<Meet
 
 /**
  * The Kalender's weeks: every meeting of the term's live mata kuliah whose date, or original date, is between from and
- * to (inclusive), so a moved meeting shows at both. shortcut: views every meeting of the term and filters; a term holds a
- * few thousand, fine for SPI, query by date range if that grows.
+ * to (inclusive), so a moved meeting shows at both. Every meeting of the term is still read, as a meeting's number counts
+ * those before it; only the asked weeks are built, with their absensi and dosen (meetingViews `range`).
  */
 // The mata kuliah facts a meeting is shown with (its course and kelas)
 const offeringInfo = (tx: DbOrTx, where: ReturnType<typeof and>) =>
@@ -341,11 +349,8 @@ const withOffering = (m: Meeting, o: Awaited<ReturnType<typeof offeringInfo>>[nu
 
 export async function meetingsBetween(tx: DbOrTx, termId: string, from: string, to: string): Promise<WeekMeeting[]> {
   const live = await offeringInfo(tx, and(eq(classOfferings.termId, termId), isNull(classOfferings.cancelledAt)))
-  const views = await meetingViews(tx, live.map((o) => o.id))
-  const inRange = (d: string) => d >= from && d <= to
-  return live.flatMap((o) => (views.get(o.id) ?? [])
-    .filter((m) => inRange(m.date) || inRange(m.originalDate))
-    .map((m) => withOffering(m, o)))
+  const views = await meetingViews(tx, live.map((o) => o.id), { from, to })
+  return live.flatMap((o) => (views.get(o.id) ?? []).map((m) => withOffering(m, o)))
     .sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt))
 }
 
