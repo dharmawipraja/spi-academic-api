@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/node'
 import { env } from './env.ts'
+import { scrubLog } from './lib/sentry-fields.ts'
 
 export function scrubEvent<T extends Pick<Sentry.Event, 'request' | 'extra' | 'exception'>>(event: T): T {
   delete event.extra
@@ -49,6 +50,7 @@ export const sentryOptions = (dsn: string): Sentry.NodeOptions => ({
     Sentry.pinoIntegration({ log: { levels: ['info', 'warn', 'error', 'fatal'] } }),
   ],
   beforeSend: scrubEvent,
+  beforeSendLog: scrubLog,
   beforeSendSpan: scrubSpan,
 })
 

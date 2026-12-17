@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, expect, test } from 'vitest'
@@ -24,6 +24,7 @@ beforeAll(() => {
   delete env['SENTRY_DSN']
   execFileSync(process.execPath, ['test/sentry-probe.ts', out, NIM], { env, stdio: ['ignore', 'ignore', 'inherit'], timeout: 60_000 })
   raw = readFileSync(out, 'utf8')
+  if (process.env.ENVELOPES_OUT) writeFileSync(process.env.ENVELOPES_OUT, raw)
   const parsed = JSON.parse(raw) as { requestIds: string[]; boomIds: string[]; envelopes: [unknown, Item[]][] }
   requestIds = parsed.requestIds
   boomIds = parsed.boomIds
@@ -71,7 +72,10 @@ test('a job run is its own trace, and its lines carry the job and its run id', (
   expect(lines.every((l) => l.trace_id === job?.trace_id && attr(l, 'runId') === attr(job!, 'run_id'))).toBe(true)
 })
 
-test('nothing sent names the NIM looked up, the kasir key or the query string', () => {
+test('nothing sent names the NIM looked up, the kasir key, the query string or an email on a log line', () => {
+  // The probe's error line carries an email: the line stays in the server's log, and Sentry gets it without the email
+  expect(logs().some((l) => l.body.startsWith('probe failure'))).toBe(true)
+  expect(raw).not.toContain('probe-person@spi.test')
   expect(raw).not.toContain(NIM)
   expect(raw).not.toContain('k'.repeat(64))
   expect(raw).not.toMatch(/Budi|[?&]q=|nim=/)

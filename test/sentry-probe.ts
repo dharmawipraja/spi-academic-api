@@ -43,7 +43,7 @@ const app = new Hono<AppEnv>()
     const kasir = createKasir({ url: `http://127.0.0.1:${kasirPort}/api_akademik.php`, apiKey: 'k'.repeat(64) })
     await kasir.find(nim).catch(() => null)
     // A line of its own per request (Sentry drops an event the same as the one before), to see whose tags it gets
-    logger.error({ step: 'probe' }, `probe failure after ${c.req.param('wait')} ms`)
+    logger.error({ step: 'probe', email: ['probe-person', 'spi.test'].join('@') }, `probe failure after ${c.req.param('wait')} ms`)
     return c.json({ ok: true })
   })
   // A fault the same each time, as when a user retries after a 500

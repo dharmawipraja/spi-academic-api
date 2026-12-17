@@ -8,6 +8,7 @@ import type { RequestIdVariables } from 'hono/request-id'
 import { routePath } from 'hono/route'
 import { env } from '../env.ts'
 import type { AppEnv } from '../types.ts'
+import { TAGS, sendable } from './sentry-fields.ts'
 
 type Raw = Error & { code?: unknown; constraint_name?: unknown; table_name?: unknown }
 
@@ -48,17 +49,11 @@ export const withLogContext = <T>(ctx: LogContext, fn: () => T): T => context.ru
 // Sentry's trace id, so a log line leads to its trace and a trace to its lines. None while Sentry is off.
 const traceId = (): string | undefined => Sentry.getActiveSpan()?.spanContext().traceId
 
-// The values of an error line that go to Sentry with it: numbers and booleans, and text only under a name that holds an
-// id or a code. Anything else (an email, a name, a NIM a later line might add) stays in the log, which never leaves the
-// server, so nobody has to remember the rule when writing a new line (security review 2026-12-17)
-const SENT_TEXT = /^(code|service|reason)$|Id$/
-const sendable = (k: string, v: unknown) => typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && SENT_TEXT.test(k))
-const TAGS = ['requestId', 'job', 'runId', 'route', 'step'] as const
-
 /**
  * An error or fatal line is something a person has to look at, so it also becomes a Sentry issue: the error through
  * safeError (never the raw one, whose message and params can hold personal data), else the line's message. Its request
- * or job, route and step are tags, the user is its id only, and its other plain values are the event's `log` context.
+ * or job, route and step are tags, the user is its id only, and its numbers and id or code values (sendable,
+ * sentry-fields.ts) are the event's `log` context.
  * Anything that passes on its own is a warning, which reaches Sentry Logs but opens no issue.
  */
 export function reportLine(args: unknown[]): void {
