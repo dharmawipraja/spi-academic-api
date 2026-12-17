@@ -5,7 +5,7 @@ import { AppError } from '../../lib/errors.ts'
 import { StatusSince } from '../../lib/fields.ts'
 import { Skip, skipOf } from '../../lib/skip.ts'
 import type { Actor } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordAudits } from '../audit/service.ts'
 import { lockRounds } from '../graduation/rounds.ts'
 import { graduationRounds, wisudaEntries } from '../graduation/schema.ts'
 import { BulkTarget, targets } from './bulk.ts'
@@ -58,12 +58,10 @@ export async function applyAlumniStatus(body: AlumniStatusBody, actor: Actor): P
       }
 
       await tx.update(studentProfiles).set({ ...next, updatedAt: new Date() }).where(inArray(studentProfiles.id, changing.map((r) => r.id)))
-      for (const r of changing) {
-        await recordAudit({
-          actorId: actor.id, action: 'student.alumni_updated', entityType: 'student', entityId: r.id,
-          before: { alumniStatus: r.alumniStatus, workplace: r.workplace, alumniSince: r.alumniSince }, after: next, ip: actor.ip,
-        }, tx)
-      }
+      await recordAudits(changing.map((r) => ({
+        actorId: actor.id, action: 'student.alumni_updated', entityType: 'student', entityId: r.id,
+        before: { alumniStatus: r.alumniStatus, workplace: r.workplace, alumniSince: r.alumniSince }, after: next, ip: actor.ip,
+      })), tx)
       return { changed: changing.length, skipped }
     })
   } catch (err) {

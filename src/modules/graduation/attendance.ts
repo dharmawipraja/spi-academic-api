@@ -6,7 +6,7 @@ import { AppError } from '../../lib/errors.ts'
 import { Reason } from '../../lib/fields.ts'
 import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
-import { recordAudit } from '../audit/service.ts'
+import { recordAudit, recordAudits } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { kasirSyncedAtIso, syncKasir } from '../kasir/service.ts'
 import { latestMagang } from '../magang/schema.ts'
@@ -226,9 +226,7 @@ export async function closeRoundIn(tx: DbOrTx, id: string, body: z.infer<typeof 
   const placed = becomeIds.length
     ? await tx.update(studentProfiles).set({ alumniStatus: 'alumni', alumniSince, updatedAt: now }).where(and(inArray(studentProfiles.id, becomeIds), isNull(studentProfiles.alumniStatus))).returning({ id: studentProfiles.id })
     : []
-  for (const p of placed) {
-    await recordAudit({ actorId: actor.id, action: 'student.alumni_updated', entityType: 'student', entityId: p.id, before: { alumniStatus: null }, after: { alumniStatus: 'alumni', alumniSince, roundId: id }, ip: actor.ip }, tx)
-  }
+  await recordAudits(placed.map((p) => ({ actorId: actor.id, action: 'student.alumni_updated', entityType: 'student', entityId: p.id, before: { alumniStatus: null }, after: { alumniStatus: 'alumni', alumniSince, roundId: id }, ip: actor.ip })), tx)
   const diwisuda = ended.filter((e) => e.end.outcome === 'hadir').length
   const placedIds = new Set(placed.map((p) => p.id))
   const counts = {
