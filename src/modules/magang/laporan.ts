@@ -28,7 +28,8 @@ import { STUDENT_STATUS_LABELS, cohortMemberships, statusPeriods, studentProfile
 import type { StudentStatus } from '../students/schema.ts'
 import { assertLecturer, beforePlaceStart, isAway, mapPgError, studentNotFound } from '../students/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.ts'
+import { courseGapsOf, missingKurikulumSemestersOf } from '../offerings/nilai-math.ts'
+import type { courseGaps } from '../offerings/nilai-math.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import { countedMagang, passed } from './nilai.ts'
@@ -202,13 +203,8 @@ const listed = (n: number[]) => (n.length < 2 ? String(n[0]) : `${n.slice(0, -1)
 // attended in every kurikulum semester (`kurikulum`: missingKurikulumSemesters), every mata kuliah taken passed (`gaps`:
 // courseGaps) and biaya kuliah lunas
 function luluskanSkip(r: Target, { balance, confirmed, ujian, ta, kurikulum, gaps }: Checks): Skip | null {
-  const { status } = r
-  if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
-  if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Laporan diterima.')
-  if (status === 'naik_program') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Naik program, jadi tidak diluluskan di program ini. Luluskan di data programnya yang baru.')
-  if (isAway(status)) return skipOf(r, 'BUKAN_IN_HOUSE', `Statusnya ${STUDENT_STATUS_LABELS[status]}. Ubah statusnya ke In house dulu, lalu luluskan.`)
-  if (r.magangEndedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
-  if (!r.laporanIn) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
+  const early = statusSkip(r)
+  if (early) return early
   // A counted magang always has its row, so its ujian reads
   const { average, done } = ujian!
   if (average === null) return skipOf(r, 'NILAI_BELUM_ADA', `Nilai ujian laporan magangnya belum lengkap (${done} dari 3 dosen). Isi nilainya dulu, lalu luluskan.`)
@@ -234,6 +230,18 @@ function luluskanSkip(r: Target, { balance, confirmed, ujian, ta, kurikulum, gap
   if (balance !== null && balance > 0) {
     return skipOf(r, 'BIAYA_KULIAH_BELUM_LUNAS', `Biaya kuliah belum lunas (sisa ${rupiah(balance)}). Luluskan setelah kasir mencatat lunas.`)
   }
+  return null
+}
+
+// luluskanSkip's first checks, which read only the target row: a student they skip needs none of the queries the rest read
+function statusSkip(r: Target): Skip | null {
+  const { status } = r
+  if (status === 'training') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Masih magang. Unggah laporan akhir dulu; tanggal kembalinya ikut dicatat.')
+  if (status === 'lulus') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Lulus. Muat ulang daftar Laporan diterima.')
+  if (status === 'naik_program') return skipOf(r, 'BUKAN_IN_HOUSE', 'Sudah Naik program, jadi tidak diluluskan di program ini. Luluskan di data programnya yang baru.')
+  if (isAway(status)) return skipOf(r, 'BUKAN_IN_HOUSE', `Statusnya ${STUDENT_STATUS_LABELS[status]}. Ubah statusnya ke In house dulu, lalu luluskan.`)
+  if (r.magangEndedAs !== 'kembali') return skipOf(r, 'LAPORAN_BELUM_ADA', 'Belum menyelesaikan magang. Mulai magang dulu, catat Kembali dari tempat magang, lalu unggah laporan akhirnya.')
+  if (!r.laporanIn) return skipOf(r, 'LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu.')
   return null
 }
 
@@ -296,13 +304,25 @@ export async function luluskanIn(tx: DbOrTx, target: BulkTarget, actor: Actor, t
   }
   const skipped: Skip[] = []
   const changed: string[] = []
+  // The checks that read more than the target row, for the students the first checks keep, one query each for all of them
+  // rather than four per student (a list of 250 took 1.1 s; endpoint timings, 2026-12-17)
+  const ready = rows.filter((r) => statusSkip(r) === null)
+  const readyIds = ready.map((r) => r.id)
+  const magangIds = ready.flatMap((r) => (r.magangId ? [r.magangId] : []))
+  const ujianOf = new Map((magangIds.length
+    ? await tx.select({ id: magang.id, average: examAverageSql('ujian_laporan', magang.id), done: examDoneSql('ujian_laporan', magang.id) }).from(magang).where(inArray(magang.id, magangIds))
+    : []).map(({ id, ...u }) => [id, u]))
+  const taOf = new Map((readyIds.length
+    ? await tx.select({ profileId: tugasAkhir.studentProfileId, driveId: tugasAkhir.driveId, average: examAverageSql('tugas_akhir', tugasAkhir.id), done: examDoneSql('tugas_akhir', tugasAkhir.id) })
+      .from(tugasAkhir).where(inArray(tugasAkhir.studentProfileId, readyIds))
+    : []).map(({ profileId, ...t }) => [profileId, t]))
+  const kurikulumOf = await missingKurikulumSemestersOf(tx, readyIds)
+  const gapsOf = await courseGapsOf(tx, readyIds)
   for (const r of rows) {
-    const [ujian] = r.magangId
-      ? await tx.select({ average: examAverageSql('ujian_laporan', magang.id), done: examDoneSql('ujian_laporan', magang.id) }).from(magang).where(eq(magang.id, r.magangId))
-      : []
-    const [ta] = await tx.select({ driveId: tugasAkhir.driveId, average: examAverageSql('tugas_akhir', tugasAkhir.id), done: examDoneSql('tugas_akhir', tugasAkhir.id) })
-      .from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, r.id))
-    const skip = luluskanSkip(r, { balance: balances.get(r.studentId)!, confirmed: confirmedIds.has(r.id), ujian, ta, kurikulum: await missingKurikulumSemesters(tx, r.id), gaps: await courseGaps(tx, r.id) })
+    const skip = luluskanSkip(r, {
+      balance: balances.get(r.studentId)!, confirmed: confirmedIds.has(r.id), ujian: r.magangId ? ujianOf.get(r.magangId) : undefined, ta: taOf.get(r.id),
+      kurikulum: kurikulumOf.get(r.id) ?? [], gaps: gapsOf.get(r.id) ?? [],
+    })
     if (skip !== null) {
       skipped.push(skip)
       continue

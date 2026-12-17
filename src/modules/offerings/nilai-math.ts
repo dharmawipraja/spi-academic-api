@@ -77,6 +77,19 @@ export async function courseGaps(tx: DbOrTx, profileId: string): Promise<{ code:
   return [...rows].map((r) => ({ code: r.code, name: r.name, final: r.final === null ? null : Number(r.final) }))
 }
 
+// The entry ids as a one-column subquery, for the checks of many entries in one query
+const idsSql = (profileIds: string[]) => sql`select unnest(array[${sql.join(profileIds.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])`
+
+/** courseGaps of many entries in one query, by entry id: each list by course code, as courseGaps gives it */
+export async function courseGapsOf(tx: DbOrTx, profileIds: string[]): Promise<Map<string, { code: string; name: string; final: number | null }[]>> {
+  const out = new Map(profileIds.map((id) => [id, [] as { code: string; name: string; final: number | null }[]]))
+  if (!profileIds.length) return out
+  const rows = await tx.execute<{ root: string; code: string; name: string; final: string | null }>(sql`
+    select root, code, name, final from (${courseGapsSql(idsSql(profileIds))}) x order by root, code`)
+  for (const r of rows) out.get(r.root)?.push({ code: r.code, name: r.name, final: r.final === null ? null : Number(r.final) })
+  return out
+}
+
 /** The same check per row of an outer query whose entry id is `profileId`: a mata kuliah Luluskan stops at, missing or 0 */
 export const courseFinalMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${courseGapsSql(sql`select ${profileId}`)}) g where g.final is null)`
 export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists (select 1 from (${courseGapsSql(sql`select ${profileId}`)}) g where g.final <= 0)`
@@ -166,6 +179,18 @@ export const kurikulumMissingSql = (profileId: SQL | SQLWrapper) => sql`exists (
 export async function missingKurikulumSemesters(tx: DbOrTx, profileId: string): Promise<number[]> {
   const rows = await tx.execute<{ semester: number }>(sql`select semester from (${missingSemestersSql(sql`${profileId}::uuid`)}) x order by semester`)
   return [...rows].map((r) => r.semester)
+}
+
+/** missingKurikulumSemesters of many entries in one query, by entry id: each list in semester order */
+export async function missingKurikulumSemestersOf(tx: DbOrTx, profileIds: string[]): Promise<Map<string, number[]>> {
+  const out = new Map(profileIds.map((id) => [id, [] as number[]]))
+  if (!profileIds.length) return out
+  // asked_entry: an alias missingSemestersSql doesn't use inside (its own r, p, k, sp would capture the outer id)
+  const rows = await tx.execute<{ id: string; semester: number }>(sql`
+    select asked_entry.id, m.semester from (${idsSql(profileIds)}) asked_entry(id)
+    cross join lateral (${missingSemestersSql(sql`asked_entry.id`)}) m order by asked_entry.id, m.semester`)
+  for (const r of rows) out.get(r.id)?.push(r.semester)
+  return out
 }
 
 // For tests and later callers: the final nilai and pass flag of one enrollment
