@@ -5,6 +5,7 @@ import type { Context } from 'hono'
 import type { z } from '@hono/zod-openapi'
 import { AppError } from './errors.ts'
 import { XLSX_MIME } from './openapi.ts'
+import { createSlots } from './slots.ts'
 
 // optional: a file without the column still imports, every cell read as blank (a column added after files were made)
 export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string; optional?: boolean }
@@ -265,6 +266,10 @@ async function toBytes(wb: ExcelJS.Workbook): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await wb.xlsx.writeBuffer())
 }
 
+// Building a workbook holds the event loop, about 200 ms for one of every student. Four staff downloading at once took
+// everyone else's p95 from 89 ms to 761 ms (load test 2026-12-17), so the downloads take turns, one at a time
+export const sheetSlots = createSlots(1)
+
 function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[], rows: Record<string, string | number>[]) {
   const ws = wb.addWorksheet(name)
   ws.columns = columns.map((c) => ({ header: c.header, key: c.key, width: Math.max(14, c.header.length + 4), style: { font: FONT, ...(c.text ? { numFmt: '@' } : {}) } }))
@@ -273,15 +278,21 @@ function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[
   return ws
 }
 
-export async function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[], mark?: FileMark): Promise<Uint8Array<ArrayBuffer>> {
-  const wb = new ExcelJS.Workbook()
-  if (mark) Object.assign(wb, { subject: mark.id, title: mark.name, ...(mark.data !== undefined && { description: mark.data }) })
-  fillSheet(wb, 'Data', columns, rows)
-  return toBytes(wb)
+export function writeSheet(columns: readonly Column[], rows: Record<string, string | number>[], mark?: FileMark): Promise<Uint8Array<ArrayBuffer>> {
+  return sheetSlots(() => {
+    const wb = new ExcelJS.Workbook()
+    if (mark) Object.assign(wb, { subject: mark.id, title: mark.name, ...(mark.data !== undefined && { description: mark.data }) })
+    fillSheet(wb, 'Data', columns, rows)
+    return toBytes(wb)
+  })
 }
 
 // Headers alone on "Data", so the example row can never be imported by mistake
-export async function writeTemplate(columns: readonly Column[]): Promise<Uint8Array<ArrayBuffer>> {
+export function writeTemplate(columns: readonly Column[]): Promise<Uint8Array<ArrayBuffer>> {
+  return sheetSlots(() => buildTemplate(columns))
+}
+
+function buildTemplate(columns: readonly Column[]): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook()
   const data = fillSheet(wb, 'Data', columns, [])
   columns.forEach((c, i) => {

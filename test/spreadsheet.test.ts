@@ -4,7 +4,7 @@ import JSZip from 'jszip'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
-import { MAX_IMPORT_ROWS, importFailed, parseRows, readSheet, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
+import { MAX_IMPORT_ROWS, importFailed, parseRows, readSheet, sheetSlots, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
 import { sheetFile } from './helpers.ts'
 import { defined } from '../src/lib/test-support.ts'
 
@@ -333,3 +333,23 @@ test('a formula whose result is a long number is checked like a typed one', asyn
     { row: 3, column: 'Nama', message: expect.stringContaining('terlalu panjang') },
   ] } })
 })
+
+// Building a workbook holds the event loop (about 200 ms for one of every student), so a few at once stalled every
+// other request (load test 2026-12-17): they take turns, one at a time
+test('a download waits while another workbook is being built', async () => {
+  let release = () => {}
+  const held = sheetSlots(() => new Promise<void>((done) => (release = done)))
+  let sheet = false
+  let template = false
+  const both = Promise.all([
+    writeSheet([{ key: 'a', header: 'A', example: 'x' }], [{ a: 'x' }]).then(() => (sheet = true)),
+    writeTemplate([{ key: 'a', header: 'A', example: 'x' }]).then(() => (template = true)),
+  ])
+  await new Promise((r) => setTimeout(r, 50))
+  expect([sheet, template]).toEqual([false, false])
+  release()
+  await held
+  await both
+  expect([sheet, template]).toEqual([true, true])
+})
+
