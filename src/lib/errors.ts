@@ -40,6 +40,8 @@ export function createRouter() {
 
 export function handleError(err: Error, c: Context<AppEnv>) {
   if (err instanceof AppError) {
+    // A busy server says when to try again (lib/overload.ts)
+    if (err.status === 503) c.header('Retry-After', '5')
     return c.json(
       { error: { code: err.code, message: err.message, ...(err.details === undefined ? {} : { details: err.details }) } },
       err.status,

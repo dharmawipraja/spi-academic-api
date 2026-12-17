@@ -6,6 +6,7 @@ import { env } from './env.ts'
 import { createRouter, handleError } from './lib/errors.ts'
 import { accessLog, requestContext } from './lib/logger.ts'
 import { originCheck } from './lib/origin.ts'
+import { shedLoad } from './lib/overload.ts'
 import { auditRoutes } from './modules/audit/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
 import { fileRoutes } from './modules/files/routes.ts'
@@ -36,6 +37,8 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.use(requestId({ headerName: '' }))
   app.use(requestContext)
   app.use(accessLog)
+  // An overloaded API answers 503 at once instead of queueing without end (lib/overload.ts)
+  app.use(shedLoad)
   // TRACE and the like are never used; 405 says so (404 would read as a missing page to a scanner)
   app.use(async (c, next) => {
     // A 405 must say what is allowed (RFC 9110); the methods the API uses anywhere is a fair answer for every path

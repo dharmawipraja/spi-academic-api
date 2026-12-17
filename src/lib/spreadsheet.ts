@@ -6,6 +6,7 @@ import type { z } from '@hono/zod-openapi'
 import { AppError } from './errors.ts'
 import { XLSX_MIME } from './openapi.ts'
 import { createSlots } from './slots.ts'
+import { serverBusy } from './overload.ts'
 
 // optional: a file without the column still imports, every cell read as blank (a column added after files were made)
 export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string; optional?: boolean }
@@ -268,7 +269,9 @@ async function toBytes(wb: ExcelJS.Workbook): Promise<Uint8Array<ArrayBuffer>> {
 
 // Building a workbook holds the event loop, about 200 ms for one of every student. Four staff downloading at once took
 // everyone else's p95 from 89 ms to 761 ms (load test 2026-12-17), so the downloads take turns, one at a time
-export const sheetSlots = createSlots(1)
+// One still waiting after this long gives up with 503, so a line of downloads can't keep the rest waiting without end
+export const SHEET_WAIT_MS = 30_000
+export const sheetSlots = createSlots(1, { maxWaitMs: SHEET_WAIT_MS, busy: serverBusy })
 
 function fillSheet(wb: ExcelJS.Workbook, name: string, columns: readonly Column[], rows: Record<string, string | number>[]) {
   const ws = wb.addWorksheet(name)

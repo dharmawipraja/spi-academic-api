@@ -18,3 +18,27 @@ test('createSlots runs at most max jobs at once, all of them, a failure freeing 
   // Nothing left holding a slot
   expect(await run(async () => 'free')).toBe('free')
 })
+
+// A job that waits longer than maxWaitMs for a slot gives up instead of queueing without end (load test 2026-12-17:
+// the filter counts waited until the 30 s statement timeout while the rest of the page was merely slow)
+test('createSlots with maxWaitMs refuses a job whose turn does not come in time, and keeps the line moving', async () => {
+  const run = createSlots(1, { maxWaitMs: 30, busy: () => new Error('busy') })
+  let release = () => {}
+  const held = run(() => new Promise<void>((done) => (release = done)))
+  const late = run(async () => 'ran')
+  await expect(late).rejects.toThrow('busy')
+  release()
+  await held
+  // The refused job left the line: the next one runs as soon as it asks
+  expect(await run(async () => 'next')).toBe('next')
+})
+
+test('createSlots with maxWaitMs runs a job whose turn comes in time', async () => {
+  const run = createSlots(1, { maxWaitMs: 1000, busy: () => new Error('busy') })
+  let release = () => {}
+  const held = run(() => new Promise<void>((done) => (release = done)))
+  const waiting = run(async () => 'ran')
+  setTimeout(() => release(), 10)
+  await held
+  expect(await waiting).toBe('ran')
+})

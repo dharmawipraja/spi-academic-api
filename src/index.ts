@@ -5,12 +5,17 @@ import { getMailer } from './lib/gmail.ts'
 import { driveConfigured, getDrive } from './lib/google-drive.ts'
 import { runJob } from './lib/jobs.ts'
 import { logger } from './lib/logger.ts'
+import { watchPool } from './lib/overload.ts'
+import { db } from './db/client.ts'
 import { syncKasir } from './modules/kasir/service.ts'
 import { deleteExpiredSessions } from './modules/auth/sessions.ts'
 
 const server = serve({ fetch: createApp().fetch, port: env.PORT, hostname: env.LISTEN_HOST }, (info) =>
   logger.info({ port: info.port, version: env.APP_VERSION }, 'API listening'),
 )
+
+// Turns requests away with 503 while the database pool's line stands (lib/overload.ts)
+watchPool(() => db.$client.stats.waiting)
 
 // docker stop sends SIGTERM; finish in-flight requests before exiting
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

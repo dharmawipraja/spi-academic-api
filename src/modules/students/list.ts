@@ -5,6 +5,7 @@ import { db } from '../../db/client.ts'
 import { FacetCount } from '../../lib/pagination.ts'
 import { createSlots } from '../../lib/slots.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
+import { serverBusy } from '../../lib/overload.ts'
 import type { Column } from '../../lib/spreadsheet.ts'
 import { dayParts, witaDate } from '../../lib/time.ts'
 import { INTAKE_WAVES, INTAKE_WAVE_LABELS, LEVELS, hasTugasAkhir } from '../../types.ts'
@@ -135,7 +136,10 @@ async function namedFacet(f: StudentFilter, key: 'partner' | 'kelas', expr: Retu
 // The filter counts of one search share this many database connections with every other search's, so a few at once (the
 // staff Beranda asked five) leave the rest of the pool to everyone else instead of keeping them waiting (Sentry, 2026-12-12)
 export const FACET_CONNECTIONS = 4
-export const facetSlots = createSlots(FACET_CONNECTIONS)
+// A count still waiting for a slot after this long gives up with 503: under load they used to wait until the 30 s statement
+// timeout while the rest of the page was merely slow (load test 2026-12-17)
+export const FACET_WAIT_MS = 10_000
+export const facetSlots = createSlots(FACET_CONNECTIONS, { maxWaitMs: FACET_WAIT_MS, busy: serverBusy })
 
 async function facets(f: StudentFilter): Promise<StudentFacets['facets']> {
   const [intakeYear, intakeWave, level, byJurusan, status, payment, gender, supervisor, wisuda, alumni, origin, login, magang, nilai, partner, kelas, angkatan, allJurusan] = await Promise.all([
