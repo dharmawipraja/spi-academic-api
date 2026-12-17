@@ -42,6 +42,14 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
  * (with no final on any row, bool_or is null: coalesced to false, or the newest row sorts last, SAK-26).
  * Columns: root, code, name, final, and for the transkrip sks, semester and term_id; enrollment_id, the row read (the nilai card's counts).
  */
+/**
+ * The class rows of each entry in a `chain` CTE, still named enrollments. The planner can't tell a chain holds one to three
+ * entries, so a plain join hashed them against every class row: as a check per student (the Nilai filter, its count) that
+ * read the whole table once per student. A lateral per entry reads its rows through the index on student_profile_id;
+ * `offset 0` keeps the planner from flattening it back into that join (load test 2026-12-17: the Nilai count 40 ms to 6 ms).
+ */
+const chainEnrollments = sql`cross join lateral (select * from ${enrollments} e where e.student_profile_id = chain.id offset 0) ${enrollments}`
+
 /** A class row that counts: not left for a move, by Keluarkan or by a cancelled class (one left for a status still counts; SAK-106), in a semester already started (D13) */
 const countedRowSql = sql`(${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}`
 
@@ -53,7 +61,7 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   )
   select distinct on (chain.root, ${enrollments.courseId}) chain.root, c.code, c.name, ${finalScoreSql} as final,
     coalesce(${classOfferings.sks}, c.sks) as sks, ${classOfferings.semester} as semester, ${terms.id} as term_id, ${enrollments.id} as enrollment_id
-  from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id
+  from chain ${chainEnrollments}
   join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
   where ${countedRowSql}
@@ -138,7 +146,7 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
       select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)
     select min(${classOfferings.semester}) as first, coalesce(array_agg(${classOfferings.semester}), '{}') as taken,
       ${pastSql} as past
-    from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
+    from chain ${chainEnrollments} join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
     join ${terms} on ${terms.id} = ${classOfferings.termId}
     where ${countedRowSql}) t
   cross join lateral (select coalesce(array_agg(p.semester), '{}') as covered from (${priorGradesSql(sql`select ${profileId}`)}) p) prior
@@ -166,7 +174,7 @@ export const kurikulumNotTakenSql = (profileId: SQL | SQLWrapper) => sql`
       select ${profileId}::uuid union all select p.previous_profile_id from chain join ${studentProfiles} p on p.id = chain.id where p.previous_profile_id is not null)
     select coalesce(array_agg(${classOfferings.semester}), '{}') as taken, coalesce(array_agg(${enrollments.courseId}), '{}') as took,
       ${pastSql} as past
-    from chain join ${enrollments} on ${enrollments.studentProfileId} = chain.id join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
+    from chain ${chainEnrollments} join ${classOfferings} on ${classOfferings.id} = ${enrollments.offeringId}
     join ${terms} on ${terms.id} = ${classOfferings.termId}
     where ${countedRowSql}) t
   where sp.id = ${profileId} and k.semester <> all(t.taken) and pc.course_id <> all(t.took) and not t.past
