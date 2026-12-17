@@ -1,5 +1,5 @@
 // Builds academic_perf_base, the frozen data the performance runs start from, and clones it into academic_perf.
-//   node test/perf/seed.ts build   (re)make the template: about 5 minutes
+//   node test/perf/seed.ts build   (re)make the template: about 30 s
 //   node test/perf/seed.ts clone   academic_perf, fresh from the template, before each run
 // Volumes: seed:demo at 10 times its students (5 years of intakes: 1,370 students, 257 In house and 213 in Training),
 // seed:kelas's classes for this semester, then 7 closed semesters before it made from the same classes and students,

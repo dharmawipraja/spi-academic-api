@@ -258,10 +258,7 @@ function grouped<T>(rows: readonly T[], key: (r: T) => string): Map<string, T[]>
 export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<Map<string, Meeting[]>> {
   const out = new Map<string, Meeting[]>(offeringIds.map((id) => [id, []]))
   if (!offeringIds.length) return out
-  // The absensi marks and each meeting's dosen are read by class, as the meetings are, so all seven run at once and none
-  // binds a parameter per meeting (a term has thousands)
-  const ofClasses = inArray(classMeetings.offeringId, offeringIds)
-  const [offerings, slots, dosen, rows, enrolled, marks, taught] = await Promise.all([
+  const [offerings, slots, dosen, rows, enrolled] = await Promise.all([
     tx.select({ id: classOfferings.id, startsOn: terms.startsOn, endsOn: terms.endsOn }).from(classOfferings).innerJoin(terms, eq(terms.id, classOfferings.termId)).where(inArray(classOfferings.id, offeringIds)),
     tx.select().from(offeringSlots).where(inArray(offeringSlots.offeringId, offeringIds)),
     tx.select().from(offeringLecturers).where(inArray(offeringLecturers.offeringId, offeringIds)),
@@ -269,11 +266,16 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[]): Promise<M
       .where(inArray(classMeetings.offeringId, offeringIds)).orderBy(asc(classMeetings.date), asc(classMeetings.startsAt), asc(classMeetings.id)),
     tx.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql })
       .from(enrollments).where(inArray(enrollments.offeringId, offeringIds)),
+  ])
+  // The absensi marks and each meeting's dosen, read by class as the meetings are rather than binding a parameter per
+  // meeting (a term has thousands). After the five above, so a call never holds more connections than it did.
+  const ofClasses = inArray(classMeetings.offeringId, offeringIds)
+  const [marks, taught] = rows.length ? await Promise.all([
     tx.select({ meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId }).from(meetingAttendance)
       .innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).where(ofClasses),
     tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name }).from(meetingLecturers).innerJoin(users, eq(users.id, meetingLecturers.userId))
       .innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId)).where(ofClasses).orderBy(asc(users.name), asc(users.id)),
-  ])
+  ]) : [[], []]
   const marked = new Map<string, Set<string>>()
   for (const k of marks) marked.set(k.meetingId, (marked.get(k.meetingId) ?? new Set()).add(k.studentProfileId))
   const today = witaDate(new Date())
