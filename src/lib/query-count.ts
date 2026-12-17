@@ -10,7 +10,12 @@ export const queryCounter = { logQuery: (): void => void (counter.getStore() && 
 
 /** Runs fn and gives back its result with the number of queries it sent */
 export async function countingQueries<T>(fn: () => Promise<T>): Promise<{ result: T; queries: number }> {
+  const outer = counter.getStore()
   const store = { queries: 0 }
-  const result = await counter.run(store, fn)
-  return { result, queries: store.queries }
+  try {
+    return { result: await counter.run(store, fn), queries: store.queries }
+  } finally {
+    // A count inside another (a request inside a test's or a benchmark's) adds to it too
+    if (outer) outer.queries += store.queries
+  }
 }

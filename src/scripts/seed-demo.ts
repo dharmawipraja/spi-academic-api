@@ -166,7 +166,8 @@ const pastMagang = (level: Level, monthsIn: number) => monthsIn >= 6 * (SEMESTER
 
 // studentPassword (DEMO_STUDENT_PASSWORD in .env): every demo student gets it as an already-changed password, so a demo
 // sign-in by NIM works across reseeds and never expires after 7 days. Demo dosen keep a temporary one.
-export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date; studentPassword?: string } = {}): Promise<{ created: number }> {
+// scale multiplies the students of each intake (1 by default), for the performance seed (test/perf/seed.ts).
+export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date; studentPassword?: string; scale?: number } = {}): Promise<{ created: number }> {
   if (opts.nodeEnv === 'production') throw new Error('seed:demo tidak boleh dijalankan di production')
   const { passwordHash } = await newTemporaryPassword() // one hash for every demo user; argon2 per user is too slow
   const studentHash = opts.studentPassword ? await hashPassword(opts.studentPassword) : null
@@ -244,7 +245,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
         if (!started(year, wave)) continue
         const entry = entryOf(year, wave)
         const monthsIn = Math.floor((now - entry.getTime()) / MONTH)
-        const count = 11 + int(10)
+        const count = (11 + int(10)) * (opts.scale ?? 1)
         for (let i = 0; i < count; i++) {
           const level: Level = rng() < 0.5 ? 'd1' : rng() < 0.7 ? 'd2' : 'd3' // 50% / 35% / 15%
           const j = wanted[int(3)]!
