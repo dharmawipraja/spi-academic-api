@@ -46,13 +46,21 @@ const app = new Hono<AppEnv>()
     logger.error({ step: 'probe' }, `probe failure after ${c.req.param('wait')} ms`)
     return c.json({ ok: true })
   })
+  // A fault the same each time, as when a user retries after a 500
+  .get('/api/boom', () => {
+    throw new Error('the same fault')
+  })
 const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
 await new Promise((r) => server.once('listening', r))
 const port = (server.address() as { port: number }).port
 
 // Two at once, the slow one first
 const answers = await Promise.all([40, 1].map((wait) => fetch(`http://127.0.0.1:${port}/api/lookup/${wait}?q=Budi`)))
-const requestIds = answers.map((a) => a.headers.get('x-request-id'))
+// Then one as the browser sends it from a page load it didn't sample: the API traces it all the same
+const unsampled = await fetch(`http://127.0.0.1:${port}/api/lookup/1`, { headers: { 'sentry-trace': `${'a'.repeat(32)}-${'b'.repeat(16)}-0` } })
+const requestIds = [...answers, unsampled].map((a) => a.headers.get('x-request-id'))
+const boomIds: (string | null)[] = []
+for (let i = 0; i < 2; i++) boomIds.push((await fetch(`http://127.0.0.1:${port}/api/boom`)).headers.get('x-request-id'))
 await runJob('probe-job', async () => {
   logger.info('inside the job')
 })
@@ -60,5 +68,5 @@ await runJob('probe-job', async () => {
 await Sentry.flush(5000)
 server.close()
 kasirServer.close()
-writeFileSync(out, JSON.stringify({ requestIds, envelopes }))
+writeFileSync(out, JSON.stringify({ requestIds, boomIds, envelopes }))
 process.exit(0)

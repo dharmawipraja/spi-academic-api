@@ -38,7 +38,9 @@ export const sentryOptions = (dsn: string): Sentry.NodeOptions => ({
   // Every request is traced (traffic is small) except the health check, which Docker and the uptime check call all day
   tracesSampler: ({ normalizedRequest }) => (normalizedRequest?.url?.split('?')[0]?.endsWith('/api/health') ? 0 : 1),
   integrations: (defaults) => [
-    ...defaults.filter((i) => i.name !== 'Hono'),
+    // Dedupe drops an error the same as the one before it, so a user who retries after a 500 would read out a code
+    // with no issue behind it. Each error line is sent once (reportLine), so there is nothing for it to catch.
+    ...defaults.filter((i) => i.name !== 'Hono' && i.name !== 'Dedupe'),
     // Names each trace by its route and times the middleware. Reporting errors stays with the logger: an error line
     // becomes an issue through safeError (reportLine in lib/logger.ts). Hono's own would send each 500 raw.
     Sentry.honoIntegration({ shouldHandleError: () => false }),
