@@ -252,18 +252,19 @@ test('requests at the same time keep their own ids on their lines', async () => 
   expect(new Set(ids).size).toBe(2)
 })
 
-test('an error line is a Sentry issue: the error cleaned, its request and step as tags, no secret in its context', () => {
+test('an error line is a Sentry issue: the error cleaned, its request and step as tags, no secret or personal data in its context', () => {
   vi.mocked(Sentry.captureException).mockClear()
   vi.mocked(Sentry.captureMessage).mockClear()
   withLogContext({ requestId: 'r-1', userId: 'u-9' }, () => {
-    logger.error({ step: 'upload', status: 403, token: 'rahasia' }, 'Google Drive refused upload: forbidden')
+    logger.error({ step: 'upload', status: 403, token: 'rahasia', email: 'budi@spi.test', nim: '26FBS1001', reason: 'forbidden' }, 'Google Drive refused upload: forbidden')
     const cause = Object.assign(new Error('invalid input syntax for type uuid: "a@spi.test"'), { code: '22P02' })
     logger.error({ err: new DrizzleQueryError('select ...', ['a@spi.test'], cause), driveId: 'd-1' }, 'uploaded laporan not trashed')
   })
-  // Without an error: the line's message is the issue, its step a tag, its plain values the context, a secret left out
+  // Without an error: the line's message is the issue, its step a tag, its numbers and codes the context; a secret, an
+  // email or a NIM stays in the log only
   const [message, context] = vi.mocked(Sentry.captureMessage).mock.calls[0]!
   expect(message).toBe('Google Drive refused upload: forbidden')
-  expect(context).toEqual({ level: 'error', user: { id: 'u-9' }, tags: { requestId: 'r-1', step: 'upload' }, contexts: { log: { message, status: 403 } } })
+  expect(context).toEqual({ level: 'error', user: { id: 'u-9' }, tags: { requestId: 'r-1', step: 'upload' }, contexts: { log: { message, status: 403, reason: 'forbidden' } } })
   // With one: the error through safeError
   const [reported, hint] = vi.mocked(Sentry.captureException).mock.calls[0]!
   expect((reported as Error).message).toBe('invalid input syntax for type uuid: "?"')

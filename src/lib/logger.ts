@@ -48,8 +48,11 @@ export const withLogContext = <T>(ctx: LogContext, fn: () => T): T => context.ru
 // Sentry's trace id, so a log line leads to its trace and a trace to its lines. None while Sentry is off.
 const traceId = (): string | undefined => Sentry.getActiveSpan()?.spanContext().traceId
 
-// The plain values of an error line that go to Sentry with it. Never a key that could hold a secret, whatever redact says
-const SECRET_KEY = /password|token|cookie|secret|key/i
+// The values of an error line that go to Sentry with it: numbers and booleans, and text only under a name that holds an
+// id or a code. Anything else (an email, a name, a NIM a later line might add) stays in the log, which never leaves the
+// server, so nobody has to remember the rule when writing a new line (security review 2026-12-17)
+const SENT_TEXT = /^(code|service|reason)$|Id$/
+const sendable = (k: string, v: unknown) => typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && SENT_TEXT.test(k))
 const TAGS = ['requestId', 'job', 'runId', 'route', 'step'] as const
 
 /**
@@ -67,7 +70,7 @@ export function reportLine(args: unknown[]): void {
   for (const k of TAGS) if (typeof all[k] === 'string') tags[k] = all[k]
   const userId = typeof all.userId === 'string' ? all.userId : undefined
   const detail = Object.fromEntries(
-    Object.entries(fields).filter(([k, v]) => k !== 'err' && k !== 'userId' && !(TAGS as readonly string[]).includes(k) && !SECRET_KEY.test(k) && ['string', 'number', 'boolean'].includes(typeof v)),
+    Object.entries(fields).filter(([k, v]) => k !== 'err' && k !== 'userId' && !(TAGS as readonly string[]).includes(k) && sendable(k, v)),
   )
   const hint = { ...(userId ? { user: { id: userId } } : {}), tags, contexts: { log: { message, ...detail } } }
   if (fields.err === undefined) {
