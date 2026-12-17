@@ -180,7 +180,7 @@ In `academic-web/ARCHITECTURE.md`.
 | 413 / 415 | Upload too large or wrong type. |
 | 422 | Request failed Zod validation (`VALIDATION_ERROR`). |
 | 429 | Too many attempts. |
-| 503 | The API is overloaded and turns the request away at once (`SERVER_BUSY`, with `Retry-After`). The web shows its message like any other error. |
+| 503 | The API is overloaded and turns the request away at once (`SERVER_BUSY`, with `Retry-After`). The web shows its message like any other error, and a page that fails to load with it asks the user to wait a few seconds and reload, not to call Admin Sistem. |
 
 - Named response shapes are registered as OpenAPI components (`.openapi('UserSummary')`) so the web gets readable type names.
 - Every import route takes `?dryRun=1`: all checks run, nothing is written, and the answer is the number of rows that would go in. An import can't be undone, so the web import dialog always checks first and sends the same bytes again when staff confirm.
