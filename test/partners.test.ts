@@ -218,3 +218,41 @@ test('any other error passes through the race handler unchanged', async () => {
   const boom = new Error('boom')
   expect(await mapNameRace(boom, 'Hotel Kuta')).toBe(boom)
 })
+
+test('a Mitra keeps an Alamat and the name of its PIC, both optional; blank is none', async () => {
+  const cookie = await cookieFor(app)
+  const bare = await add(cookie)
+  expect(bare).toMatchObject({ address: null, picName: null })
+  const full = await add(cookie, { name: 'Bebek Tepi Sawah', type: 'restaurant', startDate: '2026-03-01', endDate: '2027-03-01', address: ' Jl. Raya Goa Gajah, Ubud, Gianyar ', picName: ' Ni Made Sari ' })
+  expect(full).toMatchObject({ address: 'Jl. Raya Goa Gajah, Ubud, Gianyar', picName: 'Ni Made Sari' })
+  const list = await (await call(app, 'GET', '/api/partners', { cookie })).json()
+  expect(list.items.map((p: { address: string | null; picName: string | null }) => [p.address, p.picName])).toEqual([['Jl. Raya Goa Gajah, Ubud, Gianyar', 'Ni Made Sari'], [null, null]])
+
+  const patch = (id: string, json: object) => call(app, 'PATCH', `/api/partners/${id}`, { cookie, json })
+  expect(await (await patch(bare.id, { address: 'Jl. Nusa Dua', picName: 'Kadek Ayu' })).json()).toMatchObject({ address: 'Jl. Nusa Dua', picName: 'Kadek Ayu' })
+  // Blank clears it; the same value again changes nothing and writes no audit row
+  expect(await (await patch(full.id, { picName: '  ' })).json()).toMatchObject({ address: 'Jl. Raya Goa Gajah, Ubud, Gianyar', picName: null })
+  await patch(full.id, { address: 'Jl. Raya Goa Gajah, Ubud, Gianyar' })
+  const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'partner.updated')).orderBy(auditLogs.id)
+  expect(logs.map((l) => [l.before, l.after])).toEqual([
+    [{ address: null, picName: null }, { address: 'Jl. Nusa Dua', picName: 'Kadek Ayu' }],
+    [{ picName: 'Ni Made Sari' }, { picName: null }],
+  ])
+  const [created] = await db.select().from(auditLogs).where(eq(auditLogs.entityId, full.id))
+  expect(created?.after).toMatchObject({ address: 'Jl. Raya Goa Gajah, Ubud, Gianyar', picName: 'Ni Made Sari' })
+})
+
+test('an Alamat over 500 characters or a PIC name over 200 is refused', async () => {
+  const cookie = await cookieFor(app)
+  const post = (over: object) => call(app, 'POST', '/api/partners', { cookie, json: { ...mulia, ...over } })
+  expect((await post({ address: 'a'.repeat(501) })).status).toBe(422)
+  expect((await post({ picName: 'a'.repeat(201) })).status).toBe(422)
+  expect((await post({ address: 'a'.repeat(500), picName: 'a'.repeat(200) })).status).toBe(201)
+})
+
+test("a dosen's Tempat magang picker gets no Alamat or PIC", async () => {
+  const cookie = await cookieFor(app)
+  await add(cookie, { ...mulia, address: 'Jl. Nusa Dua', picName: 'Kadek Ayu' })
+  const options = await (await call(app, 'GET', '/api/partners/options', { cookie: await cookieFor(app, 'dosen') })).json()
+  expect(Object.keys(options.items[0]).sort()).toEqual(['id', 'mouEndedOn', 'name', 'type'])
+})

@@ -44,17 +44,17 @@ const FIRST_L = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Wayan', 
 const FIRST_P = ['Putu', 'Made', 'Nyoman', 'Ketut', 'Komang', 'Kadek', 'Ayu', 'Dewi', 'Siti', 'Rina', 'Dian', 'Eka', 'Wulan', 'Intan', 'Nur', 'Sari']
 // Made-up names and places
 const LECTURERS = ['I Made Sudarma', 'Ni Ketut Ariani', 'I Wayan Gunawan', 'Ni Luh Putu Sartika', 'Gede Arya Pratama']
-// The partners (mitra), each with an MoU term; a Training student's Tempat magang is one of them
+// The partners (mitra), each with an MoU term and most with a made-up Alamat and PIC; a Training student's Tempat magang is one of them
 export const DEMO_PARTNERS: (typeof partners.$inferInsert)[] = [
-  { name: 'Hotel Nusa Dua Indah', type: 'hotel', startDate: '2024-01-15', endDate: '2027-01-14' },
-  { name: 'Ubud Garden Resort', type: 'hotel', startDate: '2024-07-01', endDate: '2027-06-30' },
-  { name: 'Seminyak Beach Villa', type: 'hotel', startDate: '2025-03-01', endDate: '2028-02-28' },
-  { name: 'Jimbaran Bay Hotel', type: 'hotel', startDate: '2025-08-18', endDate: '2027-08-17' },
-  { name: 'Sanur Sunrise Resort', type: 'hotel', startDate: '2026-02-02', endDate: '2029-02-01' },
+  { name: 'Hotel Nusa Dua Indah', type: 'hotel', startDate: '2024-01-15', endDate: '2027-01-14', address: 'Jl. Pratama No. 18, Nusa Dua, Badung', picName: 'Ni Kadek Ayu Lestari' },
+  { name: 'Ubud Garden Resort', type: 'hotel', startDate: '2024-07-01', endDate: '2027-06-30', address: 'Jl. Raya Sanggingan No. 7, Ubud, Gianyar', picName: 'I Gusti Ngurah Putra' },
+  { name: 'Seminyak Beach Villa', type: 'hotel', startDate: '2025-03-01', endDate: '2028-02-28', address: 'Jl. Kayu Aya No. 21, Seminyak, Badung', picName: 'Putu Diah Pradnyani' },
+  { name: 'Jimbaran Bay Hotel', type: 'hotel', startDate: '2025-08-18', endDate: '2027-08-17', address: 'Jl. Uluwatu No. 45, Jimbaran, Badung', picName: 'Komang Adi Wiguna' },
+  { name: 'Sanur Sunrise Resort', type: 'hotel', startDate: '2026-02-02', endDate: '2029-02-01', address: 'Jl. Danau Tamblingan No. 12, Sanur, Denpasar' },
   { name: 'Kuta Harbour Hotel', type: 'hotel', startDate: '2026-09-01', endDate: '2028-08-31' },
-  { name: 'Restoran Teras Sanur', type: 'restaurant', startDate: '2024-11-01', endDate: '2026-12-31' },
-  { name: 'Dapur Pantai Jimbaran', type: 'restaurant', startDate: '2025-05-12', endDate: '2027-05-11' },
-  { name: 'Warung Bukit Ubud', type: 'restaurant', startDate: '2026-01-05', endDate: '2028-01-04' },
+  { name: 'Restoran Teras Sanur', type: 'restaurant', startDate: '2024-11-01', endDate: '2026-12-31', address: 'Jl. Danau Poso No. 3, Sanur, Denpasar', picName: 'Made Wirawan' },
+  { name: 'Dapur Pantai Jimbaran', type: 'restaurant', startDate: '2025-05-12', endDate: '2027-05-11', picName: 'Ni Luh Sukmawati' },
+  { name: 'Warung Bukit Ubud', type: 'restaurant', startDate: '2026-01-05', endDate: '2028-01-04', address: 'Jl. Bisma No. 9, Ubud, Gianyar', picName: 'Wayan Sudiarta' },
   { name: 'Kedai Laut Canggu', type: 'restaurant', startDate: '2026-06-15', endDate: '2027-06-14' },
 ]
 // Made-up ships for Onboard alumni

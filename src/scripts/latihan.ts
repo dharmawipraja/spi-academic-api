@@ -112,9 +112,9 @@ async function seedScenario(db: Db) {
   const dosen = [await account('Ibu Made Sari', 'dosen1@latihan.local', ['dosen']), await account('Bapak Ketut Arya', 'dosen2@latihan.local', ['dosen']), await account('Ibu Ni Luh Dewi', 'dosen3@latihan.local', ['dosen'])]
 
   const mitra = await db.insert(partners).values([
-    { name: 'Hotel Segara Nusa Dua', type: 'hotel', startDate: '2025-01-01', endDate: '2027-12-31' },
-    { name: 'Ubud Wana Resort', type: 'hotel', startDate: '2025-07-01', endDate: '2027-06-30' },
-    { name: 'Warung Rempah Seminyak', type: 'restaurant', startDate: '2025-03-01', endDate: '2027-02-28' },
+    { name: 'Hotel Segara Nusa Dua', type: 'hotel', startDate: '2025-01-01', endDate: '2027-12-31', address: 'Jl. Nusa Dua Selatan No. 5, Badung', picName: 'Ni Made Rahayu' },
+    { name: 'Ubud Wana Resort', type: 'hotel', startDate: '2025-07-01', endDate: '2027-06-30', address: 'Jl. Raya Kedewatan No. 22, Ubud, Gianyar', picName: 'I Ketut Suardana' },
+    { name: 'Warung Rempah Seminyak', type: 'restaurant', startDate: '2025-03-01', endDate: '2027-02-28', address: 'Jl. Petitenget No. 14, Seminyak, Badung', picName: 'Kadek Widiastuti' },
     { name: 'Jimbaran Seafood Terrace', type: 'restaurant', startDate: '2026-06-01', endDate: '2028-05-31' },
     // More mitra, so the Tempat magang picker has a long list to scroll
     ...['Kuta Bay Hotel', 'Sanur Sunrise Resort', 'Legian Palm Hotel', 'Canggu Surf Lodge', 'Uluwatu Cliff Resort', 'Nusa Dua Grand Suites'].map((name) => ({ name, type: 'hotel' as const, startDate: '2025-05-01', endDate: '2028-04-30' })),

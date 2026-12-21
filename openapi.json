@@ -6238,6 +6238,18 @@
             "format": "date",
             "example": "2026-08-01"
           },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "picName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "mou": {
             "type": [
               "object",
@@ -6269,6 +6281,8 @@
           "type",
           "startDate",
           "endDate",
+          "address",
+          "picName",
           "mou"
         ]
       },
@@ -19692,6 +19706,14 @@
                   "endDate": {
                     "type": "string",
                     "format": "date"
+                  },
+                  "address": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "picName": {
+                    "type": "string",
+                    "maxLength": 200
                   }
                 },
                 "required": [
@@ -20141,6 +20163,14 @@
                   "endDate": {
                     "type": "string",
                     "format": "date"
+                  },
+                  "address": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "picName": {
+                    "type": "string",
+                    "maxLength": 200
                   }
                 },
                 "additionalProperties": false

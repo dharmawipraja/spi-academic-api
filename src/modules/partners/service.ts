@@ -24,6 +24,9 @@ export const Partner = z.object({
   // The MoU's term
   startDate: IsoDay,
   endDate: IsoDay,
+  // Alamat and the PIC's name, null when none
+  address: z.string().nullable(),
+  picName: z.string().nullable(),
   // The MoU in Google Drive (the folder's sharing decides who can open it); null until one is uploaded
   mou: z.object({ name: z.string(), url: z.string(), uploadedAt: IsoInstant }).nullable(),
 }).openapi('Partner')
@@ -34,7 +37,7 @@ export const PartnerListItem = Partner.extend({ activeMagang: z.number().int() }
 // What a Tempat magang picker needs; mouEndedOn is the MoU's end day, only when it has passed (the document stays with Staf Akademik)
 export const PartnerOption = Partner.pick({ id: true, name: true, type: true }).extend({ mouEndedOn: IsoDay.nullable() }).openapi('PartnerOption')
 
-type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string }
+type PartnerInput = { name: string; type: Partner['type']; startDate: string; endDate: string; address?: string | null; picName?: string | null }
 
 const notFound = () => new AppError(404, 'PARTNER_NOT_FOUND', 'Mitra tidak ditemukan')
 const nameTaken = (name: string) => new AppError(409, 'PARTNER_NAME_TAKEN', `Mitra ${name} sudah ada.`)
@@ -68,6 +71,8 @@ const view = (r: typeof partners.$inferSelect): Partner => ({
   type: r.type,
   startDate: r.startDate,
   endDate: r.endDate,
+  address: r.address,
+  picName: r.picName,
   mou: r.mouDriveId && r.mouName && r.mouUploadedAt ? { name: r.mouName, url: `/api/partners/${r.id}/mou`, uploadedAt: r.mouUploadedAt.toISOString() } : null,
 })
 
@@ -117,7 +122,7 @@ export async function createPartner(input: PartnerInput, actor: Actor): Promise<
   }).catch(async (err: unknown) => { throw await mapNameRace(err, input.name) })
 }
 
-const KEYS = ['name', 'type', 'startDate', 'endDate'] as const
+const KEYS = ['name', 'type', 'startDate', 'endDate', 'address', 'picName'] as const
 
 export async function updatePartner(id: string, patch: Partial<PartnerInput>, actor: Actor): Promise<Partner> {
   return db.transaction(async (tx) => {

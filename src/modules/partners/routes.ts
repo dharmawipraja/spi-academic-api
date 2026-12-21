@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono'
 import { createRoute, z } from '@hono/zod-openapi'
 import { createRouter } from '../../lib/errors.ts'
-import { Name } from '../../lib/fields.ts'
+import { Address, Name, PicName } from '../../lib/fields.ts'
 import { uploadLimit } from '../../lib/import-routes.ts'
 import { IdParam, authErrors, errors, json, security } from '../../lib/openapi.ts'
 import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
@@ -14,7 +14,7 @@ import { PARTNER_SORTS, Partner, PartnerListItem, PartnerOption, createPartner, 
 
 // The module is Staf Akademik's, apart from the names a dosen picks a Tempat magang from
 const common = { tags: ['partners'], security, middleware: allow('staf_akademik') }
-const Fields = z.object({ name: Name, type: z.enum(partnerTypeEnum.enumValues), startDate: z.iso.date(), endDate: z.iso.date() }).strict()
+const Fields = z.object({ name: Name, type: z.enum(partnerTypeEnum.enumValues), startDate: z.iso.date(), endDate: z.iso.date(), address: Address.optional(), picName: PicName.optional() }).strict()
 const Search = PaginationQuery.extend({ search: z.string().max(200).optional() })
 const TERM = 'Tanggal berakhir sebelum tanggal mulai'
 

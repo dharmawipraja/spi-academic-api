@@ -15,6 +15,9 @@ export const partners = pgTable('partners', {
   // The MoU's term, as calendar dates
   startDate: date({ mode: 'string' }).notNull(),
   endDate: date({ mode: 'string' }).notNull(),
+  // The Mitra's Alamat, one free-text field, and the name of its PIC (person in charge), SPI's contact there; both optional
+  address: text(),
+  picName: text(),
   // The MoU document in Google Drive: set together by an upload, null before the first one
   mouDriveId: text(),
   mouName: text(),

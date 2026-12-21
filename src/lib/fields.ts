@@ -27,6 +27,8 @@ export const BirthDate = z.iso
 export const BirthPlace = z.string().trim().min(1).max(100)
 // Alamat, optional for now (SAK-63): one free-text field for the whole address; blank is none
 export const Address = z.string().trim().max(500, 'Alamat paling panjang 500 karakter').transform((v) => v || null)
+// A Mitra's PIC (person in charge), the name alone (owner, 2026-12-21); blank is none
+export const PicName = z.string().trim().max(200, 'Nama PIC paling panjang 200 karakter').transform((v) => v || null)
 // Kontak darurat (SAK-10), optional; blank is none. The three together or none is checked on save (KONTAK_DARURAT_TIDAK_LENGKAP).
 export const EmergencyName = z.string().trim().max(200, 'Nama kontak darurat paling panjang 200 karakter').transform((v) => v || null)
 export const EmergencyRelation = z.string().trim().max(50, 'Hubungan kontak darurat paling panjang 50 karakter').transform((v) => v || null)
