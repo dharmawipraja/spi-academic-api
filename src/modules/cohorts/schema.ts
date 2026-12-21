@@ -5,9 +5,6 @@ import { jurusan } from '../jurusan/schema.ts'
 
 export const intakeWaveEnum = pgEnum('intake_wave', INTAKE_WAVES)
 
-// The database still has a level column (NOT NULL DEFAULT 'd3') and the cohorts_jurusan_level_year_wave_label_key unique on it,
-// for v1.6.3, which selects whole cohorts rows, after a rollback. The release after the next one drops both (ARCHITECTURE 4),
-// so the next pnpm db:generate emits that drop: it needs a rollback-safe line and must not ship in the next release.
 export const cohorts = pgTable('cohorts', {
   id: uuid().primaryKey().defaultRandom(),
   jurusanId: uuid().notNull().references(() => jurusan.id, { onDelete: 'restrict' }),

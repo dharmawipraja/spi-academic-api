@@ -246,9 +246,9 @@ test('a mata kuliah with a class in a semester not yet closed stays in its kurik
   expect((await put('d2', [a.id])).status).toBe(200)
 })
 
-// SAK-78: a kelas made in the app carries the kelas level column's default, D3, whoever its students are. Only a kelas with
+// SAK-78: a kelas has no program of its own (it used to carry a level column, D3 by default). Only a kelas with
 // a current member of the program blocks a removal from that program's kurikulum.
-test('a kelas with no student of the program does not keep a mata kuliah in that program kurikulum, whatever its stored level', async () => {
+test('a kelas with no student of the program does not keep a mata kuliah in that program kurikulum, whatever program it was made for', async () => {
   const cookie = await cookieFor(app)
   const fbs = await jurusanId('FBS')
   const k = await makeCourse('MK101')

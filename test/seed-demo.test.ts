@@ -105,7 +105,7 @@ test('every demo student has a Kelas of their program, an Angkatan and a No HP, 
   const all = await db.select().from(cohorts)
   // jurusan × program × (Reguler 2022-2026 × A, B, C + Non-reguler 2022-2025, whose 2026 intake starts in February, × A)
   expect(all).toHaveLength(3 * 3 * (5 * 3 + 4))
-  // The program from the kelas code (FBS3-26A is D3), not the kelas level column, which is going (SAK-78)
+  // The program from the kelas code (FBS3-26A is D3), not a kelas level column, which is gone (SAK-78)
   const levelOf = (k: { label: string }) => `d${/^[A-Z]+(\d)-/.exec(k.label)![1]}`
   const reguler = all.filter((k) => k.intakeWave === 'reguler')
   expect(reguler.find((k) => k.intakeYear === 2026 && levelOf(k) === 'd3')!.currentSemester).toBe(1)
