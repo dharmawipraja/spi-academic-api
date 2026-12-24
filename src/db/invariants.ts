@@ -83,11 +83,6 @@ export const RULES: Rule[] = [
   // A tugas akhir belongs to a program that has one (PROGRAM_STRUCTURE)
   { name: 'a tugas_akhir on an entry whose level has none', broken: sql`
     select ta.id from tugas_akhir ta join student_profiles p on p.id = ta.student_profile_id where p.level not in (${TUGAS_AKHIR_LEVELS})` },
-  // The old single nilai columns are never written since 2026-12-05 and still wait to be dropped (magang/schema.ts), so a
-  // filled one means an old writer is back
-  { name: 'an old single nilai column (magang_score, tugas_akhir_score, examiner_id, tugas_akhir.score) filled in', broken: sql`
-    select id from magang where magang_score is not null or tugas_akhir_score is not null or examiner_id is not null
-    union all select id from tugas_akhir where examiner_id is not null or score is not null` },
   // Also a table check (magang_laporan_kembali); kept here for the nightly run
   { name: 'a laporan akhir on a magang that did not end Kembali', broken: sql`
     select id from magang where laporan_drive_id is not null and ended_as is distinct from 'kembali'` },

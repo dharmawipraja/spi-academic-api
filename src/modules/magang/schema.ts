@@ -53,16 +53,9 @@ export const magang = pgTable('magang', {
   laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
-  // The old single nilai, not read or written since the three dosen (exam_grades below, 2026-12-05). Still to be dropped, in
-  // two steps: a release that takes them out of this file, then a later one that drops them in a migration, because a
-  // release that names them here selects them in full rows. check-data flags any filled in. Columns keep their first names.
-  magangScore: numeric({ precision: 5, scale: 2 }),
-  magangScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
-  magangScoredAt: timestamp({ withTimezone: true }),
-  ujianLaporanExaminerId: uuid('examiner_id').references(() => users.id, { onDelete: 'restrict' }),
-  ujianLaporanScore: numeric('tugas_akhir_score', { precision: 5, scale: 2 }),
-  ujianLaporanScoredById: uuid('tugas_akhir_scored_by_id').references(() => users.id, { onDelete: 'restrict' }),
-  ujianLaporanScoredAt: timestamp('tugas_akhir_scored_at', { withTimezone: true }),
+  // The table also still has the old single nilai columns (magang_score to tugas_akhir_scored_at, and tugas_akhir's
+  // examiner_id to scored_at), left out here so no query names them. A later release drops them
+  // in a migration; until then every pnpm db:generate writes those drops too (deploy/README.md, nilai by three dosen)
   // The ujian laporan's weights (exam-sql.ts EXAM_WEIGHTS), frozen at its first saved aspect
   ...weightColumns(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -78,9 +71,6 @@ export const magang = pgTable('magang', {
   // IS NOT DISTINCT FROM: a running magang's null ended_as must fail the check, not pass it as unknown
   check('magang_laporan_kembali', sql`${t.laporanDriveId} is null or ${t.endedAs} is not distinct from 'kembali'`),
   check('magang_laporan_after_end', sql`${t.laporanReceivedOn} >= ${t.endedOn}`),
-  // Only the range here: the rules tying a nilai to the Kembali, the laporan and the penguji live in nilai.ts and
-  // src/db/invariants.ts, so a rollback to the release before nilai can still undo a laporan or a Kembali
-  check('magang_scores_range', sql`${t.magangScore} between 0 and 100 and ${t.ujianLaporanScore} between 0 and 100`),
   check('magang_ended_by_laporan', sql`not ${t.endedByLaporan} or ${t.laporanDriveId} is not null`),
   // The latest magang of a profile, which latest_magang picks
   index('magang_profile_latest').on(t.studentProfileId, t.createdAt),
@@ -111,7 +101,7 @@ export const magangPlaces = pgTable('magang_places', {
 
 // D3's tugas akhir (SPI 2026-12-01; the levels with one are PROGRAM_STRUCTURE's, src/types.ts): one per program entry,
 // after the magang's ujian laporan. Its document in Google Drive like the laporan (the WITA day it came in decides the
-// wisuda gelombang, latest_magang.final_received_on), its own dosen penguji and nilai.
+// wisuda gelombang, latest_magang.final_received_on). Its nilai are in exam_grades.
 export const tugasAkhir = pgTable('tugas_akhir', {
   id: uuid().primaryKey().defaultRandom(),
   studentProfileId: uuid().notNull().unique().references(() => studentProfiles.id, { onDelete: 'restrict' }),
@@ -119,19 +109,13 @@ export const tugasAkhir = pgTable('tugas_akhir', {
   name: text(),
   receivedOn: date({ mode: 'string' }),
   receivedAt: timestamp({ withTimezone: true }),
-  examinerId: uuid().references(() => users.id, { onDelete: 'restrict' }),
-  score: numeric({ precision: 5, scale: 2 }),
-  scoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
-  scoredAt: timestamp({ withTimezone: true }),
   ...weightColumns(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   weightsCheck('tugas_akhir_weights', t),
-  check('tugas_akhir_score_range', sql`${t.score} between 0 and 100`),
   check('tugas_akhir_document_whole', sql`(${t.driveId} is null) = (${t.name} is null) and (${t.driveId} is null) = (${t.receivedOn} is null)
     and (${t.driveId} is null) = (${t.receivedAt} is null)`),
-  check('tugas_akhir_score_needs_document', sql`${t.score} is null or (${t.driveId} is not null and ${t.examinerId} is not null)`),
 ])
 
 // One row per grader of an exam: the aspects of their role on SPI's forms (exam-sql.ts), three for the pembimbing and

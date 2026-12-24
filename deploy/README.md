@@ -215,8 +215,8 @@ From this release, three dosen grade the ujian laporan magang and the D3 tugas a
    ```
 
    Both counts must be 0. If either isn't, stop and ask the owner before you deploy.
-2. Release the API, then the web. From then on the nightly data check runs the same rule.
-3. The old columns go in two steps. The next release removes them from `schema.ts` only, and the release after that drops them in a migration with `-- rollback-safe:` lines. Dropping them in one step would break this release during the migration and after a rollback, as it still selects them in full rows.
+2. Release the API, then the web.
+3. The old columns go in two steps. The release after v1.6.7 removes them from `schema.ts` and removes the nightly data check's rule about them. The database doesn't change. A later release drops them in a migration with `-- rollback-safe:` lines. Run the two queries from step 1 again before that one, and stop if either count isn't 0. Dropping them in one step would break v1.6.7 during the migration and after a rollback, as it still selects them in full rows.
 
 After a rollback to v1.4.3:
 
