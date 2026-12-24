@@ -1,6 +1,6 @@
 # The checks `pnpm check` runs on the laptop (typecheck, tests, oracle tests, dependency audit), plus actionlint on the
-# workflows and a build of the production image, on every push and pull request, and before every release (release.yml
-# runs them, and waits for both jobs). They never deploy: deploy.yml does (deploy/README.md, Releasing).
+# workflows and a build of the production image, on every push and pull request. release.yml
+# tags only a commit that passed them. They never deploy: deploy.yml does (deploy/README.md, Releasing).
 # Two jobs side by side, each with its own Postgres: `check` runs `pnpm check:except-oracles` and builds the image,
 # `oracles` runs `pnpm test:oracles`. In a row they took about 18 minutes (SAK-112).
 name: CI

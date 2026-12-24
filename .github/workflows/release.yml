@@ -1,4 +1,4 @@
-# Releases main's latest commit. Pick patch, minor or major: once the checks pass, it tags that commit with the next
+# Releases main's latest commit. Pick patch, minor or major: once its checks have passed, it tags that commit with the next
 # version (minor after v1.3.2 gives v1.4.0), writes a GitHub Release listing the commits since the last one as
 # features, fixes and other, and, with "deploy" ticked, deploys it through deploy.yml (deploy/README.md, Releasing).
 name: Release
@@ -19,11 +19,53 @@ permissions:
   contents: read
 
 jobs:
+  # Pushing to main ran the checks on this commit already, so a release doesn't run them a second time (GitHub's free
+  # minutes ran out in December 2026). The audit does run again: a new advisory can come out after the push.
+  passed:
+    runs-on: ubuntu-latest
+    # Longer than ci.yml's longest job, since it waits for checks still running
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      passed: ${{ steps.checks.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - run: pnpm audit --prod --audit-level high
+      - name: Look up this commit's checks on main, and wait for any still running
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1"
+          while true; do
+            run=$(gh api "$runs" --jq '.workflow_runs[0] // empty | "\(.status) \(.conclusion) \(.html_url)"') || run=
+            case $run in
+              'completed success '*)
+                echo "::notice::This commit passed its checks: ${run##* }"
+                echo "passed=true" >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+              'completed '*)
+                echo "::error::This commit's checks didn't pass: ${run##* }. Nothing was tagged. Fix it and push, or press Re-run failed jobs there, then release again."
+                exit 1 ;;
+              '')
+                echo "::notice::Found no checks of this commit on main, so they run now."
+                exit 0 ;;
+            esac
+            sleep 30
+          done
+
   check:
+    needs: passed
+    if: needs.passed.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
 
   release:
-    needs: check
+    needs: [passed, check]
+    # A skipped check would skip this job and deploy too, so both say what they need
+    if: ${{ !cancelled() && (needs.passed.outputs.passed == 'true' || needs.check.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -79,7 +121,7 @@ jobs:
 
   deploy:
     needs: release
-    if: inputs.deploy
+    if: ${{ !cancelled() && needs.release.result == 'success' && inputs.deploy }}
     uses: ./.github/workflows/deploy.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
