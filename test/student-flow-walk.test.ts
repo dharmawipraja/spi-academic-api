@@ -190,7 +190,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       // the ujian laporan magang passes), then one of its three dosen and their aspects (now and then 0), now and then Urungkan unggah
       [3, 'tugas-akhir', async () => { const laporan = await withLaporan(); const all = await students()
         const s = pick(r() < 0.85 ? all.filter((x) => x.level === 'd3' && x.status === 'in_house' && laporan.has(x.id)) : all); if (!s) return
-        const [ta] = await q(sql`select drive_id, score from tugas_akhir where student_profile_id = ${s.id}`)
+        const [ta] = await q(sql`select drive_id from tugas_akhir where student_profile_id = ${s.id}`)
         if (!ta?.drive_id) { const body = new FormData(); body.set('studentProfileId', s.id); body.set('file', new File([PDF], 'tugas-akhir.pdf'))
           return app.request('/api/magang/tugas-akhir', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: cookie }, body }) }
         if (r() < 0.1) return post('/api/magang/tugas-akhir/undo', { studentProfileId: s.id })
