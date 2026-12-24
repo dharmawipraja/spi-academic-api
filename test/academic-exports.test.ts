@@ -85,6 +85,37 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   expect([log.entityType, log.entityId, log.after]).toEqual(['class_offering', o.id, { count: 2 }])
 })
 
+test('a class\'s students are in NIM order on every page and in every file, whatever their names', async () => {
+  const { staf, term, o, mk, kelas } = await setup()
+  // Names in the opposite order to the NIMs; Budi's class row goes, so only the absensi still lists them
+  const students = [['Citra', '26FBS1001'], ['Budi', '26FBS1002'], ['Ayu', '26FBS1003']] as const
+  const ids: string[] = []
+  for (const [name, nim] of [...students].reverse()) {
+    const s = await makeStudent({ cohortId: kelas.id, nim, name })
+    await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, termId: term.id, courseId: mk.id, source: 'generated' })
+    ids.push(s.profileId)
+  }
+  const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05'))))
+  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses: ids.map((studentProfileId) => ({ studentProfileId, status: 'hadir' })) } })).status).toBe(200)
+  await db.delete(enrollments).where(eq(enrollments.studentProfileId, defined(ids[1], 'Budi')))
+
+  const nims = (rows: { nim: string }[]) => rows.map((r) => r.nim)
+  const json = async (path: string) => (await call(app, 'GET', path, { cookie: staf })).json()
+  const sheet = async (path: string) => (await readXlsx(await call(app, 'GET', path, { cookie: staf }))).slice(1).map((r) => r[0])
+  const kelasRekap = `/api/cohorts/${kelas.id}/attendance-summary`
+  const all = students.map(([, nim]) => nim)
+  const onSheet = ['26FBS1001', '26FBS1003']
+  expect({
+    absensi: nims((await json(`/api/class-meetings/${m.id}/attendance`)).students),
+    rekap: nims((await json(`/api/class-offerings/${o.id}/attendance-summary`)).items),
+    rekapKelas: nims((await json(`${kelasRekap}?termId=${term.id}`)).rows),
+    nilai: nims((await json(`/api/class-offerings/${o.id}/nilai`)).rows),
+    classFile: await sheet(`/api/class-offerings/${o.id}/export`),
+    rekapKelasFile: await sheet(`${kelasRekap}/export?termId=${term.id}`),
+    nilaiTemplate: await sheet(`/api/class-offerings/${o.id}/nilai/template`),
+  }).toEqual({ absensi: all, rekap: all, rekapKelas: all, nilai: onSheet, classFile: all, rekapKelasFile: all, nilaiTemplate: onSheet })
+})
+
 test('a student whose row now counts for their later program is not marked as gone in the download', async () => {
   const { staf, term, o, mk, kelas } = await setup()
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS1001', name: 'Ayu', level: 'd1' })

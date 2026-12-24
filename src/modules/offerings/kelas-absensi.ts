@@ -12,7 +12,7 @@ import { continuedAsSql } from '../students/classes.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
-import { attendanceSummaries, summaryOf, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
+import { attendanceSummaries, byNim, summaryOf, AttendanceCounts, NO_ATTENDANCE, addCounts } from './attendance.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { termNotFound } from './service.ts'
 import { firstRow } from '../../lib/rows.ts'
@@ -64,7 +64,7 @@ export async function kelasAbsensi(cohortId: string, termId: string): Promise<Ke
     const studentId = studentOf.get(r.studentProfileId)!
     if (r.studentProfileId === newest.get(studentId)!.id || !people.has(studentId)) people.set(studentId, { studentProfileId: newest.get(studentId)!.id, nim: r.nim, name: r.name })
   }
-  const rows = [...people].sort(([, a], [, b]) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map(([studentId, p]) => {
+  const rows = [...people].sort(([, a], [, b]) => byNim(a, b)).map(([studentId, p]) => {
     const cells = summaries.map((s) => {
       const mine = s.filter((x) => studentOf.get(x.studentProfileId) === studentId)
       return mine.length ? mine.reduce<AttendanceCounts>(addCounts, NO_ATTENDANCE) : null

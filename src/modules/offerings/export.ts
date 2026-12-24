@@ -8,7 +8,7 @@ import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
-import { attendanceSummary } from './attendance.ts'
+import { attendanceSummary, byNim } from './attendance.ts'
 import { COMPONENTS } from './nilai-math.ts'
 import { getNilaiSheet, nilaiColumns, nilaiMark } from './nilai.ts'
 import { classOfferings } from './schema.ts'
@@ -79,7 +79,7 @@ export async function exportClass(offeringId: string, viewer: SessionUser, actor
 
   const people = new Map<string, { nim: string; name: string }>()
   for (const r of [...sheet.rows, ...absensi]) people.set(r.studentProfileId, { nim: r.nim, name: r.name })
-  const rows = [...people].sort(([, a], [, b]) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map(([id, p]) => {
+  const rows = [...people].sort(([, a], [, b]) => byNim(a, b)).map(([id, p]) => {
     const n = sheet.rows.find((r) => r.studentProfileId === id)
     const a = absensi.find((r) => r.studentProfileId === id)
     return {

@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { classRowsShared } from '../../db/locks.ts'
 import type { DbOrTx } from '../../db/client.ts'
@@ -67,6 +67,9 @@ function readOnlyReason(f: MeetingFacts, today: string): string | null {
   return null
 }
 
+/** The order of a class's students on every page and in every Excel file: by NIM, like its Mahasiswa list (owner, 2026-12-24) */
+export const byNim = (a: { nim: string }, b: { nim: string }) => a.nim.localeCompare(b.nim)
+
 /**
  * Who is on a meeting's list: the mata kuliah's students on that date (listedOn), plus anyone already given a status
  * there. A rejoin reuses the class row, so the meetings between leaving and coming back list the student too, which
@@ -76,7 +79,7 @@ async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeri
   const [rows, marks] = await Promise.all([
     tx.select({ studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
       .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
-      .where(eq(enrollments.offeringId, f.offeringId)).orderBy(asc(users.name), asc(students.nim)),
+      .where(eq(enrollments.offeringId, f.offeringId)),
     // With their names: a student given a status stays listed even if their class row is gone (a later term's rows are deleted)
     tx.select({ studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
       .from(meetingAttendance).innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
@@ -87,7 +90,7 @@ async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeri
   for (const m of marks) listed.set(m.studentProfileId, { studentProfileId: m.studentProfileId, nim: m.nim, name: m.name })
   return [...listed.values()]
     .map((r) => ({ ...r, status: statusOf.get(r.studentProfileId) ?? null }))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim))
+    .sort(byNim)
 }
 
 async function viewOf(tx: DbOrTx, meetingId: string, today: string): Promise<AttendanceView> {
@@ -200,7 +203,7 @@ export async function attendanceSummaries(offeringIds: string[]): Promise<Map<st
     db.select({ offeringId: classMeetings.offeringId, id: classMeetings.id, date: classMeetings.date, startsAt: classMeetings.startsAt, cancelledReason: classMeetings.cancelledReason }).from(classMeetings).where(inArray(classMeetings.offeringId, ids)),
     db.select({ offeringId: enrollments.offeringId, studentProfileId: enrollments.studentProfileId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql, nim: students.nim, name: users.name })
       .from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
-      .where(inArray(enrollments.offeringId, ids)).orderBy(asc(users.name), asc(students.nim)),
+      .where(inArray(enrollments.offeringId, ids)),
     db.select({ offeringId: classMeetings.offeringId, meetingId: meetingAttendance.meetingId, studentProfileId: meetingAttendance.studentProfileId, status: meetingAttendance.status, nim: students.nim, name: users.name })
       .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId))
       .innerJoin(studentProfiles, eq(studentProfiles.id, meetingAttendance.studentProfileId)).innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId))
@@ -216,7 +219,7 @@ export async function attendanceSummaries(offeringIds: string[]): Promise<Map<st
     // A student with absensi but no class row any more (a later term's rows are deleted) still has a line
     const gone = [...new Map(marks.filter((k) => !rows.some((r) => r.studentProfileId === k.studentProfileId)).map((k) => [k.studentProfileId, k])).values()]
       .map((k) => ({ studentProfileId: k.studentProfileId, source: 'manual' as const, createdAt: new Date(8.64e15), leftAt: null, nim: k.nim, name: k.name }))
-    out.set(o.id, [...rows, ...gone].sort((a, b) => a.name.localeCompare(b.name) || a.nim.localeCompare(b.nim)).map((r) => {
+    out.set(o.id, [...rows, ...gone].sort(byNim).map((r) => {
       const mine = marks.filter((k) => k.studentProfileId === r.studentProfileId && heldIds.has(k.meetingId))
       const count = (s: AttendanceStatus) => mine.filter((k) => k.status === s).length
       const empty = held.filter((m) => listedOn(r, m.date, o.termStartsOn) && !mine.some((k) => k.meetingId === m.id)).length

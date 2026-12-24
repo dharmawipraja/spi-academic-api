@@ -129,7 +129,7 @@ async function sheetOf(tx: DbOrTx, offeringId: string, viewer: SessionUser): Pro
     .innerJoin(students, eq(students.id, studentProfiles.studentId))
     .innerJoin(users, eq(users.id, students.userId))
     .where(and(eq(enrollments.offeringId, offeringId), heldRow))
-    .orderBy(asc(users.name), asc(students.nim))
+    .orderBy(asc(students.nim))
   const locked = await lockedByLulus(tx, [...new Set(rows.map((r) => r.studentProfileId))])
   const reason = nilaiWriteRefusal({ termActive: o.termActive, closedAt: o.closedAt, startedAt: o.startedAt, cancelled: o.cancelledAt !== null }, isStaff(viewer))
   return {
