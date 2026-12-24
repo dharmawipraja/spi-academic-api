@@ -68,6 +68,7 @@ export type AuditAction =
   | 'class_offering.exported'
   | 'cohort.absensi_exported'
   | 'class_offering.nilai_template_downloaded'
+  | 'class_meeting.added'
   | 'class_meeting.changed'
   | 'class_meeting.cancelled'
   | 'class_meeting.restored'

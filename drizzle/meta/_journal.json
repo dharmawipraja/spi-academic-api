@@ -239,6 +239,13 @@
       "when": 1797866259446,
       "tag": "0033_chief_vertigo",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798086994871,
+      "tag": "0034_right_silverclaw",
+      "breakpoints": true
     }
   ]
 }

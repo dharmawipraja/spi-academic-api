@@ -13,7 +13,7 @@ import { ClassPlan, GenerateClassesResult, generateClasses, planClasses } from '
 import { MyKrs, MyTeaching, myKrs, myTeaching } from './my-classes.ts'
 import { MyAbsensi, myAbsensi } from './my-absensi.ts'
 import { AttendanceStatusSchema, AttendanceSummaryRow, AttendanceView, attendanceSummary, getAttendance, saveAttendance } from './attendance.ts'
-import { HHMM, Meeting, WeekMeeting, cancelMeeting, dosenMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
+import { HHMM, Meeting, WeekMeeting, addMeeting, cancelMeeting, dosenMeetings, changeMeeting, deleteMeeting, meetingsBetween, resetMeeting, restoreMeeting } from './meetings.ts'
 import { db } from '../../db/client.ts'
 import { exportClass, exportOfferings } from './export.ts'
 import { NilaiSheet, NilaiSheetInput, downloadedNilai, getNilaiSheet, importNilaiSheet, nilaiFileFor, nilaiImportColumns, nilaiTemplate, saveNilaiSheet } from './nilai.ts'
@@ -140,6 +140,42 @@ const meetingsRoute = createRoute({
   path: '/{id}/meetings',
   request: { params: IdParam },
   responses: { 200: { content: json(z.object({ items: z.array(Meeting) })), description: 'Pertemuan mata kuliah ini, yang perlu dicek lebih dulu, lalu urut tanggal' }, ...authErrors, 404: errors('Mata kuliah tidak ditemukan'), 422: errors('Data tidak valid') },
+})
+
+// One meeting: the same campus-day limits as the weekly jadwal
+const MeetingAt = z.object({
+  date: z.iso.date(),
+  startsAt: z.string().regex(HHMM),
+  endsAt: z.string().regex(HHMM),
+  roomId: z.uuid().nullable(),
+  lecturerIds: z.array(z.uuid()).max(20),
+})
+const inCampusDay = <T extends z.ZodType<{ startsAt: string; endsAt: string }>>(input: T) => input
+  .refine((m) => m.endsAt > m.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] })
+  .refine((m) => m.startsAt >= '06:00' && m.endsAt <= '22:00', { message: 'Jadwal harus di antara jam 06.00 dan 22.00', path: ['startsAt'] })
+const NewMeeting = inCampusDay(MeetingAt).openapi('NewMeeting')
+const MeetingInput = inCampusDay(MeetingAt.extend({
+  // The meeting as the form opened it; when the meeting differs, 409 PERTEMUAN_BERUBAH and nothing is saved, so a dosen
+  // pengganti or a jadwal change saved meanwhile isn't undone (SAK-48). Left out: no check
+  before: z.object({
+    date: z.iso.date(), startsAt: z.string().max(8), endsAt: z.string().max(8), roomId: z.uuid().nullable(),
+    lecturerIds: z.array(z.uuid()).max(20), cancelledReason: z.string().max(200).nullable(),
+  }).optional(),
+})).openapi('MeetingInput')
+const addMeetingRoute = createRoute({
+  ...common,
+  middleware: allow('staf_akademik'),
+  method: 'post',
+  path: '/{id}/meetings',
+  request: { params: IdParam, body: { content: json(NewMeeting), required: true } },
+  responses: {
+    201: { content: json(Meeting), description: 'Pertemuan tambahan di luar jadwal mingguan; tetap ada saat jadwal disimpan lagi' },
+    ...authErrors,
+    400: errors('Di luar tanggal semester (MEETING_DATE), bertumpuk dengan pertemuan lain mata kuliah ini (MEETING_OVERLAP), ruang tidak ada (ROOM_NOT_FOUND) atau sudah dinonaktifkan (ROOM_INACTIVE), atau dosen tidak aktif (NOT_A_LECTURER)'),
+    404: errors('Mata kuliah tidak ditemukan'),
+    409: errors('Semester sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)'),
+    422: errors('Data tidak valid'),
+  },
 })
 
 const summaryRoute = createRoute({
@@ -317,6 +353,7 @@ export const offeringRoutes = createRouter()
     await removeEnrollment(id, enrollmentId, actorOf(c))
     return c.body(null, 204)
   })
+  .openapi(addMeetingRoute, async (c) => c.json(await addMeeting(c.req.valid('param').id, c.req.valid('json'), actorOf(c)), 201))
   .openapi(meetingsRoute, async (c) => c.json({ items: await offeringMeetings(c.req.valid('param').id, c.get('user')) }, 200))
   .openapi(summaryRoute, async (c) => c.json({ items: await attendanceSummary(c.req.valid('param').id) }, 200))
   .openapi(cancelRoute, async (c) => c.json(await cancelOffering(c.req.valid('param').id, actorOf(c)), 200))
@@ -363,23 +400,6 @@ const meetingWeekRoute = createRoute({
   responses: { 200: { content: json(z.object({ items: z.array(WeekMeeting) })), description: 'Pertemuan semua mata kuliah semester ini pada rentang tanggal; yang dipindah muncul di tanggal asal dan tanggal barunya' }, ...authErrors, 422: errors('Data tidak valid') },
 })
 
-// One meeting: the same campus-day limits as the weekly jadwal
-const MeetingInput = z.object({
-  date: z.iso.date(),
-  startsAt: z.string().regex(HHMM),
-  endsAt: z.string().regex(HHMM),
-  roomId: z.uuid().nullable(),
-  lecturerIds: z.array(z.uuid()).max(20),
-  // The meeting as the form opened it; when the meeting differs, 409 PERTEMUAN_BERUBAH and nothing is saved, so a dosen
-  // pengganti or a jadwal change saved meanwhile isn't undone (SAK-48). Left out: no check
-  before: z.object({
-    date: z.iso.date(), startsAt: z.string().max(8), endsAt: z.string().max(8), roomId: z.uuid().nullable(),
-    lecturerIds: z.array(z.uuid()).max(20), cancelledReason: z.string().max(200).nullable(),
-  }).optional(),
-})
-  .refine((m) => m.endsAt > m.startsAt, { message: 'Jam selesai harus setelah jam mulai', path: ['endsAt'] })
-  .refine((m) => m.startsAt >= '06:00' && m.endsAt <= '22:00', { message: 'Jadwal harus di antara jam 06.00 dan 22.00', path: ['startsAt'] })
-  .openapi('MeetingInput')
 const meeting = { tags: ['class-meetings'], security, middleware: allow('staf_akademik') }
 const meetingErrors = { ...authErrors, 404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'), 409: errors('Semester sudah lewat (TERM_CLOSED) atau mata kuliah dibatalkan (CLASS_CANCELLED)'), 422: errors('Data tidak valid') }
 const done = (description: string) => ({ 200: { content: json(Meeting), description } })
@@ -411,7 +431,7 @@ const deleteMeetingRoute = createRoute({
   method: 'delete',
   path: '/{id}',
   request: { params: IdParam },
-  responses: { 204: { description: 'Pertemuan dihapus' }, ...meetingErrors, 409: errors('Hanya pertemuan yang perlu dicek (MEETING_NOT_FLAGGED), semester sudah lewat atau mata kuliah dibatalkan') },
+  responses: { 204: { description: 'Pertemuan dihapus dan tidak dibuat lagi saat jadwal disimpan' }, ...meetingErrors, 409: errors('Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau materinya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan') },
 })
 
 // Absensi: Staf Akademik on any meeting, a dosen on a meeting they are a dosen of (404 otherwise)

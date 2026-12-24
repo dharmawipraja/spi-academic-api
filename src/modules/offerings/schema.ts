@@ -116,7 +116,7 @@ export const classMeetings = pgTable('class_meetings', {
   cancelledReason: text(),
   // Its weekday left the weekly jadwal, or its date the semester, after it was edited: Staf Akademik checks it
   needsCheck: boolean().notNull().default(false),
-  // Saved with Ubah after it was flagged: Staf Akademik keeps it as an extra meeting, so a rebuild doesn't flag it again
+  // An extra meeting: added with Tambah pertemuan, or saved with Ubah after it was flagged. A rebuild doesn't flag it
   keptExtra: boolean().notNull().default(false),
   // A make-up (kuliah pengganti) of a date that was cancelled: why that date was cancelled, for "Pengganti dari ... (Nyepi)"
   makeUpReason: text(),
@@ -131,6 +131,14 @@ export const classMeetings = pgTable('class_meetings', {
   index('class_meetings_offering_date').on(t.offeringId, t.date),
   index('class_meetings_date').on(t.date),
 ])
+
+// Weeks of the weekly jadwal whose meeting Staf Akademik deleted (Hapus pertemuan), by the meeting's original date and time:
+// a rebuild pairs each as if the meeting were still there, so it isn't made again
+export const deletedMeetings = pgTable('deleted_meetings', {
+  offeringId: uuid().notNull().references(() => classOfferings.id, { onDelete: 'cascade' }),
+  originalDate: date().notNull(),
+  originalStartsAt: time().notNull(),
+}, (t) => [primaryKey({ columns: [t.offeringId, t.originalDate, t.originalStartsAt] })])
 
 // Who teaches a meeting: the mata kuliah's dosen when made, or a dosen pengganti for that meeting only
 export const meetingLecturers = pgTable('meeting_lecturers', {

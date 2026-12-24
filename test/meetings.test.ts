@@ -5,7 +5,7 @@ import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { employeeCourses } from '../src/modules/employees/schema.ts'
 import { expectedMeetings, listMeetings, meetingsBetween, syncMeetings } from '../src/modules/offerings/meetings.ts'
-import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
+import { classMeetings, classOfferings, deletedMeetings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
 import { witaDate, witaTime } from '../src/lib/time.ts'
@@ -471,13 +471,162 @@ test.skipIf(witaTime(new Date()) >= '23:50')('a dosen pengganti on a meeting lat
   expect([off.status, (await off.json()).error?.code]).toEqual([409, 'STILL_TEACHING'])
 })
 
-test('Hapus pertemuan works only on a meeting marked perlu dicek', async () => {
-  const { m, patch, cookie, id } = await firstMeeting()
-  expect(await statusAndCode(await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie }))).toEqual([409, 'MEETING_NOT_FLAGGED'])
+const remove = (cookie: string, id: string) => call(app, 'DELETE', `/api/class-meetings/${id}`, { cookie })
+
+test('Hapus pertemuan takes any meeting without absensi off for good, cancelled ones too, and the numbers close up', async () => {
+  const { id, m, cookie } = await firstMeeting()
+  expect((await remove(cookie, m.id)).status).toBe(204)
+  const next = at(await meetings(id), '2027-08-16')
+  await call(app, 'POST', `/api/class-meetings/${next.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
+  expect((await remove(cookie, next.id)).status).toBe(204)
+  const list = await listOf(id, cookie)
+  expect(list).toHaveLength(25)
+  expect(list.slice(0, 2).map((x) => [x.date, x.number])).toEqual([['2027-08-02', 1], ['2027-08-23', 2]])
+  expect(await statusAndCode(await remove(cookie, m.id))).toEqual([404, 'MEETING_NOT_FOUND'])
+})
+
+test('a deleted meeting stays deleted when the jadwal, its hour, the dosen or the semester dates are saved, and after Pulihkan', async () => {
+  const { id, m, cookie, term } = await firstMeeting()
+  expect((await remove(cookie, m.id)).status).toBe(204)
+  const gone = async () => {
+    const rows = await meetings(id)
+    expect([rows.length, rows.some((x) => x.date === '2027-08-09')]).toEqual([26, false])
+  }
+  const slots = async (list: object[]) => expect((await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: list } })).status).toBe(200)
+  await slots([SENIN])
+  await gone()
+  await slots([{ ...SENIN, startsAt: '09:00', endsAt: '11:00' }])
+  await gone()
+  const andi = await makeDosen({ name: 'Pak Andi' })
+  expect((await call(app, 'PUT', `/api/class-offerings/${id}/lecturers`, { cookie, json: { userIds: [andi.id] } })).status).toBe(200)
+  await gone()
+  expect((await call(app, 'POST', `/api/class-offerings/${id}/cancel`, { cookie })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/class-offerings/${id}/restore`, { cookie })).status).toBe(200)
+  await gone()
+  // Out of the semester's dates and back in
+  const actor = { id: (await createUser({ roles: ['staf_akademik'] })).id, ip: null }
+  await ownerDb.update(terms).set({ startsOn: '2027-08-15' }).where(eq(terms.id, term.id))
+  await syncMeetings(db, id, actor)
+  await ownerDb.update(terms).set({ startsOn: '2027-08-01' }).where(eq(terms.id, term.id))
+  await syncMeetings(db, id, actor)
+  await gone()
+  // Another weekday is another meeting: that week gets one there
+  await slots([{ ...SENIN, day: 3 }])
+  expect((await meetings(id)).some((x) => x.date === '2027-08-11')).toBe(true)
+})
+
+test('a deleted past meeting stays deleted, and one moved to another date doesn\'t come back on its first date', async () => {
+  const { id, m, patch, cookie, actor } = await firstMeeting()
+  await patch({ date: '2027-08-12' })
+  expect((await remove(cookie, m.id)).status).toBe(204)
+  expect(await syncMeetings(db, id, actor, MID)).toEqual({ created: 0, updated: 0, removed: 0, flagged: 0 })
+  expect((await meetings(id)).some((x) => ['2027-08-09', '2027-08-12'].includes(x.date))).toBe(false)
+})
+
+test('with two rows on a day, deleting one meeting leaves the other as it is, through a change of both hours', async () => {
+  const { id, cookie } = await scheduled([SENIN, { ...SENIN, startsAt: '13:00', endsAt: '15:00' }])
+  const day = async () => (await meetings(id)).filter((x) => x.date === '2027-08-09')
+  const [morning, afternoon] = await day()
+  expect((await remove(cookie, defined(morning).id)).status).toBe(204)
+  await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, startsAt: '09:00', endsAt: '11:00' }, { ...SENIN, startsAt: '14:00', endsAt: '16:00' }] } })
+  expect((await day()).map((x) => [x.id, x.startsAt])).toEqual([[defined(afternoon).id, '14:00:00']])
+  // Kembalikan ke jadwal and the list pair it with its own row, not the deleted one's
+  await call(app, 'POST', `/api/class-meetings/${defined(afternoon).id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
+  expect(await (await call(app, 'POST', `/api/class-meetings/${defined(afternoon).id}/reset`, { cookie })).json()).toMatchObject({ startsAt: '14:00', paired: true })
+})
+
+test('a meeting the jadwal no longer has is deleted without a mark: its weekday back in the jadwal makes it again', async () => {
+  const { id, m, patch, cookie } = await firstMeeting()
   await patch({ startsAt: '13:00', endsAt: '15:00' })
-  await call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day: 3 }] } })
-  expect((await call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie })).status).toBe(204)
-  expect(await db.select().from(classMeetings).where(eq(classMeetings.id, m.id))).toEqual([])
+  const slots = (day: number) => call(app, 'PUT', `/api/class-offerings/${id}/slots`, { cookie, json: { slots: [{ ...SENIN, day }] } })
+  await slots(3)
+  expect((await remove(cookie, m.id)).status).toBe(204)
+  expect(await db.select().from(deletedMeetings)).toEqual([])
+  await slots(1)
+  expect(await meetings(id)).toHaveLength(27)
+})
+
+test('Hapus pertemuan refuses one with absensi or materi, one of a closed semester, and anyone but Staf Akademik', async () => {
+  const { id, m, cookie, term } = await firstMeeting()
+  const kept = async (as: string, want: unknown[]) => {
+    expect(await statusAndCode(await remove(as, m.id))).toEqual(want)
+    expect(at(await meetings(id), '2027-08-09').id).toBe(m.id)
+  }
+  await kept(await cookieFor(app, 'admin_sistem'), [403, 'FORBIDDEN'])
+  await db.update(classMeetings).set({ materi: 'Mise en place' }).where(eq(classMeetings.id, m.id))
+  await kept(cookie, [409, 'MEETING_HAS_MATERI'])
+  await db.update(classMeetings).set({ materi: null }).where(eq(classMeetings.id, m.id))
+  const student = await makeStudent({ nim: '27FBS2001', jurusan: 'FBS', level: 'd2' })
+  await db.insert(meetingAttendance).values({ meetingId: m.id, studentProfileId: student.profileId, status: 'hadir' })
+  await kept(cookie, [409, 'MEETING_HAS_ATTENDANCE'])
+  await db.delete(meetingAttendance).where(eq(meetingAttendance.meetingId, m.id))
+  await ownerDb.execute(sql`update terms set closed_at = now(), is_active = false where id = ${term.id}`)
+  await kept(cookie, [409, 'TERM_CLOSED'])
+})
+
+// Kamis 2027-08-12, a day the weekly jadwal (Senin) doesn't have
+const KAMIS = { date: '2027-08-12', startsAt: '13:00', endsAt: '15:00', roomId: null }
+async function withAdd(slots?: Parameters<typeof scheduled>[0]) {
+  const s = await scheduled(slots)
+  const add = (json: object = {}, as = s.cookie) => call(app, 'POST', `/api/class-offerings/${s.id}/meetings`, { cookie: as, json: { ...KAMIS, lecturerIds: [s.sari.id], ...json } })
+  const save = async (list: object[]) => expect((await call(app, 'PUT', `/api/class-offerings/${s.id}/slots`, { cookie: s.cookie, json: { slots: list } })).status).toBe(200)
+  return { ...s, add, save }
+}
+
+test('Tambah pertemuan adds one meeting outside the weekly jadwal, numbered by date and audited, and a jadwal save keeps it', async () => {
+  const { id, add, save, cookie, sari } = await withAdd()
+  const res = await add()
+  expect(res.status).toBe(201)
+  const made = await res.json()
+  expect(made).toMatchObject({ ...{ date: '2027-08-12', startsAt: '13:00', endsAt: '15:00' }, number: 3, paired: false, needsCheck: false, changes: [], lecturers: [{ id: sari.id, name: 'Bu Sari' }] })
+  expect(firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'class_meeting.added')))).toMatchObject({ entityId: made.id })
+  await save([{ ...SENIN, day: 3 }])
+  expect((await listOf(id, cookie)).find((x) => x.id === made.id)).toMatchObject({ date: '2027-08-12', needsCheck: false })
+  // Deleted again, it leaves no mark
+  expect((await remove(cookie, made.id)).status).toBe(204)
+  expect(await db.select().from(deletedMeetings)).toEqual([])
+})
+
+test('Tambah pertemuan refuses a time this class already meets, a date outside the semester, an unknown room or dosen, a closed semester and other roles', async () => {
+  const { id, add, cookie, term } = await withAdd()
+  const code = async (json: object, as?: string) => statusAndCode(await add(json, as))
+  expect(await code({ date: '2027-08-09', startsAt: '09:00', endsAt: '11:00' })).toEqual([400, 'MEETING_OVERLAP'])
+  expect(await code({ date: '2028-02-01' })).toEqual([400, 'MEETING_DATE'])
+  expect(await code({ roomId: crypto.randomUUID() })).toEqual([400, 'ROOM_NOT_FOUND'])
+  const off = firstRow(await db.insert(rooms).values({ name: 'Lab Lama', isActive: false }).returning())
+  expect(await code({ roomId: off.id })).toEqual([400, 'ROOM_INACTIVE'])
+  expect(await code({ lecturerIds: [crypto.randomUUID()] })).toEqual([400, 'NOT_A_LECTURER'])
+  expect((await add({ endsAt: '12:00' })).status).toBe(422)
+  expect(await code({}, await cookieFor(app, 'admin_sistem'))).toEqual([403, 'FORBIDDEN'])
+  expect((await call(app, 'POST', `/api/class-offerings/${crypto.randomUUID()}/meetings`, { cookie, json: { ...KAMIS, lecturerIds: [] } })).status).toBe(404)
+  await ownerDb.execute(sql`update terms set closed_at = now(), is_active = false where id = ${term.id}`)
+  expect(await code({})).toEqual([409, 'TERM_CLOSED'])
+  expect(await meetings(id)).toHaveLength(27)
+})
+
+test('an extra meeting earlier on a jadwal day doesn\'t take the regular one\'s row when the jadwal\'s hour changes', async () => {
+  const { id, add, save } = await withAdd()
+  const regular = at(await meetings(id), '2027-08-09')
+  const extra = await (await add({ date: '2027-08-09', startsAt: '06:00', endsAt: '07:30' })).json()
+  await save([{ ...SENIN, startsAt: '10:00', endsAt: '12:00' }])
+  expect((await meetings(id)).filter((x) => x.date === '2027-08-09').map((x) => [x.id, x.startsAt])).toEqual([[extra.id, '06:00:00'], [regular.id, '10:00:00']])
+})
+
+test('an extra meeting already held doesn\'t keep a jadwal set later from making its past weeks', async () => {
+  const { id, add, actor } = await withAdd([])
+  expect((await add()).status).toBe(201)
+  await db.insert(offeringSlots).values({ offeringId: id, ...SENIN })
+  expect(await syncMeetings(db, id, actor, MID)).toMatchObject({ created: 27, flagged: 0 })
+})
+
+test('adding a meeting at the time of a deleted one brings the week back as the jadwal\'s own', async () => {
+  const { id, add, save, cookie } = await withAdd()
+  expect((await remove(cookie, at(await meetings(id), '2027-08-09').id)).status).toBe(204)
+  const back = await (await add({ date: '2027-08-09', startsAt: '08:00', endsAt: '10:00' })).json()
+  expect(back).toMatchObject({ paired: true, number: 2 })
+  expect(await db.select().from(deletedMeetings)).toEqual([])
+  await save([SENIN])
+  expect(await meetings(id)).toHaveLength(27)
 })
 
 test('a dosen pengganti on a meeting to come can\'t be switched off until replaced; Pulihkan drops one switched off meanwhile', async () => {

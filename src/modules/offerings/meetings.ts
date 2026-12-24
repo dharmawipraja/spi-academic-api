@@ -17,7 +17,7 @@ import { roomInactive } from '../rooms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { assertTermOpen } from '../terms/service.ts'
 import { continuedSpansSql } from '../students/classes.ts'
-import { classMeetings, classOfferings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
+import { classMeetings, classOfferings, deletedMeetings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 // Pertemuan (spec 2026-11-21-pertemuan-design.md): every weekly jadwal row becomes one meeting per week of the semester.
@@ -87,18 +87,23 @@ export function expectedMeetings(rows: WeekRow[], startsOn: string, endsOn: stri
 }
 
 type MeetingRow = typeof classMeetings.$inferSelect
+type Origin = Pick<MeetingRow, 'originalDate' | 'originalStartsAt'> & { keptExtra?: boolean }
 
 /**
  * Pair a mata kuliah's meetings with what its weekly jadwal expects: by original date, and within one date by time order.
  * Saving the weekly jadwal replaces its rows, so rows have no lasting identity; a weekday is what ties a meeting to it.
+ * A deleted meeting takes its row too, and that pair is left out: the week isn't made again, and no other meeting gets it.
+ * An extra meeting comes after the day's others, so it takes a row only when none of them does.
  */
-function pairMeetings<M extends Pick<MeetingRow, 'originalDate' | 'originalStartsAt'>>(expected: ExpectedMeeting[], existing: M[]) {
+function pairMeetings<M extends Origin>(expected: ExpectedMeeting[], meetings: M[], deleted: Origin[]) {
+  const existing: (M | Origin)[] = [...meetings, ...deleted]
+  const gone = new Set<M | Origin>(deleted)
   const dates = [...new Set([...expected.map((e) => e.originalDate), ...existing.map((m) => m.originalDate)])].sort()
-  const pairs: { e?: ExpectedMeeting; m?: M }[] = []
+  const pairs: { e?: ExpectedMeeting; m?: M | Origin }[] = []
   for (const d of dates) {
     // Same time first (two rows on one day each keep their own meetings), then what's left in time order
     const es = expected.filter((e) => e.originalDate === d)
-    const ms = existing.filter((m) => m.originalDate === d).sort((a, b) => a.originalStartsAt.localeCompare(b.originalStartsAt))
+    const ms = existing.filter((m) => m.originalDate === d).sort((a, b) => Number(!!a.keptExtra) - Number(!!b.keptExtra) || a.originalStartsAt.localeCompare(b.originalStartsAt))
     const exact = es.map((e) => ms.find((m) => hhmm(m.originalStartsAt) === e.originalStartsAt))
     for (let i = 0; i < es.length; i++) if (exact[i] && exact.indexOf(exact[i]) !== i) exact[i] = undefined
     const restE = es.filter((_, i) => !exact[i])
@@ -106,8 +111,10 @@ function pairMeetings<M extends Pick<MeetingRow, 'originalDate' | 'originalStart
     es.forEach((e, i) => exact[i] && pairs.push({ e, m: exact[i] }))
     for (let i = 0; i < Math.max(restE.length, restM.length); i++) pairs.push({ e: restE[i], m: restM[i] })
   }
-  return pairs
+  return pairs.filter((p): p is { e?: ExpectedMeeting; m?: M } => !p.m || !gone.has(p.m))
 }
+
+const deletedOf = (tx: DbOrTx, offeringIds: string[]) => tx.select().from(deletedMeetings).where(inArray(deletedMeetings.offeringId, offeringIds))
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x))
 
@@ -118,7 +125,8 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
  * is filled. Past weeks are created
  * for a row the jadwal gains (a jadwal set late still starts at week 1), but not when a row moved, leaving a past meeting
  * of the old day unpaired: those weeks already happened. None is created on top of a live meeting of the class that stays,
- * such as a past one longer than the row it now pairs with (a row split in two after its weeks were held, SAK-114).
+ * such as a past one longer than the row it now pairs with (a row split in two after its weeks were held, SAK-114), nor in
+ * a week whose meeting was deleted.
  * `previousDosen`: the mata kuliah's dosen before this change, given when its dosen changed. An edited or cancelled
  * meeting not held yet whose dosen are exactly those takes the new ones; its own dosen pengganti stays (SAK-88).
  * Callers hold the class_offerings row lock and have checked the term is open.
@@ -139,7 +147,7 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
 
   const toCreate: ExpectedMeeting[] = []
   const toRemove: string[] = []
-  const pairs = pairMeetings(expected, existing)
+  const pairs = pairMeetings(expected, existing, await deletedOf(tx, [offeringId]))
   // Today's meeting is still to come until it starts (or its absensi is filled early): a morning change reaches the
   // afternoon class, moving it, removing it (SAK-25) or creating it (SAK-46), but one that has begun keeps the dosen who
   // teaches it, who fills its absensi later
@@ -156,8 +164,9 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
     }
   }
   // Past weeks are created for a row the jadwal gained (a jadwal set late, or Siapkan semester's one block per save), not
-  // for a row it moved: a move leaves the old day's held meetings unpaired, and those weeks already happened
-  const movedAway = pairs.some((p) => p.m && !p.e && heldOf.get(p.m.id))
+  // for a row it moved: a move leaves the old day's held meetings unpaired, and those weeks already happened. An extra
+  // meeting never had a row
+  const movedAway = pairs.some((p) => p.m && !p.e && !p.m.keptExtra && heldOf.get(p.m.id))
   for (const { e, m } of pairs) {
     if (m && e) {
       const held = heldOf.get(m.id)!
@@ -289,6 +298,7 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[], range?: { 
     tx.select({ meetingId: meetingLecturers.meetingId, id: users.id, name: users.name }).from(meetingLecturers).innerJoin(users, eq(users.id, meetingLecturers.userId))
       .innerJoin(classMeetings, eq(classMeetings.id, meetingLecturers.meetingId)).where(ofClasses).orderBy(asc(users.name), asc(users.id)),
   ]) : [[], []]
+  const deleted = grouped(await deletedOf(tx, offeringIds), (d) => d.offeringId)
   const marked = new Map<string, Set<string>>()
   for (const k of marks) marked.set(k.meetingId, (marked.get(k.meetingId) ?? new Set()).add(k.studentProfileId))
   const today = witaDate(new Date())
@@ -302,7 +312,7 @@ export async function meetingViews(tx: DbOrTx, offeringIds: string[], range?: { 
     const expected = o.startsOn && o.endsOn ? expectedMeetings(slotsOf.get(o.id) ?? [], o.startsOn, o.endsOn) : []
     // Paired in id order within a time, as syncMeetings and resetMeeting pair, so paired says what Kembalikan ke jadwal finds
     const byId = mine.map((r) => r.m).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    const row = new Map(pairMeetings(expected, byId).filter((p) => p.m && p.e).map((p) => [p.m!.id, p.e!]))
+    const row = new Map(pairMeetings(expected, byId, deleted.get(o.id) ?? []).filter((p) => p.m && p.e).map((p) => [p.m!.id, p.e!]))
     const usual = (dosenOf.get(o.id) ?? []).map((d) => d.userId)
     const classEnrolled = enrolledOf.get(o.id) ?? []
     let n = 0
@@ -385,10 +395,10 @@ async function lockMeeting(tx: DbOrTx, id: string) {
   return { m, termId: o.termId, before }
 }
 
-// Ubah, Batal dibatalkan and Kembalikan ke jadwal all put a meeting on at a time: never on top of another live one of its class
-async function assertNoOverlap(tx: DbOrTx, offeringId: string, id: string, at: { date: string; startsAt: string; endsAt: string }) {
+// Tambah, Ubah, Batal dibatalkan and Kembalikan ke jadwal all put a meeting on at a time: never on top of another live one of its class
+async function assertNoOverlap(tx: DbOrTx, offeringId: string, id: string | null, at: { date: string; startsAt: string; endsAt: string }) {
   const overlap = await tx.select({ id: classMeetings.id }).from(classMeetings).where(and(
-    eq(classMeetings.offeringId, offeringId), eq(classMeetings.date, at.date), ne(classMeetings.id, id), isNull(classMeetings.cancelledReason),
+    eq(classMeetings.offeringId, offeringId), eq(classMeetings.date, at.date), id ? ne(classMeetings.id, id) : undefined, isNull(classMeetings.cancelledReason),
     lt(classMeetings.startsAt, at.endsAt), gt(classMeetings.endsAt, at.startsAt),
   ))
   if (overlap.length) throw new AppError(400, 'MEETING_OVERLAP', 'Bertumpuk dengan pertemuan lain kelas kuliah ini pada tanggal itu')
@@ -404,6 +414,37 @@ async function setLecturersOf(tx: DbOrTx, meetingId: string, userIds: string[]) 
 type MeetingState = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; cancelledReason: string | null }
 type MeetingInput = { date: string; startsAt: string; endsAt: string; roomId: string | null; lecturerIds: string[]; before?: MeetingState }
 
+// The date is in the semester, and the room exists and is active; one switched off is kept where the meeting had it (`hadRoom`)
+async function assertDateAndRoom(tx: DbOrTx, termId: string, input: MeetingInput, hadRoom: string | null) {
+  const t = firstRow(await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId)))
+  if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
+  if (input.roomId) {
+    const [room] = await tx.select({ name: rooms.name, isActive: rooms.isActive }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')
+    if (!room) throw new AppError(400, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
+    if (!room.isActive && input.roomId !== hadRoom) throw roomInactive(room.name)
+  }
+}
+
+/**
+ * Tambah pertemuan: one meeting outside the weekly jadwal, kept as an extra (keptExtra), so a rebuild neither moves, removes
+ * nor flags it. At the date and time of a deleted one it takes that week's place in the jadwal again.
+ */
+export async function addMeeting(offeringId: string, input: MeetingInput, actor: Actor): Promise<Meeting> {
+  return db.transaction(async (tx) => {
+    await classRowsShared(tx)
+    const o = await lockOpenClass(tx, offeringId)
+    await assertDateAndRoom(tx, o.termId, input, null)
+    await assertActiveLecturers(tx, input.lecturerIds)
+    await assertNoOverlap(tx, offeringId, null, input)
+    const at = { date: input.date, startsAt: input.startsAt, endsAt: input.endsAt, roomId: input.roomId }
+    const m = firstRow(await tx.insert(classMeetings).values({ offeringId, originalDate: input.date, originalStartsAt: input.startsAt, ...at, edited: true, keptExtra: true }).returning({ id: classMeetings.id, offeringId: classMeetings.offeringId }))
+    await tx.delete(deletedMeetings).where(and(eq(deletedMeetings.offeringId, offeringId), eq(deletedMeetings.originalDate, input.date), eq(deletedMeetings.originalStartsAt, input.startsAt)))
+    await setLecturersOf(tx, m.id, input.lecturerIds)
+    await recordAudit({ actorId: actor.id, action: 'class_meeting.added', entityType: 'class_meeting', entityId: m.id, after: { offeringId, ...at, lecturerIds: [...new Set(input.lecturerIds)].sort() }, ip: actor.ip }, tx)
+    return viewOf(tx, m)
+  })
+}
+
 export async function changeMeeting(id: string, input: MeetingInput, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
     const { m, termId, before } = await lockMeeting(tx, id)
@@ -418,14 +459,7 @@ export async function changeMeeting(id: string, input: MeetingInput, actor: Acto
       && was.cancelledReason === before.cancelledReason && sameSet(before.lecturerIds, [...new Set(was.lecturerIds)]))) {
       throw new AppError(409, 'PERTEMUAN_BERUBAH', 'Pertemuan ini baru diubah orang lain. Periksa yang tampil sekarang, lalu ubah lagi bila perlu. Tidak ada yang disimpan.')
     }
-    const t = firstRow(await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId)))
-    if (!t.startsOn || !t.endsOn || input.date < t.startsOn || input.date > t.endsOn) throw new AppError(400, 'MEETING_DATE', 'Tanggal harus di dalam tanggal semester')
-    if (input.roomId) {
-      const [room] = await tx.select({ name: rooms.name, isActive: rooms.isActive }).from(rooms).where(eq(rooms.id, input.roomId)).for('share')
-      if (!room) throw new AppError(400, 'ROOM_NOT_FOUND', 'Ruang tidak ditemukan. Muat ulang daftar ruang, lalu pilih lagi.')
-      // Switched off: kept where the meeting had it, never chosen anew
-      if (!room.isActive && input.roomId !== m.roomId) throw roomInactive(room.name)
-    }
+    await assertDateAndRoom(tx, termId, input, m.roomId)
     // Only dosen newly put on it: a past meeting keeps the one who taught it, even if switched off since
     await assertActiveLecturers(tx, input.lecturerIds.filter((u) => !before.lecturerIds.includes(u)))
     if (input.date > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
@@ -466,16 +500,21 @@ export async function restoreMeeting(id: string, actor: Actor): Promise<Meeting>
   })
 }
 
+// What the weekly jadwal expects of the week this meeting belongs to; undefined when no row pairs with it
+async function rowOf(tx: DbOrTx, m: MeetingRow, termId: string): Promise<ExpectedMeeting | undefined> {
+  const t = firstRow(await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId)))
+  const slots = await tx.select().from(offeringSlots).where(eq(offeringSlots.offeringId, m.offeringId))
+  const expected = t.startsOn && t.endsOn ? expectedMeetings(slots, t.startsOn, t.endsOn) : []
+  // The order syncMeetings pairs in, so both agree on which meeting a week belongs to when two share an original date
+  const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId)).orderBy(asc(classMeetings.originalDate), asc(classMeetings.originalStartsAt), asc(classMeetings.id))
+  return pairMeetings(expected, all, await deletedOf(tx, [m.offeringId])).find((p) => p.m?.id === m.id)?.e
+}
+
 // Kembalikan ke jadwal: the weekly jadwal row its weekday pairs with, and the mata kuliah's dosen, again
 export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
   return db.transaction(async (tx) => {
     const { m, termId, before } = await lockMeeting(tx, id)
-    const t = firstRow(await tx.select({ startsOn: terms.startsOn, endsOn: terms.endsOn }).from(terms).where(eq(terms.id, termId)))
-    const slots = await tx.select().from(offeringSlots).where(eq(offeringSlots.offeringId, m.offeringId))
-    const expected = t.startsOn && t.endsOn ? expectedMeetings(slots, t.startsOn, t.endsOn) : []
-    // The order syncMeetings pairs in, so both agree on which meeting a week belongs to when two share an original date
-    const all = await tx.select().from(classMeetings).where(eq(classMeetings.offeringId, m.offeringId)).orderBy(asc(classMeetings.originalDate), asc(classMeetings.originalStartsAt), asc(classMeetings.id))
-    const e = pairMeetings(expected, all).find((p) => p.m?.id === id)?.e
+    const e = await rowOf(tx, m, termId)
     if (!e) throw new AppError(409, 'MEETING_NO_ROW', 'Hari ini sudah tidak ada di jadwal mingguan. Ubah atau batalkan pertemuan ini.')
     if (e.originalDate > witaDate(new Date()) && (await hasAttendance(tx, id))) throw hasAttendanceError()
     await assertNoOverlap(tx, m.offeringId, id, { date: e.originalDate, startsAt: e.startsAt, endsAt: e.endsAt })
@@ -486,12 +525,14 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
   })
 }
 
-// Hapus pertemuan: only a meeting a rebuild flagged (its weekday or date left the jadwal or the semester)
+// Hapus pertemuan: gone for good, unlike Batalkan. One the weekly jadwal still has a row for leaves its week marked deleted,
+// so a rebuild doesn't make it again. One with absensi or materi, the record that it was held, stays
 export async function deleteMeeting(id: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
-    const { m, before } = await lockMeeting(tx, id)
-    if (!m.needsCheck) throw new AppError(409, 'MEETING_NOT_FLAGGED', 'Hanya pertemuan yang perlu dicek yang bisa dihapus')
+    const { m, termId, before } = await lockMeeting(tx, id)
     if (await hasAttendance(tx, id)) throw hasAttendanceError()
+    if (m.materi) throw new AppError(409, 'MEETING_HAS_MATERI', 'Pertemuan ini sudah ada materinya. Kosongkan materinya dulu di Absensi.')
+    if (await rowOf(tx, m, termId)) await tx.insert(deletedMeetings).values({ offeringId: m.offeringId, originalDate: m.originalDate, originalStartsAt: m.originalStartsAt }).onConflictDoNothing()
     await tx.delete(classMeetings).where(eq(classMeetings.id, id))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.deleted', entityType: 'class_meeting', entityId: id, before: { ...before, offeringId: m.offeringId, originalDate: m.originalDate }, ip: actor.ip }, tx)
   })
