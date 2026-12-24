@@ -160,14 +160,14 @@ test('a save that sends some students leaves the rest; null empties a row', asyn
   expect((await res.json()).students.map((r: Row) => [r.name, r.status])).toEqual([['Ayu', 'hadir'], ['Budi', null]])
 })
 
-test('Admin Sistem\'s audit view hides the per-student changes', async () => {
+test('Admin Sistem\'s audit view shows the per-student changes', async () => {
   const { staf, enrol, meetingOn } = await setup()
   const ayu = await enrol('Ayu', '26FBS1001')
   const m = await meetingOn(HELD)
   await save(staf, m.id, { materi: 'Mise en place', statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
   const admin = await cookieFor(app, 'admin_sistem')
   const [entry] = (await (await call(app, 'GET', '/api/audit-logs?action=class_meeting.attendance_saved', { cookie: admin })).json()).items
-  expect(entry.after).toEqual({ materi: { before: null, after: 'Mise en place' } })
+  expect(entry.after).toEqual({ students: [{ studentProfileId: ayu.profileId, before: null, after: 'hadir' }], materi: { before: null, after: 'Mise en place' } })
 })
 
 // Task 3: filled absensi is protected; fill states, recap, the dosen's meetings

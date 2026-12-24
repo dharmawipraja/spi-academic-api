@@ -1,9 +1,9 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { ErrorSchema, createRouter } from '../../lib/errors.ts'
 import { security } from '../../lib/openapi.ts'
-import { PaginationQuery, pageSchema, sortQuery } from '../../lib/pagination.ts'
+import { PaginationQuery, sortQuery } from '../../lib/pagination.ts'
 import { requireAuth, requireRole } from '../auth/middleware.ts'
-import { AUDIT_SORTS, AuditLogEntry, listAuditLogs } from './service.ts'
+import { AUDIT_SORTS, AuditLogPage, listAuditLogs } from './service.ts'
 
 const errors = (description: string) => ({ content: { 'application/json': { schema: ErrorSchema } }, description })
 
@@ -32,7 +32,7 @@ const listRoute = createRoute({
     }),
   },
   responses: {
-    200: { content: { 'application/json': { schema: pageSchema(AuditLogEntry).openapi('AuditLogPage') } }, description: 'Log audit, terbaru lebih dulu' },
+    200: { content: { 'application/json': { schema: AuditLogPage } }, description: 'Log audit, terbaru lebih dulu' },
     401: errors('Belum masuk'),
     403: errors('Tidak memiliki akses'),
     422: errors('Data tidak valid'),

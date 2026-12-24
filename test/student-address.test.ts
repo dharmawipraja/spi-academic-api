@@ -60,7 +60,7 @@ test('Data diri sets, changes and clears the address, and Pimpinan reads it', as
   expect(await addressOf('26FBS1001')).toBeNull()
 })
 
-test('Riwayat perubahan shows an address change, and Admin Sistem never sees the address', async () => {
+test('Riwayat perubahan shows an address change, and so does Log Audit', async () => {
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '26FBS1001', jurusan: 'FBS', level: 'd1' })
   await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { address: 'Jl. Sudirman 1' } })
@@ -70,7 +70,7 @@ test('Riwayat perubahan shows an address change, and Admin Sistem never sees the
   const admin = await loginAs(app, await createUser({ roles: ['admin_sistem'] }))
   const page = await (await call(app, 'GET', `/api/audit-logs?entityId=${s.profileId}`, { cookie: admin })).json()
   expect(page.items.length).toBeGreaterThan(0)
-  for (const i of page.items) expect(JSON.stringify(i)).not.toContain('Sudirman')
+  expect(page.items[0].after).toMatchObject({ address: 'Jl. Sudirman 1' })
 })
 
 // Every column the import requires, then the blank optional ones, with Alamat last so a file without it is the same minus one

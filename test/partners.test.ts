@@ -4,6 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { logger } from '../src/lib/logger.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { DRIVE_ID_TEXT } from '../src/modules/audit/service.ts'
 import { insertMagang } from '../src/modules/magang/service.ts'
 import { partners } from '../src/modules/partners/schema.ts'
 import { mapNameRace } from '../src/modules/partners/service.ts'
@@ -66,9 +67,9 @@ test('the MoU goes to Google Drive, and uploading again replaces it', async () =
   expect(fakeDrive.trashed).toEqual(['drive-1'])
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'partner.mou_uploaded'))
   expect(logs.map((l) => l.before)).toEqual([null, { driveId: 'drive-1', name }])
-  // Admin Sistem's audit list doesn't show the Drive file id
+  // Admin Sistem's audit list says the Drive file id is hidden
   const audit = await (await call(app, 'GET', `/api/audit-logs?entityId=${p.id}&action=partner.mou_uploaded`, { cookie: await cookieFor(app, 'admin_sistem') })).json()
-  expect(audit.items.map((i: { after: unknown }) => i.after)).toEqual([{ name }, { name }])
+  expect(audit.items.map((i: { after: unknown }) => i.after)).toEqual([{ driveId: DRIVE_ID_TEXT, name }, { driveId: DRIVE_ID_TEXT, name }])
   expect(JSON.stringify(audit)).not.toMatch(/drive-\d/)
 })
 

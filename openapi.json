@@ -30,13 +30,20 @@
           },
           "total": {
             "type": "integer"
+          },
+          "names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "items",
           "page",
           "pageSize",
-          "total"
+          "total",
+          "names"
         ]
       },
       "AuditLogEntry": {

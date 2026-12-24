@@ -1,11 +1,15 @@
-import { and, count, desc, eq, gte, lt } from 'drizzle-orm'
+import { and, count, desc, eq, gte, inArray, lt } from 'drizzle-orm'
 import { IsoInstant } from '../../lib/openapi.ts'
-import { sortedFirst } from '../../lib/pagination.ts'
+import { pageSchema, sortedFirst } from '../../lib/pagination.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
-import { witaDayStart, witaNextDayStart } from '../../lib/time.ts'
+import { formatTanggal, witaDayStart, witaNextDayStart } from '../../lib/time.ts'
 import { users } from '../auth/schema.ts'
+import { cohorts } from '../cohorts/schema.ts'
+import { courses } from '../courses/schema.ts'
+import { classMeetings, classOfferings, enrollments } from '../offerings/schema.ts'
+import { studentProfiles, students } from '../students/schema.ts'
 import { auditLogs } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 
@@ -158,38 +162,62 @@ export const AuditLogEntry = z
   .openapi('AuditLogEntry')
 export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 
-/**
- * What the audit reader (Admin Sistem, who has no access to student or wisuda data) doesn't see of each entity type's
- * rows. It fails closed: a type missing here shows no before or after at all, so a new one is private until listed.
- *
- * Payment facts are hidden wherever hiding works (ruling R16): the wisuda fee tick, and the download filters that would tell
- * who owes today (payment, the wisuda word). Payment amounts are never shown to Admin Sistem, whichever row carries them:
- * no current write puts one in a student row, and the keys stay hidden so a future writer can't expose them. Whether biaya kuliah was lunas at a step is shown on the rows
- * of that step (the upload's outcome, a Lulus, Koreksi's Tidak ikut to Hadir): every Lulus means it was, and the order of
- * the rows tells it whatever field is dropped, so hiding one would only pretend. The reasons, the NIK, the phone, the birth place and date, the address, the kontak darurat and the
- * laporan and tugas akhir files are hidden too. So is every nilai (SAK-95): the magang and tugas akhir aspects, a nilai
- * sebelum sistem's score, the kelas kuliah sheet's rows and scores that followed a kelas move; the dosen, exam and role stay.
- */
-const NILAI_KEYS = ['score', 'scoresMoved']
-// The aspects, on Simpan nilai's own rows only: `format` is also a document download's file type
-const ASPECT_KEYS = ['format', 'bimbingan', 'ketepatan', 'pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi']
-const HIDDEN: Record<string, readonly string[]> = {
-  student: ['totalFee', 'paidAmount', 'outstandingBalance', 'nik', 'phone', 'birthPlace', 'birthDate', 'address', 'emergencyName', 'emergencyRelation', 'emergencyPhone', 'statusReason', 'reason', 'laporanDriveId', 'laporanName', ...NILAI_KEYS],
-  // The fee tick is a payment fact, and the reasons are private (reason: Koreksi kehadiran's); tidakIkutAuto marks a payment-caused Tidak ikut
-  wisuda_record: ['feePaidAt', 'tidakIkutReason', 'tidakIkutAuto', 'batalReason', 'reason'],
-  // A round row itself (name, deadline, ceremony) is not private; only a download's filter is, below
-  graduation_round: [],
-  settings: [],
-  user: [], login: [], employee: [], jurusan: [], term: [], course: [], curriculum_package: [], cohort: [], enrollment: [],
-  // Simpan nilai's rows hold each student's scores; a restore carries the scores that followed
-  class_offering: ['rows', 'scoresMoved'],
-  // A meeting's absensi per student is student data; its Materi note is not
-  // The MoU's Drive file id: files reach people only through the app (owner, 2026-12-04)
-  class_meeting: ['students'], partner: ['driveId'], room: [],
+export const AuditLogPage = pageSchema(AuditLogEntry)
+  .extend({
+    // What the ids on this page stand for, by id: a mahasiswa ("Ayu (26FBS1001)"), a kelas kuliah or a pertemuan. An id
+    // with no row left has no name
+    names: z.record(z.string(), z.string()),
+  })
+  .openapi('AuditLogPage')
+
+// The reader (Admin Sistem) sees every value a row holds, private data, payments and nilai included (owner, 2026-12-24,
+// in place of ruling R16 and SAK-95). Only a Google Drive file id is replaced, wherever it sits: files reach people
+// through the app alone (owner, 2026-12-04), and the id says nothing about the change. No password is ever in a row
+export const DRIVE_ID_TEXT = '(ID file Google Drive disembunyikan)'
+function maskDriveIds(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(maskDriveIds)
+  if (!v || typeof v !== 'object') return v
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /driveId$/i.test(k) && x !== null ? DRIVE_ID_TEXT : maskDriveIds(x)]))
 }
-// Next to a search for one NIM, a payment or wisuda filter (Belum lunas, Belum bayar, Terdaftar) tells who owes today, and a
-// nilai filter (Gagal) whose nilai failed (SAK-95). The `magang` filter stays visible: Laporan diterima is a laporan fact
-const HIDDEN_FILTER: Record<string, readonly string[]> = { student: ['payment', 'wisuda', 'nilai'], graduation_round: ['word', 'search'] }
+
+const ENROLLMENT_KEYS = ['enrollmentId', 'fromEnrollmentId', 'toEnrollmentId']
+const isUuid = (v: unknown): v is string => typeof v === 'string' && z.uuid().safeParse(v).success
+
+/** The names behind the ids a page's rows are about, and behind the mahasiswa inside a nilai or absensi save */
+async function namesOf(logs: { entityType: string | null; entityId: string | null; before: unknown; after: unknown }[]): Promise<Record<string, string>> {
+  const ids = { enrollment: new Set<string>(), profile: new Set<string>(), offering: new Set<string>(), meeting: new Set<string>() }
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== 'object') return
+    for (const [k, x] of Object.entries(v)) {
+      if (!isUuid(x)) walk(x)
+      else if (ENROLLMENT_KEYS.includes(k)) ids.enrollment.add(x)
+      else if (k === 'studentProfileId') ids.profile.add(x)
+    }
+  }
+  const ABOUT: Record<string, Set<string>> = { student: ids.profile, class_offering: ids.offering, class_meeting: ids.meeting }
+  for (const l of logs) {
+    walk(l.before)
+    walk(l.after)
+    if (l.entityType && Object.hasOwn(ABOUT, l.entityType) && isUuid(l.entityId)) ABOUT[l.entityType]!.add(l.entityId)
+  }
+  const person = { name: users.name, nim: students.nim }
+  const kelasKuliah = { code: courses.code, course: courses.name, kelas: cohorts.label }
+  const [byEnrollment, byProfile, offerings, meetings] = await Promise.all([
+    ids.enrollment.size ? db.select({ id: enrollments.id, ...person }).from(enrollments).innerJoin(studentProfiles, eq(studentProfiles.id, enrollments.studentProfileId))
+      .innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId)).where(inArray(enrollments.id, [...ids.enrollment])) : [],
+    ids.profile.size ? db.select({ id: studentProfiles.id, ...person }).from(studentProfiles)
+      .innerJoin(students, eq(students.id, studentProfiles.studentId)).innerJoin(users, eq(users.id, students.userId)).where(inArray(studentProfiles.id, [...ids.profile])) : [],
+    ids.offering.size ? db.select({ id: classOfferings.id, ...kelasKuliah }).from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId))
+      .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(inArray(classOfferings.id, [...ids.offering])) : [],
+    ids.meeting.size ? db.select({ id: classMeetings.id, date: classMeetings.date, ...kelasKuliah }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
+      .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(inArray(classMeetings.id, [...ids.meeting])) : [],
+  ])
+  return Object.fromEntries([
+    ...[...byEnrollment, ...byProfile].map((r) => [r.id, `${r.name} (${r.nim})`]),
+    ...offerings.map((r) => [r.id, `${r.code} ${r.course} · ${r.kelas}`]),
+    ...meetings.map((r) => [r.id, `${r.code} ${r.course} · ${r.kelas} · ${formatTanggal(r.date)}`]),
+  ])
+}
 
 // Aksi is left out: its cell shows a label, so the stored action's order would read as random
 export const AUDIT_SORTS = ['createdAt', 'actor', 'entity'] as const
@@ -224,32 +252,16 @@ export async function listAuditLogs(q: {
     .orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize)
-  // The stored rows keep everything; the listing leaves out what HIDDEN names
-  const hideBalance = (log: { entityType: string | null; action: string }, v: unknown) => {
-    const byType = log.entityType && Object.hasOwn(HIDDEN, log.entityType) ? HIDDEN[log.entityType] : undefined
-    if (!byType) return null
-    // The tugas akhir file (tugas_akhir.uploaded and undone), whose name holds the student's; a rename (student.updated) keeps its name
-    const hidden = [...byType, ...(log.action.startsWith('tugas_akhir.') ? ['driveId', 'name'] : []), ...(log.action.endsWith('.nilai_saved') ? ASPECT_KEYS : [])]
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return v
-    const rest: Record<string, unknown> = Object.fromEntries(Object.entries(v).filter(([k]) => !hidden.includes(k)))
-    // A download's filter can read "belum lunas" (or "belum bayar" on the Wisuda page) next to one NIM and a count of 1,
-    // which is a payment fact about that student
-    if (rest.filter && typeof rest.filter === 'object') {
-      const drop = HIDDEN_FILTER[log.entityType ?? ''] ?? []
-      rest.filter = Object.fromEntries(Object.entries(rest.filter).filter(([k]) => !drop.includes(k)))
-    }
-    return rest
-  }
   const items: AuditLogEntry[] = rows.map(({ log, actorName }) => ({
     id: String(log.id),
     action: log.action,
     actor: log.actorId && actorName !== null ? { id: log.actorId, name: actorName } : null,
     entityType: log.entityType,
     entityId: log.entityId,
-    before: hideBalance(log, log.before),
-    after: hideBalance(log, log.after),
+    before: maskDriveIds(log.before),
+    after: maskDriveIds(log.after),
     ip: log.ip,
     createdAt: log.createdAt.toISOString(),
   }))
-  return { items, page: q.page, pageSize: q.pageSize, total }
+  return { items, page: q.page, pageSize: q.pageSize, total, names: await namesOf(rows.map((r) => r.log)) }
 }
