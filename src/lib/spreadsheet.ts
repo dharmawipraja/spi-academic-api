@@ -9,7 +9,8 @@ import { createSlots } from './slots.ts'
 import { serverBusy } from './overload.ts'
 
 // optional: a file without the column still imports, every cell read as blank (a column added after files were made)
-export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string; optional?: boolean }
+// formerHeader: what the column was called before, still read, so a file downloaded before the rename still imports
+export type Column = { key: string; header: string; example: string; text?: boolean; options?: readonly string[]; note?: string; optional?: boolean; formerHeader?: string }
 export type SheetRow = { row: number; values: Record<string, string> }
 // Row 0 means the whole file, row 1 is the header row
 export type ImportError = { row: number; column?: string; message: string }
@@ -183,10 +184,12 @@ export async function readSheet(file: File, columns: readonly Column[], checkMar
     if (headerCells.has(key)) twice.add(key)
     else headerCells.set(key, col)
   })
-  const missing = columns.filter((c) => !c.optional && !headerCells.has(norm(c.header)))
+  const former = (c: Column) => (c.formerHeader === undefined ? undefined : headerCells.get(norm(c.formerHeader)))
+  const colOf = (c: Column) => headerCells.get(norm(c.header)) ?? former(c)
+  const missing = columns.filter((c) => !c.optional && colOf(c) === undefined)
   if (missing.length) throw importFailed(missing.map((c) => ({ row: 1, message: `Kolom "${c.header}" tidak ada. Unduh template terbaru dari halaman impor ini (Unduh template), lalu salin datanya ke sana.` })))
-  // Two columns with one header: which one staff meant can't be known
-  const repeated = columns.filter((c) => twice.has(norm(c.header)))
+  // Two columns with one header, or the new and the former one: which one staff meant can't be known
+  const repeated = columns.filter((c) => twice.has(norm(c.header)) || (c.formerHeader !== undefined && twice.has(norm(c.formerHeader))) || (headerCells.has(norm(c.header)) && former(c) !== undefined))
   if (repeated.length) throw importFailed(repeated.map((c) => ({ row: 1, message: `Kolom "${c.header}" ada dua kali` })))
 
   const rows: SheetRow[] = []
@@ -197,7 +200,7 @@ export async function readSheet(file: File, columns: readonly Column[], checkMar
     if (r === 1) return
     if (++seen > MAX_SHEET_ROWS) throw tooManyRows()
     const values = Object.fromEntries(columns.map((c) => {
-      const col = headerCells.get(norm(c.header))
+      const col = colOf(c)
       if (col === undefined) return [c.key, '']
       const read = cellText(row.getCell(col), c)
       if (typeof read === 'string') return [c.key, read]

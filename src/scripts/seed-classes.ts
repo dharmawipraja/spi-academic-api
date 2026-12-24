@@ -4,7 +4,7 @@ import { newTemporaryPassword } from '../lib/passwords.ts'
 import { witaDate } from '../lib/time.ts'
 import { users } from '../modules/auth/schema.ts'
 import { cohorts } from '../modules/cohorts/schema.ts'
-import { courses } from '../modules/courses/schema.ts'
+import { DEFAULT_COURSE_WEIGHTS, courses } from '../modules/courses/schema.ts'
 import { savePackage } from '../modules/curriculum/service.ts'
 import { jurusan } from '../modules/jurusan/schema.ts'
 import { classOfferings } from '../modules/offerings/schema.ts'
@@ -66,10 +66,6 @@ const MAJOR: Record<string, CourseDef[][]> = {
 export const DEMO_COURSES: CourseDef[] = [...COMMON.flat(), ...Object.values(MAJOR).flat(2)]
 
 const isPractice = (d: CourseDef) => d.room !== 'theory' && d.room !== 'computer'
-const weightsOf = (d: CourseDef) => isPractice(d) ? { kehadiran: 10, tugas: 10, praktik: 50, ujian: 30 }
-  : d.field === 'english' ? { kehadiran: 10, tugas: 30, praktik: 20, ujian: 40 }
-  : d.room === 'computer' ? { kehadiran: 10, tugas: 20, praktik: 40, ujian: 30 }
-  : { kehadiran: 10, tugas: 30, praktik: 0, ujian: 60 }
 
 export const DEMO_ROOMS: Record<Room, string[]> = {
   kitchen: ['Main Kitchen', 'Training Kitchen'], pastry: ['Pastry & Bakery Lab'], restaurant: ['Mock-up Restaurant', 'Fine Dining Lab'],
@@ -168,10 +164,10 @@ export async function seedClasses(opts: { nodeEnv?: string; now?: Date } = {}) {
   }
 
   // Courses only when missing, like the kelas in seed:demo: a re-seed keeps what staff changed
-  await db.insert(courses).values(DEMO_COURSES.map((d) => {
-    const w = weightsOf(d)
-    return { code: d.code, name: d.name, sks: d.sks, weightKehadiran: w.kehadiran, weightTugas: w.tugas, weightPraktik: w.praktik, weightUjian: w.ujian }
-  })).onConflictDoNothing()
+  await db.insert(courses).values(DEMO_COURSES.map((d) => ({
+    code: d.code, name: d.name, sks: d.sks, weightKehadiran: DEFAULT_COURSE_WEIGHTS.kehadiran, weightTugas: DEFAULT_COURSE_WEIGHTS.tugas,
+    weightSikap: DEFAULT_COURSE_WEIGHTS.sikap, weightUjian: DEFAULT_COURSE_WEIGHTS.ujian, weightPraktik: DEFAULT_COURSE_WEIGHTS.praktik,
+  }))).onConflictDoNothing()
   const courseIds = new Map((await db.select({ id: courses.id, code: courses.code }).from(courses).where(inArray(courses.code, DEMO_COURSES.map((d) => d.code)))).map((r) => [r.code, r.id]))
 
   const jurusanRows = await db.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).where(inArray(jurusan.code, Object.keys(MAJOR)))

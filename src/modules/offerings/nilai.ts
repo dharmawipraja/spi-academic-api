@@ -33,7 +33,7 @@ import { studentNotFound } from '../students/service.ts'
 
 const perComponent = <T>(f: (c: Component) => T) => Object.fromEntries(COMPONENTS.map((c) => [c, f(c)])) as Record<Component, T>
 const shape = <T extends z.ZodType>(t: T) => z.object({ kehadiran: t, tugas: t, sikap: t, praktik: t, ujian: t })
-const LABEL = { kehadiran: 'Kehadiran', tugas: 'Tugas', sikap: 'Sikap', praktik: 'Praktik', ujian: 'Ujian' } satisfies Record<Component, string>
+const LABEL = { kehadiran: 'Kehadiran', tugas: 'Tugas', sikap: 'Sikap', ujian: 'UAS', praktik: 'Praktik' } satisfies Record<Component, string>
 
 const NilaiSheetRow = z.object({
   enrollmentId: z.string(),
@@ -240,7 +240,7 @@ export function nilaiColumns(weights: Record<Component, number>): [Column, Colum
   return [
     { key: 'nim', header: 'NIM', example: '', text: true },
     { key: 'name', header: 'Nama', example: '', optional: true },
-    ...COMPONENTS.filter((c) => weights[c] > 0).map((c) => ({ key: c, header: `${LABEL[c]} (${weights[c]}%)`, example: '', note: '0 sampai 100. Kosong: tidak diubah.' })),
+    ...COMPONENTS.filter((c) => weights[c] > 0).map((c) => ({ key: c, header: `${LABEL[c]} (${weights[c]}%)`, ...(c === 'ujian' && { formerHeader: `Ujian (${weights[c]}%)` }), example: '', note: '0 sampai 100. Kosong: tidak diubah.' })),
   ]
 }
 

@@ -7,8 +7,9 @@ import { call, cookieFor, readXlsx, sheetFile, upload } from './helpers.ts'
 
 const app = createApp()
 
-const HEAD = ['Kode', 'Nama', 'Nama (Bahasa Indonesia)', 'SKS', 'Bobot Kehadiran', 'Bobot Tugas', 'Bobot Sikap', 'Bobot Praktik', 'Bobot Ujian']
-// A template downloaded before Bobot Sikap (2026-11-27) and the Bahasa Indonesia name: it still imports, with Sikap 0
+const HEAD = ['Kode', 'Nama', 'Nama (Bahasa Indonesia)', 'SKS', 'Bobot Kehadiran', 'Bobot Tugas', 'Bobot Sikap', 'Bobot UAS', 'Bobot Praktik']
+// A template downloaded before Bobot Sikap (2026-11-27), the Bahasa Indonesia name and Ujian's rename to UAS (2026-12-24):
+// it still imports, with Sikap 0
 const OLD_HEAD = ['Kode', 'Nama', 'SKS', 'Bobot Kehadiran', 'Bobot Tugas', 'Bobot Praktik', 'Bobot Ujian']
 
 test('a new course gets the default weights, and weights must sum to 100 in the database too', async () => {
@@ -34,21 +35,21 @@ test('a course import writes every row or none, and the same file twice changes 
     ['MK01', 'Food Production 1', 'Produksi Makanan 1', 3, null, null, null, null, null],
     ['MK02', 'Bar 1', null, 'dua', null, null, null, null, null],
     ['mk01', 'Duplikat', null, 2, null, null, null, null, null],
-    ['MK03', 'Barista', null, 2, 10, 20, 10, 40, null],
-    ['MK04', 'Teori', null, 2, 50, 40, 10, 0, 10],
+    ['MK03', 'Barista', null, 2, 10, 20, 10, null, 40],
+    ['MK04', 'Teori', null, 2, 50, 40, 10, 10, 0],
   ])
   const res = await upload(app, '/api/courses/import', { cookie, file: bad })
   expect(res.status).toBe(422)
   expect((await res.json()).error.details.errors).toEqual([
     { row: 3, column: 'SKS', message: 'SKS harus angka 1 sampai 20' },
     { row: 4, column: 'Kode', message: 'Kode MK01 muncul lebih dari sekali' },
-    { row: 5, column: 'Bobot Ujian', message: 'Isi semua bobot atau kosongkan semuanya (Bobot Sikap boleh kosong, artinya 0)' },
-    { row: 6, column: 'Bobot Ujian', message: 'Jumlah bobot harus 100' },
+    { row: 5, column: 'Bobot UAS', message: 'Isi semua bobot atau kosongkan semuanya (Bobot Sikap boleh kosong, artinya 0)' },
+    { row: 6, column: 'Bobot UAS', message: 'Jumlah bobot harus 100' },
   ])
   expect(await db.select().from(courses)).toEqual([])
 
   // Blank weights take the default; a blank Sikap with the others filled is 0
-  const good = await sheetFile([HEAD, ['MK01', 'Food Production 1', 'Produksi Makanan 1', 3, null, null, null, null, null], ['MK02', 'Teori', null, 2, 50, 10, 10, 0, 30], ['MK05', 'Bar 2', null, 2, 50, 20, null, 0, 30]])
+  const good = await sheetFile([HEAD, ['MK01', 'Food Production 1', 'Produksi Makanan 1', 3, null, null, null, null, null], ['MK02', 'Teori', null, 2, 50, 10, 10, 30, 0], ['MK05', 'Bar 2', null, 2, 50, 20, null, 30, 0]])
   expect(await (await upload(app, '/api/courses/import', { cookie, file: good })).json()).toEqual({ imported: 3 })
   const sikap = Object.fromEntries((await db.select().from(courses)).map((c) => [c.code, c.weightSikap]))
   expect(sikap).toEqual({ MK01: 10, MK02: 10, MK05: 0 })
@@ -67,7 +68,7 @@ test('a course import writes every row or none, and the same file twice changes 
   // An old template, with no Bobot Sikap column, still imports
   const old = await sheetFile([OLD_HEAD, ['MK06', 'Bar 3', 2, 10, 20, 40, 30]])
   expect(await (await upload(app, '/api/courses/import', { cookie, file: old })).json()).toEqual({ imported: 1 })
-  expect((await db.select().from(courses)).find((c) => c.code === 'MK06')).toMatchObject({ weightSikap: 0, weightUjian: 30 })
+  expect((await db.select().from(courses)).find((c) => c.code === 'MK06')).toMatchObject({ weightSikap: 0, weightPraktik: 40, weightUjian: 30 })
 })
 
 test('the template downloads as an empty xlsx with the import columns', async () => {

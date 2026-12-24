@@ -73,7 +73,7 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   expect(res.status).toBe(200)
   expect(res.headers.get('content-disposition')).toBe('attachment; filename="kelas-kuliah-MK101-FBS26A.xlsx"')
   const rows = await readXlsx(res)
-  expect(rows[0]).toEqual(['NIM', 'Nama', 'Keterangan', 'Hadir', 'Izin', 'Sakit', 'Alpa', 'Belum diisi', 'Kehadiran (20%)', 'Tugas (10%)', 'Sikap (10%)', 'Praktik (35%)', 'Ujian (25%)', 'Nilai Akhir'])
+  expect(rows[0]).toEqual(['NIM', 'Nama', 'Keterangan', 'Hadir', 'Izin', 'Sakit', 'Alpa', 'Belum diisi', 'Kehadiran (20%)', 'Tugas (10%)', 'Sikap (10%)', 'UAS (25%)', 'Praktik (35%)', 'Nilai Akhir'])
   // Belum diisi (column 8) is the rekap's own count of held meetings left empty, tested in attendance.test.ts
   const ayuRow = defined(rows[1], 'Ayu\'s row')
   const budiRow = defined(rows[2], 'Budi\'s row')

@@ -10,7 +10,8 @@ import { classOfferings, enrollments } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 import { capitalize } from '../../lib/text.ts'
 
-export const COMPONENTS = ['kehadiran', 'tugas', 'sikap', 'praktik', 'ujian'] as const
+// In the order staff enter nilai in (SPI, 2026-12-24), as academic-web's sheet
+export const COMPONENTS = ['kehadiran', 'tugas', 'sikap', 'ujian', 'praktik'] as const
 export type Component = (typeof COMPONENTS)[number]
 
 export const scoreKey = (c: Component) => `score${capitalize(c)}` as 'scoreUjian'

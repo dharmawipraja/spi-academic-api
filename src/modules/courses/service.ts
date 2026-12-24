@@ -132,15 +132,15 @@ export const COURSE_COLUMNS: readonly Column[] = [
   { key: 'weightTugas', header: 'Bobot Tugas', example: '10' },
   // Optional so a template from before Bobot Sikap still imports; empty with the other weights filled means 0
   { key: 'weightSikap', header: 'Bobot Sikap', example: '10', optional: true, note: 'Boleh kosong, artinya 0.' },
+  { key: 'weightUjian', header: 'Bobot UAS', formerHeader: 'Bobot Ujian', example: '25' },
   { key: 'weightPraktik', header: 'Bobot Praktik', example: '35' },
-  { key: 'weightUjian', header: 'Bobot Ujian', example: '25' },
 ]
 
 const SKS_MESSAGE = 'SKS harus angka 1 sampai 20'
 const WEIGHT_MESSAGE = 'Bobot harus angka 0 sampai 100'
 const WeightCell = z.coerce.number(WEIGHT_MESSAGE).int(WEIGHT_MESSAGE).min(0, WEIGHT_MESSAGE).max(100, WEIGHT_MESSAGE).optional()
 // Sikap is left out: it may stay empty (0) while the others are filled
-const WEIGHT_CELLS = ['weightKehadiran', 'weightTugas', 'weightPraktik', 'weightUjian'] as const
+const WEIGHT_CELLS = ['weightKehadiran', 'weightTugas', 'weightUjian', 'weightPraktik'] as const
 
 const RowSchema = z.object({
   code: z.string().trim().toUpperCase().min(1).max(20),
