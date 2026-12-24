@@ -1,4 +1,4 @@
-// Magang as its own record (spec 2026-11-18 §5): Mulai magang starts one, Kembali dari tempat magang or a status change
+// Magang as its own record: Mulai magang starts one, Kembali dari tempat magang or a status change
 // out of Training ends it, and the Magang lists read the latest one; Pindah tempat, Ganti dosen pembimbing, Perbaiki and
 // Urungkan the last step change it.
 import { eq, getTableColumns, sql } from 'drizzle-orm'
@@ -102,7 +102,7 @@ test('start refuses a dosen pembimbing who is not an active dosen, an unknown Te
   expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.started'))).toEqual([])
 })
 
-// Ruling R7: a day before the current status began is one student's problem, never the whole batch's
+// A day before the current status began is one student's problem, never the whole batch's
 test('Mulai magang dated before the current status began skips and names that student with the date, and starts the rest', async () => {
   const { hotel, dosen } = await setup()
   const early = await makeStudent({ nim: '26FBS1001', ...fbs, name: 'Ayu', statusSince: '2026-10-05' })
@@ -566,7 +566,7 @@ test('Cuti dated before the current place began is refused like before Mulai', a
   expect((await profile(s.profileId)).status).toBe('training')
 })
 
-// Urungkan the last magang step (spec §5.2) and Perbaiki
+// Urungkan the last magang step and Perbaiki
 const undo = (ids: string[], step: string, supervisorId?: string) => post('/api/magang/undo', { ids, step, ...(supervisorId && { supervisorId }) })
 const fix = async (placeId: string, json: unknown) => call(app, 'PATCH', `/api/magang/places/${placeId}`, { cookie: await cookieFor(app), json })
 const fixMagang = async (magangId: string, json: unknown) => call(app, 'PATCH', `/api/magang/${magangId}`, { cookie: await cookieFor(app), json })
@@ -719,7 +719,7 @@ test('Urungkan kembali under a switched-off dosen asks for a replacement and reo
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
 })
 
-// The three dosen penilai of the ujian laporan magang (spec 2026-12-05-nilai-tiga-dosen) when the pembimbing changes or a step is undone
+// The three dosen penilai of the ujian laporan magang when the pembimbing changes or a step is undone
 const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'ujian_laporan', ...json } })
 // One aspect of each grader's row: the pembimbing's ketepatan, a penguji's materi
 const graders = (magangId: string) => q(sql`select role, dosen_id, coalesce(score_ketepatan, score_materi) as score from exam_grades where magang_id = ${magangId} order by role`)
@@ -950,7 +950,7 @@ test('Perbaiki a first place\'s day moves the Training period\'s start, and Perb
   expect(await brokenRule(END_DAY)).toBe('broken')
 })
 
-// Task 1's review: a Perbaiki that moved the place day and the end day together depended on row order. Each route moves
+// A Perbaiki that moved the place day and the end day together depended on row order. Each route moves
 // one dated row now, so a one-place magang is moved past its old end in two steps, each checked against what is stored.
 test('a one-place magang moves past its old end the end first, then the place day; the other order is refused, naming the end', async () => {
   const s = await training()
@@ -1025,7 +1025,7 @@ test('Perbaiki of an earlier magang leaves the newer one\'s Training sejak alone
   expect(await errorOf(await fixMagang(older, { endedOn: '2026-10-16' }))).toEqual([400, 'PERIOD_DATE'])
 })
 
-// One owner per date (spec M-8): the day a magang stopped is the Cuti or Keluar's, which began that period
+// One owner per date: the day a magang stopped is the Cuti or Keluar's, which began that period
 test('the Berhenti day is the status card\'s: Perbaiki on the magang refuses it and points there, Perbaiki on the Cuti moves both', async () => {
   const s = await training()
   await patch(s.profileId, { status: 'cuti', statusReason: 'Sakit', statusSince: '2026-10-05' })
@@ -1147,7 +1147,7 @@ test('Perbaiki is refused once the student is Lulus', async () => {
   expect((await (await patch(uploaded.profileId, { status: 'cuti', statusReason: 'Sakit' })).json()).error).toEqual({ code: 'STATUS_LOCKED', message: 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai Urungkan unggah laporan dulu.' })
 })
 
-// One owner per date (spec §4): Training's day is the magang's Mulai, so it is fixed there, and moves the period with it
+// One owner per date: Training's day is the magang's Mulai, so it is fixed there, and moves the period with it
 test('a Training Sejak is fixed through Perbaiki on the magang, which moves the Training period between its neighbours', async () => {
   const s = await training()
   const byHand = await patch(s.profileId, { statusSince: '2026-08-20' })
@@ -1326,11 +1326,11 @@ test('the partner, kelas, angkatan and lama6 filters narrow the list', async () 
   expect(await ids(`kelas=${kelas.id}`)).toEqual([long.profileId])
   expect(await ids('angkatan=25')).toEqual([recent.profileId])
   expect(await ids('angkatan=25&angkatan=26')).toEqual([long.profileId, recent.profileId, returned.profileId, imported.profileId])
-  // An unknown Mulai may be long-running, so staff check it there too (ruling R8)
+  // An unknown Mulai may be long-running, so staff check it there too
   expect(await ids('magang=sedang&lama6=true')).toEqual([long.profileId, imported.profileId])
   expect(await ids('magang=sedang&lama6=false')).toEqual([long.profileId, recent.profileId, imported.profileId])
   // Each of them lists its options with counts, as the other facets do: every option that exists, counted under the
-  // other filters but not its own (ruling R9)
+  // other filters but not its own
   const facets = async (query: string) => (await studentView(app, query, cookie)).facets
   const sedang = await facets(`magang=sedang&partner=${b.id}&angkatan=25`)
   expect(sedang.partner).toEqual([{ value: a.id, label: 'Hotel A', count: 1 }, { value: b.id, label: 'Hotel B', count: 0 }])

@@ -24,8 +24,8 @@ export async function joinableRound(tx: DbOrTx, finalReceivedOn: string) {
 /**
  * The entry becomes Lulus on `on` (the day Luluskan was pressed, or the upload day when already lunas; never back-dated)
  * and gets its wisuda record, joining the open gelombang its final document's day allows (joinableRound). A Training entry (its
- * laporan came that day) leaves Training with this step, which ends its magang, so that end begins Lulus (ruling R2). `via` is the step that made it
- * Lulus, kept on the record so each Urungkan undoes only its own step (ruling R15). The caller holds the rounds lock and
+ * laporan came that day) leaves Training with this step, which ends its magang, so that end begins Lulus. `via` is the step that made it
+ * Lulus, kept on the record so each Urungkan undoes only its own step. The caller holds the rounds lock and
  * then the entry's row, and has checked that the entry may become Lulus.
  */
 export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, finalReceivedOn: string, via: LulusVia, actor: Actor): Promise<{ roundName: string | null }> {
@@ -43,7 +43,7 @@ export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, fin
   return { roundName: joined?.name ?? null }
 }
 
-/** The Urungkan that takes back this entry's Lulus: the step that made it (ruling R15) */
+/** The Urungkan that takes back this entry's Lulus: the step that made it */
 export async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
   const [r] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
   return lulusUndoNameOf(r?.via)
@@ -56,7 +56,7 @@ type UndoRecord = { feePaidAt: Date | null } | undefined
 
 /**
  * Why this Lulus can't be undone, or null: once anything has happened in wisuda, or after it. The first cause found is
- * the one named, with what to do first (G-8).
+ * the one named, with what to do first.
  */
 async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: string | null, record: UndoRecord): Promise<AppError | null> {
   const [attended] = await tx.select({ name: graduationRounds.name }).from(wisudaEntries)
@@ -81,7 +81,7 @@ async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: str
 
 /**
  * Takes back the Lulus `step` made, the other half of becomeLulus: the Lulus period goes with the wisuda record and its
- * entry in the open gelombang (only the latest step is undone, rulings R12 and R15) when nothing depends on them, and the
+ * entry in the open gelombang (only the latest step is undone) when nothing depends on them, and the
  * period before it is current again. The caller holds the rounds lock and then the entry's row, as for becomeLulus.
  */
 export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia, actor: Actor) {

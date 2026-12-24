@@ -17,7 +17,7 @@ import type { Transkrip, TranskripRow } from './transkrip.ts'
 import { firstRow } from '../../lib/rows.ts'
 import { dayParts } from '../../lib/time.ts'
 
-// Dokumen kelulusan of one Lulus program entry: the transkrip on SPI's template (spec 2026-12-06-template-spi §3), and the
+// Dokumen kelulusan of one Lulus program entry: the transkrip on SPI's template, and the
 // sertifikat kelulusan still plain (owner, 2026-12-01)
 
 export const DOCUMENTS = ['transkrip', 'sertifikat-kelulusan'] as const

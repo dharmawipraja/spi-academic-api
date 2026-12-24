@@ -79,7 +79,7 @@ test('Hapus mata kuliah names what still holds it', async () => {
   expect(await del(cancelled.id)).toBe('Mata kuliah ini masih dipakai di kelas kuliah yang dibatalkan, jadi tidak bisa dihapus.')
 })
 
-test('the curriculum import adds courses to packages, all or nothing', async () => {  // spec §9
+test('the curriculum import adds courses to packages, all or nothing', async () => {
   const cookie = await cookieFor(app)
   await makeCourse('MK01')
   await makeCourse('MK02')

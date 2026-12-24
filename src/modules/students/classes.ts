@@ -129,7 +129,7 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
  * The entry `profileId` or an earlier one of its chain passed the course before the term: its latest counted final in a
  * started term ranked before `termId` is above 0, or, while that row has no final (or there is none), a nilai sebelum sistem
  * of the chain (the import takes none of 0) (decision 2026-12-12, as on the transkrip and for Luluskan; a final of 0 wins). Buat kelas kuliah and
- * a kelas join leave such a course out; a retake is a hand add (owner ruling R6, 2026-12-02). A row with no nilai at all is
+ * a kelas join leave such a course out; a retake is a hand add (owner, 2026-12-02). A row with no nilai at all is
  * no attempt (latestCourseNilai). Same-term rows are the seat rule's (earlierEntries).
  */
 export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`coalesce((select ${finalScoreOf('pe', 'po')} > 0
@@ -138,7 +138,7 @@ export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrappe
 
 /**
  * The chain has a row of the course in a started term before `termId`, whatever its nilai, or a nilai sebelum sistem of it:
- * R6 may have skipped it (invariants.ts).
+ * a course already passed is not joined again, so it may have been skipped (invariants.ts).
  */
 export const takenBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`(exists (select 1 ${rowsBefore(profileId, courseId, termId)}) or ${priorOf(profileId, courseId)})`
 
@@ -239,8 +239,8 @@ export async function moveLeftDay(tx: DbOrTx, profileId: string, seq: number, st
 
 /**
  * The student leaves their classes (only `kelas`'s, when given): this term's rows still in stay on the list marked `reason`,
- * later terms' go (for `moved` also those already marked `status`). This term's rows marked `status` stay so (controller
- * ruling 2026-11-29): left mid-term, they stay on their sheet, gradeable and counted for Luluskan (D9, D11); a return to In
+ * later terms' go (for `moved` also those already marked `status`). This term's rows marked `status` stay so
+ * (decided 2026-11-29): left mid-term, they stay on their sheet, gradeable and counted for Luluskan; a return to In
  * house moves them on then (followStatus). Returns the classes left.
  */
 export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'status' | 'moved', kelas?: string): Promise<string[]> {
@@ -304,7 +304,7 @@ type Scores = { kehadiran: number | null; tugas: number | null; sikap: number | 
 export type ScoreMove = { fromEnrollmentId: string; toEnrollmentId: string; before: Scores; after: Scores }
 
 /**
- * Scores entered so far follow a kelas move (D11a): for each course of the active term, the row left (`moved`) is the truth,
+ * Scores entered so far follow a kelas move: for each course of the active term, the row left (`moved`) is the truth,
  * so if it has any score its five scores and scored_by/at overwrite the row joined. Only the target rows are updated: no new
  * locks. Returns each copy with the target's scores before and after, for the audit row.
  */

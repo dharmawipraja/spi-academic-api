@@ -269,7 +269,7 @@ test('the Wisuda and Alumni filters combine, each with its counts', async () => 
     { value: 'menunggu', count: 1 }, { value: 'sudah_diwisuda', count: 0 }, { value: 'batal', count: 1 },
   ])
   expect(all.facets.alumni).toEqual([{ value: 'alumni', count: 1 }, { value: 'landbase', count: 0 }, { value: 'on_board', count: 1 }])
-  expect(counts(all.facets.status)).toEqual({ in_house: 4, training: 1, cuti: 0, keluar: 1, lulus: 4, naik_program: 0 }) // the six from beforeEach, after Task 1
+  expect(counts(all.facets.status)).toEqual({ in_house: 4, training: 1, cuti: 0, keluar: 1, lulus: 4, naik_program: 0 }) // the six from beforeEach
   const picked = await list('?status=lulus&wisuda=tidak_ikut&alumni=on_board')
   expect(picked.items.map((s: { nim: string }) => s.nim)).toEqual(['24FBS1003'])
   expect(picked.items[0].graduation).toEqual({ recordId: expect.any(String), word: 'tidak_ikut', roundName: round.name, lastRoundName: null, reason: expect.any(String), batalReason: null, waitingBecause: null, feePaid: false, lulusVia: 'luluskan' })
@@ -398,7 +398,7 @@ test('export has the six magang and wisuda columns', async () => {
   await insertMagang(db, { profileId: await idOf('26FBS1002'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-08-01' })
   await insertMagang(db, { profileId: await idOf('26FBS1001'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-09-01', endedAs: 'kembali' })
   await db.update(magang).set({ laporanDriveId: 'drive-1', laporanName: 'x.pdf', laporanReceivedOn: '2026-09-10', laporanReceivedAt: new Date('2026-09-10T02:00:00Z') }).where(eq(magang.studentProfileId, await idOf('26FBS1001')))
-  // Stopped by a Cuti: its stop day is no Kembali (M-25)
+  // Stopped by a Cuti: its stop day is no Kembali
   await insertMagang(db, { profileId: await idOf('26HK1001'), supervisorId: made.id, partnerId: ubud.id, startedOn: '2026-05-01', endedOn: '2026-07-01', endedAs: 'berhenti' })
   const sheet = await readXlsx(await call(app, 'GET', '/api/students/export?search=26', { cookie }))
   const head = defined(sheet[0], 'the header row')

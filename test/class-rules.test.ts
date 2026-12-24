@@ -10,7 +10,7 @@ import { checkData } from '../src/db/invariants.ts'
 import { call, cookieFor, createUser, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, ownerDb, setStatus, switchOffTerm, statusAndCode } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 
-// The owner's 2026-11-20 rules for kurikulum and perkuliahan (audit-perkuliahan-2026-11-20.md)
+// The owner's 2026-11-20 rules for kurikulum and perkuliahan
 const app = createApp()
 
 async function setup() {

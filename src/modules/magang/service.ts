@@ -39,7 +39,7 @@ const notInHouse = (r: Row) => skipOf(r, 'BUKAN_IN_HOUSE', r.status === 'trainin
     : r.status === 'lulus' ? 'Sudah Lulus, jadi tidak magang lagi di program ini. Untuk program berikutnya, pakai Lanjut program.'
       : 'Sudah Naik program. Mulai magang di data programnya yang baru.')
 // Back from magang, Menunggu laporan or Laporan diterima: no new magang (owner, 2026-11-19), a failing nilai ujian laporan
-// magang included (spec 2026-12-05-nilai-tiga-dosen: staff change the nilai instead). The screens offer Mulai for Belum magang.
+// magang included (staff change the nilai instead). The screens offer Mulai for Belum magang.
 const backFromMagang = (r: Row, laporanIn: boolean) => skipOf(r, 'SUDAH_KEMBALI', laporanIn
   ? 'Laporan akhirnya sudah diterima: isi nilainya, lalu luluskan.'
   : 'Sudah kembali dari tempat magang dan menunggu laporan akhir: unggah laporannya. Bila ia pindah ke tempat lain, bukan kembali, pakai Urungkan kembali lalu Pindah tempat.')
@@ -113,8 +113,7 @@ export async function runningOf(tx: DbOrTx, profileIds: string[]) {
 /**
  * Mulai magang: each In house student not back from a magang (Belum magang) gets a running magang at that Tempat magang
  * under that dosen pembimbing, and becomes Training from `since` (today when left out), a new period. The day may be the
- * day the latest magang ended or the current status began, not earlier. Anyone else, or that day, is skipped and named
- * (ruling R7).
+ * day the latest magang ended or the current status began, not earlier. Anyone else, or that day, is skipped and named.
  */
 export async function startMagang(target: BulkTarget, input: { ojtPartnerId: string; supervisorId: string; since?: string }, actor: Actor): Promise<MagangBulkResult> {
   const startedOn = input.since ?? witaDate(new Date())
@@ -196,7 +195,7 @@ export async function returnMagang(target: BulkTarget, input: { on?: string }, a
 
 /**
  * Pindah tempat: a new place from `on` (today when left out); the student stays Training under the same dosen
- * pembimbing, so Urungkan pindah undoes exactly one step (a new dosen is Ganti dosen pembimbing, ruling R12).
+ * pembimbing, so Urungkan pindah undoes exactly one step (a new dosen is Ganti dosen pembimbing).
  * Staf Akademik only: a dosen's own Pindah tempat was taken away (owner, 2026-12-04).
  */
 export async function moveMagang(target: BulkTarget, input: { ojtPartnerId: string; on?: string }, actor: Actor): Promise<MagangBulkResult> {
@@ -267,7 +266,7 @@ export async function changeSupervisor(target: BulkTarget, input: { supervisorId
 const latestOf = async (tx: DbOrTx, profileId: string) =>
   (await tx.select().from(magang).where(eq(magang.studentProfileId, profileId)).orderBy(desc(magang.createdAt)).limit(1))[0]
 
-/** The profile's latest magang with the step Urungkan would undo on it; null when there is none (spec §5.2) */
+/** The profile's latest magang with the step Urungkan would undo on it; null when there is none */
 async function lastStep(tx: DbOrTx, profileId: string) {
   const [p] = await tx.select({ seq: statusPeriods.seq, status: statusPeriods.status, startedOn: statusPeriods.startedOn, reason: statusPeriods.reason, magangId: statusPeriods.magangId })
     .from(statusPeriods).where(and(eq(statusPeriods.studentProfileId, profileId), eq(statusPeriods.current, true)))
@@ -298,7 +297,7 @@ export async function undoStepOf(tx: DbOrTx, profileId: string): Promise<MagangU
  * Urungkan the last magang step, for each student whose last step is still `step`, so a bulk Mulai or Kembali is
  * undone on the same students. Anyone whose last step is another (or none) is skipped and named, and so is an imported
  * magang's Mulai (corrected with Perbaiki, never deleted). A Kembali or Berhenti whose magang would reopen under a dosen
- * no longer active reopens under `supervisorId` when given, and is skipped and named otherwise (M-11).
+ * no longer active reopens under `supervisorId` when given, and is skipped and named otherwise.
  */
 export async function undoMagangStep(input: { ids: string[]; step: MagangUndoStep; supervisorId?: string }, actor: Actor): Promise<MagangBulkResult> {
   try {
@@ -462,7 +461,7 @@ export async function fixMagangPlace(placeId: string, patch: { partnerId?: strin
 /**
  * Perbaiki a magang that has ended: its end day, which the period that end began moves with (not before the last place
  * began), or its dosen pembimbing, who may since have been switched off. A running magang's dosen changes only through
- * Ganti dosen pembimbing (M-9).
+ * Ganti dosen pembimbing.
  */
 export async function fixMagang(magangId: string, patch: { endedOn?: string; supervisorId?: string }, actor: Actor): Promise<void> {
   try {

@@ -18,14 +18,14 @@ export const scoreKey = (c: Component) => `score${capitalize(c)}` as 'scoreUjian
 export const score = (c: Component) => enrollments[scoreKey(c)]
 export const weight = (c: Component) => classOfferings[`weight${capitalize(c)}` as 'weightUjian']
 
-// Final nilai (spec D3) over enrollments joined to class_offerings: null while any component with weight > 0 is not entered,
+// Final nilai over enrollments joined to class_offerings: null while any component with weight > 0 is not entered,
 // else the weighted mean rounded to 2 decimals (numeric round goes half away from zero)
 // `finalScoreOf` takes the aliases of an enrollments and a class_offerings row, for a query that already has both tables
 const weightedFinal = (s: (c: Component) => SQLWrapper, w: (c: Component) => SQLWrapper): SQL<string | null> => sql`case when ${sql.join(COMPONENTS.map((c) => sql`(${w(c)} > 0 and ${s(c)} is null)`), sql` or `)} then null else round((${sql.join(COMPONENTS.map((c) => sql`coalesce(${s(c)}, 0) * ${w(c)}`), sql` + `)}) / 100.0, 2) end`
 export const finalScoreSql = weightedFinal(score, weight)
 export const finalScoreOf = (e: string, o: string) => weightedFinal((c) => sql.raw(`${e}.score_${c}`), (c) => sql.raw(`${o}.weight_${c}`))
 
-// Lulus = final nilai above 0, never a fixed pass mark (D1, D15)
+// Lulus = final nilai above 0, never a fixed pass mark
 const passedSql: SQL<boolean> = sql`(${finalScoreSql}) > 0`
 
 // A row with no component entered at all (`noNilaiOf` takes an enrollments alias)
@@ -36,9 +36,9 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
 /**
  * For each profile id `roots` selects: the latest counted class row (left_reason null or 'status') of every course that
  * entry or an earlier one in its chain (previous_profile_id, followed back) took, latest by term (academic year, then
- * genap after ganjil), with its final nilai. A later entry's classes never count (D9, D10), nor a semester not started yet,
- * which takes no nilai (termStartedSql, D13; Lulus drops such rows). A newer row with no nilai at all doesn't replace a
- * passed one (R6 timing, 2026-12-02: joined before the dosen finished the earlier semester's nilai, it is no retake); one
+ * genap after ganjil), with its final nilai. A later entry's classes never count, nor a semester not started yet,
+ * which takes no nilai (termStartedSql; Lulus drops such rows). A newer row with no nilai at all doesn't replace a
+ * passed one (2026-12-02: joined before the dosen finished the earlier semester's nilai, it is no retake); one
  * with any nilai, a 0 too, does. So the row read is the newest with any nilai when one of the rows passed, else the newest
  * (with no final on any row, bool_or is null: coalesced to false, or the newest row sorts last, SAK-26).
  * Columns: root, code, name, final, and for the transkrip sks, semester and term_id; enrollment_id, the row read (the nilai card's counts).
@@ -51,7 +51,7 @@ export const noNilaiOf = (e: string) => noNilaiOver((c) => sql.raw(`${e}.score_$
  */
 const chainEnrollments = sql`cross join lateral (select * from ${enrollments} e where e.student_profile_id = chain.id offset 0) ${enrollments}`
 
-/** A class row that counts: not left for a move, by Keluarkan or by a cancelled class (one left for a status still counts; SAK-106), in a semester already started (D13) */
+/** A class row that counts: not left for a move, by Keluarkan or by a cancelled class (one left for a status still counts; SAK-106), in a semester already started */
 const countedRowSql = sql`(${enrollments.leftReason} is null or ${enrollments.leftReason} = 'status') and ${termStartedSql}`
 
 export const latestCourseNilai = (roots: SQL): SQL => sql`
@@ -70,7 +70,7 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
     ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
 
 /**
- * What keeps Luluskan from this entry (D9), per root of `roots` (as latestCourseNilai's): every mata kuliah it or an
+ * What keeps Luluskan from this entry, per root of `roots` (as latestCourseNilai's): every mata kuliah it or an
  * earlier entry in its chain took, in a semester already started, whose latest counted final is 0, or missing with no
  * nilai sebelum sistem of the chain for it (a passed one covers an attempt not graded yet; a 0 still fails, decision
  * 2026-12-12). Columns: latestCourseNilai's.
@@ -107,7 +107,7 @@ export const courseFinalFailedSql = (profileId: SQL | SQLWrapper) => sql`exists 
 /**
  * For each entry id `profileIds` selects (a one-column uuid subquery, like latestCourseNilai's `roots`): the nilai sebelum
  * sistem of that entry and of its earlier entries (previous_profile_id, followed back), one row per (entry, course), so a
- * course can come twice across one chain. Columns, which the transkrip (Task 6) relies on:
+ * course can come twice across one chain. Columns, which the transkrip relies on:
  * root (the asked entry id), id (the row), student_profile_id (the entry it is on), depth (int: 0 the asked entry, 1 the one
  * it continued from, and so on, as in latestCourseNilai; the lowest depth of a course is its latest entry's row), course_id,
  * code, name, name_indonesian, semester (int), sks (int), score (numeric, a string in JS).
@@ -130,13 +130,13 @@ export const priorGradesSql = (profileIds: SQL): SQL => sql`
 const pastSql = sql`coalesce(bool_or(${classOfferings.semester} > k.semester and ${terms.startedAt} < k.created_at), false)`
 
 /**
- * The kurikulum semesters the entry `profileId` has had no kelas kuliah in (spec 2026-12-01 "Luluskan"): the semesters of
+ * The kurikulum semesters the entry `profileId` has had no kelas kuliah in: the semesters of
  * its own jurusan + level's kurikulum with at least one mata kuliah, from semester 1, minus the semesters its chain
  * attended: any class row it didn't leave for a move (left_reason null or 'status'), in a semester already started, not
  * only the attempt that counts for a mata kuliah's nilai (decision 2026-12-12). A chain from before the system (its first
  * entry came from a program elsewhere, or its intake began before the first semester run here: Reguler in the Ganjil of
  * its year, Non-reguler in the Genap; or no semester has run yet) counts only from the lowest semester it attended, and
- * not at all with none (owner ruling R2, revised 2026-12-02). A semester the chain's nilai
+ * not at all with none (owner, 2026-12-02). A semester the chain's nilai
  * sebelum sistem cover counts as done too, though they don't set where the count starts (owner, 2026-12-08). Run means started_at, set by
  * Mulai only: a term closed by a later Mulai without running is not one. The Excel import is no sign, as new intakes come
  * in by it too. One column, semester; usable inside an outer query against its entry column.
@@ -165,7 +165,7 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
  * The transkrip's mata kuliah never taken here (SAK-70, owner 2026-12-13): each course of the entry's own jurusan + level
  * kurikulum in a semester its chain attended no class in (a counted class row, as missingSemestersSql reads it), that the
  * chain has no counted class row of and no nilai sebelum sistem for. From semester 1 for every chain: one from before the
- * system or from a program elsewhere too, unlike Luluskan's ruling R2, since the transkrip lists the whole program and
+ * system or from a program elsewhere too, unlike Luluskan (missingSemestersSql), since the transkrip lists the whole program and
  * nilai sebelum sistem fill those semesters. Columns: course_id, semester.
  */
 export const kurikulumNotTakenSql = (profileId: SQL | SQLWrapper) => sql`

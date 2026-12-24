@@ -100,7 +100,7 @@ test('a year or page number out of range is a 422, not a database error', async 
   expect((await call(app, 'GET', '/api/cohorts?intakeYear=2026', { cookie })).status).toBe(200)
 })
 
-// Gelombang masuk (spec 2026-11-22-gelombang-masuk-design.md)
+// Gelombang masuk
 test('a Non-reguler kelas is named as typed and cannot reuse a Reguler kelas code', async () => {
   const cookie = await cookieFor(app)
   await makeCohort({ code: 'FBS 26A' })

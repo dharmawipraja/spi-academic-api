@@ -17,7 +17,7 @@ const ANY_PART = sql.raw(`coalesce(${ASPECTS.map((a) => `eg.score_${a}`).join(',
 export type Rule = { name: string; needsActiveTerm?: boolean; broken: SQL }
 
 export const RULES: Rule[] = [
-  // Each entry's status history (spec 2026-11-18 §4): the database holds one current period per entry, one studying
+  // Each entry's status history: the database holds one current period per entry, one studying
   // entry per student, and a period's student and magang being its entry's own; these hold the rest
   { name: 'an entry without exactly one current period', broken: sql`
     select p.id from student_profiles p where (select count(*) from status_periods sp where sp.student_profile_id = p.id and sp.current) <> 1` },
@@ -32,7 +32,7 @@ export const RULES: Rule[] = [
   // ...and only on an entry the import made (Global Constraints): every row the app creates has a day
   { name: 'an undated first status period on an entry the import did not make', broken: sql`
     select p.id from student_profiles p join status_periods sp on sp.student_profile_id = p.id and sp.seq = 1 where sp.started_on is null and not p.from_import` },
-  // A wisuda record ⇔ Lulus (spec 2026-11-18 §9)
+  // A wisuda record ⇔ Lulus
   { name: 'Lulus without a wisuda record, or a wisuda record on a student who is not Lulus', broken: sql`
     select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
     left join wisuda_records r on r.student_profile_id = p.id
@@ -42,7 +42,7 @@ export const RULES: Rule[] = [
   { name: 'a No Sertifikat on an entry that is not Lulus', broken: sql`
     select s.nim, p.certificate_number, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
     join students s on s.id = p.student_id where p.certificate_number is not null and cp.status <> 'lulus'` },
-  // Lulus = a complete magang + lunas (spec 2026-11-18 §5): lunas is checked against kasir by the upload and Luluskan at
+  // Lulus = a complete magang + lunas: lunas is checked against kasir by the upload and Luluskan at
   // that moment; kasir's copy changes later, so only the laporan can be checked again here
   { name: 'Lulus whose latest magang has no laporan akhir', broken: sql`
     select cp.student_profile_id from current_periods cp left join latest_magang lm on lm.student_profile_id = cp.student_profile_id
@@ -53,7 +53,7 @@ export const RULES: Rule[] = [
     select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
     left join latest_magang lm on lm.student_profile_id = cp.student_profile_id
     where cp.status = 'lulus' and r.lulus_via <> 'unggah' and coalesce(${examAverageSql('ujian_laporan', sql`lm.magang_id`)}, 0) <= 0` },
-  // ...and a passed final in every mata kuliah the entry or an earlier one in its chain took (spec 2026-11-29 D9, D14):
+  // ...and a passed final in every mata kuliah the entry or an earlier one in its chain took:
   // nilai are locked once Lulus, so none changes under it. A later entry's classes (D2 after D1 Lulus) never count, nor a
   // semester not started yet (it takes no nilai; Lulus drops those rows). A passed nilai sebelum sistem covers an attempt
   // with no final; a 0 still fails (decision 2026-12-12).
@@ -83,8 +83,8 @@ export const RULES: Rule[] = [
   // A tugas akhir belongs to a program that has one (PROGRAM_STRUCTURE)
   { name: 'a tugas_akhir on an entry whose level has none', broken: sql`
     select ta.id from tugas_akhir ta join student_profiles p on p.id = ta.student_profile_id where p.level not in (${TUGAS_AKHIR_LEVELS})` },
-  // The old single nilai columns are never written since 2026-12-05 and are dropped in the next release; production must
-  // have none before this release is deployed (deploy/README.md), and a row here after it means an old writer is back
+  // The old single nilai columns are never written since 2026-12-05 and still wait to be dropped (magang/schema.ts), so a
+  // filled one means an old writer is back
   { name: 'an old single nilai column (magang_score, tugas_akhir_score, examiner_id, tugas_akhir.score) filled in', broken: sql`
     select id from magang where magang_score is not null or tugas_akhir_score is not null or examiner_id is not null
     union all select id from tugas_akhir where examiner_id is not null or score is not null` },
@@ -94,7 +94,7 @@ export const RULES: Rule[] = [
   // The day decides the gelombang and the date checks, the moment decides Urungkan unggah laporan: they must agree
   { name: 'a laporan received on a day that is not the WITA day of the moment it came in', broken: sql`
     select id from magang where laporan_received_on <> (laporan_received_at at time zone 'Asia/Makassar')::date` },
-  // The wisuda facts (spec 2026-11-18 §6.1, §9). One open gelombang (graduation_rounds_one_open) and one entry per
+  // The wisuda facts. One open gelombang (graduation_rounds_one_open) and one entry per
   // gelombang (the primary key) already make this hold; kept for the nightly run.
   { name: 'a student with more than one entry in an open gelombang', broken: sql`
     select e.student_profile_id from wisuda_entries e join graduation_rounds g on g.id = e.round_id
@@ -107,7 +107,7 @@ export const RULES: Rule[] = [
     select r.id from wisuda_records r join wisuda_entries e on e.student_profile_id = r.student_profile_id
     join graduation_rounds g on g.id = e.round_id where r.batal_at is not null and g.closed_at is null` },
   // Lulus, opening a gelombang, moving its Pendaftaran tutup, Ikutkan wisuda lagi and Urungkan of Batal wisuda all join
-  // by the laporan day (spec 2026-11-18 §6.3), D3 by its tugas akhir day (spec 2026-12-01): nobody waits whom the open gelombang would take
+  // by the laporan day, D3 by its tugas akhir day: nobody waits whom the open gelombang would take
   { name: 'a student waiting while the open gelombang takes their laporan day', broken: sql`
     select w.record_id from wisuda_status w join graduation_rounds g on g.closed_at is null
     join latest_magang lm on lm.student_profile_id = w.student_profile_id
@@ -124,7 +124,7 @@ export const RULES: Rule[] = [
   { name: 'a Batal wisuda record with a Hadir entry', broken: sql`
     select r.id from wisuda_records r where r.batal_at is not null
     and exists (select 1 from wisuda_entries e where e.student_profile_id = r.student_profile_id and e.outcome = 'hadir')` },
-  // The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3): the API refuses both orders
+  // The ceremony's WITA day is on or after Pendaftaran tutup: the API refuses both orders
   { name: 'a gelombang whose ceremony is before its Pendaftaran tutup', broken: sql`
     select id from graduation_rounds where ceremony_at is not null and (ceremony_at at time zone 'Asia/Makassar')::date < registration_closes_on` },
   // Closing makes Terdaftar Hadir, and Terdaftar needs the tick
@@ -134,7 +134,7 @@ export const RULES: Rule[] = [
     select distinct s.nim from wisuda_entries e join graduation_rounds g on g.id = e.round_id and g.closed_at is not null
     join student_profiles p on p.id = e.student_profile_id join students s on s.id = p.student_id
     where p.alumni_status is null` },
-  // A magang is its own record (spec 2026-11-18 §5.1): Training if and only if one is running (magang_one_ongoing allows
+  // A magang is its own record: Training if and only if one is running (magang_one_ongoing allows
   // at most one), since every way out of Training ends it (Kembali dari tempat magang, Cuti or Keluar, the laporan akhir)
   { name: 'Training without exactly one ongoing magang, or an ongoing magang on a profile that is not Training', broken: sql`
     select s.nim, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id join students s on s.id = p.student_id
@@ -155,7 +155,7 @@ export const RULES: Rule[] = [
     where pl.started_on is null and (not m.from_import or exists (select 1 from magang_places o where o.magang_id = pl.magang_id and (o.created_at, o.id) < (pl.created_at, pl.id)))` },
   { name: 'a magang place that starts after its magang\'s ended_on', broken: sql`
     select pl.id from magang_places pl join magang m on m.id = pl.magang_id where m.ended_on is not null and pl.started_on > m.ended_on` },
-  // No overlapping magang (M-18): Mulai magang refuses a start before the latest one ended
+  // No overlapping magang: Mulai magang refuses a start before the latest one ended
   { name: 'a magang that starts before the previous magang of its entry ended', broken: sql`
     select m.id from magang m join magang p on p.student_profile_id = m.student_profile_id and p.created_at < m.created_at
     where p.ended_on is null or (select pl.started_on from magang_places pl where pl.magang_id = m.id order by pl.started_on nulls first limit 1) < p.ended_on` },

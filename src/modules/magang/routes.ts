@@ -37,7 +37,7 @@ const MagangReturnBody = z.object({
   on: StatusSince.optional(),
 }).strict().openapi('MagangReturnBody')
 
-// The dosen pembimbing stays (a new one is Ganti dosen pembimbing, ruling R12); a body that sends one is refused, like any unknown field
+// The dosen pembimbing stays (a new one is Ganti dosen pembimbing); a body that sends one is refused, like any unknown field
 const MagangMoveBody = z.object({
   target: BulkTarget,
   // The new Tempat magang

@@ -225,7 +225,7 @@ test('Tempat magang and Dosen pembimbing import, the partner and the dosen match
   expect(bad.status).toBe(422)
   expect(await errorsOf(bad)).toEqual([
     { row: 2, column: 'Dosen pembimbing', message: 'Tidak ada dosen bernama Tidak Ada di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.' },
-    // Only Admin Sistem edits the Pegawai page, so Staf Akademik is told to ask (ruling R17)
+    // Only Admin Sistem edits the Pegawai page, so Staf Akademik is told to ask
     { row: 3, column: 'Dosen pembimbing', message: 'Ada dua dosen bernama ketut ardana. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.' },
     { row: 4, column: 'Dosen pembimbing', message: 'Tidak ada dosen bernama Wayan Staf di halaman Pegawai. Tulis namanya sama persis, lalu impor lagi.' },
     { row: 5, column: 'Dosen pembimbing', message: 'Dosen Nyoman Pensiun tidak aktif. Minta Admin Sistem mengaktifkannya, atau tulis dosen pembimbing lain di file, lalu impor lagi.' },
@@ -444,7 +444,7 @@ test('import of a row back from the tempat magang takes an optional Mulai on or 
     .toEqual([{ nim: '26FBS1001', started_on: '2026-08-01', ended_on: '2026-10-20' }, { nim: '26FBS1002', started_on: '2026-10-20', ended_on: '2026-10-20' }])
 })
 
-// S-1: a Cuti or Keluar row's place and dosen used to vanish without a word; now the row is refused, before its names are looked up
+// A Cuti or Keluar row's place and dosen used to vanish without a word; now the row is refused, before its names are looked up
 test('a Cuti row with a Tempat magang is refused, not dropped', async () => {
   await makeDosen({ name: 'I Made Sudarma' })
   await makePartner('Hotel Mulia Bali')

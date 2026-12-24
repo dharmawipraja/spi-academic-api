@@ -28,7 +28,7 @@ const form = async (path: string, studentProfileId: string, file = new File([PDF
 }
 const send = (id: string, file?: File) => form('/api/magang/tugas-akhir', id, file)
 const post = async (path: string, json: unknown) => call(app, 'POST', path, { cookie: await cookieFor(app), json })
-// Simpan nilai of one tugas akhir grader (PATCH /api/magang/nilai, spec 2026-12-05-nilai-tiga-dosen)
+// Simpan nilai of one tugas akhir grader (PATCH /api/magang/nilai)
 const nilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'tugas_akhir', ...json } })
 const magangNilai = async (studentProfileId: string, json: object) => call(app, 'PATCH', '/api/magang/nilai', { cookie: await cookieFor(app), json: { studentProfileId, exam: 'ujian_laporan', ...json } })
 // Every aspect of the pembimbing (three) or of a penguji (five) at v
@@ -216,7 +216,7 @@ test('guards: Urungkan unggah laporan waits for Urungkan unggah tugas akhir; Mul
   // The nilai emptied, so the tugas akhir is what holds the laporan
   for (const role of ['pembimbing', 'penguji_1', 'penguji_2'] as GraderRole[]) expect((await magangNilai(s.profileId, { role, scores: aspects(role, null) })).status).toBe(200)
   expect(await error(await post('/api/magang/laporan/undo', { studentProfileId: s.profileId }))).toEqual([409, 'TUGAS_AKHIR_ADA'])
-  // A failing nilai ujian laporan magang doesn't open Mulai magang again (spec 2026-12-05): staff change the nilai instead
+  // A failing nilai ujian laporan magang doesn't open Mulai magang again: staff change the nilai instead
   const t = await backWithLaporan({ nim: '24FBS1002', ujianLaporan: 0 })
   expect((await studentNilaiOf(db, t.profileId)).ujianLaporan).toMatchObject({ average: 0, done: 3 })
   const start = await post('/api/magang/start', { target: { ids: [s.profileId, t.profileId] }, ojtPartnerId: (await makePartner('Hotel B')).id, supervisorId: (await makeDosen()).id })
@@ -283,7 +283,7 @@ test('Tugas akhir list: a D3 with the laporan in and no tugas akhir document, un
   expect((await call(app, 'GET', '/api/students/export?magang=tugas_akhir', { cookie: await cookieFor(app) })).status).toBe(200)
 })
 
-// The list follows the upload's gate (spec 2026-12-05 decision 8): only a D3 whose nilai ujian laporan magang passed
+// The list follows the upload's gate: only a D3 whose nilai ujian laporan magang passed
 test('Tugas akhir list: a D3 waits in Laporan diterima until its nilai ujian laporan magang passed, and leaves the list with the document', async () => {
   const s = await backWithLaporan({ ujianLaporan: null })
   const lists = async () => [await idsOf('magang=tugas_akhir'), await idsOf('magang=menunggu_lunas')]

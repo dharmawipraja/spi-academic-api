@@ -3,7 +3,7 @@ import { boolean, check, date, foreignKey, index, pgEnum, pgTable, pgView, prima
 import { studentProfiles } from '../students/schema.ts'
 import type { WaitingBecause, WisudaWord } from './words.ts'
 
-// The step that made the entry Lulus (ruling R15): the laporan upload, when biaya kuliah was already lunas, or a later
+// The step that made the entry Lulus: the laporan upload, when biaya kuliah was already lunas, or a later
 // Luluskan. Each Urungkan undoes only its own step.
 export const lulusViaEnum = pgEnum('lulus_via', ['unggah', 'luluskan'])
 export type LulusVia = (typeof lulusViaEnum.enumValues)[number]
@@ -25,10 +25,10 @@ export const graduationRounds = pgTable('graduation_rounds', {
   uniqueIndex('graduation_rounds_one_open').on(sql`(true)`).where(sql`${t.closedAt} is null`),
 ])
 
-// What a student's entry in a closed gelombang ended as (spec 2026-11-18 §6.4)
+// What a student's entry in a closed gelombang ended as
 export const wisudaOutcomeEnum = pgEnum('wisuda_outcome', ['hadir', 'tidak_hadir', 'tidak_ikut'])
 
-// One per Lulus program entry (spec 2026-11-18 §6.1): the facts that carry over from one gelombang to the next. The fee
+// One per Lulus program entry: the facts that carry over from one gelombang to the next. The fee
 // tick keeps its moment; who ticked it is in the audit log. Batal wisuda keeps its reason and moment.
 export const wisudaRecords = pgTable('wisuda_records', {
   id: uuid().primaryKey().defaultRandom(),
@@ -66,7 +66,7 @@ export const wisudaEntries = pgTable('wisuda_entries', {
 ])
 
 /**
- * Each wisuda record's word (spec 2026-11-18 §6.2), worked out from the facts above and kasir's copy of the payment
+ * Each wisuda record's word, worked out from the facts above and kasir's copy of the payment
  * account: the only place it is decided, and every list, filter, export and the portal read it here. The checks, in order:
  * Hadir at a closed gelombang, Batal, not in the open gelombang (Menunggu), a Tidak ikut reason, no fee tick, not lunas,
  * Terdaftar. lunas is tuitionLunas (words.ts) in SQL: kasir's Total bayar is known and nothing is left, or kasir has no

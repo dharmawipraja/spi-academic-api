@@ -124,7 +124,7 @@ test('the table refuses an alumni Sejak before 2000', async () => {
 
 const LULUS_UJIAN = 'Lulus through Luluskan whose latest magang lacks a passed nilai ujian laporan magang'
 const LULUS_TA = 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir'
-// Every wisuda rule against facts that break it, written past the API (spec 2026-11-18 §9). 'a student with more than one
+// Every wisuda rule against facts that break it, written past the API. 'a student with more than one
 // entry in an open gelombang' has none: one open gelombang and the entry's primary key already hold it.
 const WISUDA_BREAKS: [string, string, () => Promise<void>][] = [
   ['an outcome in the open gelombang', 'an outcome on an entry of an open gelombang, or none on one of a closed gelombang', async () => {
@@ -304,7 +304,7 @@ test('a Training profile with no known Sejak and a magang with no known Mulai ag
   expect(await brokenNames()).toEqual([])
 })
 
-// Every rule in RULES has a broken case (the brief's Step 1): a rule only ever seen passing could be wrong. The cases are
+// Every rule in RULES has a broken case: a rule only ever seen passing could be wrong. The cases are
 // WISUDA_BREAKS and MAGANG_BREAKS above and OTHER_BREAKS below; HELD ones are rules the database itself keeps, whose broken
 // row it refuses, so the rule is the nightly run's backstop.
 const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
@@ -558,7 +558,7 @@ test('the class rule passes a member whose every class this term is a course a n
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 
-// R6: Buat kelas kuliah skips a course passed in an earlier term; a later change of that nilai to 0 or empty joins no one
+// Buat kelas kuliah skips a course passed in an earlier term; a later change of that nilai to 0 or empty joins no one
 // (a retake is a hand add), so the class rule doesn't ask for a row of a course the chain took before, whatever the result
 test('the class rule passes a member skipped for a course taken in an earlier term, after its nilai drops to 0 or empty, and one whose classes were all passed', async () => {
   const rule = RULES.filter((r) => r.name === 'an In house kelas member with no row in any of the kelas\'s classes this term')
@@ -578,7 +578,7 @@ test('the class rule passes a member skipped for a course taken in an earlier te
     expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
   }
 
-  // Every class of the kelas this term is a course both members passed before: R6 joins them to none, and the rule agrees
+  // Every class of the kelas this term is a course both members passed before: Buat kelas kuliah joins them to none, and the rule agrees
   const k2 = await makeCohort({ intakeYear: 2026, label: 'B' })
   await makePackage({ semester: 2, courseIds: [mk1, mk2] })
   for (const nim of ['26FBS2002', '26FBS2003']) {

@@ -146,8 +146,8 @@ test('upgrade leaves the D1 kelas and its classes from the active term on', asyn
   const res = await lanjut(s.profileId, { cohortId: kelasD2.id })
   expect(res.status).toBe(201)
   const d2 = await res.json()
-  // Held rows: the active term's, the kelas's and the one added by hand, stay on their sheets marked status (controller
-  // ruling 2026-11-29: they still count for the D2 entry's Luluskan); the term that is over is history
+  // Held rows: the active term's, the kelas's and the one added by hand, stay on their sheets marked status (decided
+  // 2026-11-29: they still count for the D2 entry's Luluskan); the term that is over is history
   const classes = (profileId: string) => db.select({ termId: classOfferings.termId, cohortId: classOfferings.cohortId }).from(enrollments)
     .innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(and(eq(enrollments.studentProfileId, profileId), heldRow))
   expect(await openKelas(s.profileId)).toHaveLength(0)
@@ -315,7 +315,7 @@ test('cancel after an upgrade from In house restores D1', async () => {
   const classes = await classesOf(s.profileId)
   expect(classes).toHaveLength(1)
   const d2 = await (await lanjut(s.profileId)).json()
-  // The class stays on its sheet, marked status (controller ruling 2026-11-29)
+  // The class stays on its sheet, marked status (decided 2026-11-29)
   expect(await classesOf(s.profileId)).toEqual(classes)
   const res = await cancel(d2.id)
   expect(res.status).toBe(200)

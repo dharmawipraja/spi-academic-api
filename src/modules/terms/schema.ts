@@ -15,7 +15,7 @@ export const terms = pgTable('terms', {
   // Set by Tutup semester, or by Mulai of a later term for an earlier one it skipped: a closed term's classes and rosters are history and can't be changed
   closedAt: timestamp({ withTimezone: true }),
   // Set by the first Mulai semester and never cleared (Nonaktifkan semester, which could switch a started term off, was removed 2026-11-29): a started term may hold nilai, a term never
-  // started holds none (nilai mata kuliah D13; Luluskan counts only started terms, and Lulus drops rows of terms never started)
+  // started holds none (Luluskan counts only started terms, and Lulus drops rows of terms never started)
   startedAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

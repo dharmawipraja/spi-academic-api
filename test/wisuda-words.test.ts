@@ -1,5 +1,5 @@
-// The wisuda word (spec 2026-11-18 §6.1 to §6.3): the database keeps facts, and one view (wisuda_status) works out each
-// student's word, which every list, filter and the portal read. One test per row of the §6.2 table, then the actions'
+// The wisuda word: the database keeps facts, and one view (wisuda_status) works out each
+// student's word, which every list, filter and the portal read. One test per word, then the actions'
 // Urungkan, and the screens agreeing.
 import { expect, test } from 'vitest'
 import { eq } from 'drizzle-orm'
@@ -86,11 +86,11 @@ test('ticked but kasir now not lunas is belum_lunas', async () => {
   await makeRound(OPEN)
   const a = await lulus()
   const b = await lulus()
-  // The tick records money that came in, even while biaya kuliah isn't lunas (G-6)
+  // The tick records money that came in, even while biaya kuliah isn't lunas
   await owe(b.studentId, 500_000)
   expect(await ok(await act({ action: 'tandai_bayar', ids: [a.id, b.id] }))).toEqual({ changed: 2, changedIds: [a.id, b.id], undo: [expect.any(String), expect.any(String)], skipped: [] })
   expect(await statusOf(b.profileId)).toMatchObject({ word: 'belum_lunas', lunas: false })
-  // The moment kasir's copy changes, with no action in between (G-3), and back
+  // The moment kasir's copy changes, with no action in between, and back
   expect((await statusOf(a.profileId)).word).toBe('terdaftar')
   await owe(a.studentId, 1_000)
   expect(await statusOf(a.profileId)).toMatchObject({ word: 'belum_lunas', lunas: false })
@@ -126,7 +126,7 @@ test('with a Tidak ikut reason is tidak_ikut', async () => {
   // The tick still records money that came in; the word stays Tidak ikut
   expect(await ok(await act({ action: 'tandai_bayar', ids: [unpaid.id] }))).toMatchObject({ changed: 1, skipped: [] })
   expect(await statusOf(unpaid.profileId)).toMatchObject({ word: 'tidak_ikut', feePaidAt: expect.any(Date) })
-  // Every skip names the student and says what to do (G-18): a new reason goes through Ikutkan gelombang ini
+  // Every skip names the student and says what to do: a new reason goes through Ikutkan gelombang ini
   expect(await ok(await act({ action: 'tidak_ikut', ids: [paid.id, unpaid.id], reason: 'Lain' }))).toEqual({
     changed: 0, changedIds: [], undo: [],
     skipped: [
@@ -147,7 +147,7 @@ test('not in the open gelombang is menunggu, with why', async () => {
   await ok(await act({ action: 'tidak_ikut', ids: [early.id], reason: 'Sakit' }))
   expect((await close(first.id)).status).toBe(200)
   expect(await statusOf(early.profileId)).toMatchObject({ word: 'menunggu', roundId: null, waitingBecause: 'tidak_ikut', lastRoundId: first.id, lastRoundName: 'Gelombang 1 · 2026', tidakIkutReason: 'Sakit' })
-  // A carried fee tick shows on a waiting student; a tick can't be added while waiting (G-32), only removed
+  // A carried fee tick shows on a waiting student; a tick can't be added while waiting, only removed
   await db.update(wisudaRecords).set({ feePaidAt: new Date() }).where(eq(wisudaRecords.id, early.id))
   expect((await statusOf(early.profileId)).feePaidAt).toEqual(expect.any(Date))
   const late = await lulus({ name: 'Citra' })

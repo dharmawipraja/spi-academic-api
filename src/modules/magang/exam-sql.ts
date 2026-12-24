@@ -10,7 +10,7 @@ export type Exam = (typeof EXAMS)[number]
 export const GRADER_ROLES = ['pembimbing', 'penguji_1', 'penguji_2'] as const
 export type GraderRole = (typeof GRADER_ROLES)[number]
 
-// SPI's forms (spec 2026-12-06-template-spi §1): the pembimbing grades three aspects, each penguji five
+// SPI's forms: the pembimbing grades three aspects, each penguji five
 export const PEMBIMBING_ASPECTS = ['format', 'bimbingan', 'ketepatan'] as const
 const PENGUJI_ASPECTS = ['pendahuluan', 'teori', 'pembahasan', 'presentasi', 'materi'] as const
 export type PembimbingAspect = (typeof PEMBIMBING_ASPECTS)[number]

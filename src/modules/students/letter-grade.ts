@@ -1,4 +1,4 @@
-// Letters and grade points (spec 2026-12-06-template-spi §2), read from the nilai as printed: rounded half-up to 1 decimal
+// Letters and grade points, read from the nilai as printed: rounded half-up to 1 decimal
 
 /** n rounded half-up to `digits` decimals; toPrecision first drops the binary float error (87.95 * 10 is 879.4999…) */
 export const roundHalfUp = (n: number, digits: number): number => Math.round(Number((n * 10 ** digits).toPrecision(12))) / 10 ** digits

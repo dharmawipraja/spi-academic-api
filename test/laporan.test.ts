@@ -1,4 +1,4 @@
-// The laporan akhir on the magang, Luluskan, and their Urungkan (spec 2026-11-18 §5.1, §5.2, §6.3 "Joining", §6.8)
+// The laporan akhir on the magang, Luluskan, and their Urungkan
 import { expect, test } from 'vitest'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
@@ -256,7 +256,7 @@ test('Luluskan passes an average of 0.5 and skips an average of 0', async () => 
 })
 
 // The Nilai filter, and with it the dashboard's siap diluluskan count (Laporan diterima + Nilai lulus), read the averages
-// through nilaiStateSql, the same ones Luluskan reads (spec 2026-12-05 "Luluskan and the rest of the rules")
+// through nilaiStateSql, the same ones Luluskan reads
 test('the Nilai filter and the siap diluluskan count agree with Luluskan: an incomplete, a failing and a passing average, for D3 the tugas akhir too', async () => {
   await makeRound(OPEN)
   fakeKasir.configured = false
@@ -751,7 +751,7 @@ test('Urungkan unggah laporan reopens the magang under its dosen pembimbing only
   expect((await send(s.profileId)).status).toBe(200)
   await asOldUploadLulus(s.profileId)
   await db.update(users).set({ isActive: false }).where(eq(users.id, dosen.id))
-  // Without a replacement: refused, naming the dosen, as Urungkan kembali does (M-11)
+  // Without a replacement: refused, naming the dosen, as Urungkan kembali does
   const gone = await undoUpload(s.profileId)
   expect(gone.status).toBe(409)
   expect((await gone.json()).error).toEqual({ code: 'PEMBIMBING_TIDAK_AKTIF', message: 'Dosen pembimbingnya, Pak Budi, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.' })
@@ -962,7 +962,7 @@ test('Lulus, by Luluskan or by an old upload, leaves the kelas; each Urungkan pu
   expect(await broken()).toEqual([])
 })
 
-// Nilai mata kuliah (spec 2026-11-29 D9, D10): Luluskan needs a passed final in every mata kuliah the student took in the system
+// Nilai mata kuliah: Luluskan needs a passed final in every mata kuliah the student took in the system
 // Back with the laporan in, the nilai ujian laporan magang passed and lunas: ready for Luluskan but for the mata kuliah
 async function ready(nim: string) {
   const s = await returned({ nim })
@@ -1078,7 +1078,7 @@ test('upgrader\'s D1 course at 0 blocks D2 Lulus', async () => {
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
 
-// Lanjut program before Tutup semester: the D1 class of the open semester stays on its sheet, marked, and counts for D2 (D9, D11)
+// Lanjut program before Tutup semester: the D1 class of the open semester stays on its sheet, marked, and counts for D2
 test('Lanjut program in the open semester keeps the D1 class on its sheet and its 0 blocks D2 Lulus', async () => {
   fakeKasir.configured = false
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
@@ -1136,7 +1136,7 @@ test('D1 Lulus is not blocked by later D2 classes', async () => {
   await tookCourse(d2.id, { courseId: mk1, termId: d2Term.id, score: null })
   await tookCourse(d2.id, { courseId: mk2, termId: d2Term.id, score: null })
   expect(await db.transaction((tx) => courseGaps(tx, d1.profileId))).toEqual([])
-  // D1's passed MK101 still counts for D2 until D2's row of it has a nilai (R6 timing); MK102 is missing
+  // D1's passed MK101 still counts for D2 until D2's row of it has a nilai; MK102 is missing
   expect(await db.transaction((tx) => courseGaps(tx, d2.id))).toEqual([{ code: 'MK102', name: 'Mata Kuliah MK102', final: null }])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
 })
@@ -1148,7 +1148,7 @@ test('a student with no classes is not blocked by courses', async () => {
   expect((await skippedBy([s.profileId])).changedIds).toEqual([s.profileId])
 })
 
-// A semester not started yet takes no nilai (D13), so its rows don't count; Lulus drops them (students/classes.ts leaveClasses)
+// A semester not started yet takes no nilai, so its rows don't count; Lulus drops them (students/classes.ts leaveClasses)
 test('a row in a semester not started yet does not block Luluskan and goes with the Lulus', async () => {
   fakeKasir.configured = false
   await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
@@ -1172,7 +1172,7 @@ test('a row in a semester not started yet is not named when Luluskan skips', asy
 })
 
 // Lulus drops the entry's rows in every semester not started yet, also while no semester is active: they can never take
-// nilai, and Mulai of that semester would otherwise mark them left and counted (controller ruling 2026-11-29)
+// nilai, and Mulai of that semester would otherwise mark them left and counted (decided 2026-11-29)
 test('with no semester active, Lulus drops a not-started semester\'s row, and Mulai of that semester keeps every rule', async () => {
   fakeKasir.configured = false
   const s = await ready('24FBS1001')

@@ -129,7 +129,7 @@ export async function listUsers(q: { search?: string; role?: Role; isActive?: bo
 
 // A dosen who still supervises students in magang can't be switched off or lose the role: those students would be left
 // with a dosen pembimbing who can no longer act. Admin Sistem can't change it; the message names the students and who
-// does (M-10), and `details.students` lets it be forwarded.
+// does, and `details.students` lets it be forwarded.
 async function assertNotSupervising(tx: DbOrTx, id: string): Promise<void> {
   // Their running magang: a student is Training while one is
   const supervised = await tx.select({ nim: students.nim, name: users.name }).from(magang)

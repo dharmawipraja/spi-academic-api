@@ -158,7 +158,7 @@ function kelasOf(row: number, data: RowData, jurusanId: string, cohortByLabel: L
 /** The Tempat magang and Dosen pembimbing the row names, found by name */
 function placementOf(row: number, data: RowData, found: Lookups): Refused | { ojtPartnerId: string | null; supervisorId: string | null } {
   const { dosenIdsByName, inactiveDosen, partnerIdsByName } = found
-  // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up (S-1)
+  // A Cuti or Keluar row's place and dosen would be dropped, so the row is refused before they are looked up
   if (isAway(data.status) && (data.ojtPartner || data.supervisor)) {
     return { error: { row, column: header('status'), message: 'Tempat magang hanya untuk status Magang, atau In house yang sudah kembali.' } }
   }
@@ -176,7 +176,7 @@ function placementOf(row: number, data: RowData, found: Lookups): Refused | { oj
     const ids = dosenIdsByName.get(nameKey(data.supervisor)) ?? []
     const [only] = ids
     if (!only || ids.length > 1) {
-      // Only Admin Sistem edits the Pegawai page (ruling R17)
+      // Only Admin Sistem edits the Pegawai page
       const message = ids.length
         ? `Ada dua dosen bernama ${data.supervisor}. Minta Admin Sistem mengubah nama salah satunya di halaman Pegawai, lalu impor lagi.`
         : inactiveDosen.has(nameKey(data.supervisor))
@@ -243,7 +243,7 @@ function targetOf({ row, data }: ValidRow, found: Lookups): Refused | { target: 
   if (isAway(data.status) && !data.statusReason) {
     return { error: { row, column: header('statusReason'), message: STATUS_REASON_REQUIRED } }
   }
-  // A blank Sejak stays empty: the first period of an imported entry may have no day until Staf Akademik know it (spec §4)
+  // A blank Sejak stays empty: the first period of an imported entry may have no day until Staf Akademik know it
   return { target: { ...data, cameFromLevel: data.cameFrom ?? null, ...storable(kasir?.get(data.nim)), statusSince: data.magangEnd ?? data.magangStart ?? data.statusSince ?? null, statusReason: isAway(data.status) ? data.statusReason! : null, jurusanId, cohortId, nik: data.nik ?? null, address: data.address ?? null, emergencyName: null, emergencyRelation: null, emergencyPhone: null, email: data.email ?? null,
     // Training keeps them on its ongoing magang, an In house row back from it on one that ended as Kembali; Cuti and
     // Keluar rows have none (refused above)

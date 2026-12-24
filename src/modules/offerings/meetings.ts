@@ -20,7 +20,7 @@ import { continuedSpansSql } from '../students/classes.ts'
 import { classMeetings, classOfferings, deletedMeetings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 
-// Pertemuan (spec 2026-11-21-pertemuan-design.md): every weekly jadwal row becomes one meeting per week of the semester.
+// Pertemuan: every weekly jadwal row becomes one meeting per week of the semester.
 // A meeting's original date and time (where the weekly jadwal put it) are its identity; Staf Akademik's edits never move them.
 
 export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/

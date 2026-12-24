@@ -14,7 +14,7 @@ export const Name = z.string().trim().min(1).max(200)
 export const StatusSince = z.iso
   .date('Tanggal ditulis TTTT-BB-HH, contoh 2026-08-01')
   // Only on a well-formed date, so text such as 01/08/2026 gets the format message alone
-  // Neutral words (M-22): the same day field is Sejak, Mulai magang, Tanggal kembali, the day of a move and import columns
+  // Neutral words: the same day field is Sejak, Mulai magang, Tanggal kembali, the day of a move and import columns
   .refine((d) => d >= '2000-01-01', { error: 'Tanggal paling awal 1 Januari 2000.', when: (p) => !p.issues.length })
   .refine((d) => d <= witaDate(new Date()), { error: 'Tanggal tidak boleh melewati hari ini.', when: (p) => !p.issues.length })
 

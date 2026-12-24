@@ -15,7 +15,7 @@ import { defined } from '../src/lib/test-support.ts'
 
 const app = createApp()
 
-// Pertemuan: one row per meeting, built from the weekly jadwal (spec 2026-11-21-pertemuan-design.md)
+// Pertemuan: one row per meeting, built from the weekly jadwal
 
 async function offering(opts: { isActive?: boolean } = {}) {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: opts.isActive ?? true })
@@ -275,7 +275,7 @@ test('a cancelled mata kuliah keeps its meetings; Pulihkan brings them back and 
   expect(rows.every((m) => m.startsAt === '09:00:00')).toBe(true)
 })
 
-// Reading meetings (Task 3)
+// Reading meetings
 const listOf = async (id: string, cookie: string) => (await (await call(app, 'GET', `/api/class-offerings/${id}/meetings`, { cookie })).json()).items as { id: string; date: string; number: number | null; changes: string[]; needsCheck: boolean; room: { name: string } | null; lecturers: { name: string }[] }[]
 
 test('the meetings of a mata kuliah are numbered, skipping cancelled ones', async () => {
@@ -352,7 +352,7 @@ test('a range longer than six weeks, or backwards, is refused', async () => {
   expect((await call(app, 'GET', `/api/class-meetings?termId=${term.id}&from=2027-08-01&to=2027-09-11`, { cookie })).status).toBe(200)
 })
 
-// Changing one meeting (Task 4)
+// Changing one meeting
 async function firstMeeting() {
   const s = await scheduled()
   const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, s.id), eq(classMeetings.date, '2027-08-09'))))

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { makeCohort, makeDosen, makePartner, makeStudent, ownerDb } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 
-// exam_grades and the exam weights: the database's own rules (spec 2026-12-05-nilai-tiga-dosen)
+// exam_grades and the exam weights: the database's own rules
 
 async function setup() {
   const supervisor = await makeDosen()

@@ -98,8 +98,8 @@ export const enrollments = pgTable('enrollments', {
   uniqueIndex('enrollments_one_course_per_term').on(t.studentProfileId, t.termId, t.courseId).where(sql`${t.leftReason} is null or ${t.leftReason} = 'status'`),
 ])
 
-// Pertemuan: one row per meeting, made from the weekly jadwal (offering_slots) by syncMeetings (meetings.ts). Absensi will
-// hang off these rows, so a meeting is edited in place, never recreated, once it is edited or past.
+// Pertemuan: one row per meeting, made from the weekly jadwal (offering_slots) by syncMeetings (meetings.ts). Absensi
+// hangs off these rows, so a meeting is edited in place, never recreated, once it is edited or past.
 export const classMeetings = pgTable('class_meetings', {
   id: uuid().primaryKey().defaultRandom(),
   offeringId: uuid().notNull().references(() => classOfferings.id, { onDelete: 'cascade' }),
@@ -150,7 +150,7 @@ export const meetingLecturers = pgTable('meeting_lecturers', {
   index('meeting_lecturers_user').on(t.userId),
 ])
 
-// Absensi: one row per student a meeting's absensi was filled for; no row means not filled yet (spec 2026-11-21-absensi)
+// Absensi: one row per student a meeting's absensi was filled for; no row means not filled yet
 export const attendanceStatusEnum = pgEnum('attendance_status', ['hadir', 'izin', 'sakit', 'alpa'])
 export type AttendanceStatus = (typeof attendanceStatusEnum.enumValues)[number]
 

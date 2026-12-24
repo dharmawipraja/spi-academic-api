@@ -8,7 +8,7 @@ import { studentProfiles } from '../students/schema.ts'
 // How a magang ended: Kembali (back from the tempat magang) or Berhenti (Cuti or Keluar during it). A move is a new place, not an end.
 export const magangEndEnum = pgEnum('magang_end', ['kembali', 'berhenti'])
 
-// The two exams with three graders each (spec 2026-12-05-nilai-tiga-dosen): the ujian laporan magang and D3's tugas akhir
+// The two exams with three graders each: the ujian laporan magang and D3's tugas akhir
 export const examEnum = pgEnum('exam', ['ujian_laporan', 'tugas_akhir'])
 export const graderRoleEnum = pgEnum('grader_role', ['pembimbing', 'penguji_1', 'penguji_2'])
 
@@ -53,10 +53,9 @@ export const magang = pgTable('magang', {
   laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
-  // The old single nilai (owner, 2026-11-28): nilai magang and one dosen penguji's nilai ujian laporan magang. Not read or
-  // written since the three dosen (spec 2026-12-05-nilai-tiga-dosen, exam_grades below), which removed the nilai magang;
-  // dropped in two steps (migrations add only, and this release still selects them in full rows): the next release removes
-  // them from this file, the release after drops them. check-data flags any filled in. Columns keep their first names.
+  // The old single nilai, not read or written since the three dosen (exam_grades below, 2026-12-05). Still to be dropped, in
+  // two steps: a release that takes them out of this file, then a later one that drops them in a migration, because a
+  // release that names them here selects them in full rows. check-data flags any filled in. Columns keep their first names.
   magangScore: numeric({ precision: 5, scale: 2 }),
   magangScoredById: uuid().references(() => users.id, { onDelete: 'restrict' }),
   magangScoredAt: timestamp({ withTimezone: true }),

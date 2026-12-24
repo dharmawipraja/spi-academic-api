@@ -166,7 +166,7 @@ export async function moveMagangDay(tx: DbOrTx, magangId: string, which: 'mulai'
 
 type Row = { status: StudentStatus; seq: number; magangId: string | null }
 /**
- * One owner per date (spec §4): whose Perbaiki moves this period's day. Ubah status owns Cuti and Keluar (and so the end
+ * One owner per date: whose Perbaiki moves this period's day. Ubah status owns Cuti and Keluar (and so the end
  * of a magang one of them stopped), an In house after one of them, and an entry's first period, all on the status card.
  * A magang step owns the rest (Mulai, Kembali, the laporan), moved on the magang card. `before` is the period before it.
  */

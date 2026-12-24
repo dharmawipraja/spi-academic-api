@@ -86,7 +86,7 @@ test('assertTeaches: staff pass, a dosen only of their own class', async () => {
   await expect(assertTeaches(db, o.id, { id: dosen.id, roles: ['staf_akademik'] } as unknown as SessionUser)).resolves.toBeUndefined()
 })
 
-// ---- Nilai sheet (Task 5) ----
+// ---- Nilai sheet ----
 
 const ROUTE = (id: string) => `/api/class-offerings/${id}/nilai`
 const MSG_TUTUP = 'Semester ini sudah ditutup. Minta Staf Akademik bila ada nilai yang perlu diperbaiki.'
@@ -214,7 +214,7 @@ test('dosen removed from class loses access, scores stay', async () => {
   expect((await (await readSheet(staf, o.id)).json()).rows[0].scores.ujian).toBe(80)
 })
 
-// Owner ruling R5 (2026-12-02): the nilai period runs into the next semester, so a dosen keeps writing a closed semester's
+// The owner, 2026-12-02: the nilai period runs into the next semester, so a dosen keeps writing a closed semester's
 // nilai for NILAI_GRACE_DAYS WITA days after Tutup, also once the next one has started; then only Staf Akademik
 const closedDaysAgo = (termId: string, days: number, time = '00:00:00') =>
   db.update(terms).set({ closedAt: new Date(`${witaDaysAgo(days)}T${time}+08:00`) }).where(eq(terms.id, termId))
@@ -381,7 +381,7 @@ test('audit row has before and after', async () => {
   expect(defined(logs[0]).after).toEqual({ rows: [{ enrollmentId: e, before: { ujian: null }, after: { ujian: 80 } }] })
 })
 
-// ---- Scores follow a mid-semester move (Task 6) ----
+// ---- Scores follow a mid-semester move ----
 
 async function twoKelas() {
   const { cohort: a, term, cookie } = await setup()
@@ -410,7 +410,7 @@ test('move copies scores to the new kelas class', async () => {
   expect((log.after as { scoresMoved: unknown }).scoresMoved).toEqual([{ fromEnrollmentId: from.id, toEnrollmentId: to.id, before: none, after: { ...none, kehadiran: 50 } }])
 })
 
-// A kelas move while on Cuti: the class left by the status stays on its sheet, marked, with its scores (controller ruling
+// A kelas move while on Cuti: the class left by the status stays on its sheet, marked, with its scores (decided
 // 2026-11-29); back In house, it leaves with the move and its scores follow to the new kelas's class
 test('kelas change while Cuti keeps the scored status row, and the scores follow on the way back', async () => {
   const { a, b, rowIn, moveTo, score, profileId } = await twoKelas()
@@ -554,7 +554,7 @@ test('the source migration makes a hand add into the own kelas a kelas row and k
   expect([(await rowIn(a.id)).source, (await rowIn(b.id)).source]).toEqual(['kelas', 'manual'])
 })
 
-// ---- Nilai Excel template and import (Task 7) ----
+// ---- Nilai Excel template and import ----
 
 const TEMPLATE = (id: string) => `${ROUTE(id)}/template`
 const IMPORT = (id: string, dry = false) => `${ROUTE(id)}/import${dry ? '?dryRun=1' : ''}`
@@ -897,7 +897,7 @@ test('student course nilai groups by semester and marks the retake that counts',
   expect(t.flatMap((x: { courses: { enrollmentId: string }[] }) => x.courses.map((c) => c.enrollmentId))).not.toContain(e3)
 })
 
-// R6 timing: an empty row (no component entered) joined after the pass (a run before the dosen finished last semester's
+// An empty row (no component entered) joined after the pass (a run before the dosen finished last semester's
 // nilai) is no retake; a newer row with any nilai, a 0 too, is one
 test('a newer row of a course with no nilai at all doesn\'t replace a passed one; one with any nilai does', async () => {
   const mk = await makeCourse('MK301')

@@ -51,7 +51,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     // Each seed: one semester under way, one already over and four made ahead, later than the seed before's (a walk may
     // Tutup and Mulai semester, so the seeds don't share them; 24 seeds end in 2098, under the table's 2100); the one before
     // is closed past the API. The first seed's past one is of 2026, the walk students' intake, so they are no chain from
-    // before the system (R2 revised).
+    // before the system.
     await ownerDb.execute(sql`update terms set is_active = false, closed_at = coalesce(closed_at, now()) where is_active`)
     const termPast = await makeTerm({ academicYear: 2023 + 3 * seed, kind: 'genap', closed: true })
     await makeTerm({ academicYear: 2024 + 3 * seed, kind: 'ganjil', isActive: true })
@@ -197,7 +197,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
         const v = r() < 0.85 ? 80 : 0
         const role = pick(['pembimbing', 'penguji_1', 'penguji_2'] as const)!
         return patch('/api/magang/nilai', { studentProfileId: s.id, exam: 'tugas_akhir', role, dosenId: pick([dosen1, dosen2])!.id, scores: aspects(role, v) }) }],
-      // Isi nilai semua mata kuliah (spec 2026-11-29): every class a student holds, mostly one whose laporan is in, each
+      // Isi nilai semua mata kuliah: every class a student holds, mostly one whose laporan is in, each
       // class's components all 80 or now and then all 0 (a final of 0 fails); a semester not started yet or a class whose
       // nilai are closed is refused, and the other classes still get theirs (the first refusal is the answer)
       [8, 'nilai-mata-kuliah', async () => { const all = await students()
@@ -216,7 +216,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
       // Staff work down the Laporan diterima list: for one student, the first thing Luluskan would skip them for is put right,
       // and once nothing is missing they press Luluskan. The nilai ujian laporan magang not complete yet (its three
       // dosen; a failed one stays as it is), for a D3 the tugas akhir and its nilai, then KURIKULUM_BELUM_SELESAI and
-      // NILAI_MATA_KULIAH as their messages say (R2 revised checks a chain of an intake run here from semester 1): a kurikulum
+      // NILAI_MATA_KULIAH as their messages say (a chain of an intake run here is checked from semester 1): a kurikulum
       // semester with no kelas kuliah, or a mata kuliah without a passed nilai (a retake once its class closed), is taken in
       // the running semester. Their kelas's kelas kuliah are made (they join them); with no kelas they are added by hand to a
       // class of their program, or with none yet put in a kelas of it first. Then kasir records the rest paid, which Luluskan
@@ -318,7 +318,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
           // (Kembali dari tempat magang, which its Sejak then follows), the rest now and then with one of them or the day alone
           const placed = st === 'Training' || r() < 0.4
           // In a kelas: a new intake entered by import, checked for Luluskan from semester 1. Without one, mostly a student
-          // from before the system (an intake before the first semester run here, R2 revised), as the import first brings in
+          // from before the system (an intake before the first semester run here), as the import first brings in
           const kelasName = r() < 0.4 ? `${seed.toString(36).toUpperCase().padStart(2, '0')}${pick(['A', 'B'])}` : ''
           const intake = kelasName || r() < 0.2 ? 2026 : 2025
           const byHeader: Record<string, string | number> = { NIM: `W${seed}I${i}`, Nama: `W${seed}-${i}`, Gender: pick(['Laki-laki', 'Perempuan'])!, 'Tahun masuk': intake, Program: level.toUpperCase(), Jurusan: code,
@@ -354,7 +354,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from enrollments limit 1`)).length) reached.add('in-classes')
     if ((await q(sql`select 1 from audit_logs where after ? 'classesJoined' limit 1`)).length) reached.add('moved-kelas-with-classes')
     if ((await q(sql`select 1 from audit_logs where action = 'term.activated' and entity_id = ${termNext.id}::text limit 1`)).length) reached.add('next-semester-started')
-    // Lulus through Luluskan on mata kuliah nilai (spec 2026-11-29 D9)
+    // Lulus through Luluskan on mata kuliah nilai
     if ((await q(sql`select 1 from enrollments e join current_periods cp on cp.student_profile_id = e.student_profile_id join wisuda_records w on w.student_profile_id = e.student_profile_id
       where cp.status = 'lulus' and w.lulus_via = 'luluskan' and e.scored_at is not null limit 1`)).length) reached.add('lulus-with-course-nilai')
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')

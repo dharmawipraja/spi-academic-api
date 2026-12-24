@@ -4,7 +4,7 @@ import { AppError } from './errors.ts'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-// Hono's csrf() only checks form content types; the spec wants every state-changing request checked.
+// Hono's csrf() only checks form content types; every state-changing request must be checked.
 // No Origin header (curl, scripts) passes, since browsers always send one on cross-site writes.
 // A GET can write too (a transkrip download gives a No Sertifikat), so a browser request another site started (a link, an
 // image) is refused whatever its method: the app's own calls are same-origin, and a typed-in URL says `none`.

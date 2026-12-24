@@ -1,4 +1,4 @@
-// Every program entry keeps a dated status history (spec §4): the current status is the latest period, and every
+// Every program entry keeps a dated status history: the current status is the latest period, and every
 // Urungkan removes the latest period instead of putting back a saved "before" value
 import { and, eq, isNull } from 'drizzle-orm'
 import { expect, test } from 'vitest'

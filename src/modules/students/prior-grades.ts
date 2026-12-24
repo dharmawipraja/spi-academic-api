@@ -23,7 +23,7 @@ import { firstRow } from '../../lib/rows.ts'
 import { entriesByNim, entryKey, studentNotFound } from './service.ts'
 import type { ProgramEntry } from './service.ts'
 
-// Nilai sebelum sistem (spec 2026-12-06-template-spi §6): one row per program entry and mata kuliah, from Excel. Found by
+// Nilai sebelum sistem: one row per program entry and mata kuliah, from Excel. Found by
 // NIM and Program, as the nilai import does. A row for an entry and course already there updates it.
 
 export const PRIOR_GRADE_COLUMNS: readonly Column[] = [

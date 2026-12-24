@@ -8,7 +8,7 @@ import { kurikulumNotTakenSql, latestCourseNilai, priorGradesSql } from '../offe
 import { studentProfiles } from './schema.ts'
 import { studentNotFound } from './service.ts'
 
-// The transkrip rows (spec 2026-12-06-template-spi §2): one computation for the transkrip document and the student page
+// The transkrip rows: one computation for the transkrip document and the student page
 
 export const TranskripRow = z.object({
   no: z.number().int(),

@@ -29,7 +29,7 @@ test('a new course gets the default weights, and weights must sum to 100 in the 
   await expect(db.update(courses).set({ weightSikap: 30 })).rejects.toMatchObject({ cause: { constraint_name: 'courses_weights_sum_100' } })
 })
 
-test('a course import writes every row or none, and the same file twice changes nothing', async () => {  // spec §9, Review Focus 2
+test('a course import writes every row or none, and the same file twice changes nothing', async () => {
   const cookie = await cookieFor(app)
   const bad = await sheetFile([HEAD,
     ['MK01', 'Food Production 1', 'Produksi Makanan 1', 3, null, null, null, null, null],

@@ -1,4 +1,4 @@
-// The transkrip rows (spec 2026-12-06-template-spi §2): mata kuliah and nilai sebelum sistem by semester, then magang,
+// The transkrip rows: mata kuliah and nilai sebelum sistem by semester, then magang,
 // then a D3's tugas akhir, each with Kredit, Angka, Huruf and K.N, plus the totals and IPK
 import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'

@@ -257,7 +257,7 @@ test('Simpan nilai waits while Tutup semester holds the class rows, then reads t
     pending = save().finally(() => { settled = true })
     await new Promise((done) => setTimeout(done, 300))
     expect(settled).toBe(false)
-    // Closed past its 14 nilai days (R5), so the dosen's save it waited for must now be refused
+    // Closed past its 14 nilai days, so the dosen's save it waited for must now be refused
     await tx.execute(sql`update terms set closed_at = now() - interval '20 days' where id = ${term.id}`)
   })
   const res = await pending!
@@ -305,7 +305,7 @@ test('Ubah tanggal semester waits while a class change holds the class rows', as
   await ownerDb.execute(sql`update terms set is_active = false where id = ${term.id}`)
 })
 
-// A dosen writes nilai for 14 days after Tutup (R5), so the save lands whichever goes first, and neither waits forever
+// A dosen writes nilai for 14 days after Tutup, so the save lands whichever goes first, and neither waits forever
 test(`Tutup semester and a dosen's Simpan nilai at once: both go through, in either order (x${N})`, async () => {
   const staff = await cookieFor(app)
   for (let i = 0; i < N; i++) {
@@ -504,7 +504,7 @@ test(`Unggah tugas akhir and Simpan nilai ujian laporan magang 0 on one D3 stude
   if (N >= 10) expect([...order].sort()).toEqual(['nilai', 'upload'])
 }, TIMEOUT)
 
-// Simpan nilai mata kuliah takes the rounds lock first, as Luluskan does (spec 2026-11-29 D14)
+// Simpan nilai mata kuliah takes the rounds lock first, as Luluskan does
 test(`Luluskan and Simpan nilai mata kuliah setting a final of 0 on one student: never Lulus on a 0 (x${N})`, async () => {
   const one = await cookieFor(app)
   const two = await cookieFor(app)

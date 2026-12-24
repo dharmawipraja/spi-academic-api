@@ -416,7 +416,7 @@ test('the database holds Angkatan and No HP as the form and the API do', async (
   expect(defined((await db.select({ phone: users.phone }).from(users).where(eq(users.id, staff.id)))[0]).phone).toBeNull()
 })
 
-// Training is entered only by Mulai magang and the import (M-30, L-24): the form takes no Tempat magang or dosen pembimbing
+// Training is entered only by Mulai magang and the import: the form takes no Tempat magang or dosen pembimbing
 test('POST /api/students refuses ojtPartnerId as an unknown field', async () => {
   const cookie = await cookieFor(app)
   const placement = { ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id }
@@ -709,7 +709,7 @@ test('the database takes a paid amount above the total, and a paid amount withou
   await expect(set({ totalFee: 1000, paidAmount: null })).rejects.toMatchObject({ cause: { constraint_name: 'students_total_needs_paid' } })
 })
 
-// Gelombang masuk (spec 2026-11-22-gelombang-masuk-design.md)
+// Gelombang masuk
 test('a student only joins a kelas of the same gelombang', async () => {
   const cookie = await cookieFor(app)
   const reg = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A' })

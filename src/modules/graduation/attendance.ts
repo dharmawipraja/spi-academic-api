@@ -18,7 +18,7 @@ import type { wisudaOutcomeEnum } from './schema.ts'
 import { WisudaWord, laporanDayOf, rupiah, wisudaStatus } from './words.ts'
 import { firstRow } from '../../lib/rows.ts'
 
-// Tutup gelombang = attendance (spec 2026-11-18 §6.4): the attendance sheet, closing with who came, and Koreksi kehadiran.
+// Tutup gelombang = attendance: the attendance sheet, closing with who came, and Koreksi kehadiran.
 
 // What closing records for those who can't be Hadir; Koreksi kehadiran turns only the second into Hadir
 const BELUM_BAYAR_REASON = 'belum bayar biaya wisuda'
@@ -126,7 +126,7 @@ function rowOf(r: InRound, ceremonyAt: Date | null): AttendanceRow {
 }
 
 /**
- * The attendance page of an open gelombang (spec §6.4): every student with whether they start ticked, can be Hadir, and
+ * The attendance page of an open gelombang: every student with whether they start ticked, can be Hadir, and
  * what closing records otherwise, read after kasir (the stored copy when kasir can't be reached).
  */
 export async function attendanceSheet(roundId: string): Promise<AttendanceSheet> {
@@ -166,7 +166,7 @@ export const correctable = (e: { outcome: Outcome | null; tidakIkutReason: strin
   e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && automaticTidakIkut(e))
 
 /**
- * Catat kehadiran dan tutup (spec §6.4), after the ceremony. The students staff ticked become Hadir (Sudah diwisuda),
+ * Catat kehadiran dan tutup, after the ceremony. The students staff ticked become Hadir (Sudah diwisuda),
  * which only a Terdaftar student can be; every other Terdaftar student is Tidak hadir; the rest end Tidak ikut, Belum
  * bayar with "belum bayar biaya wisuda" and Biaya kuliah belum lunas with "biaya kuliah belum lunas" (the owner,
  * 2026-11-18): all of them wait for the next gelombang. One audit row per student. Every student of the gelombang, and
@@ -243,7 +243,7 @@ export async function closeRoundIn(tx: DbOrTx, id: string, body: z.infer<typeof 
 const OUTCOME_WORDS: Record<Outcome, string> = { hadir: 'Hadir', tidak_hadir: 'Tidak hadir', tidak_ikut: 'Tidak ikut' }
 
 /**
- * Koreksi kehadiran (spec §6.4), one student of a closed gelombang at a time, with a reason, until a later gelombang has
+ * Koreksi kehadiran, one student of a closed gelombang at a time, with a reason, until a later gelombang has
  * closed. It flips Hadir and Tidak hadir, and turns the Tidak ikut closing wrote itself ("biaya kuliah belum lunas", "belum
  * bayar biaya wisuda") into Hadir once the fee is ticked and kasir shows lunas (read fresh; owner, 2026-12-09). Hadir needs the fee tick and no Batal wisuda, and takes the student out of the open gelombang. A student
  * made Tidak hadir waits, and joins the open gelombang their laporan day allows, as Ikutkan wisuda lagi does. Status

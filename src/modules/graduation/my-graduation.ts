@@ -42,7 +42,7 @@ export const MyGraduation = z.object({
 export type MyGraduation = z.infer<typeof MyGraduation>
 
 /**
- * The signed-in student's wisuda for the portal card (spec 2026-11-18 §6.7), from the same word the staff screens read:
+ * The signed-in student's wisuda for the portal card, from the same word the staff screens read:
  * null only before any laporan (a Cuti student's laporan still shows). With several programs (D1, then D2), one not yet diwisuda comes first, then the newest.
  * No file ids: the laporan stays with Staf Akademik.
  */

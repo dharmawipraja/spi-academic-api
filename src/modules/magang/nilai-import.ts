@@ -17,7 +17,7 @@ import type { Aspect, Exam, GradeBody, GraderRole } from './grades.ts'
 import { ScoreCell, countedMagang } from './nilai.ts'
 import { nameKey } from '../../lib/text.ts'
 
-// The Excel import of nilai (Staf Akademik, spec 2026-12-05-nilai-tiga-dosen): one row per program entry, exam and grader.
+// The Excel import of nilai (Staf Akademik): one row per program entry, exam and grader.
 // The entry is found by NIM and Program (one person may hold several programs under one NIM). An empty cell leaves that
 // value as it is, so a file may carry only some parts, or only the dosen.
 const EXAM_CELLS: Record<string, Exam> = { 'Ujian laporan magang': 'ujian_laporan', 'Tugas akhir': 'tugas_akhir' }

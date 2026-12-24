@@ -335,7 +335,7 @@ export async function luluskanIn(tx: DbOrTx, target: BulkTarget, actor: Actor, t
   return { changed: changed.length, changedIds: changed, skipped }
 }
 
-// supervisorId: an active dosen who takes over the magang the undo reopens, when its own dosen is no longer active (M-11)
+// supervisorId: an active dosen who takes over the magang the undo reopens, when its own dosen is no longer active
 export const LaporanUndoBody = z.object({ studentProfileId: z.uuid(), supervisorId: z.uuid().optional() }).strict().openapi('LaporanUndoBody')
 // Urungkan lulus never reopens a magang, so it takes no dosen. ids: program entries, one for the student page
 export const LulusUndoBody = z.object({ ids: Ids }).strict().openapi('LulusUndoBody')
@@ -366,7 +366,7 @@ export async function lockEntry(tx: DbOrTx, profileId: string) {
  * the Drive trash), with the Lulus it made and its wisuda record, and a magang the upload ended runs again, back to
  * Training from Mulai. The magang reopened is the one the removed period names (status_periods.magang_id). Its dosen
  * pembimbing must still be active; otherwise `supervisorId` takes it over, and without one the undo is refused naming the
- * dosen (M-11), as Urungkan kembali does.
+ * dosen, as Urungkan kembali does.
  */
 export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor: Actor): Promise<void> {
   let driveId: string

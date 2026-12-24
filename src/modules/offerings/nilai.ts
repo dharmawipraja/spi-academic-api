@@ -29,7 +29,7 @@ import { READ_ONLY_REASON, assertCanRead, assertTeaches, teaches } from './servi
 import { firstRow } from '../../lib/rows.ts'
 import { studentNotFound } from '../students/service.ts'
 
-// Nilai mata kuliah per kelas kuliah (spec 2026-11-29-nilai-mata-kuliah-design.md): five component scores on each class row
+// Nilai mata kuliah per kelas kuliah: five component scores on each class row
 
 const perComponent = <T>(f: (c: Component) => T) => Object.fromEntries(COMPONENTS.map((c) => [c, f(c)])) as Record<Component, T>
 const shape = <T extends z.ZodType>(t: T) => z.object({ kehadiran: t, tugas: t, sikap: t, praktik: t, ujian: t })
@@ -40,7 +40,7 @@ const NilaiSheetRow = z.object({
   studentProfileId: z.string(),
   nim: z.string(),
   name: z.string(),
-  // Left In house mid-term: still on the sheet, marked, and can be graded (D11)
+  // Left In house mid-term: still on the sheet, marked, and can be graded
   left: z.boolean(),
   // A left row a later program of the student now counts for, still sitting in the class: that program's level ("lanjut ke D2")
   continuedAs: z.enum(LEVELS).nullable(),
@@ -73,7 +73,7 @@ const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
 
 /**
  * Days a dosen keeps writing nilai of a semester after Tutup semester, counted in WITA days, also once the next semester has
- * started: the nilai period runs into the next one (owner ruling R5, 2026-12-02). Staf Akademik have no limit.
+ * started: the nilai period runs into the next one (owner, 2026-12-02). Staf Akademik have no limit.
  */
 export const NILAI_GRACE_DAYS = 14
 
@@ -89,7 +89,7 @@ export function nilaiGraceFrom(now = new Date()): Date {
 const inNilaiGrace = (t: { startedAt: Date | null; closedAt: Date | null }, now = new Date()): boolean =>
   t.startedAt !== null && t.closedAt !== null && t.closedAt >= nilaiGraceFrom(now)
 
-/** Why nilai can't be written now (D6, D13), in this order; null when it can */
+/** Why nilai can't be written now, in this order; null when it can */
 function nilaiWriteRefusal(f: { termActive: boolean; closedAt: Date | null; startedAt: Date | null; cancelled: boolean }, staff: boolean): string | null {
   if (f.cancelled) return 'Kelas kuliah ini dibatalkan. Pulihkan dulu bila ingin mengisi nilainya.'
   // A term never started still loses rows when a student leaves (leaveClasses, syncActiveTerm, Lulus)
@@ -103,7 +103,7 @@ function nilaiWriteRefusal(f: { termActive: boolean; closedAt: Date | null; star
 
 /**
  * The profile ids among `profileIds` whose own entry, or a later entry in its chain (rows whose previous_profile_id points
- * back to it, recursively), is currently Lulus: Luluskan of that entry checked these nilai (D14)
+ * back to it, recursively), is currently Lulus: Luluskan of that entry checked these nilai
  */
 export async function lockedByLulus(tx: DbOrTx, profileIds: string[]): Promise<Set<string>> {
   if (!profileIds.length) return new Set()

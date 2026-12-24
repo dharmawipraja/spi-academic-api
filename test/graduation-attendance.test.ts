@@ -1,4 +1,4 @@
-// Tutup gelombang = attendance (spec 2026-11-18 §6.3 to §6.5): the gelombang's phase, Hapus gelombang, the attendance
+// Tutup gelombang = attendance: the gelombang's phase, Hapus gelombang, the attendance
 // sheet, closing with who came, Koreksi kehadiran, and the Excel downloads.
 import { expect, test } from 'vitest'
 import { and, eq, sql } from 'drizzle-orm'
@@ -209,7 +209,7 @@ test('Koreksi makes an automatic "belum bayar biaya wisuda" Hadir once the fee i
   expect((await errorOf(await fix(round.id, { id: citra.id, hadir: true, reason: 'Bayar di tempat' }))).code).toBe('BELUM_BAYAR')
   expect(await errorOf(await fix(round.id, { id: citra.id, hadir: false, reason: 'Salah' }))).toMatchObject({ code: 'FIX_NOT_ALLOWED',
     message: `Tercatat Tidak ikut (belum bayar biaya wisuda) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar.` })
-  // The tick belongs to an open gelombang (G-32): the next one takes her in, she is ticked there, and Koreksi takes her out
+  // The tick belongs to an open gelombang: the next one takes her in, she is ticked there, and Koreksi takes her out
   const next = await (await post('/api/graduation-rounds', { name: 'Gelombang Berikutnya', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: null, location: null })).json()
   expect((await statusOf(citra.id)).roundId).toBe(next.id)
   expect(await (await post('/api/graduation-candidates/actions', { action: 'tandai_bayar', ids: [citra.id] })).json()).toMatchObject({ changed: 1 })

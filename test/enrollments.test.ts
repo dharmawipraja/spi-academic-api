@@ -267,7 +267,7 @@ test('a kelas change keeps a class the student already retakes with the new kela
   await gen(cookie, term.id, a.id)
   await setStatus(cuti.profileId, 'cuti', 'Sakit')
   expect((await move(cookie, cuti.profileId, c.id)).status).toBe(200)
-  // A's classes, left with the Cuti, stay on their sheets marked (controller ruling 2026-11-29); none of C's yet
+  // A's classes, left with the Cuti, stay on their sheets marked (decided 2026-11-29); none of C's yet
   const held = await heldBy(cuti.profileId)
   expect([held(term.id, a.id), held(term.id, c.id)]).toEqual([2, 0])
   // Back In house, A's rows leave with the move and they join the new kelas's classes at once (the owner, 2026-11-20), so a run has nothing to add
@@ -301,7 +301,7 @@ test('with no active semester, a student who holds classes keeps their kelas unt
   expect([after(term.id, a.id), after(term.id, c.id)]).toEqual([0, 2])
 })
 
-// R6 (2026-12-02): a course the student's programs passed in an earlier semester isn't joined again; a retake is a hand add
+// Since 2026-12-02 a course the student's programs passed in an earlier semester isn't joined again; a retake is a hand add
 test('Buat kelas kuliah and a kelas join skip a course the student\'s programs passed in an earlier semester; a failed one is taken again', async () => {
   const { term, a, b, cookie, m1, m2 } = await setup()
   const courseIds = (await db.select({ courseId: classOfferings.courseId }).from(classOfferings).innerJoin(courses, eq(courses.id, classOfferings.courseId))

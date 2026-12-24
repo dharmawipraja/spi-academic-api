@@ -12,7 +12,7 @@ import { call, cookieFor, makeStudent, ownerDb, statusAndCode } from './helpers.
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
-// Pengaturan dokumen kelulusan and the running No Sertifikat (template SPI design §5)
+// Pengaturan dokumen kelulusan and the running No Sertifikat
 const app = createApp()
 // Until another transaction waits on a lock this one holds
 const untilBlocked = async () => {

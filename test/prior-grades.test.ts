@@ -1,4 +1,4 @@
-// Nilai sebelum sistem (spec 2026-12-06-template-spi §6): nilai mata kuliah a student earned before the app, per program
+// Nilai sebelum sistem: nilai mata kuliah a student earned before the app, per program
 // entry, imported from Excel for the transkrip; refused where a kelas kuliah of the chain has a nilai, locked by Lulus
 import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'

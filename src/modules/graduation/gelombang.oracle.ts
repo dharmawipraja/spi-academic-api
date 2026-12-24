@@ -18,7 +18,7 @@ gelombang; Tidak hadir and Tidak ikut in a closed one wait again. The final day:
 
 The laws:
 1. For every gelombang opened, the students who join at that moment are exactly the waiting ones whose final day is on or
-   before its Pendaftaran tutup, even when that day has passed (spec 2026-11-18 §6.3, G-17: "pulls in the same students
+   before its Pendaftaran tutup, even when that day has passed (spec 2026-11-18 §6.3: "pulls in the same students
    an upload would"; graduation/join.ts joinableRound).
 2. For every change of an open gelombang's Pendaftaran tutup, the waiting students whose final day is on or before the
    new day join, and nobody already in it leaves, also when the new day is earlier (spec §6.3: "Moving Pendaftaran tutup

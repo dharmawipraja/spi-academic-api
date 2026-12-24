@@ -68,7 +68,7 @@ const SORT_COLUMNS = {
 }
 
 // Often empty, so the filled rows lead in both directions. Not Mulai: its "longest first" (ascending) puts an unknown
-// Mulai first, so staff check it (spec §5.1)
+// Mulai first, so staff check it
 const EMPTY_LAST: readonly StudentSort[] = ['ojtPartner', 'supervisor', 'magangEndedOn']
 
 const orderBy = ({ sort = 'nim', dir = 'asc' }: Sorting) => [
@@ -298,7 +298,7 @@ const EXPORT_COLUMNS: Column[] = [
   { key: 'emergencyRelation', header: 'Hubungan kontak darurat', example: '' },
   { key: 'emergencyPhone', header: 'No HP kontak darurat', example: '', text: true },
   { key: 'cohort', header: 'Kelas', example: '' },
-  // The latest magang: its current place, dosen, Mulai, Kembali (not a Berhenti day, M-25) and the day its laporan came in
+  // The latest magang: its current place, dosen, Mulai, Kembali (not a Berhenti day) and the day its laporan came in
   { key: 'ojtPartner', header: 'Tempat magang', example: '' },
   { key: 'supervisor', header: 'Dosen pembimbing', example: '' },
   { key: 'magangStart', header: 'Mulai magang', example: '' },
@@ -308,7 +308,7 @@ const EXPORT_COLUMNS: Column[] = [
 ]
 
 const col = (key: string, header: string): Column => ({ key, header, example: '' })
-// Each Magang list's own file (spec §5.3, M-25): who, then what that list is about
+// Each Magang list's own file: who, then what that list is about
 const MAGANG_EXPORT: Record<MagangState, Column[]> = {
   belum: [col('stoppedAt', 'Pernah berhenti di')],
   sedang: [col('ojtPartner', 'Tempat magang'), col('supervisor', 'Dosen pembimbing'), col('magangStart', 'Mulai magang'), col('months', 'Lama (bulan)')],

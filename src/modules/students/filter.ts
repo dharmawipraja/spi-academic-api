@@ -62,7 +62,7 @@ export const StudentFilter = z.object({
   // Kelas: the open kelas's id, or 'none' for no kelas
   kelas: z.array(KelasValue).max(MAX_VALUES).optional(),
   angkatan: z.array(z.number().int()).max(MAX_VALUES).optional(),
-  // A running magang whose Mulai is more than 6 months ago, or unknown: it may be as long, so staff check it (ruling R8)
+  // A running magang whose Mulai is more than 6 months ago, or unknown: it may be as long, so staff check it
   lama6: z.boolean().optional(),
   // Leaves out a student who already sits in this kelas kuliah: a held row of the entry, or of an earlier entry it continued
   // from (its seat there, students/classes.ts earlierEntries). Tambah mahasiswa's list.
@@ -123,7 +123,7 @@ export const runningMagang = and(isNotNull(latestMagang.magangId), isNull(latest
 // A running magang past 6 months, or whose Mulai nobody knows: the Magang list's lama6 and the Pimpinan overview
 export const longMagang = and(runningMagang, or(isNull(latestMagang.startedOn), sql`${latestMagang.startedOn} < (now() at time zone 'Asia/Makassar')::date - interval '6 months'`))
 // The running magang's dosen, or 'none' (NO_SUPERVISOR) with no running magang: the supervisor filter and its facet
-// (list.ts) count the same set (M-28, S-8). The literal is inline, so a GROUP BY on it works.
+// (list.ts) count the same set. The literal is inline, so a GROUP BY on it works.
 export const runningSupervisor = sql<string>`case when ${latestMagang.magangId} is not null and ${latestMagang.endedAs} is null then ${latestMagang.supervisorId}::text else 'none' end`
 
 /** Search and facets are ANDed, a facet's options ORed. `except` leaves one facet out, for its own counts. */

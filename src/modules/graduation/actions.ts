@@ -20,7 +20,7 @@ import { firstRow } from '../../lib/rows.ts'
 const unique = (ids: string[]) => new Set(ids).size === ids.length
 const Ids = z.array(z.uuid()).min(1).max(500).refine(unique, 'Mahasiswa yang sama dipilih dua kali.')
 
-// The wisuda actions (spec 2026-11-18 §6.3), on wisuda record ids: Tandai sudah bayar, Hapus tanda bayar, Tidak ikut,
+// The wisuda actions, on wisuda record ids: Tandai sudah bayar, Hapus tanda bayar, Tidak ikut,
 // Ikutkan gelombang ini, Batal wisuda and Ikutkan wisuda lagi
 const WISUDA_ACTIONS = ['tandai_bayar', 'hapus_tanda_bayar', 'tidak_ikut', 'ikutkan_gelombang', 'batal', 'ikutkan_wisuda'] as const
 type WisudaAction = (typeof WISUDA_ACTIONS)[number]
@@ -108,17 +108,17 @@ const WAITING: Record<'tandai_bayar' | 'tidak_ikut' | 'ikutkan_gelombang', strin
 }
 
 /**
- * Why the action leaves this student as they are, or null when it fits (spec §6.3): the one rule the bulk bar, the
- * student's own actions and the API share. Each skip says what to do next (G-18).
+ * Why the action leaves this student as they are, or null when it fits: the one rule the bulk bar, the
+ * student's own actions and the API share. Each skip says what to do next.
  */
 function skipFor(action: WisudaAction, r: Row): Skip | null {
   const skip = (reason: string, message: string) => skipOf(r, reason, message)
   const { word } = r
   if (word === 'sudah_diwisuda') return skip('SUDAH_DIWISUDA', SUDAH_DIWISUDA)
   switch (action) {
-    // Any state before Sudah diwisuda (G-8), a waiting student's too (G-32)
+    // Any state before Sudah diwisuda, a waiting student's too
     case 'hapus_tanda_bayar': return r.feePaidAt ? null : skip('BELUM_BAYAR', 'Biaya wisudanya belum ditandai dibayar. Tidak ada yang diubah.')
-    // A second Batal is nothing to do (G-9)
+    // A second Batal is nothing to do
     case 'batal': return word === 'batal' ? skip('SUDAH_BATAL', 'Sudah Batal wisuda. Tidak ada yang diubah.') : null
     case 'ikutkan_wisuda': return word === 'batal' ? null : skip('BUKAN_BATAL', 'Tidak sedang Batal wisuda. Tidak ada yang diubah.')
   }
@@ -126,7 +126,7 @@ function skipFor(action: WisudaAction, r: Row): Skip | null {
   if (word === 'batal') return skip('BATAL_WISUDA', 'Sedang Batal wisuda. Pilih Ikutkan wisuda lagi dulu.')
   if (word === 'menunggu') return skip('MENUNGGU_GELOMBANG', WAITING[action])
   switch (action) {
-    // In the open gelombang with no tick, Tidak ikut too: the tick records money that came in (G-6)
+    // In the open gelombang with no tick, Tidak ikut too: the tick records money that came in
     case 'tandai_bayar':
       return r.feePaidAt ? skip('SUDAH_BAYAR', 'Biaya wisudanya sudah ditandai dibayar. Tidak ada yang diubah.') : null
     // A new reason goes through Ikutkan gelombang ini, then Tidak ikut again

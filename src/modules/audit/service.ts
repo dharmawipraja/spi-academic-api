@@ -112,7 +112,7 @@ export type AuditAction =
   | 'partner.created'
   | 'partner.updated'
   | 'partner.mou_uploaded'
-  // The wisuda actions (spec 2026-11-18 §6.3), named as the action, and their Urungkan
+  // The wisuda actions, named as the action, and their Urungkan
   | 'graduation.tandai_bayar'
   | 'graduation.hapus_tanda_bayar'
   | 'graduation.tidak_ikut'
@@ -171,8 +171,8 @@ export const AuditLogPage = pageSchema(AuditLogEntry)
   .openapi('AuditLogPage')
 
 // The reader (Admin Sistem) sees every value a row holds, private data, payments and nilai included (owner, 2026-12-24,
-// in place of ruling R16 and SAK-95). Only a Google Drive file id is replaced, wherever it sits: files reach people
-// through the app alone (owner, 2026-12-04), and the id says nothing about the change. No password is ever in a row
+// before that payments and nilai were hidden, SAK-95). Only a Google Drive file id is replaced, wherever it sits: files
+// reach people through the app alone (owner, 2026-12-04), and the id says nothing about the change. No password is ever in a row
 export const DRIVE_ID_TEXT = '(ID file Google Drive disembunyikan)'
 function maskDriveIds(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(maskDriveIds)

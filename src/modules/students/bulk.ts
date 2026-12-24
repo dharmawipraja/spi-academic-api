@@ -30,7 +30,7 @@ export const Ids = z.array(z.uuid()).min(1).max(2000).refine((ids) => new Set(id
 export const BulkTarget = z.union([z.object({ ids: Ids }).strict(), z.object({ filter: StudentFilter }).strict()])
 export type BulkTarget = z.infer<typeof BulkTarget>
 
-// The preview takes the apply's day, so it names the same skips and counts what the apply will change (ruling R6). The
+// The preview takes the apply's day, so it names the same skips and counts what the apply will change. The
 // reason may still be empty while staff type it: it decides no skip.
 export const BulkStatusPreviewBody = z.object({
   target: BulkTarget,

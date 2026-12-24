@@ -1,4 +1,4 @@
-// Nilai ujian laporan magang by three dosen (spec 2026-12-05-nilai-tiga-dosen): Staf Akademik picks penguji 1 and 2 and
+// Nilai ujian laporan magang by three dosen: Staf Akademik picks penguji 1 and 2 and
 // enters or fixes any grader's five parts (PATCH /api/magang/nilai); a dosen saves only their own (PATCH /api/me/nilai).
 // The tugas akhir's graders are in test/tugas-akhir.test.ts. What each status allows is in test/transition-table.ts.
 import { expect, test } from 'vitest'
@@ -153,7 +153,7 @@ test('the weights are frozen on the magang at its first saved part and never cha
   expect(later.ujianLaporan.graders[0]).toMatchObject({ role: 'pembimbing', result: 80 })
 })
 
-// SPI's forms (spec 2026-12-06-template-spi §1): the pembimbing grades three aspects, each penguji five
+// SPI's forms: the pembimbing grades three aspects, each penguji five
 test('the pembimbing result weighs format 40, bimbingan 30, ketepatan 30', async () => {
   const s = await withLaporan('24FBS1001')
   const res = await save(s.profileId, { role: 'pembimbing', scores: { format: 90, bimbingan: 80, ketepatan: 70 } })
@@ -445,7 +445,7 @@ test('the Nilai filter and the student\'s courseGaps count a mata kuliah final t
   expect(await gaps()).toEqual([])
 })
 
-// The nilai import (spec 2026-12-05-nilai-tiga-dosen): one row per student, exam and grader, each a Simpan nilai (applyGrade)
+// The nilai import: one row per student, exam and grader, each a Simpan nilai (applyGrade)
 const HEAD = ['NIM', 'Program', 'Ujian', 'Peran', 'Dosen', 'Kesesuaian format', 'Keaktifan bimbingan', 'Ketepatan waktu', 'Pendahuluan', 'Konsep dan landasan teori',
   'Pembahasan, kesimpulan & saran', 'Cara presentasi', 'Penguasaan materi']
 const importNilai = async (file: File, dryRun = false) => upload(app, `/api/magang/nilai/import${dryRun ? '?dryRun=1' : ''}`, { cookie: await cookieFor(app), file })

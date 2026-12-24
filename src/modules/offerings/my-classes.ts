@@ -24,7 +24,7 @@ export const MyKrs = z.object({
 }).openapi('MyKrs')
 export type MyKrs = z.infer<typeof MyKrs>
 
-// term: the running semester. items: its classes, then those of a closed semester still in its nilai days (R5); each
+// term: the running semester. items: its classes, then those of a closed semester still in the 14 nilai days after Tutup; each
 // item's own `term` says which
 export const MyTeaching = z.object({ term: TermRef.nullable(), items: z.array(ClassOffering) }).openapi('MyTeaching')
 export type MyTeaching = z.infer<typeof MyTeaching>
@@ -50,7 +50,7 @@ export async function myKrs(userId: string): Promise<MyKrs> {
 }
 
 /**
- * A dosen's classes: the running semester's, then those of a closed semester still in its nilai days (R5), whose nilai
+ * A dosen's classes: the running semester's, then those of a closed semester still in the 14 nilai days after Tutup, whose nilai
  * they may still write; each item names its semester
  */
 export async function myTeaching(userId: string): Promise<MyTeaching> {

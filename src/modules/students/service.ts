@@ -65,7 +65,7 @@ const cameFromContinued = () => new AppError(400, 'CAME_FROM_CONTINUED', 'Asal t
 export const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email sudah digunakan')
 export const anotherActive = (details?: unknown) => new AppError(409, 'ANOTHER_PROFILE_ACTIVE', 'Mahasiswa ini sudah punya data lain yang berstatus In house, Magang atau Cuti', details)
 export const cohortMismatch = () => new AppError(400, 'COHORT_MISMATCH', 'Kelas harus sesuai jurusan, tahun masuk dan gelombang masuk mahasiswa')
-// Names who was picked (M-38); an id that matches nobody is a dosen that no longer exists
+// Names who was picked; an id that matches nobody is a dosen that no longer exists
 const notALecturer = (name?: string) => new AppError(400, 'NOT_A_LECTURER', name ? `${name} bukan dosen aktif. Pilih dosen lain.` : 'Dosen ini tidak ditemukan. Pilih dosen lain.')
 export const STATUS_REASON_REQUIRED = 'Alasan wajib diisi untuk status Cuti dan Keluar'
 export const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUIRED', STATUS_REASON_REQUIRED)
@@ -73,7 +73,7 @@ export const statusReasonRequired = () => new AppError(400, 'STATUS_REASON_REQUI
 export const useMulaiMagang = () => new AppError(400, 'USE_MULAI_MAGANG', 'Status Magang dimulai dengan Mulai magang, di halaman Magang atau bagian Magang mahasiswa.')
 // A day that puts a magang's dates out of order, such as an end before its last place began
 const beforeMagangStart = (message: string) => new AppError(400, 'BEFORE_MAGANG_START', message)
-// That end, named with the place and its day (M-23); `which` is "sekarang" for a running magang
+// That end, named with the place and its day; `which` is "sekarang" for a running magang
 export const beforePlaceStart = (place: { name: string; startedOn: string }, which: 'sekarang' | 'yang terakhir') =>
   beforeMagangStart(`Tempat magangnya ${which}, ${place.name}, mulai ${formatTanggal(place.startedOn)}. Pilih tanggal pada atau setelahnya.`)
 // Names the rule, not only a choice of program

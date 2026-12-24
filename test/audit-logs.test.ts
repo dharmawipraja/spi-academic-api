@@ -57,7 +57,7 @@ test.each(['from=2026-02-30', 'to=2026-13-01', 'from=4-11-2026', 'from=0000-01-0
   expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
 })
 
-// Admin Sistem sees every value (owner, 2026-12-24, in place of ruling R16 and SAK-95); only a Drive file id is replaced
+// Admin Sistem sees every value (owner, 2026-12-24); only a Drive file id is replaced
 test('student rows in the listing show the data diri, the payment amounts and the Cuti or Keluar reason', async () => {
   const admin = await createUser({ roles: ['admin_sistem'] })
   const adminCookie = await loginAs(app, admin)

@@ -1,4 +1,4 @@
-// Luluskan on SPI's program structure (spec 2026-12-01 "Luluskan", "Wisuda gelombang"): the D3 tugas akhir, every
+// Luluskan on SPI's program structure: the D3 tugas akhir, every
 // kurikulum semester from the first one taken here, a magang carried from D2 to D3, and the tugas akhir day deciding the
 // D3 gelombang
 import { expect, test } from 'vitest'
@@ -67,7 +67,7 @@ test('several missing semesters are all named', async () => {
   expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2, 3 dan 5 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
   await classes(s.profileId, [3])
   expect(await skipOf(s.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2 dan 5 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
-  // The same check inside another query, against an outer column (Task 6 embeds it)
+  // The same check inside another query, against an outer column (as the transkrip embeds it)
   const rows = await db.execute<{ id: string }>(sql`select p.id from student_profiles p where ${kurikulumMissingSql(sql`p.id`)}`)
   expect([...rows].map((r) => r.id)).toEqual([s.profileId])
 })
@@ -85,7 +85,7 @@ test('D3 needs its tugas akhir', async () => {
   expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })
 
-// R2 (2026-12-02, revised): only a chain from before the system (came from a program elsewhere, or an intake before the
+// Since 2026-12-02 only a chain from before the system (came from a program elsewhere, or an intake before the
 // first semester run here) is checked from its first class; everyone else from semester 1
 test.each([
   ['came from a D1 elsewhere', { cameFromLevel: 'd1' as const }],

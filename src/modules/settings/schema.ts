@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { boolean, check, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 
-// Pengaturan: the one row of values printed on the dokumen kelulusan, plus the running No Sertifikat count (template SPI
-// design §5). The migration inserts the row, starting from the template's values.
+// Pengaturan: the one row of values printed on the dokumen kelulusan, plus the running No Sertifikat count.
+// The migration inserts the row, starting from the template's values.
 export const appSettings = pgTable('app_settings', {
   id: boolean().primaryKey().default(true),
   schoolNameId: text().notNull().default('Sekolah Perhotelan Internasional'),

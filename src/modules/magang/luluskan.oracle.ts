@@ -45,7 +45,7 @@ The laws:
 5. A Lulus is Lulus from the given day, its wisuda record says luluskan, and one student.lulus audit row by the actor
    names it; a skipped entry keeps its status and gets neither.
 6. A Lulus entry's transkrip has no nilai missing or failed, but for kurikulum mata kuliah never taken here, which wait for
-   their nilai sebelum sistem (amended by dharmawipraja, 2026-12-13, SAK-70: Luluskan stays as ruling R2 says).
+   their nilai sebelum sistem (amended by dharmawipraja, 2026-12-13, SAK-70: Luluskan keeps to laws 2 and 3).
 7. A Lulus joins the open gelombang exactly when its final document's day (the laporan's, a D3's tugas akhir's, even when
    the D3 continued a D2 on its laporan) is on or before its Pendaftaran tutup, else none; the audit row names the same.
 
@@ -251,7 +251,7 @@ function standing(plan: Plan, st: Student, which: number) {
   const counted = new Map<number, Row>()
   for (const course of new Set(attended.map((r) => r.course))) {
     const rs = attended.filter((r) => r.course === course)
-    // A row with no nilai at all doesn't replace when another passed (R6 timing); then the latest term, then the later entry
+    // A row with no nilai at all doesn't replace when another passed (it is no retake); then the latest term, then the later entry
     const pool = rs.some((r) => (valueOf(r.nilai) ?? 0) > 0) ? rs.filter((r) => r.nilai !== null) : rs
     counted.set(course, pool.reduce((b, r) => (r.term > b.term || (r.term === b.term && r.entry > b.entry) ? r : b)))
   }
@@ -263,7 +263,7 @@ function standing(plan: Plan, st: Student, which: number) {
     return final <= 0 ? [{ code: code(course), name: `Mata Kuliah ${LETTER[course]}`, final: final / 100 }] : []
   }).sort((a, b) => (a.code < b.code ? -1 : 1))
   // Before the system: the first entry came from elsewhere, or its intake began before the first term run (Reguler in
-  // the Ganjil of its year, Non-reguler in the Genap), or none has run (owner ruling R2, revised 2026-12-02)
+  // the Ganjil of its year, Non-reguler in the Genap), or none has run (owner, 2026-12-02)
   const firstRun = plan.terms.indexOf('run')
   const intake = (st.intakeYear - FIRST_YEAR) * 2 + (st.nonReguler ? 1 : 0)
   const before = st.cameFrom !== null || firstRun < 0 || intake < firstRun

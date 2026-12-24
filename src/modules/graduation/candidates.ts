@@ -157,7 +157,7 @@ const PERSON_COLUMNS: Column[] = [
 ]
 const column = (key: string, header: string): Column => ({ key, header, example: '' })
 const OPEN_COLUMNS = [...PERSON_COLUMNS, column('tuition', 'Biaya kuliah'), column('sisa', 'Sisa biaya kuliah'), column('fee', 'Biaya wisuda'), column('word', 'Status wisuda'), column('reason', 'Alasan')]
-// No payment figures: they are today's, not the gelombang's (spec §6.5)
+// No payment figures: they are today's, not the gelombang's
 const CLOSED_COLUMNS = [...PERSON_COLUMNS, column('outcome', 'Hasil'), column('reason', 'Alasan')]
 const WAITING_COLUMNS = [...PERSON_COLUMNS, column('because', 'Menunggu karena'), column('fee', 'Biaya wisuda')]
 const OUTCOME_LABELS: Record<z.infer<typeof WisudaOutcome>, string> = { hadir: 'Diwisuda', tidak_hadir: 'Tidak hadir', tidak_ikut: 'Tidak ikut' }
@@ -168,7 +168,7 @@ const slug = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]
 
 /**
  * The gelombang's list as filtered on the page (word chip and search box), for staff to message students themselves,
- * named for the gelombang and the filter (spec §6.5). A closed gelombang lists what each student ended it as.
+ * named for the gelombang and the filter. A closed gelombang lists what each student ended it as.
  */
 export async function exportCandidates(roundId: string, { sort, dir, ...filter }: { word?: ExportWord } & ListOrder, actor: Actor): Promise<{ bytes: Uint8Array; filename: string }> {
   const round = await roundOf(roundId)
@@ -189,7 +189,7 @@ export async function exportCandidates(roundId: string, { sort, dir, ...filter }
   return { bytes, filename: `wisuda-${slug(round.name) || 'gelombang'}${filter.word ? `-${filter.word.replaceAll('_', '-')}` : ''}.xlsx` }
 }
 
-// Why a waiting student waits, as the Menunggu list says it (G-25)
+// Why a waiting student waits, as the Menunggu list says it
 function waitingText(c: Candidate): string {
   const because = c.waitingBecause
   if (because === 'tidak_ikut') return `Tidak ikut ${c.lastRoundName}${c.tidakIkutReason ? ` (${c.tidakIkutReason})` : ''}`
@@ -198,7 +198,7 @@ function waitingText(c: Candidate): string {
   return 'Belum ada gelombang wisuda'
 }
 
-/** Menunggu gelombang wisuda berikutnya as an Excel file (G-24), with why each waits and whether the fee is already ticked */
+/** Menunggu gelombang wisuda berikutnya as an Excel file, with why each waits and whether the fee is already ticked */
 export async function exportWaiting(order: ListOrder, actor: Actor): Promise<Uint8Array> {
   const rows = onScreen(await listWaiting(), order)
   const bytes = await writeSheet(WAITING_COLUMNS, rows.map((c) => ({ ...person(c), because: waitingText(c), fee: c.feePaidAt ? 'Sudah' : 'Belum' })))

@@ -16,7 +16,7 @@ import { attendanceStatusEnum, classMeetings, classOfferings, enrollments, meeti
 import type { AttendanceStatus } from './schema.ts'
 import { READ_ONLY_REASON } from './service.ts'
 
-// Absensi (spec 2026-11-21-absensi-design.md): for now only a record. Nothing is calculated from it or enforced.
+// Absensi is only a record. Nothing is calculated from it or enforced.
 
 export const AttendanceStatusSchema = z.enum(attendanceStatusEnum.enumValues)
 const AttendanceRow = z.object({ studentProfileId: z.string(), nim: z.string(), name: z.string(), status: AttendanceStatusSchema.nullable() })
@@ -69,8 +69,8 @@ function readOnlyReason(f: MeetingFacts, today: string): string | null {
 
 /**
  * Who is on a meeting's list: the mata kuliah's students on that date (listedOn), plus anyone already given a status
- * there. A rejoin reuses the class row, so the meetings between leaving and coming back list the student too (the spec
- * accepts that).
+ * there. A rejoin reuses the class row, so the meetings between leaving and coming back list the student too, which
+ * is accepted.
  */
 async function attendanceRoster(tx: DbOrTx, f: Pick<MeetingFacts, 'id' | 'offeringId' | 'date' | 'termStartsOn'>) {
   const [rows, marks] = await Promise.all([

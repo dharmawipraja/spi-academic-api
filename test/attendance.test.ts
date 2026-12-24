@@ -8,7 +8,7 @@ import { firstRow } from '../src/lib/rows.ts'
 
 const app = createApp()
 
-// Absensi: one row per filled student per meeting (spec 2026-11-21-absensi-design.md)
+// Absensi: one row per filled student per meeting
 
 test('a meeting with absensi can\'t be deleted, and materi is at most 1000 characters', async () => {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
@@ -170,7 +170,7 @@ test('Admin Sistem\'s audit view shows the per-student changes', async () => {
   expect(entry.after).toEqual({ students: [{ studentProfileId: ayu.profileId, before: null, after: 'hadir' }], materi: { before: null, after: 'Mise en place' } })
 })
 
-// Task 3: filled absensi is protected; fill states, recap, the dosen's meetings
+// Filled absensi is protected; fill states, recap, the dosen's meetings
 async function filled() {
   const s = await setup()
   const ayu = await s.enrol('Ayu', '26FBS1001')

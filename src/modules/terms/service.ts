@@ -188,14 +188,14 @@ export async function activateTerm(id: string, actor: Actor): Promise<Term> {
     for (const tid of earlier) await tx.update(terms).set({ closedAt: new Date(), updatedAt: new Date() }).where(and(eq(terms.id, tid), isNull(terms.closedAt)))
     // started_at: the first Mulai only (a started term may hold nilai)
     const row = firstRow(await tx.update(terms).set({ isActive: true, startedAt: target.startedAt ?? new Date(), updatedAt: new Date() }).where(eq(terms.id, id)).returning())
-    // What the catch-up changed goes in the activation's audit row (enrollment changes are audited, spec §8)
+    // What the catch-up changed goes in the activation's audit row (enrollment changes are audited)
     const synced = await syncActiveTerm(tx)
     await recordAudit({ actorId: actor.id, action: 'term.activated', entityType: 'term', entityId: id, before: { activeTermId: active?.id ?? null }, after: { activeTermId: id, ...(synced.classesLeft && { classesLeft: synced.classesLeft }), ...(synced.classesJoined && { classesJoined: synced.classesJoined }), ...(dropped && { classesDropped: dropped }) }, ip: actor.ip }, tx)
     return termView(row)
   })
 }
 
-// Tutup semester: the running term's classes and rosters freeze (D7); it stays the active one until Mulai of the next
+// Tutup semester: the running term's classes and rosters freeze; it stays the active one until Mulai of the next
 export async function closeTerm(id: string, actor: Actor): Promise<Term> {
   return db.transaction(async (tx) => {
     // Same order as activateTerm: class rows first, then the term row
@@ -253,7 +253,7 @@ export async function deleteTerm(id: string, actor: Actor): Promise<void> {
       const [row] = await tx.select().from(terms).where(eq(terms.id, id)).for('update')
       if (!row) throw notFound()
       if (row.isActive) throw new AppError(400, 'TERM_ACTIVE', 'Semester aktif tidak dapat dihapus')
-      // A semester that ran stays, classes or not: Luluskan reads the first one run here (R2)
+      // A semester that ran stays, classes or not: Luluskan reads the first one run here
       if (termStarted(row)) throw inUse(`Semester ${termView(row).name} sudah pernah dimulai, jadi tidak bisa dihapus.`)
       // A semester made by mistake that never started goes with its classes once every one is cancelled and none holds
       // absensi or nilai (as Buat kelas kuliah replaces a cancelled run); the cascade takes their rows, jadwal and meetings

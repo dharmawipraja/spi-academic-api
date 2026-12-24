@@ -29,7 +29,7 @@ export const RoundInput = z.object({
 export type RoundInput = z.infer<typeof RoundInput>
 
 const Count = z.number().int()
-// The phase decides the gelombang's sentence and main button (spec §6.3): Pendaftaran dibuka until Pendaftaran tutup
+// The phase decides the gelombang's sentence and main button: Pendaftaran dibuka until Pendaftaran tutup
 // (a WITA day) has passed, Pendaftaran ditutup until the ceremony's moment, then Upacara sudah lewat until closed
 const RoundPhase = z.enum(['pendaftaran_dibuka', 'pendaftaran_ditutup', 'upacara_lewat', 'selesai']).openapi('RoundPhase')
 // An open gelombang counts its students by word; a closed one what its entries ended as: Hadir as sudah_diwisuda, then
@@ -61,7 +61,7 @@ const ceremonyPassed = (r: Round) => new AppError(409, 'CEREMONY_PASSED',
   `${r.name} sudah ditutup (upacaranya ${formatTanggal(witaDate(r.ceremonyAt!))}), jadi tanggal upacaranya tidak dipindah ke hari yang akan datang. Bila tanggalnya salah, isi tanggal lain yang sudah lewat.`)
 const nameTaken = (name: string) => new AppError(409, 'ROUND_NAME_TAKEN', `Nama ${name} sudah dipakai gelombang lain. Pakai nama yang berbeda, misalnya dengan tahun atau nomor urutnya.`)
 
-// The ceremony's WITA day is on or after Pendaftaran tutup (spec §6.3)
+// The ceremony's WITA day is on or after Pendaftaran tutup
 function assertCeremonyAfterRegistration(r: { registrationClosesOn: string; ceremonyAt?: string | null }) {
   if (r.ceremonyAt && witaDate(new Date(r.ceremonyAt)) < r.registrationClosesOn) {
     throw new AppError(400, 'CEREMONY_BEFORE_REGISTRATION', `Tanggal upacara harus pada atau setelah Pendaftaran tutup (${formatTanggal(r.registrationClosesOn)}).`)
@@ -157,7 +157,7 @@ export async function listRounds(now = new Date()): Promise<z.infer<typeof Round
 
 /**
  * Opens a round, only when every other round is closed, and brings in the waiting students whose laporan came in by its
- * Pendaftaran tutup: with a day still to come that is everyone waiting (G-17).
+ * Pendaftaran tutup: with a day still to come that is everyone waiting.
  */
 export async function createRound(input: RoundInput, actor: Actor): Promise<RoundSummary> {
   assertCeremonyAfterRegistration(input)
@@ -223,7 +223,7 @@ export async function updateRoundIn(tx: DbOrTx, id: string, patch: Partial<Round
       .set({ ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(keys.includes('ceremonyAt') ? { ceremonyAt: next.ceremonyAt ? new Date(next.ceremonyAt) : null } : {}), updatedAt: new Date() })
       .where(eq(graduationRounds.id, id))
     // While a round is open, everyone waiting has a laporan after its old Pendaftaran tutup. The new day takes in those
-    // whose laporan came in by it, as if they had been on time (spec §6.3), even when that day has passed.
+    // whose laporan came in by it, as if they had been on time, even when that day has passed.
     const joinedNims = keys.includes('registrationClosesOn') ? await takeWaiting(tx, id, new Date(), next.registrationClosesOn) : []
     joined = joinedNims.length
     const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
@@ -236,7 +236,7 @@ export async function updateRoundIn(tx: DbOrTx, id: string, patch: Partial<Round
 export const RoundDeleted = z.object({ returned: z.number().int(), tidakIkutDropped: z.number().int() }).openapi('RoundDeleted')
 
 /**
- * Hapus gelombang (spec §6.3, G-16), only while it is open and before its ceremony: everyone in it goes back to waiting.
+ * Hapus gelombang, only while it is open and before its ceremony: everyone in it goes back to waiting.
  * Fee ticks live on the wisuda record, so none is lost; the Tidak ikut reasons recorded in it are dropped (their own audit
  * rows keep them). The answer counts both, as the confirm did.
  */
