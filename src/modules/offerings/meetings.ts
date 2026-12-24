@@ -117,7 +117,8 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
  * needsCheck instead of removed; today's meeting counts as past once its start time (WITA `time`) has come or its absensi
  * is filled. Past weeks are created
  * for a row the jadwal gains (a jadwal set late still starts at week 1), but not when a row moved, leaving a past meeting
- * of the old day unpaired: those weeks already happened.
+ * of the old day unpaired: those weeks already happened. None is created on top of a live meeting of the class that stays,
+ * such as a past one longer than the row it now pairs with (a row split in two after its weeks were held, SAK-114).
  * `previousDosen`: the mata kuliah's dosen before this change, given when its dosen changed. An edited or cancelled
  * meeting not held yet whose dosen are exactly those takes the new ones; its own dosen pengganti stays (SAK-88).
  * Callers hold the class_offerings row lock and have checked the term is open.
@@ -197,8 +198,14 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
     await tx.delete(classMeetings).where(inArray(classMeetings.id, toRemove))
     result.removed = toRemove.length
   }
-  if (toCreate.length) {
-    const made = await tx.insert(classMeetings).values(toCreate.map((e) => ({ offeringId, ...e, date: e.originalDate }))).returning({ id: classMeetings.id })
+  // Read after the changes above, so a meeting to come that was just shortened leaves its time free
+  const live = toCreate.length
+    ? await tx.select({ date: classMeetings.date, startsAt: classMeetings.startsAt, endsAt: classMeetings.endsAt }).from(classMeetings)
+      .where(and(eq(classMeetings.offeringId, offeringId), isNull(classMeetings.cancelledReason)))
+    : []
+  const free = toCreate.filter((e) => !live.some((m) => m.date === e.originalDate && hhmm(m.startsAt) < e.endsAt && e.startsAt < hhmm(m.endsAt)))
+  if (free.length) {
+    const made = await tx.insert(classMeetings).values(free.map((e) => ({ offeringId, ...e, date: e.originalDate }))).returning({ id: classMeetings.id })
     if (dosen.length) await tx.insert(meetingLecturers).values(made.flatMap((m) => dosen.map((userId) => ({ meetingId: m.id, userId }))))
     result.created = made.length
   }

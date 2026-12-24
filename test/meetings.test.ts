@@ -537,6 +537,26 @@ test('a weekly row added mid-semester gets its past weeks, the way Siapkan semes
   expect(await meetings(o.id)).toHaveLength(27 + 26)
 })
 
+// SAK-114 (production, 2026-12-24): BAR I was split after its semester ended, and each past Monday got a second meeting inside the first
+test('splitting a weekly row adds no meeting on top of one that stays: past ones keep their time, future ones split', async () => {
+  const { id, actor } = await scheduled([{ ...SENIN, startsAt: '09:00', endsAt: '12:30' }])
+  await db.update(classMeetings).set({ edited: true }).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-01')))
+  await db.update(classMeetings).set({ edited: true, cancelledReason: 'Nyepi' }).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-11-08')))
+  await db.update(offeringSlots).set({ endsAt: '10:30' }).where(eq(offeringSlots.offeringId, id))
+  await db.insert(offeringSlots).values({ offeringId: id, ...SENIN, startsAt: '11:00', endsAt: '12:30' })
+  await syncMeetings(db, id, actor, MID)
+  const times = async (date: string) => (await meetings(id)).filter((m) => m.date === date).map((m) => `${m.startsAt.slice(0, 5)}-${m.endsAt.slice(0, 5)}`)
+  expect(await times('2027-08-02')).toEqual(['09:00-12:30'])
+  expect(await times('2027-11-01')).toEqual(['09:00-12:30'])
+  // A cancelled meeting takes no time, so the other row's meeting that day is made
+  expect(await times('2027-11-08')).toEqual(['09:00-12:30', '11:00-12:30'])
+  expect(await times('2027-11-15')).toEqual(['09:00-10:30', '11:00-12:30'])
+  // Once staff shorten a past one by hand, the next save has room for its second meeting
+  await db.update(classMeetings).set({ edited: true, endsAt: '10:30' }).where(and(eq(classMeetings.offeringId, id), eq(classMeetings.date, '2027-08-02')))
+  await syncMeetings(db, id, actor, MID)
+  expect(await times('2027-08-02')).toEqual(['09:00-10:30', '11:00-12:30'])
+})
+
 test('moving a cancelled meeting to another date makes it up: it is on again, numbered, and remembers why the first date was cancelled', async () => {
   const { m, patch, cookie } = await firstMeeting()
   await call(app, 'POST', `/api/class-meetings/${m.id}/cancel`, { cookie, json: { reason: 'Nyepi' } })
