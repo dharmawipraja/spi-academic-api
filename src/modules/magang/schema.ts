@@ -53,9 +53,6 @@ export const magang = pgTable('magang', {
   laporanReceivedAt: timestamp({ withTimezone: true }),
   // The upload of the laporan recorded this magang's Kembali (a Training student's), so Urungkan unggah laporan reopens it
   endedByLaporan: boolean().notNull().default(false),
-  // The table also still has the old single nilai columns (magang_score to tugas_akhir_scored_at, and tugas_akhir's
-  // examiner_id to scored_at), left out here so no query names them. A later release drops them
-  // in a migration; until then every pnpm db:generate writes those drops too (deploy/README.md, nilai by three dosen)
   // The ujian laporan's weights (exam-sql.ts EXAM_WEIGHTS), frozen at its first saved aspect
   ...weightColumns(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

@@ -216,9 +216,15 @@ From this release, three dosen grade the ujian laporan magang and the D3 tugas a
 
    Both counts must be 0. If either isn't, stop and ask the owner before you deploy.
 2. Release the API, then the web.
-3. The old columns go in two steps. The release after v1.6.7 removes them from `schema.ts` and removes the nightly data check's rule about them. The database doesn't change. A later release drops them in a migration with `-- rollback-safe:` lines. Run the two queries from step 1 again before that one, and stop if either count isn't 0. Dropping them in one step would break v1.6.7 during the migration and after a rollback, as it still selects them in full rows.
+3. The old columns went in two steps, because v1.6.7 still selects them in full rows. v1.6.8 took them out of `schema.ts` and removed the nightly data check's rule about them. The release after v1.6.9 drops all 11 in migration 0035. A drop can't be undone, so run this first in the database resource's Terminal in Coolify, at the `#` prompt (it starts `psql` itself):
 
-After a rollback to v1.4.3:
+   ```bash
+   psql -U academic academic_prod -c "select (select count(*) from magang where num_nonnulls(magang_score, magang_scored_by_id, magang_scored_at, examiner_id, tugas_akhir_score, tugas_akhir_scored_by_id, tugas_akhir_scored_at) > 0) as magang, (select count(*) from tugas_akhir where num_nonnulls(examiner_id, score, scored_by_id, scored_at) > 0) as tugas_akhir;"
+   ```
+
+   Both must be 0 (they were on 2026-12-24). If either isn't, don't release. The migration checks the same and changes nothing when it finds a value, but `migrate` then fails and the API stays down (see [When an API deploy fails](#when-an-api-deploy-fails)). After this release, roll back to v1.6.8 at the earliest: older releases need the columns.
+
+After a rollback to v1.4.3 (only possible before migration 0035):
 
 - Its nightly data check reports every Lulus made under the new rules ("…lacks a passed nilai magang…"), because it still reads the old columns. The report blocks nothing.
 - Its Urungkan unggah laporan and Urungkan kembali look only at the old columns, so they go through while dosen have entered nilai. The nilai stay in `exam_grades` on a magang with no laporan, and nothing is deleted.
