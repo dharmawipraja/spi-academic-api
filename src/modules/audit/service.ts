@@ -11,6 +11,7 @@ import { courses } from '../courses/schema.ts'
 import { classMeetings, classOfferings, enrollments } from '../offerings/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { auditLogs } from './schema.ts'
+import { wisudaRecordEntries } from './wisuda-records.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 // Later phases add to this union
@@ -164,8 +165,8 @@ export type AuditLogEntry = z.infer<typeof AuditLogEntry>
 
 export const AuditLogPage = pageSchema(AuditLogEntry)
   .extend({
-    // What the ids on this page stand for, by id: a mahasiswa ("Ayu (26FBS1001)"), a kelas kuliah or a pertemuan. An id
-    // with no row left has no name
+    // What the ids on this page stand for, by id: a mahasiswa ("Ayu (26FBS1001)"), also behind a wisuda record, a kelas
+    // kuliah or a pertemuan. An id with no row left has no name
     names: z.record(z.string(), z.string()),
   })
   .openapi('AuditLogPage')
@@ -185,7 +186,7 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && z.uuid().sa
 
 /** The names behind the ids a page's rows are about, and behind the mahasiswa inside a nilai or absensi save */
 async function namesOf(logs: { entityType: string | null; entityId: string | null; before: unknown; after: unknown }[]): Promise<Record<string, string>> {
-  const ids = { enrollment: new Set<string>(), profile: new Set<string>(), offering: new Set<string>(), meeting: new Set<string>() }
+  const ids = { enrollment: new Set<string>(), profile: new Set<string>(), offering: new Set<string>(), meeting: new Set<string>(), wisuda: new Set<string>() }
   const walk = (v: unknown): void => {
     if (!v || typeof v !== 'object') return
     for (const [k, x] of Object.entries(v)) {
@@ -194,12 +195,14 @@ async function namesOf(logs: { entityType: string | null; entityId: string | nul
       else if (k === 'studentProfileId') ids.profile.add(x)
     }
   }
-  const ABOUT: Record<string, Set<string>> = { student: ids.profile, class_offering: ids.offering, class_meeting: ids.meeting }
+  const ABOUT: Record<string, Set<string>> = { student: ids.profile, class_offering: ids.offering, class_meeting: ids.meeting, wisuda_record: ids.wisuda }
   for (const l of logs) {
     walk(l.before)
     walk(l.after)
     if (l.entityType && Object.hasOwn(ABOUT, l.entityType) && isUuid(l.entityId)) ABOUT[l.entityType]!.add(l.entityId)
   }
+  const wisuda = await wisudaRecordEntries({ recordIds: [...ids.wisuda] })
+  for (const w of wisuda) ids.profile.add(w.profileId)
   const person = { name: users.name, nim: students.nim }
   const kelasKuliah = { code: courses.code, course: courses.name, kelas: cohorts.label }
   const [byEnrollment, byProfile, offerings, meetings] = await Promise.all([
@@ -212,8 +215,10 @@ async function namesOf(logs: { entityType: string | null; entityId: string | nul
     ids.meeting.size ? db.select({ id: classMeetings.id, date: classMeetings.date, ...kelasKuliah }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
       .innerJoin(courses, eq(courses.id, classOfferings.courseId)).innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId)).where(inArray(classMeetings.id, [...ids.meeting])) : [],
   ])
+  const people = new Map([...byEnrollment, ...byProfile].map((r) => [r.id, `${r.name} (${r.nim})`]))
   return Object.fromEntries([
-    ...[...byEnrollment, ...byProfile].map((r) => [r.id, `${r.name} (${r.nim})`]),
+    ...people,
+    ...wisuda.flatMap((w) => { const who = people.get(w.profileId); return who ? [[w.id, who]] : [] }),
     ...offerings.map((r) => [r.id, `${r.code} ${r.course} · ${r.kelas}`]),
     ...meetings.map((r) => [r.id, `${r.code} ${r.course} · ${r.kelas} · ${formatTanggal(r.date)}`]),
   ])

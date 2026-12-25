@@ -4,9 +4,10 @@ import { db } from '../../db/client.ts'
 import { pageSchema } from '../../lib/pagination.ts'
 import { LEVELS } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
+import { wisudaRecordEntries } from '../audit/wisuda-records.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { graduationRounds, wisudaRecords } from '../graduation/schema.ts'
+import { graduationRounds } from '../graduation/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { studentProfiles } from './schema.ts'
@@ -82,14 +83,14 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && z.uuid().sa
 
 /**
  * Riwayat perubahan of one student (`id` is any of their program entries): the audit rows about each of their entries
- * and the wisuda records of those, newest first. Staf Akademik see the values as they typed them, without the IP address.
+ * and the wisuda records of those (one that Urungkan lulus removed too), newest first. Staf Akademik see the values as they typed them, without the IP address.
  */
 export async function studentChanges(id: string, q: { page: number; pageSize: number }): Promise<StudentChangePage> {
   const [asked] = await db.select({ studentId: studentProfiles.studentId }).from(studentProfiles).where(eq(studentProfiles.id, id))
   if (!asked) throw studentNotFound()
   const entries = await db.select({ id: studentProfiles.id, level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.studentId, asked.studentId))
   const entryIds = entries.map((e) => e.id)
-  const records = await db.select({ id: wisudaRecords.id, profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(inArray(wisudaRecords.studentProfileId, entryIds))
+  const records = await wisudaRecordEntries({ profileIds: entryIds })
   const levelOf = new Map<string, (typeof entries)[number]['level']>([
     ...entries.map((e) => [`student:${e.id}`, e.level] as const),
     ...records.map((r) => [`wisuda_record:${r.id}`, entries.find((e) => e.id === r.profileId)!.level] as const),

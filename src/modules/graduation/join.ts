@@ -82,11 +82,13 @@ async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: str
 /**
  * Takes back the Lulus `step` made, the other half of becomeLulus: the Lulus period goes with the wisuda record and its
  * entry in the open gelombang (only the latest step is undone) when nothing depends on them, and the
- * period before it is current again. The caller holds the rounds lock and then the entry's row, as for becomeLulus.
+ * period before it is current again. The caller holds the rounds lock and then the entry's row, as for becomeLulus, and
+ * keeps `wisudaRecordId` in the `before` of its audit row: the audit rows of the wisuda steps are about that record, and
+ * once it is gone only this says whose they are (audit/wisuda-records.ts).
  */
 export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia, actor: Actor) {
   // Locked, as every wisuda action locks it
-  const [record] = await tx.select({ lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
+  const [record] = await tx.select({ id: wisudaRecords.id, lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
     .from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)).for('update')
   if (record && record.lulusVia !== step) throw step === 'unggah' ? useUndoLulus() : useUndoLaporan()
   const refused = await lulusUndoRefusal(tx, profileId, alumniStatus, record)
@@ -94,5 +96,5 @@ export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: s
   // Only an open gelombang's entry is left: one in a closed gelombang refused above (UNDO_ATTENDED)
   await tx.delete(wisudaEntries).where(eq(wisudaEntries.studentProfileId, profileId))
   await tx.delete(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
-  return removeLatestPeriod(tx, profileId, actor)
+  return { ...(await removeLatestPeriod(tx, profileId, actor)), wisudaRecordId: record?.id }
 }

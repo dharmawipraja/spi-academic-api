@@ -1364,3 +1364,36 @@ test('Urungkan lulus while a semester runs audits the classes it brings back und
   const last = firstRow(await db.select().from(auditLogs).where(and(eq(auditLogs.action, 'student.classes_followed'), eq(auditLogs.entityId, s.profileId))).orderBy(desc(auditLogs.id)).limit(1))
   expect([last.after, last.actorId === null]).toEqual([expect.objectContaining({ from: 'lulus', to: 'in_house' }), false])
 })
+
+// Urungkan lulus deletes the wisuda record, and every wisuda step is an audit row about that record: the steps must still
+// say whose they are in Log Audit, and stay in the student's Riwayat perubahan
+test('the wisuda steps of a Lulus that was undone keep their student in Log Audit and in Riwayat perubahan', async () => {
+  await makeRound(OPEN)
+  const s = await returned({ nim: '24FBS1001', name: 'Ayu' })
+  expect((await send(s.profileId)).status).toBe(200)
+  await lulusNow(s.profileId)
+  const { id: recordId } = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords))
+  for (const action of ['tandai_bayar', 'hapus_tanda_bayar']) expect(await (await post('/api/graduation-candidates/actions', { action, ids: [recordId] })).json()).toMatchObject({ changed: 1 })
+  const adminCookie = await cookieFor(app, 'admin_sistem')
+  const log = async () => (await (await call(app, 'GET', `/api/audit-logs?entityId=${recordId}`, { cookie: adminCookie })).json())
+  const history = async () => (await (await call(app, 'GET', `/api/students/${s.profileId}/changes`, { cookie: await cookieFor(app) })).json()).items.map((i: { action: string }) => i.action)
+  const steps = ['graduation.hapus_tanda_bayar', 'graduation.tandai_bayar']
+  expect((await log()).names[recordId]).toBe('Ayu (24FBS1001)')
+  expect((await history()).filter((a: string) => a.startsWith('graduation.'))).toEqual(steps)
+
+  expect(await (await undoLulus(s.profileId)).json()).toMatchObject({ changed: 1 })
+  expect((await log()).names[recordId]).toBe('Ayu (24FBS1001)')
+  const after = await history()
+  expect(after[0]).toBe('student.lulus_undone')
+  expect(after.filter((a: string) => a.startsWith('graduation.'))).toEqual(steps)
+})
+
+test('Urungkan unggah laporan of a Lulus the upload made names the wisuda record it removed too', async () => {
+  const s = await returned({ nim: '24FBS1002' })
+  expect((await send(s.profileId)).status).toBe(200)
+  await asOldUploadLulus(s.profileId)
+  const { id: recordId } = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords))
+  expect((await undoUpload(s.profileId)).status).toBe(204)
+  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone')))
+  expect(log.before).toMatchObject({ wisudaRecordId: recordId })
+})
