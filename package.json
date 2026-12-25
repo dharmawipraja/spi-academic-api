@@ -11,7 +11,7 @@
     "@sentry/node": "^11.10.0",
     "docx": "^9.16.2",
     "drizzle-orm": "^0.45.4",
-    "exceljs": "^4.4.0",
+    "exceljs": "4.4.0",
     "hono": "^4.13.16",
     "jszip": "3.10.2",
     "pdfmake": "^0.3.15",

@@ -1,9 +1,11 @@
+import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { call, cookieFor, lanjutBody, makeCohort, makeCourse, makeDosen, makePartner, makeStudent, makeTerm } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -118,4 +120,19 @@ test('overview says who finished: Lulus this year, the open wisuda gelombang and
 test('only Pimpinan reads the overview', async () => {
   expect((await call(app, 'GET', '/api/overview')).status).toBe(401)
   for (const role of ['staf_akademik', 'admin_sistem', 'dosen', 'mahasiswa'] as const) expect((await call(app, 'GET', '/api/overview', { cookie: await cookieFor(app, role) })).status).toBe(403)
+})
+
+// SAK-79: nobody can fill absensi dated after the day of Tutup, so no recap counts such a meeting (meetingHappened)
+test('after Tutup semester the overview doesn\'t count the meetings dated after that day', async () => {
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ level: 'd1', intakeYear: 2026 })
+  const a = await makeStudent({ nim: '26FBS0101', cohortId: kelas.id })
+  const { id: offeringId } = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101')).id, semester: 1 }).returning({ id: classOfferings.id }))
+  await db.insert(enrollments).values({ studentProfileId: a.profileId, offeringId, source: 'generated' })
+  const on = (date: string) => ({ offeringId, originalDate: date, originalStartsAt: '08:00', date, startsAt: '08:00', endsAt: '10:00' })
+  await db.insert(classMeetings).values([on('2026-09-07'), on('2026-09-14'), on('2026-09-15')])
+  expect((await (await overview()).json()).term).toMatchObject({ closed: false, meetingsHeld: 3, meetingsWithoutAbsensi: 3 })
+  // 14 September in WITA
+  await db.update(terms).set({ closedAt: new Date('2026-09-14T15:00:00Z') }).where(eq(terms.id, term.id))
+  expect((await (await overview()).json()).term).toMatchObject({ closed: true, meetingsHeld: 2, meetingsWithoutAbsensi: 2 })
 })

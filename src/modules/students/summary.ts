@@ -301,7 +301,7 @@ export async function getStudent(id: string, tx: DbOrTx = db): Promise<StudentSu
 export async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary | undefined> {
   const [row] = await selectSummaries(tx).where(eq(studentProfiles.id, id))
   if (!row) return undefined
-  const { newest } = firstRow(await tx.select({ newest: max(auditLogs.id) }).from(auditLogs).where(and(eq(auditLogs.entityType, 'student'), sameStudent(id))))
+  const { newest } = firstRow(await tx.select({ newest: max(auditLogs.id) }).from(auditLogs).where(aboutStudent(id)))
   const [left] = row.status === 'lulus' && !row.cohort?.id
     ? await tx.select({ id: cohorts.id, name: cohorts.label }).from(cohortMemberships).innerJoin(cohorts, eq(cohorts.id, cohortMemberships.cohortId))
       .where(and(eq(cohortMemberships.studentProfileId, id), isNotNull(cohortMemberships.endedAt))).orderBy(desc(cohortMemberships.endedAt)).limit(1)
@@ -312,6 +312,12 @@ export async function load(id: string, tx: DbOrTx = db): Promise<StudentSummary 
     cancelContinueBlocked: row.previous?.id ? await continueUsed(tx, id) : false, kasirSkipped: kasirSkipped(row.nim) }
 }
 
-// Audit rows about any program entry of the student that `profileId` belongs to
-export const sameStudent = (profileId: string) =>
-  sql`${auditLogs.entityId} in (select p.id::text from student_profiles p where p.student_id = (select q.student_id from student_profiles q where q.id = ${profileId}))`
+/**
+ * Audit rows that may have changed the data of the student `profileId` belongs to: those about any of their program entries,
+ * and an edit of their account in Pengguna or Pegawai (name, email, No HP). Only an edit: a login sent to them (student.login_activated)
+ * names the address it went to and changes nothing here. The ids are arrays, not `in (select …)`: with the `or` Postgres
+ * then uses an index for each half, where it would read the whole audit log on every student page.
+ */
+export const aboutStudent = (profileId: string) => sql`(
+  (${auditLogs.entityType} = 'student' and ${auditLogs.entityId} = any(array(select p.id::text from student_profiles p where p.student_id = (select q.student_id from student_profiles q where q.id = ${profileId}))))
+  or (${auditLogs.action} in ('user.updated', 'employee.updated') and ${auditLogs.entityId} = (select s.user_id::text from students s join student_profiles q on q.student_id = s.id where q.id = ${profileId})))`

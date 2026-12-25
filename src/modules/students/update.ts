@@ -34,7 +34,7 @@ import type { StudentStatus } from './schema.ts'
 import type { Period } from './periods.ts'
 import { firstRow } from '../../lib/rows.ts'
 import { anotherActive, assertEmergencyComplete, beforePlaceStart, classesInUse, cohortMismatch, cohortNotFound, emailTaken, isAway, isFinal, jurusanNotFound, lockEntryClasses, lockKelas, mapPgError, matchesCohort, nikTaken, nimTaken, notNewestProgram, programOrder, statusReasonRequired, storable, studentNotFound, useMulaiMagang } from './service.ts'
-import { StudentSummary, load, sameStudent } from './summary.ts'
+import { StudentSummary, aboutStudent, load } from './summary.ts'
 import type { ProgramKey, StudentFields } from './service.ts'
 
 // Ubah data mahasiswa: one save of the student page, with the rules each field it changes must meet
@@ -67,18 +67,25 @@ const USER_KEYS = ['name', 'email', 'phone'] as const
 const STUDENT_KEYS = ['nim', 'nik', 'gender', 'birthPlace', 'birthDate', 'address', 'emergencyName', 'emergencyRelation', 'emergencyPhone'] as const
 // Kept on the status periods
 const PERIOD_KEYS = ['status', 'statusSince', 'statusReason'] as const
+// The program entry's own columns: every other field, except the kelas, which is a membership (changeKelas). A new field left
+// out of these lists would be answered as saved and written nowhere, so it doesn't compile
+type OtherKeys = (typeof USER_KEYS)[number] | (typeof STUDENT_KEYS)[number] | (typeof PERIOD_KEYS)[number] | 'cohortId'
+const PROFILE_KEYS: readonly string[] = Object.keys({ intakeYear: true, intakeWave: true, angkatan: true, cameFromLevel: true, level: true, jurusanId: true } satisfies Record<Exclude<keyof StudentFields, OtherKeys>, true>)
 
 // Data diri is the student's on every program; any other field is the entry's own
 const SHARED_KEYS: readonly string[] = [...USER_KEYS, ...STUDENT_KEYS]
 
 /**
  * Refuses a save over a newer change someone else made to a field it changes: the cards send only what staff changed
- * from what they saw, so a colleague's change to another field is safe, and only the same field would be lost. Runs
- * under the update's row locks, which the other student writes take too, so no such change can commit after it.
+ * from what they saw, so a colleague's change to another field is safe, and only the same field would be lost. A change
+ * made in Pengguna or Pegawai counts too. Runs under the update's row locks, which the other student writes and those two
+ * take too (the users row), so no such change can commit after it.
  */
 async function assertNotChanged(tx: DbOrTx, id: string, keys: readonly string[], version: string, actor: Actor) {
   const touches = (fields: readonly string[]) => sql`${auditLogs.after} ?| array[${sql.join(fields.map((f) => sql`${f}`), sql`, `)}]::text[]`
   const shared = keys.filter((k) => SHARED_KEYS.includes(k))
+  // Pengguna's row holds every field its form sent, so a shared field counts only where its value changed
+  const changed = sql`(${sql.join(shared.map((k) => sql`(${auditLogs.after} ? ${k} and ${auditLogs.before}->>${k} is distinct from ${auditLogs.after}->>${k})`), sql` or `)})`
   // Perbaiki riwayat status (and a Perbaiki of the first magang place, which moves the Training day) writes the period's
   // own names: its day as startedOn, a Cuti or Keluar reason as reason
   const own = keys.filter((k) => !SHARED_KEYS.includes(k)).flatMap((k) => (k === 'statusSince' ? [k, 'startedOn'] : k === 'statusReason' ? [k, 'reason'] : [k]))
@@ -87,11 +94,10 @@ async function assertNotChanged(tx: DbOrTx, id: string, keys: readonly string[],
     .from(auditLogs)
     .leftJoin(users, eq(users.id, auditLogs.actorId))
     .where(and(
-      eq(auditLogs.entityType, 'student'),
       gt(auditLogs.id, Number(version)),
       // My own changes since don't count; a step no one did by hand (no actor) is someone else's
       actor.id ? or(isNull(auditLogs.actorId), ne(auditLogs.actorId, actor.id)) : undefined,
-      or(own.length ? and(eq(auditLogs.entityId, id), touches(own)) : undefined, shared.length ? and(sameStudent(id), touches(shared)) : undefined),
+      or(own.length ? and(eq(auditLogs.entityType, 'student'), eq(auditLogs.entityId, id), touches(own)) : undefined, shared.length ? and(aboutStudent(id), changed) : undefined),
     ))
     .orderBy(desc(auditLogs.id))
     .limit(1)
@@ -363,7 +369,7 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       if (next.cohortId && (membershipChanged || keys.some((k) => k === 'jurusanId' || k === 'level' || k === 'intakeYear' || k === 'intakeWave'))) assertKelasFits(locked.get(next.cohortId), next)
 
       // Written before classes follow, so joining a kelas's classes reads the new program's kurikulum (students/classes.ts)
-      const profileKeys = keys.filter((k) => !(PERIOD_KEYS as readonly string[]).includes(k) && k !== 'cohortId' && !(USER_KEYS as readonly string[]).includes(k) && !(STUDENT_KEYS as readonly string[]).includes(k))
+      const profileKeys = keys.filter((k) => PROFILE_KEYS.includes(k))
       if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       if (membershipChanged) await changeKelas(tx, id, next.cohortId)
       const moved = membershipChanged || programInKelas ? await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null) : undefined

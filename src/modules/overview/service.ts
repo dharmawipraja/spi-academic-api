@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi'
 import { IsoInstant } from '../../lib/openapi.ts'
-import { and, asc, count, desc, eq, exists, isNull, lt, not, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, isNull, lt, lte, not, sql } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { witaDate } from '../../lib/time.ts'
 import { graduationRounds, wisudaStatus } from '../graduation/schema.ts'
@@ -137,11 +137,12 @@ async function activeTerm(today: string): Promise<Overview['term']> {
       withoutJadwal: n(not(exists(db.select().from(offeringSlots).where(eq(offeringSlots.offeringId, classOfferings.id))))),
     })
     .from(classOfferings).where(live))
-  // Held: a meeting before today that wasn't cancelled; today's may not have happened yet
+  // Held: a meeting before today that wasn't cancelled; today's may not have happened yet, and after Tutup semester one
+  // dated after that day never does (meetingHappened, SAK-79)
   const held = await db
     .select({ id: classMeetings.id, offeringId: classMeetings.offeringId, filled: exists(db.select().from(meetingAttendance).where(eq(meetingAttendance.meetingId, classMeetings.id))) })
     .from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
-    .where(and(live, isNull(classMeetings.cancelledReason), lt(classMeetings.date, today)))
+    .where(and(live, isNull(classMeetings.cancelledReason), lt(classMeetings.date, today), term.closedAt ? lte(classMeetings.date, witaDate(term.closedAt)) : undefined))
   // Without absensi only where somebody is on its list, as Beranda dosen asks for it: a meeting nobody was listed for
   // has no absensi to fill (SAK-101)
   const empty = held.filter((m) => !m.filled)

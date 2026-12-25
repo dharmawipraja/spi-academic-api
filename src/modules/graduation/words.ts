@@ -30,7 +30,8 @@ export type WaitingBecause = z.infer<typeof WaitingBecause>
 // student went on from counts as lunas: it was lunas to become Lulus, and a total raised later for the next program (one
 // payment account per student) must not hold back the finished program's wisuda. While kasir has no Total bayar, the
 // entry's Lunas, dikonfirmasi keuangan tick decides (SAK-111); once kasir has one, kasir decides and the tick no longer
-// counts. wisuda_status's lunas, students/filter.ts paymentOf and Luluskan are this rule in SQL or in their own reads.
+// counts. wisuda_status's lunas and Luluskan are this rule in SQL or in their own reads. students/filter.ts paymentOf is not
+// quite: the lists show what kasir says of the account now, so there a program the student went on from isn't lunas by itself.
 export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: number | null; hasLaterProgram?: boolean; lunasConfirmedAt?: Date | string | null }): boolean =>
   !!p.hasLaterProgram || (p.totalFee === null ? !!p.lunasConfirmedAt : p.outstandingBalance !== null && p.outstandingBalance <= 0)
 

@@ -4,6 +4,7 @@ import JSZip from 'jszip'
 import type { Context } from 'hono'
 import type { z } from '@hono/zod-openapi'
 import { AppError } from './errors.ts'
+import { logger } from './logger.ts'
 import { XLSX_MIME } from './openapi.ts'
 import { createSlots } from './slots.ts'
 import { serverBusy } from './overload.ts'
@@ -86,7 +87,7 @@ async function safeWorkbook(buf: Buffer): Promise<Buffer> {
     const xml = cutBlocks(await entry.async('string'), blocks)
     // exceljs builds every cell of every stored row of every sheet before the row cap in readSheet runs, so a big export
     // would fill the memory first: count the stored rows here, on the text, across all sheets (audit 2026-12-08, 2026-12-09)
-    if (WORKSHEET_ENTRY.test(path) && (rows += xml.match(/<row[\s>]/g)?.length ?? 0) > MAX_SHEET_ROWS + 1) throw sheets > 1 ? tooManyRowsInSheets() : tooManyRows()
+    if (WORKSHEET_ENTRY.test(path) && (rows += xml.match(/<row[\s/>]/g)?.length ?? 0) > MAX_SHEET_ROWS + 1) throw sheets > 1 ? tooManyRowsInSheets() : tooManyRows()
     // A block the pattern could not cut out whole (never closed, say) is not something Excel saved
     if (left.test(xml)) throw new Error('range-block-left')
     zip.file(path, xml)
@@ -172,6 +173,10 @@ export async function readSheet(file: File, columns: readonly Column[], checkMar
   } catch (err) {
     if (err instanceof AppError) throw err
     if ((err as Error).message === 'unzipped-too-big') throw fileError('File terlalu besar untuk diimpor')
+    // Where the parser stopped, never its message: fast-csv's quotes the line it stopped on, which is a student's data
+    const { message, stack = '' } = err as Error
+    const stoppedAt = stack.replace(message, '').split('\n').map((l) => l.trim()).filter((l) => l.startsWith('at ')).slice(0, 5)
+    logger.warn({ file: name.endsWith('.csv') ? 'csv' : 'xlsx', stoppedAt }, 'import file not readable')
     ws = undefined
   }
   // Excel stops at row 1,048,576; exceljs doesn't, and eachRow walks every index up to a crafted row number

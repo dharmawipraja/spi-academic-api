@@ -1,6 +1,10 @@
 import { expect, test } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
+import { db } from '../src/db/client.ts'
+import { firstRow } from '../src/lib/rows.ts'
 import { recordAudit } from '../src/modules/audit/service.ts'
+import { users } from '../src/modules/auth/schema.ts'
 import { call, createUser, lanjutBody, loginAs, makeStudent, setStatus } from './helpers.ts'
 
 const app = createApp()
@@ -99,4 +103,31 @@ test('two saves of the same field at the same instant from the same version: one
     save(andi.cookie, s.profileId, { phone: '082222222222', version }),
   ])).map((r) => r.status).sort()
   expect(statuses).toEqual([200, 409])
+})
+
+test('a name or email changed in Pengguna or Pegawai since the form opened counts too, a login sent to the address doesn\'t', async () => {
+  const rina = await staff('Rina')
+  const admin = await createUser({ name: 'Andi', roles: ['admin_sistem'] })
+  const adminCookie = await loginAs(app, admin)
+  const s = await makeStudent({ nim: '26FBS2010', name: 'Gede', jurusan: 'FBS', level: 'd1' })
+  const version = await open(rina.cookie, s.profileId)
+  // Aktifkan akun login writes the address it mailed under `email`: nothing changed
+  await recordAudit({ actorId: admin.id, action: 'student.login_activated', entityType: 'user', entityId: s.userId, after: { email: 'gede@spi.test' } })
+  expect((await save(rina.cookie, s.profileId, { email: 'gede.a@spi.test', version })).status).toBe(200)
+
+  const again = await open(rina.cookie, s.profileId)
+  expect((await call(app, 'PATCH', `/api/users/${s.userId}`, { cookie: adminCookie, json: { name: 'Gede Putra' } })).status).toBe(200)
+  const res = await save(rina.cookie, s.profileId, { name: 'Gede A.', version: again })
+  expect([res.status, (await res.json()).error]).toMatchObject([409, { code: 'STUDENT_CHANGED', message: expect.stringContaining('Andi') }])
+  // Pengguna's row holds every field its form sent, changed or not: a save that left the email as it was is no conflict
+  const { email } = firstRow(await db.select({ email: users.email }).from(users).where(eq(users.id, s.userId)))
+  expect((await call(app, 'PATCH', `/api/users/${s.userId}`, { cookie: adminCookie, json: { name: 'Gede Putra', email } })).status).toBe(200)
+  expect((await save(rina.cookie, s.profileId, { email: 'gede.b@spi.test', version: again })).status).toBe(200)
+  // Another field is safe, and so is a form opened after that change
+  expect((await save(rina.cookie, s.profileId, { phone: '081222222222', version: again })).status).toBe(200)
+  expect((await save(rina.cookie, s.profileId, { name: 'Gede A.', version: await open(rina.cookie, s.profileId) })).status).toBe(200)
+  // Pegawai writes the same person under its own entity
+  const last = await open(rina.cookie, s.profileId)
+  await recordAudit({ actorId: admin.id, action: 'employee.updated', entityType: 'employee', entityId: s.userId, before: { phone: '081222222222' }, after: { phone: '081333333333' } })
+  expect((await save(rina.cookie, s.profileId, { phone: '081444444444', version: last })).status).toBe(409)
 })

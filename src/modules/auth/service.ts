@@ -66,7 +66,7 @@ export const LOGIN_IP_LIMIT = 50
 export const loginIpLimiter = createAttemptLimiter({ max: LOGIN_IP_LIMIT, windowMs: WINDOW_MS })
 
 // The password is checked inside a transaction (the account's attempt lock), so each check holds a database connection
-// while argon2 runs; a few at a time leaves the rest of the pool for everyone else
+// while argon2 runs; a few at a time leaves the rest of the pool for everyone else. Login and Ganti kata sandi share them.
 const passwordChecks = createSlots(4)
 
 export async function login(input: { identifier: string; password: string }, meta: Meta) {
@@ -120,10 +120,10 @@ async function checkLogin(input: { identifier: string; password: string }, meta:
   return { user: found.user satisfies Me, token: session.token, expiresAt: session.expiresAt }
 }
 
-export async function changePassword(
-  input: { userId: string; sessionId: string; currentPassword: string; newPassword: string },
-  actor: { id: string; ip: string | null },
-): Promise<void> {
+type PasswordChange = { userId: string; sessionId: string; currentPassword: string; newPassword: string }
+export const changePassword = (input: PasswordChange, actor: { id: string; ip: string | null }): Promise<void> => passwordChecks(() => checkAndChange(input, actor))
+
+async function checkAndChange(input: PasswordChange, actor: { id: string; ip: string | null }): Promise<void> {
   const key = { entityType: 'user', entityId: input.userId }
   const outcome = await db.transaction(async (tx) => {
     const block = await attemptBlocked(tx, key)

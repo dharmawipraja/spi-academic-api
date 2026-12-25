@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
@@ -248,7 +248,8 @@ export async function studentFacets(f: StudentFilter): Promise<StudentFacets> {
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .$dynamic()
   const [counted, facet] = await Promise.all([
-    // One row per distinct student among the matching rows: payment is one account per student
+    // One row per distinct student among the matching rows: payment is one account per student. The Lunas tick is an
+    // entry's own, so the row is the student's newest program among them: Lanjut program only goes to a higher one
     facetSlots(() =>
       db
         .select({
@@ -259,7 +260,7 @@ export async function studentFacets(f: StudentFilter): Promise<StudentFacets> {
           outstanding: sql<number>`coalesce(sum(greatest(m.outstanding_balance, 0)), 0)`.mapWith(Number),
         })
         // Totals skip the payment filter, as its facet does, so the web's Lunas / Belum lunas tiles keep their numbers when one is picked
-        .from((wisuda ? distinctStudents.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : distinctStudents).where(studentWhere(f, 'payment')).as('m')),
+        .from((wisuda ? distinctStudents.leftJoin(wisudaStatus, eq(wisudaStatus.studentProfileId, studentProfiles.id)) : distinctStudents).where(studentWhere(f, 'payment')).orderBy(students.id, desc(studentProfiles.level), desc(studentProfiles.createdAt)).as('m')),
     ),
     facets(f),
   ])

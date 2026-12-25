@@ -512,3 +512,19 @@ test('the Akun login column and facet read the account\'s password state', async
   expect(counts(r.facets.login)).toEqual({ belum_aktif: 1, menunggu: 1, kedaluwarsa: 1, aktif: 1 })
   expect((await list('?intakeYear=2031&login=menunggu&login=kedaluwarsa')).items.map((i: { nim: string }) => i.nim).sort()).toEqual(['31FBS1002', '31FBS1003'])
 })
+
+// Payment is counted once per student, but the Lunas tick is an entry's own: the newest program's decides, not whichever row
+// Postgres reads first
+test('the payment tiles count a student with two programs by the newest one\'s Lunas tick', async () => {
+  const ticked = { lunasConfirmedAt: new Date(), lunasConfirmedBy: (await makeDosen()).id }
+  const both = async (nim: string, which: 'd1' | 'd2') => {
+    const one = await makeStudent({ nim, name: 'Dua Program', jurusan: 'FBS', level: 'd1', intakeYear: 2024, status: 'lulus', totalFee: null })
+    const res = await call(app, 'POST', `/api/students/${one.profileId}/continue`, { cookie, json: await lanjutBody({ level: 'd2' }) })
+    expect(res.status).toBe(201)
+    await db.update(studentProfiles).set(ticked).where(eq(studentProfiles.id, which === 'd1' ? one.profileId : (await res.json()).id))
+  }
+  await both('24FBS3001', 'd1')
+  await both('24FBS3002', 'd2')
+  expect((await list('?search=24FBS3001')).totals).toMatchObject({ lunas: 0, belumDiisi: 1 })
+  expect((await list('?search=24FBS3002')).totals).toMatchObject({ lunas: 1, belumDiisi: 0 })
+})

@@ -1,9 +1,10 @@
 import { crc32, deflateRawSync } from 'node:zlib'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { z } from 'zod'
 import { Phone } from '../src/lib/fields.ts'
+import { logger } from '../src/lib/logger.ts'
 import { MAX_IMPORT_ROWS, buildSheet, importFailed, parseRows, readSheet, sheetSlots, writeSheet, writeTemplate } from '../src/lib/spreadsheet.ts'
 import { sheetFile } from './helpers.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -56,6 +57,30 @@ test('the stored-row cap counts every sheet, not one at a time (audit 2026-12-09
   const file = new File([await wb.xlsx.writeBuffer()], 'many.xlsx')
   // Its own words (SAK-108): Data holds one row, so the limit of the import itself would not explain it
   await expect(readSheet(file, COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'File ini berisi terlalu banyak baris di semua sheet. Hapus sheet lain selain Data, lalu unggah ulang.' }] } })
+})
+
+test('a bare <row/> counts toward the stored-row cap', async () => {
+  // exceljs builds <row/> as it does <row r="5">, before it finds the file unreadable: 19 KB of them took 500 MB
+  const file = async (n: number) => {
+    const zip = await JSZip.loadAsync(await (await sheetFile([['Kode', 'Nama', 'No HP'], ['MK01', 'Budi', '']])).arrayBuffer())
+    const path = 'xl/worksheets/sheet1.xml'
+    zip.file(path, (await zip.file(path)!.async('string')).replace('</sheetData>', `${'<row/>'.repeat(n)}</sheetData>`))
+    return new File([await zip.generateAsync({ type: 'arraybuffer' })], 'data.xlsx')
+  }
+  await expect(readSheet(await file(10_001), COLS)).rejects.toMatchObject({ status: 422, details: { errors: [{ row: 0, message: 'Maksimal 2000 baris per impor' }] } })
+})
+
+test('where reading a file stopped goes to the log, as the answer only says it could not be read, and never what is in the file', async () => {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+  onTestFinished(() => warn.mockRestore())
+  // fast-csv's messages quote the line they stopped on, one that looks like a stack line included
+  const csv = ['Kode,Nama\nMK01,"Rahasia,0811', 'Kode,Nama\nMK01,"Budi"Rahasia', 'Kode,Nama\nMK01,"Budi\n    at Rahasia (x:1:1)']
+  for (const file of [new File(['not a zip'], 'data.xlsx'), ...csv.map((text) => new File([text], 'data.csv'))]) {
+    warn.mockClear()
+    await expect(readSheet(file, COLS)).rejects.toMatchObject({ code: 'IMPORT_INVALID' })
+    expect(warn).toHaveBeenCalledExactlyOnceWith({ file: file.name.slice(-4).replace('.', ''), stoppedAt: expect.arrayContaining([expect.stringMatching(/^at /)]) }, 'import file not readable')
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Rahasia|Budi|MK01/)
+  }
 })
 
 test('an xlsx with one cell on its last row reads only the stored rows', async () => {
