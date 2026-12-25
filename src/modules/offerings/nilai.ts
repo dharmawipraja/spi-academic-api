@@ -19,7 +19,7 @@ import { continuedAsSql, heldRow } from '../students/classes.ts'
 import { currentPeriods, studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { termStarted, termStartedSql, terms } from '../terms/schema.ts'
+import { termRankSql, termStarted, termStartedSql, terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
 import { offeringNotFound } from './meetings.ts'
 import { COMPONENTS, finalScoreSql, latestCourseNilai, score, scoreKey, weight } from './nilai-math.ts'
@@ -412,7 +412,7 @@ export async function studentCourseNilai(profileId: string): Promise<StudentCour
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     // A semester that hasn't started takes no nilai and counts for nothing, so it isn't listed
     .where(and(eq(studentProfiles.studentId, p.studentId), heldRow, termStartedSql))
-    .orderBy(asc(sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int`), asc(courses.code), asc(enrollments.createdAt), asc(enrollments.id))
+    .orderBy(asc(termRankSql('terms')), asc(courses.code), asc(enrollments.createdAt), asc(enrollments.id))
   const out: StudentCourseNilai['terms'] = []
   for (const r of rows) {
     let t = out.find((x) => x.termId === r.term.id)

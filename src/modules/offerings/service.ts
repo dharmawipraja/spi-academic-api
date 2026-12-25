@@ -24,7 +24,7 @@ import { assertTermOpen, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { roomInactive } from '../rooms/service.ts'
-import { continuedAsSql, copyScores, courseFitsChain, earlierEntries, heldRow, lastLeftScored, laterStatusSql, joinClasses } from '../students/classes.ts'
+import { continuedAsSql, copyScores, courseFitsChain, earlierRow, heldRow, heldRowOf, isHeld, lastLeftScored, laterStatusSql, leftInHouseOn, leftOn, joinClasses } from '../students/classes.ts'
 import type { ScoreMove } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, dropInactiveMeetingLecturers, listMeetings, lockOpenClass, offeringNotFound, syncMeetings } from './meetings.ts'
@@ -268,11 +268,11 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
         .from(enrollments)
         .where(and(eq(enrollments.studentProfileId, studentProfileId), or(eq(enrollments.offeringId, offeringId), and(eq(enrollments.termId, offering.termId), eq(enrollments.courseId, offering.courseId)))))
       const own = rows.find((r) => r.offeringId === offeringId)
-      if (own?.leftReason === null || own?.leftReason === 'status') throw alreadyEnrolled()
+      if (own && isHeld(own)) throw alreadyEnrolled()
       // An earlier program's row in this class is the student's seat in it (students/classes.ts earlierEntries)
       const earlier = await tx.select({ id: enrollments.id }).from(enrollments)
-        .where(and(inArray(enrollments.studentProfileId, earlierEntries(studentProfileId)), eq(enrollments.offeringId, offeringId), heldRow))
-      if (earlier.length || rows.some((r) => r.offeringId !== offeringId && (r.leftReason === null || r.leftReason === 'status'))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
+        .where(and(earlierRow(studentProfileId), eq(enrollments.offeringId, offeringId), heldRow))
+      if (earlier.length || rows.some((r) => r.offeringId !== offeringId && isHeld(r))) throw new AppError(409, 'COURSE_ALREADY_TAKEN', 'Mahasiswa sudah mengambil mata kuliah ini di semester ini')
       // A course of no kurikulum of the student's programs (this entry or an earlier one, its own jurusan and level, any
       // semester) is a slip, which would then hold up Luluskan; a course the chain already held stays open for a retake
       const fits = firstRow(await tx.execute<{ ok: boolean }>(sql`select ${courseFitsChain(sql`${studentProfileId}::uuid`, offering.courseId)} as ok`))
@@ -284,7 +284,7 @@ export async function enrollStudent(offeringId: string, studentProfileId: string
       // The earlier program's row taken out by hand from a class of the student's kelas was their seat: it comes back as
       // the seat (marked status, as Naik program left it), with its nilai, rather than a new empty row (removeEnrollment
       // kept its left_at, so its absensi days are as before)
-      const [seat] = member && !own ? await tx.update(enrollments).set({ leftReason: 'status' }).where(and(inArray(enrollments.studentProfileId, earlierEntries(studentProfileId)),
+      const [seat] = member && !own ? await tx.update(enrollments).set({ leftReason: 'status' }).where(and(earlierRow(studentProfileId),
         eq(enrollments.offeringId, offeringId), eq(enrollments.leftReason, 'removed'))).returning({ id: enrollments.id }) : []
       if (seat) {
         await recordAudit({ actorId: actor.id, action: 'enrollment.created', entityType: 'enrollment', entityId: seat.id, after: { offeringId, studentProfileId }, ip: actor.ip }, tx)
@@ -500,7 +500,7 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
   return db.transaction(async (tx) => {
     // Before the class row: Tutup and Mulai hold it exclusive, so this write lands before Tutup or sees the semester closed
     await classRowsShared(tx)
-    const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: classOfferings.cancelledAt }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
+    const [locked] = await tx.select({ termId: classOfferings.termId, courseId: classOfferings.courseId, cohortId: classOfferings.cohortId, cancelledAt: sql<string | null>`${classOfferings.cancelledAt}::text` }).from(classOfferings).where(eq(classOfferings.id, id)).for('update')
     if (!locked) throw offeringNotFound()
     await assertTermOpen(tx, locked.termId)
     if (!locked.cancelledAt) return { ...(await loadOffering(tx, id))!, droppedLecturers: [] }
@@ -514,7 +514,7 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     if (gone.length) await tx.delete(offeringLecturers).where(and(eq(offeringLecturers.offeringId, id), inArray(offeringLecturers.userId, gone.map((u) => u.id))))
     // A later program's row in another class doesn't count: the earlier row stays in this one, marked (students/classes.ts earlierEntries)
     const elsewhere = tx.select({ one: sql`1` }).from(sql`${enrollments} as other`)
-      .where(sql`other.student_profile_id = ${enrollments.studentProfileId} and other.term_id = ${locked.termId} and other.course_id = ${locked.courseId} and other.offering_id <> ${id} and (other.left_reason is null or other.left_reason = 'status')`)
+      .where(sql`other.student_profile_id = ${enrollments.studentProfileId} and other.term_id = ${locked.termId} and other.course_id = ${locked.courseId} and other.offering_id <> ${id} and ${heldRowOf('other')}`)
     // A retake added by hand whose entry, or a later one in its chain, is Lulus stays cancelled: Luluskan checked that entry
     // without it, and it would come back counted with no nilai that can still be written (NILAI_TERKUNCI). A row from the
     // kelas comes back moved (Lulus ended the membership), so Urungkan lulus rejoins it. Luluskan key-shares this class row
@@ -533,8 +533,16 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     const reason = sql`case when ${ofLulus} then 'moved'::enrollment_left
       when ${enrollments.source} <> 'manual' and not ${inKelas} and (${studying} or not ${leftKelasAway}) then 'moved'::enrollment_left
       when not ${studying} then 'status'::enrollment_left end`
+    // The day they left, which absensi reads for the meetings before it: a row marked before Batalkan keeps its own. One that
+    // Batalkan marked (left_at is that same moment) gets the day of what happened since, as in a class that runs: the status's
+    // Sejak (leftOn), or when they left the kelas.
+    const leftKelasAt = sql`(select max(m.ended_at) from ${cohortMemberships} m where m.student_profile_id = ${enrollments.studentProfileId} and m.cohort_id = ${locked.cohortId})`
+    const leftAt = sql`case when ${reason} is null then null
+      when ${enrollments.leftAt} <> ${locked.cancelledAt}::timestamptz then ${enrollments.leftAt}
+      when ${reason} = 'status' then ${leftOn(leftInHouseOn)}
+      else greatest(${enrollments.leftAt}, ${leftKelasAt}) end`
     const back = await tx.update(enrollments)
-      .set({ leftAt: sql`case when ${reason} is null then null else ${enrollments.leftAt} end`, leftReason: reason })
+      .set({ leftAt, leftReason: reason })
       .where(and(eq(enrollments.offeringId, id), eq(enrollments.leftReason, 'cancelled'), notExists(elsewhere), lulus.length ? or(ne(enrollments.source, 'manual'), notInArray(enrollments.studentProfileId, lulus)) : undefined)).returning({ id: enrollments.id })
     // In house members who came into the kelas while it was cancelled join it now, as a live class would have taken them
     // (joinClasses: one taken out by hand stays out, an earlier program's row restored above is their seat)
@@ -547,7 +555,9 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
     for (const m of members) {
       const into = await joinClasses(tx, m.id, locked.cohortId, id)
       joined += into.length
-      if (into.length) scoresMoved.push(...(await copyScores(tx, m.id, locked.termId, await lastLeftScored(tx, m.id, locked.termId, locked.courseId), into)))
+      if (!into.length) continue
+      const left = await lastLeftScored(tx, m.id, locked.termId, locked.courseId)
+      scoresMoved.push(...(await copyScores(tx, m.id, locked.termId, { left: { classes: left }, joined: { classes: into } })))
     }
     // A dosen pengganti on one of its meetings to come is held to the same rule; named in the audit row too (audit 2026-12-09)
     const fromMeetings = await dropInactiveMeetingLecturers(tx, id)

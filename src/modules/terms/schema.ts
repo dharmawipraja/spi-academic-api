@@ -26,6 +26,9 @@ export const terms = pgTable('terms', {
   check('terms_dates_order', sql`${t.endsOn} > ${t.startsOn}`),
 ])
 
+// Terms in time order in SQL, as termRank (src/types.ts) counts them, for the terms table under the name `t` in the query
+export const termRankSql = (t: string) => sql.raw(`(${t}.academic_year * 2 + (${t}.kind = 'genap')::int)`)
+
 // A term has started: Mulai set started_at, or it is active or closed (one the previous release started has no started_at).
 // The one test of "started", in SQL over the unaliased terms table and in TS; a started term may hold nilai.
 export const termStartedSql = sql`(${terms.startedAt} is not null or ${terms.isActive} or ${terms.closedAt} is not null)`

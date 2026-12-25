@@ -13,7 +13,7 @@ import { jurusan } from '../jurusan/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
-import { earlierEntries, heldRow, inOwnKurikulum, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
+import { earlierRow, heldRow, inOwnKurikulum, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance } from './schema.ts'
 import { COMPONENTS, score } from './nilai-math.ts'
 import { CohortRef, STUDYING_STATUSES, termNotFound } from './service.ts'
@@ -296,7 +296,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
               notExists(
                 tx.select({ one: sql`1` }).from(enrollments)
                   .innerJoin(held, eq(held.id, enrollments.offeringId))
-                  .where(and(or(and(eq(enrollments.studentProfileId, studentProfiles.id), heldRow), and(inArray(enrollments.studentProfileId, earlierEntries(studentProfiles.id)), eq(held.id, classOfferings.id), seatRow)), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
+                  .where(and(or(and(eq(enrollments.studentProfileId, studentProfiles.id), heldRow), and(earlierRow(studentProfiles.id), eq(held.id, classOfferings.id), seatRow)), eq(held.termId, input.termId), eq(held.courseId, classOfferings.courseId))),
               ),
               or(
                 madeNow,

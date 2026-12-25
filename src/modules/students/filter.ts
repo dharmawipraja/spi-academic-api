@@ -11,7 +11,7 @@ import { WISUDA_WORDS, wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { MagangState, NilaiState, magangStateSql, nilaiStateSql } from '../magang/state.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
-import { courseFitsChain, earlierEntries, heldRow } from './classes.ts'
+import { courseFitsChain, earlierRow, heldRow, heldRowOf } from './classes.ts'
 import { alumniStatusEnum, cohortMemberships, currentPeriods, genderEnum, studentProfiles, studentStatusEnum, students } from './schema.ts'
 
 const IntakeYear = z.string().regex(/^\d{4}$/)
@@ -157,12 +157,12 @@ export function studentWhere(f: StudentFilter, except?: FacetKey): SQL | undefin
     angkatan ? inArray(studentProfiles.angkatan, angkatan) : undefined,
     f.lama6 ? longMagang : undefined,
     f.notInOffering ? notExists(db.select({ x: sql`1` }).from(enrollments).where(and(eq(enrollments.offeringId, f.notInOffering), heldRow,
-      or(eq(enrollments.studentProfileId, studentProfiles.id), inArray(enrollments.studentProfileId, earlierEntries(studentProfiles.id)))))) : undefined,
+      or(eq(enrollments.studentProfileId, studentProfiles.id), earlierRow(studentProfiles.id))))) : undefined,
     // Only who Tambah mahasiswa would take (offerings/service.ts enrollStudent): not holding the course in another class that
     // term (COURSE_ALREADY_TAKEN), and the course fits their programs (COURSE_NOT_IN_KURIKULUM; audit 2026-12-09)
     f.notInOffering ? sql`not exists (select 1 from ${enrollments} e join ${classOfferings} o on o.id = ${f.notInOffering}
       where e.student_profile_id = ${studentProfiles.id} and e.term_id = o.term_id and e.course_id = o.course_id and e.offering_id <> o.id
-      and (e.left_reason is null or e.left_reason = 'status'))` : undefined,
+      and ${heldRowOf('e')})` : undefined,
     f.notInOffering ? courseFitsChain(studentProfiles.id, sql`(select o.course_id from ${classOfferings} o where o.id = ${f.notInOffering})`) : undefined,
     term ? or(ilike(users.name, term), ilike(students.nim, term)) : undefined,
     intakeYear ? inArray(studentProfiles.intakeYear, intakeYear.map(Number)) : undefined,

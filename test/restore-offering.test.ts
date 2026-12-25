@@ -1,11 +1,12 @@
 // Pulihkan (restoring a cancelled class) once brought back every row it had, even of a student no longer In house
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { checkData } from '../src/db/invariants.ts'
 import { classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
 import { courses } from '../src/modules/courses/schema.ts'
+import { cohortMemberships } from '../src/modules/students/schema.ts'
 import { call, cookieFor, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -97,4 +98,30 @@ test('Pulihkan of the new kelas\'s class carries the nilai a student who moved i
     .from(enrollments).where(and(eq(enrollments.studentProfileId, s.profileId), isNull(enrollments.leftReason)))
   expect(rows).toEqual([{ offeringId: inB.id, leftReason: null, ujian: '75.00', tugas: '80.00' }])
   expect((await checkData(ownerDb)).filter((r) => r.status === 'broken')).toEqual([])
+})
+
+test('Pulihkan dates a student who left while the class was cancelled from the day they left, not from Batalkan', async () => {
+  const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  const kelas = await makeCohort({ intakeYear: 2026 })
+  await makePackage({ semester: 1, courseIds: [(await makeCourse('MK101')).id] })
+  const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS2001', statusSince: '2026-08-01' })
+  const mover = await makeStudent({ cohortId: kelas.id, nim: '26FBS2002', statusSince: '2026-08-01' })
+  const other = await makeCohort({ intakeYear: 2026, code: 'FBS-26B' })
+  const cookie = await cookieFor(app)
+  await call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] } })
+  const o = firstRow(await db.select().from(classOfferings))
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/cancel`, { cookie })).status).toBe(200)
+  // Pulihkan tells a row Batalkan marked by its left_at being the very moment of the cancel, to the microsecond
+  expect(await db.execute(sql`select count(*)::int as n from enrollments e join class_offerings o on o.id = e.offering_id where e.left_at = o.cancelled_at`)).toMatchObject([{ n: 2 }])
+  // Batalkan on 1 September, the Cuti from the 10th: absensi of the meetings in between has to list them
+  await ownerDb.execute(sql`update class_offerings set cancelled_at = '2026-09-01 02:00:00.123456+00'`)
+  await ownerDb.execute(sql`update enrollments set left_at = '2026-09-01 02:00:00.123456+00'`)
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { status: 'cuti', statusSince: '2026-09-10', statusReason: 'Sakit' } })).status).toBe(200)
+  expect((await call(app, 'PATCH', `/api/students/${mover.profileId}`, { cookie, json: { cohortId: other.id } })).status).toBe(200)
+  expect((await call(app, 'POST', `/api/class-offerings/${o.id}/restore`, { cookie })).status).toBe(200)
+  const left = async (profileId: string) => db.select({ leftAt: enrollments.leftAt, leftReason: enrollments.leftReason }).from(enrollments).where(eq(enrollments.studentProfileId, profileId))
+  expect(await left(s.profileId)).toEqual([{ leftAt: new Date('2026-09-10T00:00:00+08:00'), leftReason: 'status' }])
+  // A kelas change counts from the moment it was saved, as in a class that runs
+  const { endedAt } = firstRow(await db.select({ endedAt: cohortMemberships.endedAt }).from(cohortMemberships).where(and(eq(cohortMemberships.studentProfileId, mover.profileId), eq(cohortMemberships.cohortId, kelas.id))))
+  expect(await left(mover.profileId)).toEqual([{ leftAt: endedAt, leftReason: 'moved' }])
 })

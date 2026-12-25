@@ -15,7 +15,7 @@ import { recordAudit } from '../audit/service.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { classOfferings } from '../offerings/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from '../students/schema.ts'
-import { terms } from '../terms/schema.ts'
+import { termRankSql, terms } from '../terms/schema.ts'
 import { cohorts } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 import { OUT_OF_RANGE, outOfRange } from '../curriculum/service.ts'
@@ -66,8 +66,8 @@ const columns = {
   intakeWave: cohorts.intakeWave,
   label: cohorts.label,
   currentSemester: sql<number>`coalesce((select o.semester from ${classOfferings} o join ${terms} t on t.id = o.term_id
-    where o.cohort_id = ${cohorts.id} and (t.is_active or t.academic_year * 2 + (t.kind = 'genap')::int
-      < coalesce((select a.academic_year * 2 + (a.kind = 'genap')::int from ${terms} a where a.is_active), 2147483647))
+    where o.cohort_id = ${cohorts.id} and (t.is_active or ${termRankSql('t')}
+      < coalesce((select ${termRankSql('a')} from ${terms} a where a.is_active), 2147483647))
     order by t.academic_year desc, t.kind desc limit 1), ${cohorts.currentSemester})`.mapWith(Number),
   hasClasses: sql<boolean>`exists (select 1 from ${classOfferings} o where o.cohort_id = ${cohorts.id})`,
   graduateCount: sql<number>`(select count(distinct m.student_profile_id) from ${cohortMemberships} m

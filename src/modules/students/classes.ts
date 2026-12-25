@@ -8,7 +8,7 @@ import { curriculumPackageCourses, curriculumPackages } from '../curriculum/sche
 import { cohorts } from '../cohorts/schema.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { COMPONENTS, finalScoreOf, noNilaiOf, score } from '../offerings/nilai-math.ts'
-import { termStartedSql, terms } from '../terms/schema.ts'
+import { termRankSql, termStartedSql, terms } from '../terms/schema.ts'
 import { cohortMemberships, currentPeriods, priorCourseGrades, statusPeriods, studentProfiles } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
 import type { Level } from '../../types.ts'
@@ -27,6 +27,9 @@ export const deletable = and(
 
 /** A row the student still counts in: in the class, or left In house mid-term and kept on its list, marked */
 export const heldRow = or(isNull(enrollments.leftReason), eq(enrollments.leftReason, 'status'))
+// The same for `enrollments` under another name in raw SQL, and for a row already read
+export const heldRowOf = (e: string) => sql.raw(`(${e}.left_reason is null or ${e}.left_reason = 'status')`)
+export const isHeld = (r: { leftReason: string | null }): boolean => r.leftReason === null || r.leftReason === 'status'
 
 /** An earlier program's row that keeps the later program out of its class: held (the seat), or taken out by hand, which Tambah mahasiswa brings back (enrollStudent) */
 export const seatRow = or(heldRow, eq(enrollments.leftReason, 'removed'))
@@ -42,6 +45,11 @@ export const earlierEntries = (profileId: SQLWrapper | string) => sql`(with recu
   union all select p.previous_profile_id from ${studentProfiles} p join chain on p.id = chain.id where p.previous_profile_id is not null)
   select id from chain)`
 
+/** The rows of `enrollments` an earlier program of the student holds, one of which may be their seat in its class */
+export const earlierRow = (profileId: SQLWrapper | string) => inArray(enrollments.studentProfileId, earlierEntries(profileId))
+// Rows in the classes of a kelas
+const inClassesOf = (tx: DbOrTx, kelas: string) => inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas)))
+
 /**
  * Tambah mahasiswa may add the course for the entry `profileId`: it is in a kurikulum of the entry's programs (this entry or
  * an earlier one, its own jurusan and level, any semester), or the chain already held it (a retake). enrollStudent refuses
@@ -53,7 +61,7 @@ export const courseFitsChain = (profileId: SQLWrapper | string, courseId: SQLWra
       join ${curriculumPackages} k on k.jurusan_id = x.jurusan_id and k.level = x.level
       join ${curriculumPackageCourses} pc on pc.package_id = k.id where ${chain} and pc.course_id = ${courseId})
     or exists (select 1 from ${enrollments} e join ${studentProfiles} x on x.id = e.student_profile_id
-      where ${chain} and e.course_id = ${courseId} and (e.left_reason is null or e.left_reason = 'status')))`
+      where ${chain} and e.course_id = ${courseId} and ${heldRowOf('e')}))`
 }
 
 // The day a row of `enrollments` in the outer query is judged on: once its term is closed, the term's ends_on, or the day
@@ -80,7 +88,7 @@ const seatOf = sql`${enrollments}.left_reason = 'status'
   -- A semester that was over before the later program began is history: the row is no seat there
   and coalesce((select t.ends_on from ${terms} t where t.id = ${enrollments}.term_id) >= (n.created_at at time zone 'Asia/Makassar')::date, true)
   and not exists (select 1 from ${enrollments} nx where nx.student_profile_id = n.id and nx.term_id = ${enrollments}.term_id
-    and nx.course_id = ${enrollments}.course_id and (nx.left_reason is null or nx.left_reason = 'status'))`
+    and nx.course_id = ${enrollments}.course_id and ${heldRowOf('nx')})`
 
 /**
  * For a row of `enrollments` in the outer query: the level of the later program it now counts for, else null. That is a
@@ -134,7 +142,7 @@ export const inOwnKurikulum = (profileId: SQLWrapper | string) => sql`exists (se
  */
 export const passedBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`coalesce((select ${finalScoreOf('pe', 'po')} > 0
   ${rowsBefore(profileId, courseId, termId)} and not ${noNilaiOf('pe')}
-  order by pt.academic_year * 2 + (pt.kind = 'genap')::int desc, pe.created_at desc limit 1), ${priorOf(profileId, courseId)})`
+  order by ${termRankSql('pt')} desc, pe.created_at desc limit 1), ${priorOf(profileId, courseId)})`
 
 /**
  * The chain has a row of the course in a started term before `termId`, whatever its nilai, or a nilai sebelum sistem of it:
@@ -147,8 +155,8 @@ const priorOf = (profileId: SQLWrapper | string, courseId: SQLWrapper) => sql`ex
 
 const rowsBefore = (profileId: SQLWrapper | string, courseId: SQLWrapper, termId: SQLWrapper) => sql`from ${enrollments} pe join ${classOfferings} po on po.id = pe.offering_id join ${terms} pt on pt.id = po.term_id
   where (pe.student_profile_id = ${profileId} or pe.student_profile_id in ${earlierEntries(profileId)}) and po.course_id = ${courseId}
-  and (pe.left_reason is null or pe.left_reason = 'status') and (pt.started_at is not null or pt.is_active or pt.closed_at is not null)
-  and pt.academic_year * 2 + (pt.kind = 'genap')::int < (select ct.academic_year * 2 + (ct.kind = 'genap')::int from ${terms} ct where ct.id = ${termId})`
+  and ${heldRowOf('pe')} and (pt.started_at is not null or pt.is_active or pt.closed_at is not null)
+  and ${termRankSql('pt')} < (select ${termRankSql('ct')} from ${terms} ct where ct.id = ${termId})`
 
 /**
  * The programs each kelas teaches: those of its members In house or on magang, who come back to its classes (SPI,
@@ -201,7 +209,7 @@ export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<
   const rank = termRank({ academicYear: k.academic_year, kind: k.kind })
   const [last] = await tx.select({ semester: classOfferings.semester, academicYear: terms.academicYear, kind: terms.kind }).from(classOfferings)
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
-    .where(and(eq(classOfferings.cohortId, k.cohort_id), sql`${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int < ${rank}`))
+    .where(and(eq(classOfferings.cohortId, k.cohort_id), sql`${termRankSql('terms')} < ${rank}`))
     .orderBy(desc(terms.academicYear), desc(terms.kind)).limit(1)
   // The student is In house, so the kelas has one (the plan's inHouse count)
   const semester = last ? nextKuliah({ rank: termRank(last), semester: last.semester }, rank, (await kelasPrograms(tx, [k.cohort_id])).get(k.cohort_id) ?? [], 1) : k.current_semester
@@ -221,8 +229,12 @@ async function openTerms(tx: DbOrTx): Promise<{ active: string | null; anchor: s
 
 // When a status took the student out of In house, as left_at (meetings.ts listedOn reads its WITA day): the period's Sejak
 // at WITA midnight, as staff may backdate it, but not after now, nor before a row listed from its own day was made
-const leftOn = (day: SQLWrapper) => sql`least(now(), (select case when ${enrollments.source} = 'generated' then d else greatest(${enrollments.createdAt}, d) end
+export const leftOn = (day: SQLWrapper) => sql`least(now(), (select case when ${enrollments.source} = 'generated' then d else greatest(${enrollments.createdAt}, d) end
   from (select coalesce((${day})::timestamp at time zone 'Asia/Makassar', now()) as d) x))`
+
+/** The day a row's student left In house: the Sejak of the first period after their last In house one (a Cuti then Keluar left on the Cuti's day) */
+export const leftInHouseOn = sql`(select min(p.started_on) from ${statusPeriods} p where p.student_profile_id = ${enrollments.studentProfileId}
+  and p.seq > coalesce((select max(q.seq) from ${statusPeriods} q where q.student_profile_id = ${enrollments.studentProfileId} and q.status = 'in_house'), -1))`
 
 /**
  * Perbaiki moved the day of period `seq`: when that period took the entry out of In house and it hasn't been back since,
@@ -248,7 +260,7 @@ export async function leaveClasses(tx: DbOrTx, profileId: string, reason: 'statu
   if (!t) return []
   const mine = and(
     eq(enrollments.studentProfileId, profileId),
-    kelas ? inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))) : undefined,
+    kelas ? inClassesOf(tx, kelas) : undefined,
   )
   // A status leaves from the day of the period it just began (the current one)
   const leftAt = reason === 'status' ? leftOn(sql`(select p.started_on from ${statusPeriods} p where p.student_profile_id = ${profileId} and p.current)`) : sql`now()`
@@ -275,8 +287,8 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string, 
   const rows = await tx.select({ id: enrollments.id, offeringId: enrollments.offeringId, termId: enrollments.termId, courseId: enrollments.courseId, leftReason: enrollments.leftReason })
     .from(enrollments).where(and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.termId, termIds)))
   const seats = new Set((await tx.select({ offeringId: enrollments.offeringId }).from(enrollments)
-    .where(and(inArray(enrollments.studentProfileId, earlierEntries(profileId)), inArray(enrollments.termId, termIds), seatRow))).map((r) => r.offeringId))
-  const held = new Set(rows.filter((r) => r.leftReason === null || r.leftReason === 'status').map((r) => `${r.termId}:${r.courseId}`))
+    .where(and(earlierRow(profileId), inArray(enrollments.termId, termIds), seatRow))).map((r) => r.offeringId))
+  const held = new Set(rows.filter(isHeld).map((r) => `${r.termId}:${r.courseId}`))
   const revive: string[] = []
   const reviveClasses: string[] = []
   const add: { studentProfileId: string; offeringId: string; source: 'kelas' }[] = []
@@ -292,8 +304,7 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string, 
     if (own) {
       revive.push(own.id)
       reviveClasses.push(c.id)
-    }
-    else add.push({ studentProfileId: profileId, offeringId: c.id, source: 'kelas' })
+    } else add.push({ studentProfileId: profileId, offeringId: c.id, source: 'kelas' })
   }
   if (revive.length) await tx.update(enrollments).set({ leftAt: null, leftReason: null }).where(inArray(enrollments.id, revive))
   if (add.length) await tx.insert(enrollments).values(add)
@@ -301,6 +312,9 @@ export async function joinClasses(tx: DbOrTx, profileId: string, kelas: string, 
 }
 
 type Scores = { kehadiran: number | null; tugas: number | null; sikap: number | null; praktik: number | null; ujian: number | null }
+// A student's rows of one side of a move: their own by the class's id, and by the row's own id the ones of an earlier program
+// they sat on (seatsIn), whose class id would not say whose row it is
+type ScoreRows = { classes: string[]; seats?: string[] }
 export type ScoreMove = { fromEnrollmentId: string; toEnrollmentId: string; before: Scores; after: Scores }
 
 /**
@@ -308,21 +322,23 @@ export type ScoreMove = { fromEnrollmentId: string; toEnrollmentId: string; befo
  * so if it has any score its five scores and scored_by/at overwrite the row joined. Only the target rows are updated: no new
  * locks. Returns each copy with the target's scores before and after, for the audit row.
  */
-// Rows of an earlier entry the student sat on (moveClasses): `seatsLeft` read as their own rows left, `seatsJoined` as rows joined
-export async function copyScores(tx: DbOrTx, profileId: string, active: string, leftIds: string[], joinedIds: string[], seatsLeft: string[] = [], seatsJoined: string[] = []): Promise<ScoreMove[]> {
+export async function copyScores(tx: DbOrTx, profileId: string, term: string, { left, joined }: { left: ScoreRows; joined: ScoreRows }): Promise<ScoreMove[]> {
   const moves: ScoreMove[] = []
-  if (!(leftIds.length || seatsLeft.length) || !(joinedIds.length || seatsJoined.length)) return moves
-  const seatIds = [...seatsLeft, ...seatsJoined]
-  const rows = await tx.select().from(enrollments).where(and(eq(enrollments.termId, active), or(
-    and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.offeringId, [...leftIds, ...joinedIds])),
+  const none = (r: ScoreRows) => !r.classes.length && !r.seats?.length
+  if (none(left) || none(joined)) return moves
+  const seatIds = [...(left.seats ?? []), ...(joined.seats ?? [])]
+  const rows = await tx.select().from(enrollments).where(and(eq(enrollments.termId, term), or(
+    and(eq(enrollments.studentProfileId, profileId), inArray(enrollments.offeringId, [...left.classes, ...joined.classes])),
     seatIds.length ? inArray(enrollments.id, seatIds) : undefined)))
   const n = (v: string | null) => (v === null ? null : Number(v))
   const scores = (r: (typeof rows)[number]): Scores => ({ kehadiran: n(r.scoreKehadiran), tugas: n(r.scoreTugas), sikap: n(r.scoreSikap), praktik: n(r.scorePraktik), ujian: n(r.scoreUjian) })
-  const srcs = rows.filter((r) => (seatsLeft.includes(r.id) || (r.studentProfileId === profileId && leftIds.includes(r.offeringId))) && r.leftReason === 'moved' && Object.values(scores(r)).some((v) => v !== null))
+  const isOf = (side: ScoreRows, r: (typeof rows)[number]) => !!side.seats?.includes(r.id) || (r.studentProfileId === profileId && side.classes.includes(r.offeringId))
+  const srcs = rows.filter((r) => isOf(left, r) && r.leftReason === 'moved' && Object.values(scores(r)).some((v) => v !== null))
   // Several rows of one course left this term (a status row and one left earlier): the one left last is the truth
-  const left = (r: (typeof rows)[number]) => r.leftAt?.getTime() ?? 0
-  for (const src of srcs.filter((r) => !srcs.some((o) => o.courseId === r.courseId && left(o) > left(r)))) {
-    const dst = rows.find((r) => r.courseId === src.courseId && (seatsJoined.includes(r.id) || (r.studentProfileId === profileId && joinedIds.includes(r.offeringId) && r.leftReason === null)))
+  const leftAt = (r: (typeof rows)[number]) => r.leftAt?.getTime() ?? 0
+  for (const src of srcs.filter((r) => !srcs.some((o) => o.courseId === r.courseId && leftAt(o) > leftAt(r)))) {
+    // A seat joined keeps its mark; a row of the student's own is joined once it is unmarked
+    const dst = rows.find((r) => r.courseId === src.courseId && isOf(joined, r) && (r.leftReason === null || !!joined.seats?.includes(r.id)))
     if (!dst) continue
     await tx.update(enrollments).set({ scoreKehadiran: src.scoreKehadiran, scoreTugas: src.scoreTugas, scoreSikap: src.scoreSikap, scorePraktik: src.scorePraktik, scoreUjian: src.scoreUjian, scoredById: src.scoredById, scoredAt: src.scoredAt }).where(eq(enrollments.id, dst.id))
     moves.push({ fromEnrollmentId: src.id, toEnrollmentId: dst.id, before: scores(dst), after: scores(src) })
@@ -344,6 +360,10 @@ async function lastKelas(tx: DbOrTx, profileId: string, except: string): Promise
   return m && m.cohortId !== except ? m.cohortId : null
 }
 
+// The earlier programs' rows marked status in this kelas's classes this term
+const markedSeats = (tx: DbOrTx, profileId: string, term: string, kelas: string) =>
+  and(earlierRow(profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), inClassesOf(tx, kelas))
+
 /**
  * The earlier program's rows the student sat on in classes of `kelas` this term (continuedAsSql): marked status, not added
  * by hand, of a course the student holds no row of their own of (then the row was no seat). Read before a move or a
@@ -351,10 +371,9 @@ async function lastKelas(tx: DbOrTx, profileId: string, except: string): Promise
  */
 async function seatsIn(tx: DbOrTx, profileId: string, term: string, kelas: string): Promise<string[]> {
   return (await tx.select({ id: enrollments.id }).from(enrollments).where(and(
-    inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term), ne(enrollments.source, 'manual'),
-    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas))),
+    markedSeats(tx, profileId, term, kelas), ne(enrollments.source, 'manual'),
     sql`not exists (select 1 from ${enrollments} own where own.student_profile_id = ${profileId} and own.term_id = ${term}
-      and own.course_id = ${enrollments}.course_id and (own.left_reason is null or own.left_reason = 'status'))`,
+      and own.course_id = ${enrollments}.course_id and ${heldRowOf('own')})`,
   ))).map((r) => r.id)
 }
 
@@ -381,7 +400,11 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
   // A move in two saves (A, then no kelas, then B): A's rows were left moved by the first save. Read before joinClasses
   // revives any (a revived row keeps its own; an older one is stale)
   const lastLeft = active ? await lastLeftScored(tx, profileId, active) : []
-  if (active) leftIds.push(...(await tx.update(enrollments).set({ leftReason: 'moved' }).where(and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, active), ne(enrollments.source, 'manual'))).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId))
+  if (active) {
+    const kept = and(eq(enrollments.studentProfileId, profileId), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, active), ne(enrollments.source, 'manual'))
+    const moved = await tx.update(enrollments).set({ leftReason: 'moved' }).where(kept).returning({ offeringId: enrollments.offeringId })
+    leftIds.push(...moved.map((r) => r.offeringId))
+  }
   const joinedIds = to ? await joinClasses(tx, profileId, to) : []
   // The seat ends with the move (no kelas in between counts), so the row's absensi runs to today, or to the day the later
   // program left In house (meetings.ts listedOn reads left_at once it is no seat). Only a row the Lanjut program itself
@@ -395,10 +418,8 @@ export async function moveClasses(tx: DbOrTx, profileId: string, from: string | 
   const seats = await leaveSeats(tx, behind, joinedIds)
   // Onto a class of the new kelas where an earlier program's row sits (joinClasses skips it as the student's seat there):
   // the scores the student had in the old kelas go onto that row
-  const seatsTo = term && to && from !== to ? await tx.select({ id: enrollments.id }).from(enrollments).where(and(
-    inArray(enrollments.studentProfileId, earlierEntries(profileId)), eq(enrollments.leftReason, 'status'), eq(enrollments.termId, term),
-    inArray(enrollments.offeringId, tx.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, to))))) : []
-  const scoresMoved = term && (leftIds.length || lastLeft.length || seats.length) ? await copyScores(tx, profileId, term, [...leftIds, ...lastLeft], joinedIds, seats, seatsTo.map((r) => r.id)) : []
+  const seatsTo = term && to && from !== to ? await tx.select({ id: enrollments.id }).from(enrollments).where(markedSeats(tx, profileId, term, to)) : []
+  const scoresMoved = term ? await copyScores(tx, profileId, term, { left: { classes: [...leftIds, ...lastLeft], seats }, joined: { classes: joinedIds, seats: seatsTo.map((r) => r.id) } }) : []
   return { left: leftIds.length + seats.length, joined: joinedIds.length, scoresMoved }
 }
 
@@ -459,7 +480,11 @@ export async function followStatus(tx: DbOrTx, profileId: string, from: StudentS
       joined = (await tx.update(enrollments).set({ leftAt: null, leftReason: null }).where(away).returning({ offeringId: enrollments.offeringId })).map((r) => r.offeringId)
     }
     if (open) joined = [...new Set([...joined, ...(await joinClasses(tx, profileId, open.cohortId))])]
-    if (t?.active) scoresMoved = await copyScores(tx, profileId, t.active, left, joined, await leaveSeats(tx, behind, joined))
+    if (t?.active) {
+      // The seats leave first: copyScores reads the nilai of rows marked moved
+      const seats = await leaveSeats(tx, behind, joined)
+      scoresMoved = await copyScores(tx, profileId, t.active, { left: { classes: left, seats }, joined: { classes: joined } })
+    }
   }
   // A Lulus entry's rows in every semester never started go, also while no semester is active (leaveClasses then moves
   // nothing): they can never take nilai, and Mulai of that semester would mark them left and counted for Luluskan
@@ -482,10 +507,7 @@ export async function syncActiveTerm(tx: DbOrTx): Promise<{ classesLeft: number;
   const t = await openTerms(tx)
   if (!t) return { classesLeft: 0, classesJoined: 0 }
   const notInHouse = sql`(select cp.status from ${currentPeriods} cp where cp.student_profile_id = ${enrollments.studentProfileId}) <> 'in_house'`
-  // They left on the Sejak of the first period after their last In house one (a Cuti then Keluar left on the Cuti's day)
-  const leftInHouse = sql`(select min(p.started_on) from ${statusPeriods} p where p.student_profile_id = ${enrollments.studentProfileId}
-    and p.seq > coalesce((select max(q.seq) from ${statusPeriods} q where q.student_profile_id = ${enrollments.studentProfileId} and q.status = 'in_house'), -1))`
-  const marked = t.active ? await tx.update(enrollments).set({ leftAt: leftOn(leftInHouse), leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id }) : []
+  const marked = t.active ? await tx.update(enrollments).set({ leftAt: leftOn(leftInHouseOn), leftReason: 'status' }).where(and(isNull(enrollments.leftAt), eq(enrollments.termId, t.active), notInHouse)).returning({ id: enrollments.id }) : []
   const gone = t.later.length ? await tx.delete(enrollments).where(and(isNull(enrollments.leftAt), inArray(enrollments.termId, t.later), notInHouse, deletable)).returning({ id: enrollments.id }) : []
   const members = await tx.select({ profileId: cohortMemberships.studentProfileId, cohortId: cohortMemberships.cohortId }).from(cohortMemberships)
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, cohortMemberships.studentProfileId))
